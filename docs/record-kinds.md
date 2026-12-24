@@ -76,7 +76,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 
 Baseline index format: 1.
 
-Managed generation: adapter 6, indexer 32, index format 2.
+Managed generation: adapter 6, indexer 33, index format 2.
 
 Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted evidence and mark partial interpretation. Payload: complete raw JSON and source coordinates in retainedUnknown. Source: `internal/ingest/retained_unknown.go NewRetainedUnknown`.
 
@@ -159,11 +159,11 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | native-generation | content_block | `tool_reference` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `content_capture.go captureContentBlockKinds; claude_indexer.go decomposeClaudeContentBlocks` |
 | native-generation | content_block | `image` | literal | represented | yes | textual media marker |  | `content_capture.go captureContentBlockKinds; claude_indexer.go decomposeClaudeContentBlocks` |
 
-## codex (adapter 4, indexer 23)
+## codex (adapter 4, indexer 24)
 
 Baseline index format: 1.
 
-Managed generation: adapter 5, indexer 24, index format 2.
+Managed generation: adapter 5, indexer 25, index format 2.
 
 Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted evidence and mark partial interpretation. Payload: complete raw JSON and source coordinates in retainedUnknown. Source: `internal/ingest/retained_unknown.go NewRetainedUnknown`.
 
@@ -340,11 +340,11 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | retained-format-1 | content_block | `tool_use` | literal | represented | no | tool name and arguments |  | `content_capture.go captureContentBlockKinds` |
 | retained-format-1 | content_block | `tool_result` | literal | represented | yes | tool output |  | `content_capture.go captureContentBlockKinds` |
 
-## opencode (adapter 6, indexer 21)
+## opencode (adapter 6, indexer 22)
 
 Baseline index format: 1.
 
-Managed generation: adapter 7, indexer 22, index format 2.
+Managed generation: adapter 7, indexer 23, index format 2.
 
 Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted evidence and mark partial interpretation. Payload: complete raw JSON and source coordinates in retainedUnknown. Source: `internal/ingest/retained_unknown.go NewRetainedUnknown`.
 

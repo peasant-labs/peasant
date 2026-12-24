@@ -13,7 +13,7 @@ cases:
     third_harvest: none
     expect_switched: true
     expect_origin: 2
-    expect_index_version: 22
+    expect_index_version: 23
     expect_outcome_reason: source_changed
     expect_fingerprint_populated: true
     expect_split_text: ""
@@ -28,7 +28,7 @@ cases:
     third_harvest: none
     expect_switched: true
     expect_origin: 2
-    expect_index_version: 22
+    expect_index_version: 23
     expect_outcome_reason: source_changed
     expect_fingerprint_populated: true
     expect_split_text: ""
@@ -43,7 +43,7 @@ cases:
     third_harvest: none
     expect_switched: true
     expect_origin: 2
-    expect_index_version: 21
+    expect_index_version: 22
     expect_outcome_reason: source_changed
     expect_fingerprint_populated: true
     expect_split_text: ""
@@ -58,7 +58,7 @@ cases:
     third_harvest: ordinary
     expect_switched: false
     expect_origin: 1
-    expect_index_version: 21
+    expect_index_version: 22
     expect_outcome_reason: source_changed
     expect_fingerprint_populated: true
     expect_split_text: ""
@@ -73,7 +73,7 @@ cases:
     third_harvest: none
     expect_switched: false
     expect_origin: 1
-    expect_index_version: 21
+    expect_index_version: 22
     expect_outcome_reason: new
     expect_fingerprint_populated: true
     expect_split_text: ""
@@ -89,7 +89,7 @@ cases:
     third_harvest: none
     expect_switched: false
     expect_origin: 1
-    expect_index_version: 21
+    expect_index_version: 22
     expect_outcome_reason: new
     expect_fingerprint_populated: true
     expect_split_text: ""
@@ -104,7 +104,7 @@ cases:
     third_harvest: none
     expect_switched: true
     expect_origin: 2
-    expect_index_version: 22
+    expect_index_version: 23
     expect_outcome_reason: source_changed
     expect_fingerprint_populated: true
     expect_split_text: ""
@@ -119,7 +119,7 @@ cases:
     third_harvest: ordinary
     expect_switched: true
     expect_origin: 2
-    expect_index_version: 22
+    expect_index_version: 23
     expect_outcome_reason: source_changed
     expect_fingerprint_populated: true
     expect_split_text: ""
@@ -134,7 +134,7 @@ cases:
     third_harvest: none
     expect_switched: true
     expect_origin: 2
-    expect_index_version: 22
+    expect_index_version: 23
     expect_outcome_reason: source_changed
     expect_fingerprint_populated: true
     expect_split_text: "running the synthetic split command"
@@ -149,7 +149,7 @@ cases:
     third_harvest: ordinary
     expect_switched: true
     expect_origin: 2
-    expect_index_version: 22
+    expect_index_version: 23
     expect_outcome_reason: source_changed
     expect_fingerprint_populated: true
     expect_split_text: ""
@@ -164,7 +164,7 @@ cases:
     third_harvest: metadata_bump
     expect_switched: true
     expect_origin: 2
-    expect_index_version: 22
+    expect_index_version: 23
     expect_outcome_reason: source_changed
     expect_fingerprint_populated: true
     expect_split_text: ""

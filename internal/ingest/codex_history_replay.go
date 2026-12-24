@@ -553,6 +553,7 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 			return CodexCapturedHistory{}, err
 		}
 	}
+	state.callOutcomes.markNodes(state.nodes)
 
 	completeness := indexformat.GenerationCompletenessComplete
 	incompleteSettle := IncompleteSettleAllowed
@@ -835,6 +836,7 @@ type codexReplayState struct {
 	seenKeys       map[string]bool
 	openTurns      map[string]int64
 	boundary       *codexLegacyBoundaryReducer
+	callOutcomes   codexCallOutcomes
 	turns          [][]int
 	checkpoints    []int
 	// incomplete records replay evidence that could not be aligned or proved;
@@ -853,6 +855,7 @@ func newCodexReplayState(registry *CodexRefRegistry) *codexReplayState {
 		eventOrdinal:   map[string]int64{},
 		seenKeys:       map[string]bool{},
 		openTurns:      map[string]int64{},
+		callOutcomes:   codexCallOutcomes{},
 		boundary:       &codexLegacyBoundaryReducer{pending: map[string]bool{}},
 	}
 }
@@ -998,6 +1001,7 @@ func codexSegmentOwnership(segment codexDecodedSegment, ordinal int64) CodexOwne
 
 // replayRecord dispatches one valid decoded record.
 func (state *codexReplayState) replayRecord(threadID string, segment codexDecodedSegment, record codexHistoryRecord, ownership CodexOwnership, mode CodexHistoryMode) (resultErr error) {
+	state.callOutcomes.observe(record.RawJSON)
 	prepared, err := prepareCodexRecordParsed(record.RawJSON, codexNativeUnknownPosition(threadID, segment, record), true)
 	if err != nil {
 		if refusal := codexItemPreparationRefusal(record); refusal != nil {

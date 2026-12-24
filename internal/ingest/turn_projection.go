@@ -411,11 +411,14 @@ func foldEntries(entries []schema.SessionEntry, evidence map[int]PiExtra, facts 
 			if e.ToolKind != nil {
 				tc.ToolKind = *e.ToolKind
 			}
+			// A call that failed without any output has no result to merge,
+			// so the mark on the call itself counts too.
+			tc.IsError = e.IsError
 
 			// Merge result data from the matching tool_result entry.
 			if rd, ok := resultMap[*e.ToolCallID]; ok {
 				tc.Result = rd.Output
-				tc.IsError = rd.IsError
+				tc.IsError = tc.IsError || rd.IsError
 				if tc.ResultEntryRef == "" {
 					tc.ResultEntryRef = rd.ResultRef
 				}
@@ -666,7 +669,7 @@ func foldEntries(entries []schema.SessionEntry, evidence map[int]PiExtra, facts 
 			tc.IsError = e.IsError
 			if rd, ok := resultMap[*e.ToolCallID]; ok && e.EntryType == schema.EntryTypeToolUse {
 				tc.Result = rd.Output
-				tc.IsError = rd.IsError
+				tc.IsError = tc.IsError || rd.IsError
 				if tc.ResultEntryRef == "" {
 					tc.ResultEntryRef = rd.ResultRef
 				}

@@ -472,7 +472,23 @@ type openCodeIndexPart struct {
 		Output  json.RawMessage `json:"output"`
 		Result  json.RawMessage `json:"result"`
 		Error   json.RawMessage `json:"error"`
+		// Metadata is what the tool recorded about its own run. A projected
+		// current row carries the same object as "structured".
+		Metadata   json.RawMessage `json:"metadata"`
+		Structured json.RawMessage `json:"structured"`
 	} `json:"state"`
+}
+
+// toolFailed reports whether this part records a tool call that failed.
+func (part openCodeIndexPart) toolFailed() bool {
+	if part.State == nil {
+		return false
+	}
+	metadata := part.State.Metadata
+	if len(metadata) == 0 {
+		metadata = part.State.Structured
+	}
+	return openCodeToolFailed(openCodeSemanticToolName(part), part.State.Status, metadata)
 }
 
 func parseOpenCodeSemanticMessage(entryID string, outerTimeCreated int64, raw []byte) (openCodeSemanticMessage, error) {
@@ -991,6 +1007,7 @@ func (idx *OpenCodeIndexer) openCodePartEntry(sessionID SessionID, part openCode
 	switch partType {
 	case "tool":
 		entry.EntryType, entry.Role, entry.HasToolUse = EntryTypeToolUse, RoleAssistant, true
+		entry.IsError = part.Data.toolFailed()
 		if part.Data.State != nil {
 			if value := rawOpenCodeJSON(part.Data.State.Input); value != "" {
 				entry.ToolInput = &value

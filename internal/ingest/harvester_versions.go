@@ -19,8 +19,8 @@ type HarvesterVersions struct {
 var HarvesterVersionRegistry = map[Harness]HarvesterVersions{
 	HarnessPi:             {AdapterVersion: 4, IndexerVersion: 18, IndexVersion: 1},
 	HarnessClaudeCode:     {AdapterVersion: 6, IndexerVersion: 31, IndexVersion: 1},
-	HarnessOpenCode:       {AdapterVersion: 6, IndexerVersion: 21, IndexVersion: 1},
-	HarnessCodex:          {AdapterVersion: 4, IndexerVersion: 23, IndexVersion: 1},
+	HarnessOpenCode:       {AdapterVersion: 6, IndexerVersion: 22, IndexVersion: 1},
+	HarnessCodex:          {AdapterVersion: 4, IndexerVersion: 24, IndexVersion: 1},
 	HarnessCursor:         {AdapterVersion: 2, IndexerVersion: 19, IndexVersion: 1},
 	HarnessStrike:         {AdapterVersion: 4, IndexerVersion: 18, IndexVersion: 1},
 	HarnessAntigravityCLI: {AdapterVersion: 1, IndexerVersion: 1, IndexVersion: 1},
@@ -34,9 +34,9 @@ var HarvesterVersionRegistry = map[Harness]HarvesterVersions{
 // baseline, so the managed-generation path is never advertised before its writer and reader
 // exist. When a harness is absent from the baseline it is also absent here.
 var GenerationRepairTargets = map[Harness]HarvesterVersions{
-	HarnessClaudeCode: {AdapterVersion: 6, IndexerVersion: 32, IndexVersion: 2},
-	HarnessCodex:      {AdapterVersion: 5, IndexerVersion: 24, IndexVersion: 2},
-	HarnessOpenCode:   {AdapterVersion: 7, IndexerVersion: 22, IndexVersion: 2},
+	HarnessClaudeCode: {AdapterVersion: 6, IndexerVersion: 33, IndexVersion: 2},
+	HarnessCodex:      {AdapterVersion: 5, IndexerVersion: 25, IndexVersion: 2},
+	HarnessOpenCode:   {AdapterVersion: 7, IndexerVersion: 23, IndexVersion: 2},
 }
 
 // generationTargetApplicable reports whether this build can read one

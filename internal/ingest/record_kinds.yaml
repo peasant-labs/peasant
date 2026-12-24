@@ -7,7 +7,7 @@ harnesses:
     adapter_version: 6
     indexer_version: 31
     index_version: 1
-    native_versions: {adapter_version: 6, indexer_version: 32, index_version: 2}
+    native_versions: {adapter_version: 6, indexer_version: 33, index_version: 2}
     fallback: &fallback
       status: retained-unknown
       preview: no
@@ -312,9 +312,9 @@ harnesses:
           - &tool {kind: toolCall, status: represented, preview: no, payload: tool name and arguments}
   codex:
     adapter_version: 4
-    indexer_version: 23
+    indexer_version: 24
     index_version: 1
-    native_versions: {adapter_version: 5, indexer_version: 24, index_version: 2}
+    native_versions: {adapter_version: 5, indexer_version: 25, index_version: 2}
     fallback: &fallback
       status: retained-unknown
       preview: no
@@ -555,9 +555,9 @@ harnesses:
           - {<<: *text, kind: user_verification.notice}
   opencode:
     adapter_version: 6
-    indexer_version: 21
+    indexer_version: 22
     index_version: 1
-    native_versions: {adapter_version: 7, indexer_version: 22, index_version: 2}
+    native_versions: {adapter_version: 7, indexer_version: 23, index_version: 2}
     fallback: &fallback
       status: retained-unknown
       preview: no

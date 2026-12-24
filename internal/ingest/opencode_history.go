@@ -465,6 +465,9 @@ func writeSnapshotMessage(sb *strings.Builder, msg OpenCodeProvenanceMessage) {
 	writeSnapshotField(sb, "m.shellcall", msg.ShellCallID)
 	writeSnapshotField(sb, "m.shellcmd", msg.ShellCommand)
 	writeSnapshotField(sb, "m.shellout", msg.ShellOutput)
+	if msg.ShellFailed {
+		sb.WriteString("m.shellfailed;")
+	}
 	writeSnapshotField(sb, "m.compaction", msg.CompactionSummary)
 	writeSnapshotField(sb, "m.thinking.level", string(msg.ThinkingLevel))
 	writeSnapshotField(sb, "m.thinking.raw", string(msg.ThinkingLevelRaw))
@@ -491,6 +494,11 @@ func writeSnapshotMessage(sb *strings.Builder, msg OpenCodeProvenanceMessage) {
 		writeSnapshotField(sb, "m.part.input", part.ToolInput)
 		writeSnapshotField(sb, "m.part.result", part.ToolResult)
 		fmt.Fprintf(sb, "m.part.done=%t;", part.ToolCompleted)
+		if part.ToolFailed {
+			// Written only for a failed call, so every other message keeps
+			// the digest it had before the mark was read.
+			sb.WriteString("m.part.failed;")
+		}
 	}
 }
 

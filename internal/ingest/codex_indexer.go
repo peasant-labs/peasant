@@ -253,6 +253,7 @@ func (idx *CodexIndexer) parseRolloutWithCompletion(sessionID SessionID, data []
 	// currentLevel is the effort of the latest turn_context; it governs the
 	// assistant messages that follow it.
 	var currentLevel thinkingLevelMapping
+	outcomes := codexCallOutcomes{}
 
 	for scanner.Scan() {
 		var placeholderErr error
@@ -271,6 +272,7 @@ func (idx *CodexIndexer) parseRolloutWithCompletion(sessionID SessionID, data []
 			traversalPosition++
 			continue
 		}
+		outcomes.observe(trimmed)
 		position := UnknownSourcePosition{Line: scanner.Line(), Public: codexPublicPosition(sessionID.String(), scanner.Line(), traversalPosition)}
 		traversalPosition += int64(len(codexTraversalPointers(trimmed)))
 		prepared, unknown, prepareErr := prepareCodexRecord(raw, position, false)
@@ -395,6 +397,8 @@ func (idx *CodexIndexer) parseRolloutWithCompletion(sessionID SessionID, data []
 		}
 		entryIndex++
 	}
+
+	outcomes.markEntries(entries)
 
 	if err := scanner.Err(); err != nil {
 		return entries, fmt.Errorf("codex indexer: scanner error for %s: %w", sessionID, err)

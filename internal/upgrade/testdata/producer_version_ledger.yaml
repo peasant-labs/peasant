@@ -202,6 +202,18 @@
   fallback: reindex-stored
   reason: indexer_behind
   lane: stored-index
+- id: claude-indexer-33-managed
+  harness: claude-code
+  kind: transcript-indexer
+  from: 32
+  to: 33
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
 - id: claude-format-1
   harness: claude-code
   kind: index-format
@@ -322,6 +334,18 @@
   fallback: reindex-stored
   reason: indexer_behind
   lane: stored-index
+- id: opencode-indexer-23-managed
+  harness: opencode
+  kind: transcript-indexer
+  from: 22
+  to: 23
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
 - id: opencode-format-1
   harness: opencode
   kind: index-format
@@ -423,6 +447,18 @@
   kind: transcript-indexer
   from: 23
   to: 24
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
+- id: codex-indexer-25-managed
+  harness: codex
+  kind: transcript-indexer
+  from: 24
+  to: 25
   change_scope: index-only
   input: stored-transcript
   output_proof: []

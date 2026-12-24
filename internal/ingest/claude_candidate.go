@@ -446,6 +446,7 @@ func claudeCarrierBlock(recordKey string, entry schema.SessionEntry, hasToolResu
 		TimestampMs: entry.TimestampMs,
 		PartType:    entry.PartType,
 		HasThinking: entry.HasThinking,
+		IsError:     entry.IsError,
 		ToolName:    derefString(entry.ToolNamesCSV),
 		ToolKind:    derefToolKind(entry.ToolKind),
 	}
@@ -505,6 +506,7 @@ func claudeChildBlock(childKey, recordKey string, entry schema.SessionEntry, see
 		Depth:            1,
 		PartType:         entry.PartType,
 		HasThinking:      entry.HasThinking,
+		IsError:          entry.IsError,
 		RawByteLength:    entry.RawByteLength,
 		ToolName:         derefString(entry.ToolNamesCSV),
 		ToolKind:         derefToolKind(entry.ToolKind),

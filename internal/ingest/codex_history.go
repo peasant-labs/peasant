@@ -181,10 +181,13 @@ type CodexCapturedNode struct {
 	NativeRole  string
 	ItemID      string
 	CallID      string
-	TurnID      string
-	Ownership   CodexOwnership
-	Payload     []byte
-	Metadata    json.RawMessage
+	// CallFailed marks a call's output when Codex recorded, in a separate
+	// event, that the call failed. The output itself never says so.
+	CallFailed bool
+	TurnID     string
+	Ownership  CodexOwnership
+	Payload    []byte
+	Metadata   json.RawMessage
 }
 
 // CodexCapturedCorrelation is one proven native correlation. Refs names the
