@@ -78,6 +78,7 @@ func (s *Server) handleQualityPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := payload.Validate(); err != nil {
+		logProviderFailure("quality page: a request failed", err)
 		writeAPIError(w, http.StatusInternalServerError,
 			"The quality page could not be served because the assembled payload failed the schema contract in internal/api.handleQualityPage after the rows and summary were read. No response was returned, because a malformed page would misstate the total or the analytics. Retry the request; if the failure repeats, inspect the Peasant server logs.",
 			"quality_contract_invalid")
