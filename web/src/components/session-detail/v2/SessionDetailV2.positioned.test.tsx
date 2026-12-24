@@ -34,10 +34,11 @@ import { artifactIdentityCases } from '@/test/fixtures/localOwner';
 import { loadContextNavigationFixture } from '@/test/contextNavigationFixture';
 
 const PROJECT_HASH = 'c'.repeat(64) as ProjectHash;
-const TESTDATA = resolve(process.cwd(), 'src/components/session-detail/v2/testdata');
+const CONTEXT_NAVIGATION_PATH = 'src/components/session-detail/v2/testdata/context_navigation.yaml';
+const CONTEXT_NAVIGATION_MANIFEST_PATH = 'src/components/session-detail/v2/testdata/context_navigation.manifest.yaml';
 const contextNavigation = loadContextNavigationFixture(
-  readFileSync(resolve(TESTDATA, 'context_navigation.yaml'), 'utf8'),
-  readFileSync(resolve(TESTDATA, 'context_navigation.manifest.yaml'), 'utf8'),
+  readFileSync(resolve(process.cwd(), CONTEXT_NAVIGATION_PATH), 'utf8'),
+  readFileSync(resolve(process.cwd(), CONTEXT_NAVIGATION_MANIFEST_PATH), 'utf8'),
 );
 const FIXTURE_PATH = 'src/components/session-detail/v2/testdata/positioned_reader.yaml';
 const REVISION = '7';
