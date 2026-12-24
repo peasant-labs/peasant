@@ -114,7 +114,9 @@ func computeTurns(_ context.Context, _ ingest.SessionID, entries []schema.Sessio
 	}}
 }
 
-// computeOutcome classifies the session outcome from error patterns.
+// computeOutcome classifies the session outcome from the errors on top-level
+// user and assistant messages. A tool result is normally not one of them, so a
+// failed tool call counts only for Cursor, whose results are user messages.
 //
 // Heuristic (using depth=0 user+assistant entries only):
 //

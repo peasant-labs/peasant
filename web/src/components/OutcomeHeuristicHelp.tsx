@@ -6,8 +6,10 @@ import { cn } from '@/lib/utils';
 
 /**
  * Shared help for every Peasant-owned surface that displays the session outcome.
- * The current payload carries only the computed label, so this explains the
- * ingest-time classifier without pretending an individual reason was supplied.
+ * The payload carries only the computed label, so this explains the rule
+ * (computeOutcome in internal/metrics) and doesn't name a reason for one session.
+ * The rule reads messages, not tool results: a session full of failed tool calls
+ * can be "resolved", and the help says so.
  */
 export function OutcomeHeuristicHelp({ className }: { className?: string }) {
   return (
@@ -16,19 +18,19 @@ export function OutcomeHeuristicHelp({ className }: { className?: string }) {
         content={(
           <span className="block text-left">
             <span className="block">
-              computed at ingest time from recorded error patterns, not a verified result.
+              estimated from the errors recorded on messages, not a verified result. for most harnesses a failed tool call does not count.
             </span>
             <span className="mt-1 block">
-              <strong>resolved:</strong> no notable recorded error pattern.
+              <strong>resolved:</strong> almost no message has an error.
             </span>
             <span className="block">
-              <strong>partial:</strong> some errors, an ending error, or a moderate error cluster.
+              <strong>partial:</strong> some messages have an error, or the last one does.
             </span>
             <span className="block">
-              <strong>failed:</strong> a high or concentrated error pattern.
+              <strong>failed:</strong> many messages have an error, or most of the last ones do.
             </span>
             <span className="mt-1 block">
-              the current data includes the label, not a reason for an individual result.
+              the data holds the outcome, not the reason for it.
             </span>
           </span>
         )}
