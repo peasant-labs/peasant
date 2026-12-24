@@ -34,7 +34,8 @@
 #             no longer holds.
 #   expect    the session status and counts, each step in run order with its
 #             collective alias and outcome (reason: true when the step must say
-#             why), what the session error must contain, how many publish
+#             why), contentReason (the whole reason of the content step, for
+#             a case that states it), what the session error must contain, how many publish
 #             requests the case sent, and who can read the transcript after it,
 #             as alias: status.
 requiredNames:
@@ -400,7 +401,9 @@ cases:
       steps:
         - {step: content, outcome: failed, reason: true}
         - {step: add_collective, collective: platform, outcome: not_attempted}
-      errorContains: ["stopped on this computer before it was published, so nothing new is online"]
+      contentReason: nothing new is online
+      errorContains: ["stopped at sending the content: nothing new is online; not attempted: share with"]
+      errorOmits: [failed, kept no transcript]
       publishes: 0
       failedAttempt: false
       audience: {}
@@ -414,7 +417,9 @@ cases:
       counts: {errors: 1}
       steps:
         - {step: content, outcome: failed, reason: true}
-      errorContains: ["stopped on this computer before it was published, so nothing new is online"]
+      contentReason: nothing new is online
+      errorContains: ["stopped at sending the content: nothing new is online. "]
+      errorOmits: [failed, kept no transcript]
       publishes: 0
       failedAttempt: false
       audience: {}
@@ -463,7 +468,7 @@ cases:
       steps:
         - {step: content, outcome: failed, reason: true}
         - {step: add_collective, collective: platform, outcome: not_attempted}
-      errorContains: ["peasant online returned 500"]
+      errorContains: ["stopped at sending the content: sending the content failed: ", "peasant online returned 500"]
       errorOmits: [nothing new is online]
       publishes: 1
       failedAttempt: true
@@ -515,7 +520,8 @@ cases:
       steps:
         - {step: content, outcome: failed, reason: true}
         - {step: remove_collective, collective: platform, outcome: not_attempted}
-      errorContains: [stopped on this computer before it was published, "with the content it had before and the same readers", "not attempted: take back from"]
+      contentReason: nothing new is online
+      errorContains: ["stopped at sending the content: nothing new is online", "with the content it had before and the same readers", "not attempted: take back from"]
       publishes: 0
       failedAttempt: false
       audience: {platform: approved}

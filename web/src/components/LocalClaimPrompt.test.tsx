@@ -6,6 +6,8 @@
  * account scope — and a claim or a decline here is the same decision the CLI
  * sign-in prompt records.
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -16,7 +18,14 @@ import { LOCAL_HEALTH_ROUTE } from '@/hooks/useLocalAppHealth';
 import { PageNotices } from './PageNotices';
 import { WebSocketProvider } from '@/contexts/WebSocketContext';
 import { MockWebSocket } from '@/test/mockWebSocket';
+import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { claimResultFor, dueLocalOwnerStatus, notApplicableLocalOwnerStatus, settledLocalOwnerStatus } from '@/test/fixtures/localOwner';
+
+interface CardCase { name: string; sessions: { total: number; unclaimed: number }; annotations: { total: number; unclaimed: number }; card: string }
+const cards = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/components/testdata/local_claim_prompt.yaml'), 'utf8'), 'claim card fixture'), 'claim card fixture') as unknown as { requiredNames: string[]; cases: CardCase[] };
+requireExactRequiredFields(cards as unknown as Record<string, unknown>, ['requiredNames', 'cases'], 'claim card fixture');
+requireUniqueNames(cards.cases as unknown as Record<string, unknown>[], 'claim card fixture.cases');
+for (const entry of cards.cases) requireExactFields(entry as unknown as Record<string, unknown>, ['name', 'sessions', 'annotations', 'card'], `claim card fixture.${entry.name}`);
 
 type Route = (body: unknown) => { status: number; body: unknown };
 
@@ -84,6 +93,18 @@ afterEach(() => {
 });
 
 describe('LocalClaimPrompt', () => {
+  it('keeps every required card', () => {
+    expect(new Set(cards.cases.map((entry) => entry.name))).toEqual(new Set(cards.requiredNames));
+  });
+
+  it.each(cards.cases)('says what claiming does: $name', async ({ sessions, annotations, card }) => {
+    serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus(sessions, annotations) }));
+    mountPrompt();
+    const mounted = await screen.findByTestId(LOCAL_CLAIM_PROMPT_TESTID);
+    expect(screen.getByText(card)).toBeInTheDocument();
+    expect(mounted).not.toHaveTextContent(/record/);
+  });
+
   it('shows the two controls while the prompt is due, with the unclaimed counts', async () => {
     serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus({ total: 2, unclaimed: 2 }, { total: 1, unclaimed: 1 }) }));
     mountPrompt();

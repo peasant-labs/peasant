@@ -35,6 +35,7 @@ requiredNames:
   - skipped-collective
   - held-until-ingest
   - content-step-failed
+  - cancelled-before-published
   - collectives-read-failed
   - audience-unknown
   - signed-out-on-push
@@ -529,6 +530,21 @@ cases:
       popup:
         heading: publish “{title}”
         texts: ['stopped while sending the content: sending the content failed.']
+        primary: { label: retry, enabled: true }
+      request: { add: [Acme Platform, Acme Company], remove: [] }
+
+  - name: cancelled-before-published
+    publication: { state: unpublished }
+    signIn: signed-in
+    village: [Acme Platform, Acme Company, ML Reading Group]
+    scan: matches
+    push: cancelled
+    steps: [open, publish]
+    expect:
+      bar: { state: not-published, text: not published, action: publish }
+      popup:
+        heading: publish “{title}”
+        texts: ['stopped while sending the content: nothing new is online.']
         primary: { label: retry, enabled: true }
       request: { add: [Acme Platform, Acme Company], remove: [] }
 
