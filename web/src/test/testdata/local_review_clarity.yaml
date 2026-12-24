@@ -1,9 +1,9 @@
 copy:
   searchPlaceholder: "search projects…"
   searchAccessibleName: search projects
-  coverageVisibleLabel: recorded files / total files
-  coverageHelpName: recorded files out of total project files
-  coverageHelpText: recorded files have an edit captured in a saved AI conversation. total files are all files measured in this project.
+  coverageVisibleLabel: files from sessions
+  coverageHelpName: files from sessions, out of all files in the project
+  coverageHelpText: how many of a project's files were edited in an indexed session.
   outcomeHelpName: how session outcomes are estimated
   outcomeSource: an estimate from errors on messages. failed tool calls count only for cursor.
 pickerCases:
@@ -16,7 +16,7 @@ pickerCases:
     recordedFiles: 34
     totalFiles: 37
     searchQuery: alpha
-    expectedCoverageLabel: 34 recorded files out of 37 total files
+    expectedCoverageLabel: 34 of 37 files from sessions
     expectedLinkName: Open the sessions of alpha-project
     expectedHref: /sessions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   - name: shared Map picker explains coverage and search
@@ -28,7 +28,7 @@ pickerCases:
     recordedFiles: 34
     totalFiles: 37
     searchQuery: alpha
-    expectedCoverageLabel: 34 recorded files out of 37 total files
+    expectedCoverageLabel: 34 of 37 files from sessions
     expectedLinkName: Open the map of alpha-project
     expectedHref: /map/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 outcomeCases:

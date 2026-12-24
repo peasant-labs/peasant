@@ -624,7 +624,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
           <fieldset className="stg-collectives" disabled={busy}>
             <legend className="label">publish to</legend>
             {!signedIn ? (
-              <p className="stg-note">sign in to peasant online to pick collectives. <DocsLink topic="signIn" variant="inline">how to sign in</DocsLink></p>
+              <p className="stg-note">log in to peasant online to pick collectives. <DocsLink topic="signIn" variant="inline">how to log in</DocsLink></p>
             ) : collectivesError !== null ? (
               <p className="stg-note" role="alert">the collectives could not be read from peasant online: <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectivesError}</span></p>
             ) : collectives === null ? (

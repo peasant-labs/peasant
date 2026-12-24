@@ -60,7 +60,7 @@ var settingReadOnly = []struct {
 }{
 	{"version", "the configuration format version; peasant sets it", false},
 	{"write.", "write budgets are read when harvest starts; edit config.yaml before the next harvest", false},
-	{"village.connected", "changes when you sign in to village or sign out", false},
+	{"village.connected", "changes when you log in to village or log out", false},
 	{"sources.claude.", "retired: renamed to sources.claude-code; a configuration that turns it on is refused", true},
 	{"push.fields.projectHash", "retired: the project hash is always sent, so this key changes nothing", true},
 	{"selection.providers", "retired: renamed to selection.harnesses; a configuration that sets it is refused", true},

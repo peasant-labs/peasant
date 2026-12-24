@@ -264,7 +264,7 @@ settings:
     effective: false
     editable: false
     inPeasantConfig: false
-    description: changes when you sign in to village or sign out
+    description: changes when you log in to village or log out
   - key: daemon.projectMode
     kind: string
     value: null

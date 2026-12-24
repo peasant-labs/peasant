@@ -26,9 +26,7 @@ import { FaultText } from '@/components/ServerText';
  * and a saved helper expands from an originating scope that already excludes
  * other projects.
  *
- * Its own route rather than `/projects/{hash}`: that path deliberately redirects
- * to the code map, and the map is capability-gated, so on a default server it is
- * not a reachable destination for a project click.
+ * `/projects/{project}` redirects here once the project is known to exist.
  *
  * The project is read from the PATH, not a query string — `useSearchParams`
  * would force a Suspense boundary under `output: 'export'` (see the /review
