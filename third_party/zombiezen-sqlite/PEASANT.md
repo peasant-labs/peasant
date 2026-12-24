@@ -126,10 +126,13 @@ paths; no Conn or Stmt crosses into either production reader. The older module's
 existing modernc dependencies already satisfy this v1.4.2 support; its go.mod,
 production imports, parser code and version registry are untouched.
 
-An existing historical driver is never rewritten. Identical runtime support is
-left intact; a different or additional runtime file fails closed with an explicit
-compatibility error rather than silently changing the historical implementation.
-Named filesystem fixtures cover absent support, existing preservation, refusal
+An existing historical driver is never rewritten: a snapshot that has a driver is
+compared with that driver. When its runtime files differ from the candidate's,
+the guard prints their names, because a difference it then reports may come from
+the driver, and compares as usual. A builder that does not compile against the
+historical driver, or whose dependencies cannot be resolved, still fails.
+Named filesystem fixtures cover absent support, existing and different drivers
+kept byte for byte, a changed output under different drivers failing the guard,
 and an original module-based builder. The real two-revision guard still compares
 both corpora through the actual original production parsers and version checks.
 

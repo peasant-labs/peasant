@@ -1,0 +1,29 @@
+# Two trees whose SQLite drivers differ. The parser text stands for what the
+# tree's parsers produce.
+required_names:
+  - different drivers and the same output pass
+  - different drivers and a changed output without a version increase fail
+  - different drivers and a changed output with a version increase pass
+cases:
+  - name: different drivers and the same output pass
+    base_driver: "package sqlite // base\n"
+    candidate_driver: "package sqlite // candidate\n"
+    base_parser: "package ingest\n"
+    candidate_parser: "package ingest\n"
+    base_version: 1
+    candidate_version: 1
+  - name: different drivers and a changed output without a version increase fail
+    base_driver: "package sqlite // base\n"
+    candidate_driver: "package sqlite // candidate\n"
+    base_parser: "package ingest // base\n"
+    candidate_parser: "package ingest // candidate\n"
+    base_version: 1
+    candidate_version: 1
+    expected_error: parser behavior changed without the affected revision increasing
+  - name: different drivers and a changed output with a version increase pass
+    base_driver: "package sqlite // base\n"
+    candidate_driver: "package sqlite // candidate\n"
+    base_parser: "package ingest // base\n"
+    candidate_parser: "package ingest // candidate\n"
+    base_version: 1
+    candidate_version: 2

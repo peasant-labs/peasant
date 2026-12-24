@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,7 +25,10 @@ type fixtureDriverCase struct {
 	CandidateFiles  map[string]string `yaml:"candidate_files"`
 	HistoricalFiles map[string]string `yaml:"historical_files"`
 	ExpectedFiles   map[string]string `yaml:"expected_files"`
-	ExpectedError   string            `yaml:"expected_error"`
+	// ExpectedDiffering names the driver files the guard must report as
+	// different. The files themselves must stay as they are (ExpectedFiles).
+	ExpectedDiffering []string `yaml:"expected_differing"`
+	ExpectedError     string   `yaml:"expected_error"`
 }
 
 func loadFixtureDriverCases(t *testing.T) []fixtureDriverCase {
@@ -43,10 +48,10 @@ func loadFixtureDriverCases(t *testing.T) []fixtureDriverCase {
 	required := map[string]string{
 		"absent historical driver receives only shared fixture runtime support": "absent",
 		"identical historical driver remains untouched":                         "identical",
-		"different historical runtime cannot be overwritten":                    "different",
-		"additional historical runtime cannot be hidden":                        "additional",
+		"different historical runtime is kept and named":                        "different",
+		"additional historical runtime is kept and named":                       "additional",
 		"unrelated migration package keeps its historical implementation":       "unrelated",
-		"different transitive fixture dependency cannot be hidden":              "transitive",
+		"different transitive fixture dependency is kept and named":             "transitive",
 		"unresolved fixture dependency fails closed":                            "unresolved",
 		"original module based fixture builder needs no driver injection":       "legacy",
 	}
@@ -65,19 +70,19 @@ func loadFixtureDriverCases(t *testing.T) []fixtureDriverCase {
 				t.Fatalf("existing-support preservation is inert: %q", c.Name)
 			}
 		case "different":
-			if c.CandidateFiles["sqlite.go"] == c.HistoricalFiles["sqlite.go"] || c.ExpectedError != "cannot replace historical production driver" {
-				t.Fatalf("different-driver refusal is inert: %q", c.Name)
+			if c.CandidateFiles["sqlite.go"] == c.HistoricalFiles["sqlite.go"] || !reflect.DeepEqual(c.HistoricalFiles, c.ExpectedFiles) || len(c.ExpectedDiffering) == 0 || c.ExpectedError != "" {
+				t.Fatalf("different-driver preservation is inert: %q", c.Name)
 			}
 		case "additional":
-			if c.HistoricalFiles["extra.go"] == "" || c.CandidateFiles["extra.go"] != "" || c.ExpectedError != "cannot replace historical production driver" {
-				t.Fatalf("additional-driver refusal is inert: %q", c.Name)
+			if c.HistoricalFiles["extra.go"] == "" || c.CandidateFiles["extra.go"] != "" || !reflect.DeepEqual(c.HistoricalFiles, c.ExpectedFiles) || len(c.ExpectedDiffering) == 0 || c.ExpectedError != "" {
+				t.Fatalf("additional-driver preservation is inert: %q", c.Name)
 			}
 		case "unrelated", "transitive":
 			if c.CandidateFiles["sqlite.go"] == "" || c.CandidateFiles["sqlite.go"] != c.HistoricalFiles["sqlite.go"] || c.CandidateFiles["sqlitemigration/migrate.go"] == c.HistoricalFiles["sqlitemigration/migrate.go"] {
 				t.Fatalf("package-dependency obligation is inert: %q", c.Name)
 			}
-			if (c.Mode == "transitive") != (c.ExpectedError != "") {
-				t.Fatalf("package-dependency refusal is incorrect: %q", c.Name)
+			if !reflect.DeepEqual(c.HistoricalFiles, c.ExpectedFiles) || c.ExpectedError != "" || (c.Mode == "transitive") != (len(c.ExpectedDiffering) > 0) {
+				t.Fatalf("package-dependency report is incorrect: %q", c.Name)
 			}
 		case "unresolved":
 			if c.CandidateFiles["sqlite.go"] == "" || c.CandidateFiles["sqlite.go"] != c.HistoricalFiles["sqlite.go"] || c.CandidateFiles["sqlitemigration/migrate.go"] == "" || c.HistoricalFiles["sqlitemigration/migrate.go"] != "" || c.ExpectedError == "" {
@@ -108,13 +113,16 @@ func TestSharedFixtureDriverSupport(t *testing.T) {
 			writeFixtureFiles(t, historical, map[string]string{"go.mod": module, "internal/ingest/testfixture/builder.go": builder, "internal/ingest/reader.go": "original production imports\n"})
 			writeFixtureFiles(t, filepath.Join(candidate, fixtureDriverPath), c.CandidateFiles)
 			writeFixtureFiles(t, filepath.Join(historical, fixtureDriverPath), c.HistoricalFiles)
-			err := supplyFixtureDriver(historical, candidate)
+			differing, err := supplyFixtureDriver(historical, candidate)
 			if c.ExpectedError == "" {
 				if err != nil {
 					t.Fatal(err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), c.ExpectedError) {
 				t.Fatalf("expected refusal %q, got %v", c.ExpectedError, err)
+			}
+			if !slices.Equal(differing, c.ExpectedDiffering) {
+				t.Fatalf("differing driver files = %q, want %q", differing, c.ExpectedDiffering)
 			}
 			actual := make(map[string]string)
 			target := filepath.Join(historical, fixtureDriverPath)
@@ -169,5 +177,96 @@ func writeFixtureFiles(t *testing.T, root string, files map[string]string) {
 		if err := os.WriteFile(target, []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+//go:embed testdata/compare-trees.yaml
+var compareTreesYAML []byte
+
+type compareTreesCase struct {
+	Name            string `yaml:"name"`
+	BaseDriver      string `yaml:"base_driver"`
+	CandidateDriver string `yaml:"candidate_driver"`
+	BaseParser      string `yaml:"base_parser"`
+	CandidateParser string `yaml:"candidate_parser"`
+	BaseVersion     int    `yaml:"base_version"`
+	NextVersion     int    `yaml:"candidate_version"`
+	ExpectedError   string `yaml:"expected_error"`
+}
+
+// TestDifferentDriversAreStillCompared runs the whole comparison over two trees
+// on disk, with a capture that reports each tree's own parser file as its
+// output. A driver that differs must neither skip the comparison nor pass it.
+func TestDifferentDriversAreStillCompared(t *testing.T) {
+	var fixture struct {
+		RequiredNames []string           `yaml:"required_names"`
+		Cases         []compareTreesCase `yaml:"cases"`
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(compareTreesYAML))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&fixture); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, c := range fixture.Cases {
+		names = append(names, c.Name)
+	}
+	if !slices.Equal(names, fixture.RequiredNames) {
+		t.Fatalf("cases = %q, want %q", names, fixture.RequiredNames)
+	}
+	corpus, err := os.ReadFile(filepath.Join("..", "..", nativeCorpusPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range fixture.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			temp := t.TempDir()
+			base, candidate := filepath.Join(temp, "base"), filepath.Join(temp, "candidate")
+			for tree, files := range map[string][2]string{base: {c.BaseDriver, c.BaseParser}, candidate: {c.CandidateDriver, c.CandidateParser}} {
+				writeFixtureFiles(t, tree, map[string]string{
+					"go.mod":                                 "module github.com/peasant-labs/peasant\n",
+					"internal/ingest/testfixture/builder.go": "package testfixture\nimport _ \"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite\"\n",
+					nativeCorpusPath:                         string(corpus),
+					"internal/ingest/parser.go":              files[1],
+					fixtureDriverPath + "/sqlite.go":         files[0],
+				})
+			}
+			versionOf := map[string]int{base: c.BaseVersion, candidate: c.NextVersion}
+			driverOf := map[string]string{base: c.BaseDriver, candidate: c.CandidateDriver}
+			captured := map[string]int{}
+			err := compareTrees(temp, base, candidate, func(tree, _, _, _, _ string, _ []byte, observedNames, _ string) (snapshot, error) {
+				captured[tree]++
+				driver, err := os.ReadFile(filepath.Join(tree, fixtureDriverPath, "sqlite.go"))
+				if err != nil {
+					return snapshot{}, err
+				}
+				if string(driver) != driverOf[tree] {
+					t.Errorf("%s was captured with another driver: %q", filepath.Base(tree), driver)
+				}
+				parsed, err := os.ReadFile(filepath.Join(tree, "internal/ingest/parser.go"))
+				if err != nil {
+					return snapshot{}, err
+				}
+				output, err := json.Marshal(string(parsed))
+				if err != nil {
+					return snapshot{}, err
+				}
+				result := snapshot{
+					Versions: map[string]versions{"claude-code": {IndexerVersion: versionOf[tree]}},
+					Outputs:  map[string]json.RawMessage{"claude-code/IndexerVersion/session": output},
+				}
+				return result, json.Unmarshal([]byte(observedNames), &result.NativeObserved)
+			})
+			if captured[base] != 2 || captured[candidate] != 2 {
+				t.Errorf("captured the base %d times and the candidate %d times, want both over both corpora", captured[base], captured[candidate])
+			}
+			if c.ExpectedError == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), c.ExpectedError) {
+				t.Fatalf("error = %v, want %q", err, c.ExpectedError)
+			}
+		})
 	}
 }
