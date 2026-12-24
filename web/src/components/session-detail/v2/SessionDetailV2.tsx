@@ -198,6 +198,36 @@ function cookSession({ detail, turns, medians, commits, title }: SessionCookInpu
   };
 }
 
+/**
+ * Cooks the rows that say where a session came from. The positioned read knows
+ * only turns, so these come from the session's header. The header states its
+ * earlier history without turns, which the adapter refuses, so only the fields
+ * the rows need are passed on.
+ */
+function cookRelationshipRows(detail: SessionDetailWire): TranscriptViewModel['relationships'] {
+  if (!detail.relationships?.length) return [];
+  return adaptTranscript(
+    {
+      id: detail.id,
+      harness: detail.harness,
+      project: detail.project,
+      startTime: detail.startTime,
+      endTime: detail.endTime,
+      durationMins: detail.durationMins,
+      totalTokens: detail.totalTokens,
+      tokensIn: detail.tokensIn,
+      tokensOut: detail.tokensOut,
+      turnCount: detail.turnCount,
+      toolCallCount: detail.toolCallCount,
+      relationships: detail.relationships,
+      turns: [],
+    },
+    undefined,
+    undefined,
+    { relationshipNavigation: detail.relationshipNavigation },
+  ).relationships;
+}
+
 const attachmentUrl = (ref: string) => `/api/v1/attachments/${encodeURIComponent(ref)}`;
 
 /**
@@ -748,6 +778,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     setActiveTurn(turnIndex);
   }, [positionedOnActiveTurn, setActiveTurn]);
 
+  const relationships = useMemo(() => (detail ? cookRelationshipRows(detail) : []), [detail]);
   const vm = useMemo<TranscriptViewModel>(() => {
     const base = positioned.viewerProps.viewModel;
     const gitCommits: CommitVM[] | undefined = sessionCommits.length > 0
@@ -761,13 +792,14 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       : undefined;
     return {
       ...base,
+      relationships,
       session: {
         ...base.session,
         title: sessionTitle ?? UNTITLED_SESSION_TITLE,
         ...(gitCommits ? { git: { ...(base.session?.git ?? {}), commits: gitCommits } } : {}),
       },
     };
-  }, [positioned.viewerProps.viewModel, sessionTitle, sessionCommits]);
+  }, [positioned.viewerProps.viewModel, relationships, sessionTitle, sessionCommits]);
 
   const hasPositionedRows = loadedSegments.some((seg) => seg.turns.length > 0);
   const openChildSession = useCallback((href: string) => {
