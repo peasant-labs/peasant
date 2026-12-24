@@ -38,6 +38,7 @@ import { buildChangeRecap } from './changeRecap';
 import { mapViolationToDatum, mapWireToDatum } from '@/app/map/lib/mapData';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
+import { harnessName } from '@/lib/harnessName';
 
 type ChangeSession = DecodedChangeDetailPayload['work'][number];
 type TaskSummary = ChangeSession['tasks'][number];
@@ -660,7 +661,7 @@ function ConversationPeek({
                 <span className="min-w-0 truncate text-[13px] font-medium text-ink" title={s.title}>
                   {title}
                 </span>
-                <span className="shrink-0 font-mono text-[11px] text-ink-3">{s.harness}</span>
+                <span className="shrink-0 font-mono text-[11px] text-ink-3">{harnessName(s.harness)}</span>
                 <BindingTag candidate={s.binding === SchemaChangeBinding.Candidate} />
               </div>
               {touchingTasks.length > 0 && (
@@ -883,7 +884,7 @@ function WorkSession({
         >
           {cleanTitle}
         </Link>
-        <span className="shrink-0 font-mono text-[11px] text-ink-3">{session.harness}</span>
+        <span className="shrink-0 font-mono text-[11px] text-ink-3">{harnessName(session.harness)}</span>
         <BindingTag candidate={candidate} />
       </div>
 

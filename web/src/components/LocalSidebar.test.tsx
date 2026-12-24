@@ -11,6 +11,7 @@ import { ROUTE_ONLY_SECTIONS } from '@/lib/nav/sections';
 import { SETTINGS_SECTIONS } from '@/lib/settings/catalog';
 import { SHELL_CHROME_CASES } from '@/test/fixtures/shellChromeCases';
 import { OPEN_COMMAND_PALETTE_EVENT } from '@/components/command/CommandPalette';
+import { FEEDBACK_COPY } from '@/lib/feedback/copy';
 import { LocalSidebar } from './LocalSidebar';
 
 let currentPathname = '/';
@@ -31,6 +32,10 @@ vi.mock('@/contexts/ServerCapabilitiesContext', () => ({
   useServerCapabilities: () => ({ status: 'ready', capabilities: new Set(['code_map_navigation_v1']) }),
 }));
 
+// The panel itself is not under test here: the sidebar only needs its switch.
+let feedback: { open: boolean; toggle: () => void } | null = null;
+vi.mock('@/components/feedback/FeedbackProvider', () => ({ useFeedbackControl: () => feedback }));
+
 const manifest = loadShellChromeManifest();
 const shipped = shippedItems(manifest);
 let signIn: unknown = { authenticated: false };
@@ -50,6 +55,7 @@ afterEach(() => {
   currentSearch = '';
   theme = 'light';
   signIn = { authenticated: false };
+  feedback = null;
   setTheme.mockClear();
 });
 
@@ -191,6 +197,17 @@ describe('LocalSidebar — the local shell chrome manifest', () => {
     // search and the docs, then the link that leaves for online
     expect(within(apps).getAllByRole('listitem').map((item) => item.querySelector('.asb-label')?.textContent)).toEqual(['search', 'docs', 'collectives']);
     expect(within(apps).queryByText('community')).toBeNull();
+  });
+
+  it('offers feedback with the shortcuts, after search, and never among the pages', async () => {
+    const toggle = vi.fn();
+    feedback = { open: false, toggle };
+    await mount();
+    const labels = (name: string) => within(screen.getByRole('navigation', { name })).getAllByRole('listitem').map((item) => item.querySelector('.asb-label')?.textContent);
+    expect(labels('shortcuts')).toEqual(['search', FEEDBACK_COPY.panel, 'docs', 'collectives']);
+    expect(labels('sections')).not.toContain(FEEDBACK_COPY.panel);
+    fireEvent.click(screen.getByRole('button', { name: FEEDBACK_COPY.panel }));
+    expect(toggle).toHaveBeenCalledTimes(1);
   });
 
   it('shows the account row only for a signed-in computer', async () => {

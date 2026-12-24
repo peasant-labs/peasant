@@ -1,5 +1,6 @@
 import { SelectionNodeKind, SelectionNodeState } from '@/lib/ft-ui';
 import type { KickstartTree } from '@/lib/kickstart/model';
+import { formatCount } from './format';
 
 /**
  * Projections of the served forest for the first-sessions step: search, the
@@ -107,6 +108,36 @@ function restateGroups(rows: readonly ForestNode[]): readonly ForestNode[] {
     const seen = states.get(node.id);
     const state = seen === undefined || seen.size === 0 ? node.state : seen.size === 1 ? ([...seen][0] as ForestNode['state']) : (SelectionNodeState.Some.wire as ForestNode['state']);
     return { ...node, state, childCount: children.get(node.id) ?? 0 };
+  });
+}
+
+/** The rows that hold other rows: what "collapse all" folds. */
+export function foldableIds(rows: readonly ForestNode[]): readonly string[] {
+  const parents = new Set(rows.map((node) => node.parentId));
+  return rows.filter((node) => parents.has(node.id)).map((node) => node.id);
+}
+
+const counted = (count: number, one: string, many: string) => `${formatCount(count)} ${count === 1 ? one : many}`;
+
+/** A group row of these rows with what it holds, in words: "2 Git branches, 24 sessions". */
+export function describeGroups(rows: readonly ForestNode[]): readonly (ForestNode & { readonly facts?: string })[] {
+  const byId = new Map(rows.map((node) => [node.id, node]));
+  const held = new Map<string, { branches: number; sessions: number }>();
+  for (const node of rows) {
+    const branch = node.kind === SelectionNodeKind.Branch.wire;
+    if (!branch && !isSession(node)) continue;
+    for (const row of ancestorsOf(node, byId)) {
+      const sum = held.get(row.id) ?? { branches: 0, sessions: 0 };
+      if (branch) sum.branches += 1;
+      else sum.sessions += 1;
+      held.set(row.id, sum);
+    }
+  }
+  return rows.map((node) => {
+    const sum = held.get(node.id);
+    if (isSession(node) || sum === undefined) return node;
+    const sessions = counted(sum.sessions, 'session', 'sessions');
+    return { ...node, facts: sum.branches === 0 ? sessions : `${counted(sum.branches, 'Git branch', 'Git branches')}, ${sessions}` };
   });
 }
 

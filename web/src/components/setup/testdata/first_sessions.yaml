@@ -12,6 +12,8 @@ requiredNames:
   - a-harness-narrows-the-list
   - grouping-by-git-branch-can-be-turned-off
   - select-all-adds-only-what-is-drawn
+  - every-group-can-be-folded-and-a-search-opens-them
+  - a-group-row-says-what-it-holds
   - the-list-waits-for-the-scan
   - an-empty-computer-names-the-harnesses
   - a-failed-scan-offers-another
@@ -74,6 +76,26 @@ cases:
       - expectRows: [p-ledger, g-main, s-one, g-export, s-two, p-orchard, g-orchard, s-three]
       - toggle: group by Git branch
       - expectRows: [p-ledger, s-one, s-two, p-orchard, s-three]
+
+  - name: every-group-can-be-folded-and-a-search-opens-them
+    steps:
+      - expectRows: [p-ledger, g-main, s-one, g-export, s-two, p-orchard, g-orchard, s-three]
+      - click: collapse all
+      - expectRows: [p-ledger, p-orchard]
+      # Folding hides rows and changes no choice or count.
+      - expectText: [3 sessions]
+      - click: expand all
+      - expectRows: [p-ledger, g-main, s-one, g-export, s-two, p-orchard, g-orchard, s-three]
+      - click: collapse all
+      - type: {name: search sessions, text: csv}
+      - expectRows: [p-ledger, g-export, s-two]
+
+  - name: a-group-row-says-what-it-holds
+    steps:
+      - expectText: ["2 Git branches, 2 sessions", "1 Git branch, 1 session"]
+      - toggle: group by Git branch
+      - expectText: [2 sessions]
+      - expectNoText: [Git branches]
 
   - name: select-all-adds-only-what-is-drawn
     server:

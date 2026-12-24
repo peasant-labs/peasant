@@ -24,8 +24,8 @@
   min-width: 1.375rem;
   height: 1.375rem;
   padding: 0 var(--sp-1);
-  background: var(--ink-strong);
-  color: var(--canvas);
+  background: var(--amber-fill);
+  color: var(--amber-fill-ink);
   font-family: var(--font-mono);
   font-size: var(--fs-label);
   font-weight: 700;

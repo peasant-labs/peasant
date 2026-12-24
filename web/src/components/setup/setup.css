@@ -483,6 +483,9 @@
   font-size: var(--fs-label);
   font-variant-numeric: tabular-nums;
 }
+.setup-fold {
+  margin-inline: var(--sp-2) auto;
+}
 .setup-tree-group {
   display: inline-flex;
   align-items: center;
