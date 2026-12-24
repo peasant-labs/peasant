@@ -83,6 +83,8 @@ type shareStepsCase struct {
 			Outcome    schema.SyncPushStepOutcome `yaml:"outcome"`
 			Reason     bool                       `yaml:"reason"`
 		} `yaml:"steps"`
+		// ContentReason is the content step's whole reason, when a case states it.
+		ContentReason       string   `yaml:"contentReason"`
 		ErrorContains       []string `yaml:"errorContains"`
 		ErrorOmits          []string `yaml:"errorOmits"`
 		TranscriptURL       bool     `yaml:"transcriptUrl"`
@@ -307,6 +309,9 @@ func runShareStepsCase(t *testing.T, fixture shareStepsFixture, c shareStepsCase
 		if got.Step != want.Step || gotCollective != wantCollective || got.Outcome != want.Outcome || (got.Reason != "") != want.Reason {
 			t.Errorf("steps[%d] = %s %s %s (reason %q), want %s %s %s (reason given: %v)", i, got.Step, gotCollective, got.Outcome, got.Reason, want.Step, wantCollective, want.Outcome, want.Reason)
 		}
+	}
+	if want := c.Expect.ContentReason; want != "" && (len(result.Steps) == 0 || result.Steps[0].Reason != want) {
+		t.Errorf("steps = %+v, want the content step to say only %q", result.Steps, want)
 	}
 	for _, needle := range c.Expect.ErrorContains {
 		if !strings.Contains(result.Error, needle) {

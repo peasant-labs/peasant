@@ -323,9 +323,11 @@ function stepSubject(step: SyncPushStepResult, names: ReadonlyMap<string, string
   }
 }
 
-/** The step's subject, with the server's reason when it gave one a reader can use; the whole reason for details. */
+/** The step's subject, with the server's reason when it gave one a reader can use. Details hold the whole reason when the line does not. */
 function stepLine(step: SyncPushStepResult, names: ReadonlyMap<string, string>): { stoppedAt: string; detail?: string } {
-  return { stoppedAt: stepWithReason(stepSubject(step, names), step.reason), detail: step.reason || undefined };
+  const subject = stepSubject(step, names);
+  const stoppedAt = stepWithReason(subject, step.reason);
+  return { stoppedAt, detail: step.reason && stoppedAt !== `${subject}: ${step.reason}` ? step.reason : undefined };
 }
 
 /**
@@ -363,6 +365,9 @@ export function publishOutcome(options: {
   if (result.status === SchemaSyncPushSessionStatus.Error) {
     const failed = steps.find((step) => step.outcome === SchemaSyncPushStepOutcome.Failed);
     if (failed) return { kind: 'stopped', ...stepLine(failed, names) };
+    // Nothing failed and steps are left: the person stopped it after its content was online.
+    const left = steps.filter((step) => step.outcome === SchemaSyncPushStepOutcome.NotAttempted);
+    if (left.length > 0) return { kind: 'stopped', stoppedAt: `publishing: it is online. not done: ${left.map((step) => stepSubject(step, names)).join(', ')}`, detail: result.error || undefined };
     return { kind: 'stopped', stoppedAt: stepWithReason('publishing', result.error), detail: result.error || undefined };
   }
   const url = result.transcriptUrl ?? fallbackUrl;

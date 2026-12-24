@@ -315,6 +315,9 @@ type contentOutcome struct {
 	// mayBeOnline is that Village may hold the new content although sending it
 	// failed.
 	mayBeOnline bool
+	// stoppedUnsent is that the person stopped the session before Village was
+	// asked to publish it.
+	stoppedUnsent bool
 }
 
 func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *auth.Credentials, sessionIDs []string, pushed *PushResult, runErr error) (map[string]contentOutcome, map[string]store.SessionRow, error) {
@@ -382,6 +385,11 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 				outcome.status = schema.SyncPushSessionError
 				content.Outcome = schema.SyncPushStepFailed
 				content.Reason = "sending the content failed: " + errorText(result.Error)
+				if errors.Is(result.Error, errStoppedBeforePublished) {
+					// The person asked for this end, so it is not told as a failure.
+					outcome.stoppedUnsent = true
+					content.Reason = "nothing new is online"
+				}
 			}
 		case runErr != nil:
 			outcome.status = schema.SyncPushSessionError
@@ -638,7 +646,9 @@ func stoppedMessage(stopped schema.SyncPushStepResult, outcome contentOutcome, s
 	// What Village kept is said from this computer's receipt. Without one,
 	// Village may still hold content it accepted just before the stop.
 	if outcome.transcript == nil {
-		b.WriteString(". Peasant online kept no transcript of this session that this computer has a receipt for; if peasant online accepted the content before the stop, publishing again records it")
+		if !outcome.stoppedUnsent {
+			b.WriteString(". Peasant online kept no transcript of this session that this computer has a receipt for; if peasant online accepted the content before the stop, publishing again records it")
+		}
 	} else {
 		fmt.Fprintf(&b, ". Peasant online kept the transcript at %s", outcome.transcript.Receipt.TranscriptURL)
 		if stopped.Step == schema.SyncPushStepContent {

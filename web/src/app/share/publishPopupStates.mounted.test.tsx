@@ -872,7 +872,7 @@ describe('a running publish, in the popup', () => {
   const JOBS = LocalRoute.ListSyncJobs.path();
   const ready = () => fixture.cases.find((entry) => entry.name === 'ready-to-publish')!;
   const json = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-  const UNSENT = 'stopped on this computer before it was published, so nothing new is online';
+  const UNSENT = 'nothing new is online';
 
   /** A server that lists what `jobs` holds, and answers a push only when told to. */
   function runningServer(options: { stop?: () => Response } = {}) {
@@ -937,7 +937,7 @@ describe('a running publish, in the popup', () => {
     await waitFor(() => expect(within(dialog()).getByRole('button', { name: PopupControl.Cancelling })).toHaveAttribute('aria-disabled', 'true'), WAIT);
     server.jobs = [];
     server.answer({ status: 200, json: stoppedBeforeSent });
-    await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent(`stopped while sending the content: ${UNSENT}`), WAIT);
+    await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent(new RegExp(`^stopped while sending the content: ${UNSENT}\\.$`)), WAIT);
     expect({ stops: server.stops, rules: server.ruleWrites }).toEqual({ stops: 1, rules: 0 });
   }, 15000);
 

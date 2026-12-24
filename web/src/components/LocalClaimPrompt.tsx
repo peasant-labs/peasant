@@ -109,13 +109,11 @@ export function LocalClaimPrompt({ offline }: { offline: boolean }) {
   // also stands down while the app is offline, the same condition that stops
   // it publishing its height, so it never stacks above the offline notice.
   if (!due || status === null) return null;
-  const unclaimedSessions = status.ownership.sessions.unclaimed;
-  const unclaimedAnnotations = status.ownership.annotations.unclaimed;
 
   return (
     <div role="status" data-testid={LOCAL_CLAIM_PROMPT_TESTID} className="local-claim-card" ref={ref}>
       <FeedbackPanel title="claim your local sessions and annotations?">
-        {unclaimedSummary(unclaimedSessions, unclaimedAnnotations)}
+        {claimSummary(status.ownership)}
       </FeedbackPanel>
       <div className="local-claim-actions">
         <Button variant="primary" size="sm" onClick={() => { void decide(Pending.Claim); }} disabled={pending !== Pending.None} loading={pending === Pending.Claim}>
@@ -130,14 +128,17 @@ export function LocalClaimPrompt({ offline }: { offline: boolean }) {
   );
 }
 
-/** The unclaimed artifacts, as the card's one opening sentence. The card
- * budgets the working page under it, so the copy says everything once and
- * wraps to about three lines on a phone: the question carries the ask, this
- * sentence carries what claiming does and to which account. */
-function unclaimedSummary(sessions: number, annotations: number): string {
+/** What claiming does here, in one short paragraph under the question. The card
+ * budgets the working page under it, so each thing is said once. Claiming names
+ * the signed-in account as the owner of what has none; it publishes nothing. */
+function claimSummary({ sessions, annotations }: LocalOwnerStatus['ownership']): string {
   const parts: string[] = [];
-  if (sessions > 0) parts.push(`${sessions} session${sessions === 1 ? '' : 's'}`);
-  if (annotations > 0) parts.push(`${annotations} annotation${annotations === 1 ? '' : 's'}`);
-  if (parts.length === 0) return 'Nothing is recorded here yet; claiming still records the decision for your signed-in peasant online account.';
-  return `${parts.join(' and ')} here still name${parts.length === 1 && (sessions === 1 || annotations === 1) ? 's' : ''} no owner; claiming records that what this computer recorded is yours.`;
+  if (sessions.unclaimed > 0) parts.push(`${sessions.unclaimed} session${sessions.unclaimed === 1 ? '' : 's'}`);
+  if (annotations.unclaimed > 0) parts.push(`${annotations.unclaimed} annotation${annotations.unclaimed === 1 ? '' : 's'}`);
+  if (parts.length === 0) {
+    const none = sessions.total + annotations.total === 0 ? 'no sessions are indexed here yet' : 'everything here already has an owner';
+    return `${none}, so there is nothing to claim. either answer closes this question for good. nothing is published.`;
+  }
+  const one = sessions.unclaimed + annotations.unclaimed === 1;
+  return `${parts.join(' and ')} here ${one ? 'has' : 'have'} no owner yet. claiming marks ${one ? 'it' : 'them'} as yours, for the account you’re signed in with. nothing is published.`;
 }

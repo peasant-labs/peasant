@@ -20,7 +20,7 @@ const SIGN_IN = ['signed-in', 'signed-out', 'waits', 'login-failed', 'already-au
 const PASSING_SCANS = ['matches', 'pending']
 const FAILING_SCANS = ['failure', 'too-large', 'matches-then-failure']
 const SCAN = [...PASSING_SCANS, ...FAILING_SCANS]
-const PUSH = /^(published|pending|approval|unauthorized|held|content-failed|(stopped|stopped-once|skipped):.+)$/
+const PUSH = /^(published|pending|approval|unauthorized|held|content-failed|cancelled|(stopped|stopped-once|skipped):.+)$/
 const STEP = /^(arrive|open|connect|publish|retry|rescan|add .+|remove .+)$/
 const AUDIENCE_READ = ['ok', 'unreachable', 'missing', 'failed']
 const BAR_STATES = ['not-published', 'publishing', 'published', 'new-turns', 'auto-publish', 'outside-lists']
@@ -349,10 +349,11 @@ export function createPublishWorld(fixture, entry, { sessionId, turns }) {
     const remove = body.collectives?.remove ?? []
     const failsNow = target && (target.kind === 'stopped' || (target.kind === 'stopped-once' && pushes === 1))
     const contentSkipped = publication.state === 'published' && entry.publication.newTurns === 0;
-    const unavailable = entry.push === 'held' || entry.push === 'content-failed';
-    const steps = [{ step: 'content', outcome: entry.push === 'content-failed' ? 'failed' : unavailable || contentSkipped ? 'skipped' : 'succeeded',
-      ...(unavailable ? { reason: entry.push === 'held' ? 'the session is held until ingest completes; nothing was sent' : 'sending the content failed: village answered 502' } : {}) }];
-    if (unavailable) return { new: 0, updated: 0, skipped: entry.push === 'held' ? 1 : 0, errors: entry.push === 'content-failed' ? 1 : 0, sessions: [{ sessionId, status: entry.push === 'held' ? 'held' : 'error', steps }] };
+    const contentReason = { held: 'the session is held until ingest completes; nothing was sent', 'content-failed': 'sending the content failed: village answered 502', cancelled: 'nothing new is online' }[entry.push];
+    const unavailable = contentReason !== undefined, contentFailed = unavailable && entry.push !== 'held';
+    const steps = [{ step: 'content', outcome: contentFailed ? 'failed' : unavailable || contentSkipped ? 'skipped' : 'succeeded',
+      ...(unavailable ? { reason: contentReason } : {}) }];
+    if (unavailable) return { new: 0, updated: 0, skipped: entry.push === 'held' ? 1 : 0, errors: contentFailed ? 1 : 0, sessions: [{ sessionId, status: entry.push === 'held' ? 'held' : 'error', steps }] };
     for (const id of remove) steps.push({ step: 'remove_collective', collectiveId: id, outcome: 'succeeded' })
     let failed = false
     for (const id of add) {

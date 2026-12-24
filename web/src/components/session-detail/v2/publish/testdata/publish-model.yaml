@@ -12,6 +12,8 @@ requiredNames:
   - skipped-share
   - missing-share-result
   - server-content-failure
+  - cancelled-before-it-was-published
+  - cancelled-before-its-collectives
   - private-after-final-removal
   - one-waiting-pull-request
   - several-waiting-pull-requests
@@ -62,7 +64,13 @@ cases:
     expected: { kind: stopped, text: sharing it with Company }
   - name: server-content-failure
     result: { status: error, error: village could not accept this content, steps: [{ step: content, outcome: failed, reason: village answered 502 }] }
-    expected: { kind: stopped, text: 'sending the content' }
+    expected: { kind: stopped, line: 'sending the content', detail: village answered 502 }
+  - name: cancelled-before-it-was-published
+    result: { status: error, error: 'stopped at sending the content: nothing new is online. Publish again.', steps: [{ step: content, outcome: failed, reason: nothing new is online }, { step: add_collective, collectiveId: a, outcome: not_attempted }] }
+    expected: { kind: stopped, line: 'sending the content: nothing new is online' }
+  - name: cancelled-before-its-collectives
+    result: { status: error, error: stopped on this computer, transcriptUrl: 'https://village.example/transcripts/test', steps: [{ step: content, outcome: succeeded }, { step: add_collective, collectiveId: a, outcome: succeeded }, { step: remove_collective, collectiveId: b, outcome: not_attempted }] }
+    expected: { kind: stopped, line: 'publishing: it is online. not done: taking it back from Company', detail: stopped on this computer }
   - name: private-after-final-removal
     audience: [{ collectiveId: a, name: Platform, status: approved }]
     result: { status: skipped, transcriptUrl: 'https://village.example/transcripts/test', steps: [{ step: content, outcome: skipped }, { step: remove_collective, collectiveId: a, outcome: succeeded }] }
