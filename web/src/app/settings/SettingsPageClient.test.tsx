@@ -153,14 +153,14 @@ describe('settings page groups', () => {
         await waitFor(() => expect(within(rowOf('village.connected')).getByText('@alice-dev')).toBeInTheDocument());
         fireEvent.click(within(rowOf('village.connected')).getByRole('button', { name: 'log out' }));
       }
-      expect(await screen.findByRole('button', { name: 'retry log-in' })).toBeVisible();
+      expect(await screen.findByRole('button', { name: 'retry login' })).toBeVisible();
       expect(screen.getByRole('alert')).toHaveTextContent(testCase.error);
       expect(document.querySelector('[data-group]')).not.toBeNull();
       expect(screen.queryAllByText('@alice-dev')).toHaveLength(0);
       expect(screen.queryByRole('button', { name: 'log out' })).toBeNull();
       recovered = true;
-      fireEvent.click(screen.getByRole('button', { name: 'retry log-in' }));
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'retry log-in' })).toBeNull());
+      fireEvent.click(screen.getByRole('button', { name: 'retry login' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'retry login' })).toBeNull());
       expect(rowOf('village.connected')).toHaveTextContent('not connected');
       expect(screen.queryAllByText('@alice-dev')).toHaveLength(0);
       expect(mutations().map(({ method, path }) => `${method} ${path}`)).toEqual(testCase.afterLogout ? ['POST /api/v1/sync/logout'] : []);
