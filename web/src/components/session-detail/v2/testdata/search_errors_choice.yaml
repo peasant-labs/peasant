@@ -1,0 +1,25 @@
+# Search inside a session, asked for `query`. `all` is the text of the first
+# choice of the row, which counts every match. `choice` is the text of the last
+# one, which counts the matches in failed calls.
+cases:
+  - name: no call is marked as failed, so the choice is not shown
+    query: lantern
+    result: lantern found
+    isError: false
+    all: all 1
+    choice: errors 0
+    shown: false
+  - name: the match is outside the failed call, so the choice is not shown
+    query: harbour
+    result: lantern missing
+    isError: true
+    all: all 1
+    choice: errors 0
+    shown: false
+  - name: one failed call matches, so the choice shows its count
+    query: lantern
+    result: lantern missing
+    isError: true
+    all: all 1
+    choice: errors 1
+    shown: true
