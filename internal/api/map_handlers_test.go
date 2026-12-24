@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/api"
@@ -43,6 +46,9 @@ type mapErrorResponseFixture struct {
 		Code               string   `yaml:"code"`
 		RequiredFragments  []string `yaml:"requiredFragments"`
 		ForbiddenFragments []string `yaml:"forbiddenFragments"`
+		// LoggedFragments are in the server's log and not in the answer. A
+		// case without them logs nothing.
+		LoggedFragments []string `yaml:"loggedFragments"`
 	} `yaml:"cases"`
 }
 
@@ -742,6 +748,39 @@ func TestMapHandlers_ErrorMapping(t *testing.T) {
 	}
 }
 
+// errorLog collects what the server logs while a test reads it.
+type errorLog struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *errorLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(p)
+}
+
+func (l *errorLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+// captureErrorLog replaces the process-wide logger until the test ends, so a
+// test that uses it cannot run in parallel.
+func captureErrorLog(t *testing.T) *errorLog {
+	t.Helper()
+	logs := &errorLog{}
+	previous, output, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelError})))
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+		log.SetOutput(output)
+		log.SetFlags(flags)
+	})
+	return logs
+}
+
 func TestMapErrorResponses_AreStableActionableAndSanitized(t *testing.T) {
 	fixture, err := decodeMapErrorResponses(mapErrorResponsesYAML)
 	if err != nil {
@@ -803,6 +842,7 @@ func TestMapErrorResponses_AreStableActionableAndSanitized(t *testing.T) {
 			default:
 				t.Fatalf("unsupported fixture errorKind %q", testCase.ErrorKind)
 			}
+			logs := captureErrorLog(t)
 			base := startMapTestServer(t, stub)
 			var path string
 			switch testCase.Endpoint {
@@ -841,6 +881,15 @@ func TestMapErrorResponses_AreStableActionableAndSanitized(t *testing.T) {
 			for _, fragment := range testCase.ForbiddenFragments {
 				if strings.Contains(body.Error, fragment) {
 					t.Fatalf("error %q leaked forbidden provider detail %q", body.Error, fragment)
+				}
+			}
+			logged := logs.String()
+			if len(testCase.LoggedFragments) == 0 && logged != "" {
+				t.Fatalf("an expected refusal logged an error: %s", logged)
+			}
+			for _, fragment := range testCase.LoggedFragments {
+				if !strings.Contains(logged, fragment) {
+					t.Fatalf("the log %q does not carry %q", logged, fragment)
 				}
 			}
 		})

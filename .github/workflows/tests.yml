@@ -1005,6 +1005,11 @@ jobs:
       - name: Build the binary for the mounted Home gate
         run: CGO_ENABLED=0 go build -o peasant ./cmd/peasant
 
+      # The other test jobs build with cgo. The code graph must also work in
+      # the build people download, so its tests run here in that mode too.
+      - name: Test the code graph as the release builds it
+        run: CGO_ENABLED=0 go test ./internal/codegraph/ ./internal/codemap/
+
       - name: Upload the binary and exported dashboard
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

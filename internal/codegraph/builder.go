@@ -11,7 +11,7 @@ import (
 )
 
 // GraphBuilder is the production Builder. It parses Go imports with the
-// stdlib go/parser (ImportsOnly) and TypeScript/TSX imports with tree-sitter,
+// stdlib go/parser (ImportsOnly) and TypeScript/TSX imports with tsImports,
 // resolves them repo-relatively, and produces a deterministic Graph.
 //
 // A GraphBuilder is stateless; the zero value is ready to use, and a single
@@ -189,13 +189,6 @@ func collectEdges(
 ) ([]Edge, error) {
 	counts := make(map[edgeKey]int)
 
-	var ts *tsExtractor
-	defer func() {
-		if ts != nil {
-			ts.close()
-		}
-	}()
-
 	for _, p := range tree.sortedFiles() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -219,17 +212,7 @@ func collectEdges(
 				counts[edgeKey{fromDir, target}]++
 			}
 		case LanguageTypeScript:
-			if ts == nil {
-				var err error
-				if ts, err = newTSExtractor(); err != nil {
-					return nil, err
-				}
-			}
-			specs, err := ts.imports(p, src)
-			if err != nil {
-				continue // unparsable file: contributes no edges
-			}
-			for _, spec := range specs {
+			for _, spec := range tsImports(src) {
 				resolved, ok := resolveTSImport(spec, fromDir, cfgs, tree.fileSet)
 				if !ok {
 					continue
