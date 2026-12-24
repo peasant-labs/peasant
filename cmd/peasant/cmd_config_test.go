@@ -31,7 +31,7 @@ const (
 	expectedConfigAuthorityRows       = 8
 	expectedSaveOrderRows             = 1
 	expectedRetentionIORows           = 10
-	expectedSaveSemanticsRows         = 3
+	expectedSaveSemanticsRows         = 5
 )
 
 //go:embed testdata/config-screen/retention.yaml
@@ -208,6 +208,9 @@ type configSaveSemanticsFixture struct {
 	ExpectWriterCalls   int                         `yaml:"expectWriterCalls"`
 	ExpectConfigChanged bool                        `yaml:"expectConfigChanged"`
 	ExpectClaudeChanged bool                        `yaml:"expectClaudeChanged"`
+	// FoldersGone is how many more sessions ran in folders that were deleted.
+	FoldersGone int    `yaml:"foldersGone"`
+	ExpectNote  string `yaml:"expectNote"`
 }
 
 type configSaveSemanticsDocument struct {
@@ -541,6 +544,7 @@ func TestConfigCommand_SaveSemanticsFixtures(t *testing.T) {
 			world.selectedRetention = fixture.SelectedRetention
 			world.sourceName = "standard"
 			world.scenario = configRetentionClean
+			world.foldersGone = fixture.FoldersGone
 			if fixture.Scenario == configSaveSemanticsTransientOnly {
 				world.scenario = configRetentionOrdered
 			}
@@ -567,6 +571,9 @@ func TestConfigCommand_SaveSemanticsFixtures(t *testing.T) {
 			}
 			if !strings.Contains(stdout, world.configPath) {
 				t.Fatalf("successful save summary does not name config path: %q", stdout)
+			}
+			if _, note, _ := strings.Cut(stdout, "\n"); strings.TrimSpace(note) != fixture.ExpectNote {
+				t.Fatalf("after the summary: %q, want %q", note, fixture.ExpectNote)
 			}
 			if world.observedScreenDirty != fixture.ExpectScreenDirty || world.observedDraftDirty != fixture.ExpectDraftDirty {
 				t.Fatalf("dirty state: Screen=%t Draft=%t want Screen=%t Draft=%t", world.observedScreenDirty, world.observedDraftDirty, fixture.ExpectScreenDirty, fixture.ExpectDraftDirty)
@@ -742,6 +749,7 @@ type configScreenWorld struct {
 	selectedRetention int
 	editLicense       bool
 	sourceName        string
+	foldersGone       int
 	writerErr         error
 
 	runnerCalls          int
@@ -899,14 +907,19 @@ func (w *configScreenWorld) dependencies(t *testing.T) configCommandDeps {
 			if err := os.MkdirAll(projectPath, defaults.PrivateDirPerm); err != nil {
 				t.Fatalf("create config-screen fixture project: %v", err)
 			}
-			var source kit.TreeSource = kickstart.NewScannerTreeSource([]ftue.SessionListing{
-				{
-					Harness:     string(defaults.HarnessClaudeCode),
-					ProjectName: "fixture project",
-					SessionID:   "fixture-session",
-					WorkingDir:  projectPath,
-				},
-			})
+			listings := []ftue.SessionListing{{
+				Harness:     string(defaults.HarnessClaudeCode),
+				ProjectName: "fixture project",
+				SessionID:   "fixture-session",
+				WorkingDir:  projectPath,
+			}}
+			for index := range w.foldersGone {
+				listings = append(listings, ftue.SessionListing{
+					Harness: string(defaults.HarnessClaudeCode), ProjectName: "deleted project",
+					SessionID: fmt.Sprintf("deleted-%d", index), WorkingDir: filepath.Join(w.dir, "deleted-project"),
+				})
+			}
+			var source kit.TreeSource = kickstart.NewScannerTreeSource(listings)
 			if w.sourceName == "conflict" {
 				source = scannerfix.NewFixtureTreeSource(w.sourceName)
 			}

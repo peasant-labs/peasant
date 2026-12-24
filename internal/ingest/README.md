@@ -207,7 +207,8 @@ When topology cannot be proved, discovery fails safe instead of grouping by remo
 - A working directory that cannot be resolved does not produce a project root for that load. Its
   sessions are listed in a group of their own, "folder no longer on this computer", which starts
   not selected. A choice of one is saved by its session id, never as a project or branch rule. The
-  dense `peasant config` editor does not list that group; it leaves a saved choice of it as it is.
+  dense `peasant config` editor does not list that group. It keeps a saved choice of it, and says how
+  many sessions its list leaves off.
 
 This conservative fallback can split checkouts that would otherwise belong to one logical project,
 for example when one linked worktree resolves successfully while another has inaccessible or stale Git
