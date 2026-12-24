@@ -36,8 +36,8 @@ cases:
     registry: {set_baseline: {harness: pi, adapter: 4, indexer: 19, format: 1}}
     error_contains: "transcript-indexer/pi chain ends at 18 but the registry declares 19"
   - name: managed-target-without-a-ledger-row
-    registry: {set_managed: {harness: codex, adapter: 5, indexer: 26, format: 2}}
-    error_contains: "transcript-indexer/codex chain ends at 25 but the registry declares 26"
+    registry: {set_managed: {harness: codex, adapter: 5, indexer: 27, format: 2}}
+    error_contains: "transcript-indexer/codex chain ends at 26 but the registry declares 27"
   - name: baseline-checkpoint-off-the-chain
     registry: {set_baseline: {harness: claude-code, adapter: 4, indexer: 23, format: 1}}
     error_contains: "transcript-indexer/claude-code registry version 23 is absent"

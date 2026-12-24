@@ -16,10 +16,10 @@ remain errors, not successful unknown-kind captures.
 - **Namespace** separates discriminator domains. Equal record and block names
   are not the same key. **Match** is literal unless explicitly marked prefix.
 - **Status** is the closed set below, listed with what this build declares.
-  **represented** (interpreted entries or owning-entry state) — 292 rows;
+  **represented** (interpreted entries or owning-entry state) — 291 rows;
   **tracked-only** (stored non-conversation evidence outside interpreted
   transcript entries) — 5 rows; **ignored-control** (no row; the capture
-  accounts for the kind and can still certify complete) — 84 rows;
+  accounts for the kind and can still certify complete) — 85 rows;
   **retained-unknown** (complete redacted evidence without interpretation) — 0
   rows, declared by no kind in this build, and the unseen-valid-kind fallback of
   every harness; **refused** (an explicit known-unsupported disposition that
@@ -163,7 +163,7 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 
 Baseline index format: 1.
 
-Managed generation: adapter 5, indexer 25, index format 2.
+Managed generation: adapter 5, indexer 26, index format 2.
 
 Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted evidence and mark partial interpretation. Payload: complete raw JSON and source coordinates in retainedUnknown. Source: `internal/ingest/retained_unknown.go NewRetainedUnknown`.
 
@@ -239,28 +239,28 @@ Unseen valid kinds: **retained-unknown**, preview **no**. Retain uninterpreted e
 | native-generation | item_body | `AgentMessage` | literal | represented | yes | session entries |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
 | native-generation | item_body | `Reasoning` | literal | represented | yes | session entries |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
 | native-generation | item_body | `FunctionCallOutput` | literal | represented | yes | tool output |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
-| native-generation | item_body | `CommandExecution` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
-| native-generation | item_body | `FileChange` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
-| native-generation | item_body | `SubAgentActivity` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
-| native-generation | item_body | `CollabAgentToolCall` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
-| native-generation | item_body | `ContextCompaction` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
-| native-generation | item_body | `Extension` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
+| native-generation | item_body | `CommandExecution` | literal | represented | no | tool name and arguments |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
+| native-generation | item_body | `FileChange` | literal | represented | no | tool name and arguments |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
+| native-generation | item_body | `CollabAgentToolCall` | literal | represented | no | tool name and arguments |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
+| native-generation | item_body | `ContextCompaction` | literal | ignored-control | no | none | Entryless control; unexpected conversation content remains a validation error. | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
 | native-generation | item_body | `Plan` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
 | native-generation | item_body | `HookPrompt` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
-| native-generation | item_body | `WebSearch` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
-| native-generation | item_body | `ImageView` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
-| native-generation | item_body | `ImageGeneration` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
-| native-generation | item_body | `McpToolCall` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
-| native-generation | item_body | `DynamicToolCall` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
+| native-generation | item_body | `WebSearch` | literal | represented | no | tool name and arguments |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
+| native-generation | item_body | `ImageView` | literal | represented | no | tool name and arguments |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
+| native-generation | item_body | `ImageGeneration` | literal | represented | no | tool name and arguments |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
+| native-generation | item_body | `McpToolCall` | literal | represented | no | tool name and arguments |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
+| native-generation | item_body | `DynamicToolCall` | literal | represented | no | tool name and arguments |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
 | native-generation | item_body | `EnteredReviewMode` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
 | native-generation | item_body | `ExitedReviewMode` | literal | represented | yes | classified native item and provenance |  | `codex_history_replay.go codexItemNativeType; codex_history_replay.go codexResponseNativeType` |
-| native-generation | message_block | `input_text` | literal | represented | yes | session entries |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds` |
-| native-generation | message_block | `output_text` | literal | represented | yes | session entries |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds` |
-| native-generation | message_block | `input_image` | literal | represented | yes | media modality and textual marker |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds` |
-| native-generation | message_block | `image` | literal | represented | yes | media modality and textual marker |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds` |
-| native-generation | message_block | `image_url` | literal | represented | yes | media modality and textual marker |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds` |
-| native-generation | message_block | `input_audio` | literal | represented | yes | media modality and textual marker |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds` |
-| native-generation | message_block | `audio` | literal | represented | yes | media modality and textual marker |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds` |
+| native-generation | message_block | `input_text` | literal | represented | yes | session entries |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds; codex_item.go codexItemTextBlocks` |
+| native-generation | message_block | `output_text` | literal | represented | yes | session entries |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds; codex_item.go codexItemTextBlocks` |
+| native-generation | message_block | `text` | literal | represented | yes | session entries |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds; codex_item.go codexItemTextBlocks` |
+| native-generation | message_block | `Text` | literal | represented | yes | session entries |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds; codex_item.go codexItemTextBlocks` |
+| native-generation | message_block | `input_image` | literal | represented | yes | media modality and textual marker |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds; codex_item.go codexItemTextBlocks` |
+| native-generation | message_block | `image` | literal | represented | yes | media modality and textual marker |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds; codex_item.go codexItemTextBlocks` |
+| native-generation | message_block | `image_url` | literal | represented | yes | media modality and textual marker |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds; codex_item.go codexItemTextBlocks` |
+| native-generation | message_block | `input_audio` | literal | represented | yes | media modality and textual marker |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds; codex_item.go codexItemTextBlocks` |
+| native-generation | message_block | `audio` | literal | represented | yes | media modality and textual marker |  | `codex_provenance.go codexMediaContentTypes; codex_provenance.go codexBlockModality; content_capture.go codexStrictMessageBlockKinds; codex_item.go codexItemTextBlocks` |
 | native-generation | reasoning_summary | `summary_text` | literal | represented | yes | session entries |  | `content_capture.go codexStrictReasoningSummaryKinds` |
 | native-generation | reasoning_content | `reasoning_text` | literal | represented | yes | session entries |  | `content_capture.go codexStrictReasoningContentKinds` |
 | native-generation | reasoning_content | `text` | literal | represented | yes | session entries |  | `content_capture.go codexStrictReasoningContentKinds` |

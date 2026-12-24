@@ -314,7 +314,7 @@ harnesses:
     adapter_version: 4
     indexer_version: 24
     index_version: 1
-    native_versions: {adapter_version: 5, indexer_version: 25, index_version: 2}
+    native_versions: {adapter_version: 5, indexer_version: 26, index_version: 2}
     fallback: &fallback
       status: retained-unknown
       preview: no
@@ -450,19 +450,17 @@ harnesses:
           - {<<: *text, kind: AgentMessage}
           - {<<: *text, kind: Reasoning}
           - {<<: *result, kind: FunctionCallOutput}
-          - &nativeitem {kind: CommandExecution, status: represented, preview: yes, payload: classified native item and provenance}
-          - {<<: *nativeitem, kind: FileChange}
-          - {<<: *nativeitem, kind: SubAgentActivity}
-          - {<<: *nativeitem, kind: CollabAgentToolCall}
-          - {<<: *nativeitem, kind: ContextCompaction}
-          - {<<: *nativeitem, kind: Extension}
-          - {<<: *nativeitem, kind: Plan}
+          - {<<: *tool, kind: CommandExecution}
+          - {<<: *tool, kind: FileChange}
+          - {<<: *tool, kind: CollabAgentToolCall}
+          - {<<: *ignored, kind: ContextCompaction}
+          - &nativeitem {kind: Plan, status: represented, preview: yes, payload: classified native item and provenance}
           - {<<: *nativeitem, kind: HookPrompt}
-          - {<<: *nativeitem, kind: WebSearch}
-          - {<<: *nativeitem, kind: ImageView}
-          - {<<: *nativeitem, kind: ImageGeneration}
-          - {<<: *nativeitem, kind: McpToolCall}
-          - {<<: *nativeitem, kind: DynamicToolCall}
+          - {<<: *tool, kind: WebSearch}
+          - {<<: *tool, kind: ImageView}
+          - {<<: *tool, kind: ImageGeneration}
+          - {<<: *tool, kind: McpToolCall}
+          - {<<: *tool, kind: DynamicToolCall}
           - {<<: *nativeitem, kind: EnteredReviewMode}
           - {<<: *nativeitem, kind: ExitedReviewMode}
       - context: native-generation
@@ -471,9 +469,12 @@ harnesses:
           - {file: codex_provenance.go, symbol: codexMediaContentTypes}
           - {file: codex_provenance.go, symbol: codexBlockModality, switch: contentType}
           - {file: content_capture.go, symbol: codexStrictMessageBlockKinds}
+          - {file: codex_item.go, symbol: codexItemTextBlocks}
         kinds:
           - {<<: *text, kind: input_text}
           - {<<: *text, kind: output_text}
+          - {<<: *text, kind: text}
+          - {<<: *text, kind: Text}
           - &media {kind: input_image, status: represented, preview: yes, payload: media modality and textual marker}
           - {<<: *media, kind: image}
           - {<<: *media, kind: image_url}

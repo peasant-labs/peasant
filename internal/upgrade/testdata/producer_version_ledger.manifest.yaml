@@ -38,6 +38,7 @@ requiredNames:
   - codex-indexer-23
   - codex-indexer-24-managed
   - codex-indexer-25-managed
+  - codex-indexer-26-managed
   - codex-format-1
   - codex-format-2-managed
   - cursor-adapter-1
