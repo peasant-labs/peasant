@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -99,7 +100,9 @@ func TestStoppingAnImportMidBatch(t *testing.T) {
 				cmd.Flags().String("config-dir", root, "")
 				run, _ := kickstartLocalIngest(cmd, configPath, selectionRunnerListings(fixture.Sessions))
 				result, err := run(ctx)
-				t.Logf("stopped setup import = %+v, %v", result, err)
+				if result != nil || !errors.Is(err, context.Canceled) {
+					t.Errorf("stopped setup import = %+v, %v; want no counts and the stop as its error", result, err)
+				}
 			case stoppedFrontHarvest:
 				// The signal ctrl+c sends.
 				self, err := os.FindProcess(os.Getpid())

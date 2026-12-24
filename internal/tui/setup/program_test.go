@@ -64,9 +64,8 @@ const (
 	// importInterrupted is a stopped import that fails in its own words, as a
 	// database read does.
 	importInterrupted outcome = "interrupted"
-	// importStops is a stopped import that ends without an error, as the
-	// pipeline does: what the stop cut short is counted as failed.
-	importStops outcome = "stops-quietly"
+	// importWasDone is an import whose last session was in when the stop landed.
+	importWasDone outcome = "was-done"
 )
 
 // journey is one way through setup. Its outside world is a few words: what the
@@ -271,9 +270,9 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 				case importInterrupted:
 					_ = w.Park(ctx)
 					return nil, errors.New("read the stored sessions: interrupted (9)")
-				case importStops:
+				case importWasDone:
 					_ = w.Park(ctx)
-					return &ftue.IngestResult{Unchanged: 3, Errors: 2, Diagnostics: []ingest.DiagnosticEntry{{}, {}}}, nil
+					return &ftue.IngestResult{New: len(listings)}, nil
 				case importMore:
 					return &ftue.IngestResult{New: len(listings) + 2}, nil
 				case importFull:

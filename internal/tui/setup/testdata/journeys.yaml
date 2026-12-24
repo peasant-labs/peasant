@@ -77,7 +77,7 @@ requiredNames:
   - importing
   - stopping-an-import
   - an-interrupted-read-is-a-stopped-import
-  - an-import-that-ends-quietly-is-a-stopped-import
+  - an-import-that-was-done-when-the-stop-landed-is-done
   - an-import-that-works
   - publishing-is-offered-when-logged-in
   - an-import-that-brings-more-than-was-chosen
@@ -533,16 +533,15 @@ cases:
     import: interrupted
     press: [down, enter, enter, down, down, enter, enter, enter, ctrl+c]
     wantImports: 1
+    wantNothingToReport: true
     wantShown: [import stopped]
-    wantHidden: ["the import didn't finish"]
-  # What the stop cut short is no failure to report, here or after setup.
-  - name: an-import-that-ends-quietly-is-a-stopped-import
-    import: stops-quietly
+    wantHidden: ["you're set up", "the import didn't finish"]
+  - name: an-import-that-was-done-when-the-stop-landed-is-done
+    import: was-done
     press: [down, enter, enter, down, down, enter, enter, enter, ctrl+c]
     wantImports: 1
-    wantNothingToReport: true
-    wantShown: [import stopped, "what was already imported stays. nothing is published.", "› import the rest"]
-    wantHidden: ["you're set up", your sessions were already imported, couldn't be imported, warning]
+    wantShown: ["you're set up", 12 sessions imported. nothing is published.]
+    wantHidden: [import stopped, import the rest]
   - name: an-import-that-works
     press: [down, enter, enter, down, down, enter, enter, enter]
     wantImports: 1
