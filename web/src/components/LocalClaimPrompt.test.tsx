@@ -22,7 +22,8 @@ import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requir
 import { claimResultFor, dueLocalOwnerStatus, notApplicableLocalOwnerStatus, settledLocalOwnerStatus } from '@/test/fixtures/localOwner';
 
 interface CardCase { name: string; sessions: { total: number; unclaimed: number }; annotations: { total: number; unclaimed: number }; card: string }
-const cards = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/components/testdata/local_claim_prompt.yaml'), 'utf8'), 'claim card fixture'), 'claim card fixture') as unknown as { requiredNames: string[]; cases: CardCase[] };
+const CARDS = 'src/components/testdata/local_claim_prompt.yaml';
+const cards = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), CARDS), 'utf8'), 'claim card fixture'), 'claim card fixture') as unknown as { requiredNames: string[]; cases: CardCase[] };
 requireExactRequiredFields(cards as unknown as Record<string, unknown>, ['requiredNames', 'cases'], 'claim card fixture');
 requireUniqueNames(cards.cases as unknown as Record<string, unknown>[], 'claim card fixture.cases');
 for (const entry of cards.cases) requireExactFields(entry as unknown as Record<string, unknown>, ['name', 'sessions', 'annotations', 'card'], `claim card fixture.${entry.name}`);

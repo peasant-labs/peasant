@@ -89,7 +89,7 @@ rules:
     web/src/app/share/publishPopupStates.mounted.test.tsx: 17
     web/src/app/share/testdata/grouped-sync.ts: 1
     web/src/app/share/testdata/grouped-wire-cases.ts: 1
-    web/src/app/share/testdata/publish-popup-states.mjs: 26
+    web/src/app/share/testdata/publish-popup-states.mjs: 25
     web/src/app/village/VillagePageClient.tsx: 2
     web/src/components/ChoiceMenu.tsx: 1
     web/src/components/ConnectionState.tsx: 1
