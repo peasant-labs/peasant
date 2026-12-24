@@ -1,6 +1,9 @@
 package codegraph
 
-import "bytes"
+import (
+	"bytes"
+	"strings"
+)
 
 // tsImports returns the module specifiers a TypeScript or TSX file imports or
 // re-exports from, in source order. It reads static imports only: a dynamic
@@ -29,7 +32,7 @@ func tsImports(src []byte) []string {
 			continue
 		}
 		var specifier string
-		switch tsKeyword(token.text) {
+		switch token.keyword {
 		case tsKeywordImport:
 			specifier, token = s.importSource()
 		case tsKeywordExport:
@@ -44,15 +47,24 @@ func tsImports(src []byte) []string {
 	return out
 }
 
-// tsKeyword is a word of TypeScript's import and export statements.
-type tsKeyword string
+// tsKeyword is a word that import and export statements are recognized by.
+type tsKeyword int
 
 const (
-	tsKeywordImport tsKeyword = "import"
-	tsKeywordExport tsKeyword = "export"
-	tsKeywordFrom   tsKeyword = "from"
-	tsKeywordType   tsKeyword = "type"
+	// tsKeywordNone is any other word.
+	tsKeywordNone tsKeyword = iota
+	tsKeywordImport
+	tsKeywordExport
+	tsKeywordFrom
+	tsKeywordType
 )
+
+var tsKeywords = map[string]tsKeyword{
+	"import": tsKeywordImport,
+	"export": tsKeywordExport,
+	"from":   tsKeywordFrom,
+	"type":   tsKeywordType,
+}
 
 // tsTokenKind classifies the tokens the scanner tells apart.
 type tsTokenKind int
@@ -71,16 +83,26 @@ type tsToken struct {
 	kind tsTokenKind
 	// text is the word, the punctuation byte, or the string without its quotes.
 	text string
+	// keyword is set on a word only.
+	keyword tsKeyword
 	// startsStatement reports whether a statement can begin at this token: it is
 	// the first on its line, or it follows `;`, `{` or `}`.
 	startsStatement bool
 }
 
-func (t tsToken) isKeyword(word tsKeyword) bool {
-	return t.kind == tsTokenWord && t.text == string(word)
-}
-
 func (t tsToken) isMark(mark string) bool { return t.kind == tsTokenMark && t.text == mark }
+
+// endsStatement reports whether a statement can begin right after t.
+func (t tsToken) endsStatement() bool {
+	switch t.kind {
+	case tsTokenEnd:
+		return true
+	case tsTokenMark:
+		return strings.Contains(";{}", t.text)
+	default:
+		return false
+	}
+}
 
 // importSource reads the statement after the word `import` and returns its
 // module specifier, or "" when it has none, and the first token it did not use.
@@ -96,7 +118,7 @@ func (s *tsScanner) importSource() (string, tsToken) {
 // `export {}`, each with an optional `type`, can name a module.
 func (s *tsScanner) exportSource() (string, tsToken) {
 	token := s.next()
-	if token.isKeyword(tsKeywordType) {
+	if token.keyword == tsKeywordType {
 		token = s.next()
 	}
 	if !token.isMark("*") && !token.isMark("{") {
@@ -123,7 +145,7 @@ func (s *tsScanner) fromSource(token tsToken) (string, tsToken) {
 		default:
 			return "", token
 		}
-		afterFrom = token.isKeyword(tsKeywordFrom)
+		afterFrom = token.keyword == tsKeywordFrom
 		token = s.next()
 	}
 }
@@ -144,8 +166,7 @@ type tsScanner struct {
 // next returns the next token that is not a space or a comment.
 func (s *tsScanner) next() tsToken {
 	newLine := s.skipTrivia()
-	token := tsToken{startsStatement: newLine || s.last.kind == tsTokenEnd ||
-		s.last.isMark(";") || s.last.isMark("{") || s.last.isMark("}")}
+	token := tsToken{startsStatement: newLine || s.last.endsStatement()}
 	if s.pos >= len(s.src) {
 		return tsToken{}
 	}
@@ -157,6 +178,7 @@ func (s *tsScanner) next() tsToken {
 			s.pos++
 		}
 		token.kind, token.text = tsTokenWord, string(s.src[start:s.pos])
+		token.keyword = tsKeywords[token.text]
 	case (c == '"' || c == '\'') && s.skipQuoted(c):
 		token.kind, token.text = tsTokenString, string(s.src[start+1:s.pos-1])
 	case c == '`':
@@ -189,7 +211,7 @@ func (s *tsScanner) skipTrivia() bool {
 		case rest[0] == '\n' || rest[0] == '\r':
 			newLine = true
 			s.pos++
-		case rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\v' || rest[0] == '\f':
+		case strings.IndexByte(" \t\v\f", rest[0]) >= 0:
 			s.pos++
 		case bytes.HasPrefix(rest, []byte("//")):
 			s.skipLine()
@@ -329,6 +351,10 @@ func (s *tsScanner) skipRegex() bool {
 // isTSWordByte reports whether c can be part of an identifier or a number. Every
 // byte of a character outside ASCII counts.
 func isTSWordByte(c byte) bool {
-	return c == '_' || c == '$' || c >= 0x80 ||
-		(c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	default:
+		return c == '_' || c == '$' || c >= 0x80
+	}
 }
