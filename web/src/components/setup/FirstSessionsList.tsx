@@ -8,7 +8,7 @@ import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { describeGroups, foldableIds, harnessesOf, selectableIds, sessionRows, viewForest, type ForestNode } from '@/lib/setup/forest';
 import { formatCount } from '@/lib/setup/format';
-import { harnessName } from '@/lib/setup/harnesses';
+import { harnessName } from '@/lib/harnessName';
 import { useSlashFocus } from '@/lib/setup/useSetupKeys';
 
 // The transcript viewer is large; it loads the first time a session is previewed.

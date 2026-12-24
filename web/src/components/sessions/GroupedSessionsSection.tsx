@@ -28,6 +28,7 @@ import {
 } from '@/lib/api/grouped';
 import { GroupedItemCell, itemKey, itemProjectKeys, type GroupedSelection } from './GroupedSessionRows';
 import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
+import { harnessName } from '@/lib/harnessName';
 import { ServerText } from '@/components/ServerText';
 
 export interface GroupedSessionsSectionProps {
@@ -229,7 +230,7 @@ export function GroupedSessionsSection({
       id: GroupedColumn.Harness,
       label: 'harness',
       align: ColumnAlign.Start,
-      render: (row) => row.item.transcript?.session.harness ?? '—',
+      render: (row) => row.item.transcript ? harnessName(row.item.transcript.session.harness) : '—',
     },
     {
       id: GroupedColumn.Turns,
