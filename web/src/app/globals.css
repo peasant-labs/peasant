@@ -1056,38 +1056,22 @@ label.share-send-row { cursor: pointer; }
 /* ============================================
    LOCAL CLAIM PROMPT
    ============================================ */
-/* The one-time web claim prompt in the page-notice slot: fairtrade's feedback
-   panel carries the question, the decision buttons sit under it, and a refused
-   decision reads as an alert line. */
-/* The card budgets the bounded working page under it through
-   --app-notice-height, so its height is the phone's scarcest share. The card
-   presents compactly: the copy is one sentence (the component's), the panel's
-   decorative icon drops and its padding tightens on a phone, and a cap keeps
-   a very short screen from giving the whole share to the card — there it
-   scrolls within the cap and pins its actions to its edge, where they stay
-   reachable. The published height is the capped height, so the shell's
-   viewport budget holds exactly, and the village page under it keeps its
-   pager reachable (village.css gives the history view a scrolling leaf floor
-   for exactly this case). */
-.local-claim-card { max-height: min(45dvh, 24rem); overflow-y: auto; }
-@media (width < 48rem) {
-  .local-claim-card .fb-panel { padding-block: var(--sp-3); }
-  .local-claim-card .fb-panel-ico { display: none; }
+/* The claim question in the page-notice slot: one row with its two answers, and
+   a refused answer as an alert line under it. Its height comes off the page
+   under it (--app-notice-height). It keeps that page's own margin, fairtrade's
+   --asb-page-pad, which the layout declares on its main column. */
+.local-claim-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--asb-page-pad);
+  border-block-end: var(--bd);
 }
-.local-claim-card .local-claim-actions {
-  position: sticky;
-  bottom: 0;
-  background: var(--canvas);
-  padding-block: var(--sp-2);
-}
-.local-claim-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: calc(var(--sp-2) * -1); }
-.local-claim-actions + .local-claim-error { margin-top: var(--sp-2); }
-.local-claim-error { color: var(--danger); }
-/* The decision buttons, and a refused decision's alert line, keep the margin
-   the page under them keeps: fairtrade's --asb-page-pad, which the layout
-   declares on its main column so the notice slot reads the page's own value
-   at every width. */
-.local-claim-actions, .local-claim-error { padding-inline: var(--asb-page-pad); }
+.local-claim-copy { margin: 0; max-width: none; color: var(--ink-2); }
+.local-claim-copy strong { color: var(--ink); }
+.local-claim-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.local-claim-error { flex-basis: 100%; margin: 0; color: var(--danger); }
 @media (width < 768px) {
   /* The settings local ownership row has three actions. On a phone they take
      a line of their own under the description, as fairtrade's action rows do

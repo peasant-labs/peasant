@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LocalOwnerPromptState, type LocalOwnerStatus } from '@peasant-labs/schema';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
-import { Button, FeedbackPanel } from '@/lib/ft-ui';
+import { Button } from '@/lib/ft-ui';
 import { claimLocalArtifacts, declineLocalOwnerPrompt } from '@/lib/api/localOwner';
 import { useLocalOwnerStatus } from '@/hooks/useLocalOwnerStatus';
 import { ServerText } from '@/components/ServerText';
@@ -13,7 +13,7 @@ import { ServerText } from '@/components/ServerText';
 export const LOCAL_CLAIM_PRIMARY_LABEL = 'claim what\'s unclaimed';
 /** The decline control's copy, shared by the prompt and the settings row. */
 export const LOCAL_CLAIM_DECLINE_LABEL = 'not now';
-/** The prompt card's test id, shared with the shell gates. */
+/** The prompt strip's test id, shared with the shell gates. */
 export const LOCAL_CLAIM_PROMPT_TESTID = 'local-claim-prompt';
 
 // The decision in flight. A closed set next to its owner: a renamed or removed
@@ -34,14 +34,17 @@ type Pending = (typeof Pending)[keyof typeof Pending];
  * scope. Signed out the prompt is not_applicable and stays silent; the
  * settings account section keeps the claim control for later.
  *
- * The card renders in the shell's notice area at the top of the page column
+ * It asks only while a session or an annotation here has no owner. Not showing
+ * it decides nothing.
+ *
+ * The strip renders in the shell's notice area at the top of the page column
  * and writes its measured height to --app-notice-height while it shows (the
  * mechanism the local offline notice uses), so the shell's full-height pages
- * budget for it and the app stays within its viewport. On a phone the card
- * presents compactly and the budget under it stays usable. It stands down
- * while the local app is unreachable: the offline notice owns the stopped-app
- * story (PageNotices), so the two notices never stack and the published
- * height always has one measuring owner.
+ * budget for it and the app stays within its viewport. It is one row on a wide
+ * screen and stacks on a phone. It stands down while the local app is
+ * unreachable: the offline notice owns the stopped-app story (PageNotices), so
+ * the two notices never stack and the published height always has one measuring
+ * owner.
  */
 export function LocalClaimPrompt({ offline }: { offline: boolean }) {
   const { status: readStatus, read } = useLocalOwnerStatus();
@@ -60,9 +63,13 @@ export function LocalClaimPrompt({ offline }: { offline: boolean }) {
   }, []);
 
   const status = settled ?? readStatus;
-  const due = !offline && status !== null && status.prompt.state === LocalOwnerPromptState.Due;
+  const unowned = status === null ? '' : ownershipSummary(status.ownership, 'unclaimed');
+  // With nothing to claim there is nothing to ask. The server's question stays
+  // open, so it is asked once something here has no owner.
+  const asked = status?.prompt.state === LocalOwnerPromptState.Due && unowned !== '';
+  const due = !offline && asked;
 
-  // Publish the card's height for the full-height pages under it, exactly as
+  // Publish the strip's height for the full-height pages under it, exactly as
   // LocalOfflineNotice does. The two notices never show at once: the offline
   // notice needs the app stopped, and the prompt stands down while it is.
   const ref = useRef<HTMLDivElement>(null);
@@ -111,10 +118,11 @@ export function LocalClaimPrompt({ offline }: { offline: boolean }) {
   if (!due || status === null) return null;
 
   return (
-    <div role="status" data-testid={LOCAL_CLAIM_PROMPT_TESTID} className="local-claim-card" ref={ref}>
-      <FeedbackPanel title="claim your local sessions and annotations?">
-        {claimSummary(status.ownership)}
-      </FeedbackPanel>
+    <div role="status" data-testid={LOCAL_CLAIM_PROMPT_TESTID} className="local-claim-strip" ref={ref}>
+      <p className="local-claim-copy">
+        <strong>claim {unowned}?</strong>{' '}
+        {claimingLine(status.ownership)} nothing is published.
+      </p>
       <div className="local-claim-actions">
         <Button variant="primary" size="sm" onClick={() => { void decide(Pending.Claim); }} disabled={pending !== Pending.None} loading={pending === Pending.Claim}>
           {LOCAL_CLAIM_PRIMARY_LABEL}
@@ -128,17 +136,22 @@ export function LocalClaimPrompt({ offline }: { offline: boolean }) {
   );
 }
 
-/** What claiming does here, in one short paragraph under the question. The card
- * budgets the working page under it, so each thing is said once. Claiming names
- * the signed-in account as the owner of what has none; it publishes nothing. */
-function claimSummary({ sessions, annotations }: LocalOwnerStatus['ownership']): string {
-  const parts: string[] = [];
-  if (sessions.unclaimed > 0) parts.push(`${sessions.unclaimed} session${sessions.unclaimed === 1 ? '' : 's'}`);
-  if (annotations.unclaimed > 0) parts.push(`${annotations.unclaimed} annotation${annotations.unclaimed === 1 ? '' : 's'}`);
-  if (parts.length === 0) {
-    const none = sessions.total + annotations.total === 0 ? 'no sessions are indexed here yet' : 'everything here already has an owner';
-    return `${none}, so there is nothing to claim. either answer closes this question for good. nothing is published.`;
-  }
-  const one = sessions.unclaimed + annotations.unclaimed === 1;
-  return `${parts.join(' and ')} here ${one ? 'has' : 'have'} no owner yet. claiming marks ${one ? 'it' : 'them'} as yours, for the account you’re signed in with. nothing is published.`;
+type Ownership = LocalOwnerStatus['ownership'];
+
+/** "1 session" or "1,024 sessions". */
+export function countPhrase(total: number, noun: string): string {
+  return `${total.toLocaleString('en-US')} ${noun}${total === 1 ? '' : 's'}`;
+}
+
+/** One ownership count as a phrase: "2 sessions and 1 annotation". Empty when it is zero for both. */
+export function ownershipSummary({ sessions, annotations }: Ownership, count: 'unclaimed' | 'others'): string {
+  return [
+    ...(sessions[count] > 0 ? [countPhrase(sessions[count], 'session')] : []),
+    ...(annotations[count] > 0 ? [countPhrase(annotations[count], 'annotation')] : []),
+  ].join(' and ');
+}
+
+/** What claiming does to what has no owner. The strip and the settings row both say it. */
+export function claimingLine({ sessions, annotations }: Ownership): string {
+  return `claiming marks ${sessions.unclaimed + annotations.unclaimed === 1 ? 'it' : 'them'} as yours.`;
 }

@@ -21,12 +21,12 @@ import { MockWebSocket } from '@/test/mockWebSocket';
 import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { claimResultFor, dueLocalOwnerStatus, notApplicableLocalOwnerStatus, settledLocalOwnerStatus } from '@/test/fixtures/localOwner';
 
-interface CardCase { name: string; sessions: { total: number; unclaimed: number }; annotations: { total: number; unclaimed: number }; card: string }
-const CARDS = 'src/components/testdata/local_claim_prompt.yaml';
-const cards = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), CARDS), 'utf8'), 'claim card fixture'), 'claim card fixture') as unknown as { requiredNames: string[]; cases: CardCase[] };
-requireExactRequiredFields(cards as unknown as Record<string, unknown>, ['requiredNames', 'cases'], 'claim card fixture');
-requireUniqueNames(cards.cases as unknown as Record<string, unknown>[], 'claim card fixture.cases');
-for (const entry of cards.cases) requireExactFields(entry as unknown as Record<string, unknown>, ['name', 'sessions', 'annotations', 'card'], `claim card fixture.${entry.name}`);
+interface StripCase { name: string; sessions: { total: number; unclaimed: number }; annotations: { total: number; unclaimed: number }; question: string; line: string }
+const STRIPS = 'src/components/testdata/local_claim_prompt.yaml';
+const strips = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), STRIPS), 'utf8'), 'claim strip fixture'), 'claim strip fixture') as unknown as { requiredNames: string[]; cases: StripCase[] };
+requireExactRequiredFields(strips as unknown as Record<string, unknown>, ['requiredNames', 'cases'], 'claim strip fixture');
+requireUniqueNames(strips.cases as unknown as Record<string, unknown>[], 'claim strip fixture.cases');
+for (const entry of strips.cases) requireExactFields(entry as unknown as Record<string, unknown>, ['name', 'sessions', 'annotations', 'question', 'line'], `claim strip fixture.${entry.name}`);
 
 type Route = (body: unknown) => { status: number; body: unknown };
 
@@ -94,26 +94,40 @@ afterEach(() => {
 });
 
 describe('LocalClaimPrompt', () => {
-  it('keeps every required card', () => {
-    expect(new Set(cards.cases.map((entry) => entry.name))).toEqual(new Set(cards.requiredNames));
+  it('keeps every required case', () => {
+    expect(new Set(strips.cases.map((entry) => entry.name))).toEqual(new Set(strips.requiredNames));
   });
 
-  it.each(cards.cases)('says what claiming does: $name', async ({ sessions, annotations, card }) => {
+  it.each(strips.cases)('says what claiming does: $name', async ({ sessions, annotations, question, line }) => {
     serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus(sessions, annotations) }));
     mountPrompt();
-    const mounted = await screen.findByTestId(LOCAL_CLAIM_PROMPT_TESTID);
-    expect(screen.getByText(card)).toBeInTheDocument();
-    expect(mounted).not.toHaveTextContent(/record/);
+    const strip = await screen.findByTestId(LOCAL_CLAIM_PROMPT_TESTID);
+    expect(strip.querySelector('p')).toHaveTextContent(new RegExp(`^${question.replace('?', '\\?')} ${line}$`));
+  });
+
+  it('stays away while everything has an owner, answers nothing, and comes back when something has none', async () => {
+    let unclaimed = 0;
+    serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus({ total: 3, unclaimed }, { total: 1, unclaimed: 0 }) }));
+    mountPrompt();
+    await waitFor(() => expect(calls.some((call) => call.path === LOCAL_OWNER_STATUS_PATH)).toBe(true));
+    await act(async () => {});
+    expect(screen.queryByTestId(LOCAL_CLAIM_PROMPT_TESTID)).not.toBeInTheDocument();
+    expect(document.documentElement.style.getPropertyValue('--app-notice-height')).toBe('');
+    expect(calls.filter((call) => call.method === HttpMethod.Post)).toEqual([]);
+
+    // The question is still open, so the next page load asks it.
+    cleanup();
+    unclaimed = 1;
+    mountPrompt();
+    expect(await screen.findByTestId(LOCAL_CLAIM_PROMPT_TESTID)).toHaveTextContent('claim 1 session?');
   });
 
   it('shows the two controls while the prompt is due, with the unclaimed counts', async () => {
     serve(HttpMethod.Get, LOCAL_OWNER_STATUS_PATH, () => ({ status: 200, body: dueLocalOwnerStatus({ total: 2, unclaimed: 2 }, { total: 1, unclaimed: 1 }) }));
     mountPrompt();
 
-    const card = await screen.findByTestId(LOCAL_CLAIM_PROMPT_TESTID);
-    expect(card).toHaveTextContent('claim your local sessions and annotations?');
-    expect(card).toHaveTextContent('2 sessions');
-    expect(card).toHaveTextContent('1 annotation');
+    const strip = await screen.findByTestId(LOCAL_CLAIM_PROMPT_TESTID);
+    expect(strip).toHaveTextContent('claim 2 sessions and 1 annotation?');
     expect(screen.getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: LOCAL_CLAIM_DECLINE_LABEL })).toBeInTheDocument();
   });
@@ -146,7 +160,7 @@ describe('LocalClaimPrompt', () => {
   it('never renders, and never POSTs, once the CLI recorded the decision', async () => {
     // The decision file is shared with the CLI: a `peasant user claim` or a
     // CLI decline settles the scope, and the server reports the settled prompt
-    // with its decidedAt. The browser card must stay down on such a status —
+    // with its decidedAt. The browser strip must stay down on such a status —
     // the prompt is offered once across all surfaces.
     for (const settled of [
       settledLocalOwnerStatus('completed'),
@@ -206,8 +220,8 @@ describe('LocalClaimPrompt', () => {
     mountPrompt();
 
     fireEvent.click(await screen.findByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL }));
-    const card = await screen.findByTestId(LOCAL_CLAIM_PROMPT_TESTID);
-    expect(card).toHaveTextContent('the store refused the claim');
+    const strip = await screen.findByTestId(LOCAL_CLAIM_PROMPT_TESTID);
+    expect(strip).toHaveTextContent('the store refused the claim');
     // The prompt is still due: nothing was decided.
     expect(screen.getByRole('button', { name: LOCAL_CLAIM_PRIMARY_LABEL })).toBeInTheDocument();
   });

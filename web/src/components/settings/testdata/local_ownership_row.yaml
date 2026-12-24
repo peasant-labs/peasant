@@ -1,0 +1,60 @@
+# What the settings row says about who owns the sessions and annotations here.
+# others counts what belongs to an account other than the signed-in one.
+requiredNames:
+  - nothing-has-an-owner
+  - some-have-no-owner
+  - one-has-no-owner
+  - everything-has-an-owner
+  - some-belong-to-another-account
+  - one-belongs-to-another-account
+  - nothing-is-indexed
+  - signed-out-with-some-unowned
+  - signed-out-with-everything-owned
+cases:
+  - name: nothing-has-an-owner
+    signedIn: true
+    sessions: { total: 3, unclaimed: 3, others: 0 }
+    annotations: { total: 21, unclaimed: 21, others: 0 }
+    text: 3 sessions and 21 annotations have no owner yet. claiming marks them as yours.
+  - name: some-have-no-owner
+    signedIn: true
+    sessions: { total: 1200, unclaimed: 2, others: 0 }
+    annotations: { total: 1, unclaimed: 1, others: 0 }
+    text: 1,200 sessions indexed and 1 annotation saved here. 2 sessions and 1 annotation have no owner yet. claiming marks them as yours.
+  - name: one-has-no-owner
+    signedIn: true
+    sessions: { total: 3, unclaimed: 1, others: 0 }
+    annotations: { total: 0, unclaimed: 0, others: 0 }
+    text: 3 sessions indexed here. 1 session has no owner yet. claiming marks it as yours.
+  - name: everything-has-an-owner
+    signedIn: true
+    sessions: { total: 3, unclaimed: 0, others: 0 }
+    annotations: { total: 1, unclaimed: 0, others: 0 }
+    text: 3 sessions indexed and 1 annotation saved here. every one has an owner.
+  - name: some-belong-to-another-account
+    signedIn: true
+    sessions: { total: 3, unclaimed: 0, others: 2 }
+    annotations: { total: 1, unclaimed: 0, others: 1 }
+    text: 3 sessions indexed and 1 annotation saved here. every one has an owner. 2 sessions and 1 annotation belong to another account. claim everything makes them yours too.
+  - name: one-belongs-to-another-account
+    signedIn: true
+    sessions: { total: 3, unclaimed: 2, others: 1 }
+    annotations: { total: 0, unclaimed: 0, others: 0 }
+    text: 3 sessions indexed here. 2 sessions have no owner yet. claiming marks them as yours. 1 session belongs to another account. claim everything makes it yours too.
+  - name: nothing-is-indexed
+    signedIn: true
+    sessions: { total: 0, unclaimed: 0, others: 0 }
+    annotations: { total: 0, unclaimed: 0, others: 0 }
+    text: no sessions are indexed here yet.
+  - name: signed-out-with-some-unowned
+    signedIn: false
+    sessions: { total: 3, unclaimed: 2, others: 1 }
+    annotations: { total: 0, unclaimed: 0, others: 0 }
+    text: 3 sessions indexed here. 2 sessions have no owner yet.
+    hint: true
+  # Signed out, the server counts every owned one as another's.
+  - name: signed-out-with-everything-owned
+    signedIn: false
+    sessions: { total: 3, unclaimed: 0, others: 3 }
+    annotations: { total: 0, unclaimed: 0, others: 0 }
+    text: 3 sessions indexed here. every one has an owner.
