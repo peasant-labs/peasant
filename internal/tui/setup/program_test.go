@@ -79,6 +79,10 @@ type journey struct {
 	Browser  outcome  `yaml:"browser"`
 	Login    outcome  `yaml:"login"`
 	Scan     outcome  `yaml:"scan"`
+	// ScanAgain is every scan after the first, when it goes another way.
+	ScanAgain outcome `yaml:"scanAgain"`
+	// ScanEnds is how a scan that waits ends, after FoundAfter presses.
+	ScanEnds outcome  `yaml:"scanEnds"`
 	Import   outcome  `yaml:"import"`
 	Press    []string `yaml:"press"`
 	// ClaudeAbsent is a computer without Claude Code's folder.
@@ -90,6 +94,9 @@ type journey struct {
 	ConnectsAfter int `yaml:"connectsAfter"`
 	FoundAfter    int `yaml:"foundAfter"`
 	ShrinkAfter   int `yaml:"shrinkAfter"`
+	// Hurried is how many of the last presses come at once, before a person can
+	// have read what the one before them brought.
+	Hurried int `yaml:"hurried"`
 	// Meanwhile is written to the configuration file before the last press.
 	Meanwhile  string   `yaml:"meanwhile"`
 	WantShown  []string `yaml:"wantShown"`
@@ -106,6 +113,8 @@ type journey struct {
 	WantImports         int  `yaml:"wantImports"`
 }
 
+const readingTime = 2 * time.Second
+
 // world is a program and what it did outside itself.
 type world struct {
 	*teadrive.Driver
@@ -116,6 +125,23 @@ type world struct {
 	// connected is read by the program and set by its login.
 	connected atomic.Bool
 	retention *int
+	now       time.Time
+}
+
+// press sends one entry of a journey, after the time a person takes to read
+// what is on screen.
+func (w *world) press(entry string) {
+	w.t.Helper()
+	w.now = w.now.Add(readingTime)
+	w.hurry(entry)
+}
+
+// hurry sends one entry at the moment of the last one.
+func (w *world) hurry(entry string) {
+	w.t.Helper()
+	for _, press := range presses(entry) {
+		w.send(press)
+	}
 }
 
 func (w *world) send(msg tea.Msg) {
@@ -164,19 +190,33 @@ func (j journey) found(t *testing.T) Found {
 	return found
 }
 
+// scanned is what a scan with this outcome answers.
+func (j journey) scanned(t *testing.T, ends outcome) (Found, error) {
+	t.Helper()
+	found := j.found(t)
+	switch ends {
+	case scanEmpty:
+		found.Listings = nil
+	case scanOne:
+		found.Listings = found.Listings[:1]
+	case callFails:
+		return Found{}, errors.New("the index of codex can't be read")
+	}
+	return found, nil
+}
+
 func newWorld(t *testing.T, test journey) (*world, Source) {
 	t.Helper()
 	source, retention := testSource(t, test.Config)
 	source.ClaudeInstalled = func() bool { return !test.ClaudeAbsent }
-	w := &world{t: t, retention: retention}
+	w := &world{t: t, retention: retention, now: time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC)}
 	w.connected.Store(test.LoggedIn)
-	now := time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	w.p = New(Deps{
 		Theme: theme.New(theme.ModeDark), Context: ctx, Source: source, Connected: w.connected.Load, LoginWait: auth.LoginWaitWords(),
 		Animation: animation.IngestAnimation(),
-		Clock:     kickstart.ClockFunc(func() time.Time { return now }),
+		Clock:     kickstart.ClockFunc(func() time.Time { return w.now }),
 		Tick:      func(time.Duration, func(time.Time) tea.Msg) tea.Cmd { return nil },
 		Browser: func(context.Context) (Page, error) {
 			switch test.Browser {
@@ -207,19 +247,15 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 		},
 		Scan: func(ctx context.Context, progress discovery.ScanProgress) (Found, error) {
 			w.scans++
-			found := test.found(t)
-			switch test.Scan {
-			case callWaits:
+			ends := test.Scan
+			if w.scans > 1 && test.ScanAgain != "" {
+				ends = test.ScanAgain
+			}
+			if ends == callWaits {
 				progress.SetProgress(3, 12)
 				return Found{}, w.Park(ctx)
-			case scanEmpty:
-				found.Listings = nil
-			case scanOne:
-				found.Listings = found.Listings[:1]
-			case callFails:
-				return Found{}, errors.New("the index of codex can't be read")
 			}
-			return found, nil
+			return test.scanned(t, ends)
 		},
 		Import: func(listings []onboarding.SessionListing) (kickstart.IngestFunc, kickstart.ProgressSource) {
 			return func(ctx context.Context) (*ftue.IngestResult, error) {
@@ -292,21 +328,24 @@ func TestJourneys(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					for _, press := range presses(entry) {
-						w.send(press)
+					if i < len(test.Press)-test.Hurried {
+						w.press(entry)
+					} else {
+						w.hurry(entry)
 					}
 					switch i + 1 {
 					case test.ConnectsAfter:
 						w.connected.Store(true)
 					case test.FoundAfter:
-						w.send(scanDoneMsg{epoch: w.p.scanEpoch, found: test.found(t)})
+						found, err := test.scanned(t, test.ScanEnds)
+						w.send(scanDoneMsg{epoch: w.p.scanEpoch, found: found, err: err})
 					case test.ShrinkAfter:
 						width, height = 52, 16
 						w.send(tea.WindowSizeMsg{Width: width, Height: height})
 					}
 				}
 				if w.p.importing {
-					w.p.observe(time.Date(2026, 12, 23, 14, 0, 12, 0, time.UTC))
+					w.p.observe(w.now.Add(12 * time.Second))
 				}
 				w.check(test, source, width, height)
 			})
@@ -373,9 +412,7 @@ func at(t *testing.T, test journey) *world {
 	w, _ := newWorld(t, test)
 	w.send(tea.WindowSizeMsg{Width: 80, Height: 24})
 	for _, entry := range test.Press {
-		for _, press := range presses(entry) {
-			w.send(press)
-		}
+		w.press(entry)
 	}
 	return w
 }

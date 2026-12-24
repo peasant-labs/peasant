@@ -933,8 +933,8 @@ func validateSheets(sheets []sheetFixture) error {
 		sheetDiscovery:       {kind: sheetKindDiscovery, theme: captureThemeDark, width: 1800, height: 3600},
 		sheetPullProgress:    {kind: sheetKindPullProgress, theme: captureThemeDark, width: 1800, height: 3600},
 		sheetUpgradeProgress: {kind: sheetKindUpgradeProgress, theme: captureThemeDark, width: 1800, height: 15000},
-		sheetSetupDark:       {kind: sheetKindSetup, theme: captureThemeDark, width: 1800, height: 10800},
-		sheetSetupLight:      {kind: sheetKindSetup, theme: captureThemeLight, width: 1800, height: 10800},
+		sheetSetupDark:       {kind: sheetKindSetup, theme: captureThemeDark, width: 1800, height: 11400},
+		sheetSetupLight:      {kind: sheetKindSetup, theme: captureThemeLight, width: 1800, height: 11400},
 	}
 	seen := make(map[sheetName]bool, len(sheets))
 	for _, sheet := range sheets {

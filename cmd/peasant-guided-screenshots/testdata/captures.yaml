@@ -55,12 +55,12 @@ sheets:
     kind: setup
     title: "terminal setup: first page, three steps, sessions, list, import and last page, dark theme"
     theme: dark
-    viewport: {width: 1800, height: 10800}
+    viewport: {width: 1800, height: 11400}
   - name: setup-light
     kind: setup
     title: "terminal setup: first page, three steps, sessions, list, import and last page, light theme"
     theme: light
-    viewport: {width: 1800, height: 10800}
+    viewport: {width: 1800, height: 11400}
 
 # Every state is captured in both themes and at 80x24 and 120x40.
 setup:
@@ -75,6 +75,7 @@ setup:
     - leaving
     - looking
     - sessions-found
+    - sessions-found-after-waiting
     - none-found
     - list
     - list-session
@@ -117,6 +118,11 @@ setup:
     - key: sessions-found
       press: [down, enter, enter, down, down, enter, enter]
       wantContains: ["sessions found on this computer", "› import all", "choose which ones"]
+    - key: sessions-found-after-waiting
+      scan: after-the-keys
+      press: [down, enter, enter, down, down, enter, enter]
+      wantContains: ["sessions found on this computer", "› import all", "choose which ones", "skip for now"]
+      wantAbsent: ["› skip for now", "looking for sessions"]
     - key: none-found
       scan: empty
       press: [down, enter, enter, down, down, enter, enter]
