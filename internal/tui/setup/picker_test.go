@@ -40,6 +40,7 @@ func presses(entry string) []tea.KeyPressMsg {
 }
 
 func TestPicker(t *testing.T) {
+	t.Setenv("HOME", "/home/wren") // Where the fixture's sessions ran.
 	var fixture struct {
 		RequiredNames []string `yaml:"requiredNames"`
 		Cases         []struct {
@@ -137,5 +138,28 @@ func TestATitleStaysOnItsRow(t *testing.T) {
 	}
 	if strings.Contains(p.View(), "\x1b[2J") {
 		t.Error("a title's escape code reaches the terminal")
+	}
+}
+
+// TestTheCursorRowIsShaded reads the ground of the cursor's row and of the row
+// under it.
+func TestTheCursorRowIsShaded(t *testing.T) {
+	for _, mode := range []theme.Mode{theme.ModeDark, theme.ModeLight} {
+		th := theme.New(mode)
+		p := newPicker(th, onboarding.Forest{Nodes: []onboarding.Node{
+			{ID: "a", Kind: onboarding.NodeKindSession, Harness: defaults.HarnessCodex, Label: "one"},
+			{ID: "b", Kind: onboarding.NodeKindSession, Harness: defaults.HarnessCodex, Label: "two"},
+		}})
+		p.SetSize(72, 20)
+		// A padding cell of a shaded row, exactly as the terminal gets it.
+		ground := strings.TrimSuffix(th.Styles().SurfaceHover.Render(" "), " \x1b[m")
+		for _, line := range strings.Split(p.View(), "\n") {
+			if strings.Contains(line, "one") && !strings.Contains(line, ground) {
+				t.Errorf("%s: the cursor's row is not shaded: %q", mode, line)
+			}
+			if strings.Contains(line, "two") && strings.Contains(line, ground) {
+				t.Errorf("%s: another row is shaded: %q", mode, line)
+			}
+		}
 	}
 }

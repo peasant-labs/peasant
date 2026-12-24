@@ -18,6 +18,7 @@ listings:
     workingDir: /fixtures/claude/acme-tool
     title: parent session
     sessionId: sess-parent
+    date: 2026-12-05T12:00:00Z
     subagentIds: [sess-child]
   - harness: claude-code
     projectName: acme/tool
@@ -26,6 +27,7 @@ listings:
     workingDir: /fixtures/claude/acme-tool
     title: child subagent
     sessionId: sess-child
+    date: 2026-12-05T12:00:00Z
     subagentIds: [sess-grandchild]
   - harness: claude-code
     projectName: acme/tool
@@ -34,6 +36,7 @@ listings:
     workingDir: /fixtures/claude/acme-tool
     title: grandchild subagent
     sessionId: sess-grandchild
+    date: 2026-12-05T12:00:00Z
   - harness: claude-code
     projectName: acme/tool
     gitRemote: "git@github.com:acme/tool.git"
@@ -41,3 +44,4 @@ listings:
     workingDir: /fixtures/claude/acme-tool
     title: second parent session
     sessionId: sess-p2
+    date: 2026-12-05T12:00:00Z

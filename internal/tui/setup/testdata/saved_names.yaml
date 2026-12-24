@@ -1,0 +1,23 @@
+# A choice saved before the list drew short project names. A project with no
+# name of its own and no Git remote was saved under the text the list drew for
+# it then. savedName is that text: it must still find the project, and a save
+# must write it again, whatever the list draws now.
+requiredNames:
+  - a-folder-without-a-name
+  - two-folders-that-end-the-same
+  - a-folder-with-a-name
+  - a-project-with-a-remote
+cases:
+  - name: a-folder-without-a-name
+    projects:
+      - {session: ses_notes, workingDir: /home/wren/labs/notes, savedName: labs/notes, label: ~/labs/notes}
+  - name: two-folders-that-end-the-same
+    projects:
+      - {session: ses_a, workingDir: /home/wren/work/team-a/shared/app, savedName: team-a/shared/app, label: ~/…/team-a/shared/app}
+      - {session: ses_b, workingDir: /home/wren/work/team-b/shared/app, savedName: team-b/shared/app, label: ~/…/team-b/shared/app}
+  - name: a-folder-with-a-name
+    projects:
+      - {session: ses_notes, projectName: notes, workingDir: /home/wren/code/notes, savedName: notes, label: ~/code/notes}
+  - name: a-project-with-a-remote
+    projects:
+      - {session: ses_cli, gitRemote: "https://github.com/ferncloud/cli", workingDir: /home/wren/code/cli, label: ferncloud/cli}

@@ -383,7 +383,9 @@ type PreviewSplit struct {
 	bodyRenderer BodyRenderer
 	spinner      Spinner
 
-	ratio  float64
+	ratio float64
+	// gap is the empty columns between the divider and the preview.
+	gap    int
 	width  int
 	height int
 
@@ -458,6 +460,14 @@ func (p PreviewSplit) WithRatio(r float64) PreviewSplit {
 		r = 0.85
 	}
 	p.ratio = r
+	return p
+}
+
+// WithGap returns a copy of p that keeps columns empty between the divider and
+// the preview.
+func (p PreviewSplit) WithGap(columns int) PreviewSplit {
+	p.gap = max(columns, 0)
+	p.resizePanes()
 	return p
 }
 
@@ -541,8 +551,8 @@ func (p *PreviewSplit) resizePanes() {
 // inner width: left = ratio*width, one divider column, right = the remainder.
 // Both are clamped so neither collapses below one cell when the split renders.
 func (p PreviewSplit) paneWidths() (left, right int) {
-	// The divider consumes one column between the panes.
-	avail := p.width - 1
+	// The divider consumes one column between the panes, and the gap its own.
+	avail := p.width - 1 - p.gap
 	if avail < 2 {
 		if p.width <= 1 {
 			return p.width, 0
@@ -966,7 +976,7 @@ func (p PreviewSplit) View() string {
 	rows := make([]string, 0, p.height)
 	for i := 0; i < p.height; i++ {
 		left := padLine(leftLines[i], lw)
-		rows = append(rows, left+dividerLines[i]+rightLines[i])
+		rows = append(rows, left+dividerLines[i]+spaces(p.gap)+rightLines[i])
 	}
 	return strings.Join(rows, "\n")
 }

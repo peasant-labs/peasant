@@ -16,22 +16,24 @@ requiredCaseNames:
   - named-non-git-deep-duplicates-widen
   - unnamed-local-remote-git
   - unnamed-local-remote-git-widens-with-remoteless-sibling
-  - named-local-remote-git-keeps-bare-name
-  - unnamed-canonical-remote-keeps-remote-label
+  - named-local-remote-git-is-named-by-its-folder
+  - unnamed-canonical-remote-is-owner-and-repository
+  - one-repository-name-on-two-hosts-shows-the-host
+  - two-clones-of-one-remote-show-their-folders
 cases:
   - name: unnamed-non-git-single
     projects:
       - workingDir: labs/notes
     expectedLabels:
-      - labs/notes
+      - …/labs/notes
 
   - name: unnamed-non-git-duplicates-widen
     projects:
       - workingDir: team-a/shared/app
       - workingDir: team-b/shared/app
     expectedLabels:
-      - team-a/shared/app
-      - team-b/shared/app
+      - …/team-a/shared/app
+      - …/team-b/shared/app
 
   - name: named-non-git-duplicates-use-short-path
     projects:
@@ -40,8 +42,8 @@ cases:
       - projectName: app
         workingDir: team-b/app
     expectedLabels:
-      - app (team-a/app)
-      - app (team-b/app)
+      - …/team-a/app
+      - …/team-b/app
     expectedRemoteMultiplicity: unique
     expectedNameMultiplicity: ambiguous
 
@@ -52,8 +54,8 @@ cases:
       - projectName: app
         workingDir: team-b/shared/app
     expectedLabels:
-      - app (team-a/shared/app)
-      - app (team-b/shared/app)
+      - …/team-a/shared/app
+      - …/team-b/shared/app
 
   - name: unnamed-local-remote-git
     projects:
@@ -61,7 +63,7 @@ cases:
         git: true
         gitRemote: TEMP_ROOT/origin.git
     expectedLabels:
-      - checkout/notes
+      - …/checkout/notes
     expectedIdentityPrefix: "repo:"
 
   - name: unnamed-local-remote-git-widens-with-remoteless-sibling
@@ -71,22 +73,50 @@ cases:
         gitRemote: TEMP_ROOT/origin.git
       - workingDir: team-b/shared/app
     expectedLabels:
-      - team-a/shared/app
-      - team-b/shared/app
+      - …/team-a/shared/app
+      - …/team-b/shared/app
 
-  - name: named-local-remote-git-keeps-bare-name
+  - name: named-local-remote-git-is-named-by-its-folder
     projects:
       - projectName: notes
         workingDir: checkout/notes
         git: true
         gitRemote: TEMP_ROOT/origin.git
     expectedLabels:
-      - notes
+      - …/checkout/notes
 
-  - name: unnamed-canonical-remote-keeps-remote-label
+  - name: unnamed-canonical-remote-is-owner-and-repository
     projects:
       - workingDir: checkout/tool
         git: true
         gitRemote: "git@github.com:acme/tool.git"
     expectedLabels:
+      - acme/tool
+
+  - name: one-repository-name-on-two-hosts-shows-the-host
+    projects:
+      - workingDir: checkout/tool
+        git: true
+        gitRemote: "git@github.com:acme/tool.git"
+      - workingDir: mirror/tool
+        git: true
+        gitRemote: "git@gitlab.com:acme/tool.git"
+      - workingDir: checkout/site
+        git: true
+        gitRemote: "git@github.com:acme/site.git"
+    expectedLabels:
       - github.com:acme/tool
+      - gitlab.com:acme/tool
+      - acme/site
+
+  - name: two-clones-of-one-remote-show-their-folders
+    projects:
+      - workingDir: checkout/tool
+        git: true
+        gitRemote: "git@github.com:acme/tool.git"
+      - workingDir: second/tool
+        git: true
+        gitRemote: "git@github.com:acme/tool.git"
+    expectedLabels:
+      - acme/tool (…/checkout/tool)
+      - acme/tool (…/second/tool)

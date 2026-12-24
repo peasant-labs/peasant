@@ -41,6 +41,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/tui/kit"
 	"github.com/peasant-labs/peasant/internal/tui/mdrender"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
+	"github.com/peasant-labs/schema"
 )
 
 // Renderer draws recorded turns at one pinned theme. Build ONE per surface and
@@ -81,6 +82,15 @@ type Document struct {
 	// explicitly asked for. The zero value keeps the bound, so a Document built
 	// any other way is bounded exactly as before.
 	drawAll bool
+	// harness names the assistant's turns. Without one they are "assistant".
+	harness ingest.Harness
+}
+
+// SpokenBy names the assistant's turns after the harness that wrote them, in
+// that harness's own accent.
+func (d Document) SpokenBy(harness ingest.Harness) Document {
+	d.harness = harness
+	return d
 }
 
 // Document binds turns to r for later rendering, under the [MaxRenderedTurns]
@@ -137,7 +147,7 @@ func (d Document) Render(width int) string {
 	d.r.raiseCeilingFor(len(shown))
 	blocks := make([]string, 0, len(shown)+1)
 	for i := range shown {
-		if block := d.r.turnBlock(shown[i], width); block != "" {
+		if block := d.r.turnBlock(shown[i], d.harness, width); block != "" {
 			blocks = append(blocks, block)
 		}
 	}
@@ -176,17 +186,18 @@ func (r *Renderer) raiseCeilingFor(blocks int) {
 // one from the source overlay) is a different key rather than a stale hit.
 type turnKey struct {
 	fingerprint uint64
+	harness     ingest.Harness
 	width       int
 	mode        theme.Mode
 }
 
 // turnBlock returns one turn's finished text, rendering it only on a miss.
-func (r *Renderer) turnBlock(turn ingest.Turn, width int) string {
-	key := turnKey{fingerprint: fingerprint(turn), width: width, mode: r.th.Mode}
+func (r *Renderer) turnBlock(turn ingest.Turn, harness ingest.Harness, width int) string {
+	key := turnKey{fingerprint: fingerprint(turn), harness: harness, width: width, mode: r.th.Mode}
 	if out, ok := r.cache[key]; ok {
 		return out
 	}
-	out := r.renderTurn(turn, width)
+	out := r.renderTurn(turn, harness, width)
 	if len(r.cache) >= r.ceiling {
 		// Dropped whole rather than evicted one at a time: the cache exists to
 		// absorb re-draws of ONE transcript at a handful of widths, and past the
@@ -225,8 +236,9 @@ func writeField(h interface{ Write([]byte) (int, error) }, s string) {
 //
 // A subagent turn is indented by its depth, so a nested agent's work reads as
 // nested rather than as more of the main conversation.
-func (r *Renderer) renderTurn(turn ingest.Turn, width int) string {
+func (r *Renderer) renderTurn(turn ingest.Turn, harness ingest.Harness, width int) string {
 	kind := KindOf(turn)
+	speaker, style := r.speaker(kind, harness)
 	indent := depthIndent(turn.Depth)
 	inner := width - lipgloss.Width(indent)
 	if inner < minRenderWidth {
@@ -237,11 +249,11 @@ func (r *Renderer) renderTurn(turn ingest.Turn, width int) string {
 	}
 
 	sections := make([]string, 0, len(turn.ToolCalls)+1)
-	if body := r.turnBody(kind, turn.Content, inner); body != "" {
-		sections = append(sections, r.label(kind, kind.Label(), inner)+"\n"+body)
+	if body := r.turnBody(kind, style, turn.Content, inner); body != "" {
+		sections = append(sections, heading(style, speaker, inner)+"\n"+body)
 	} else if len(turn.ToolCalls) == 0 {
 		// An empty turn still says a turn happened; a blank gap does not.
-		sections = append(sections, r.label(kind, kind.Label(), inner))
+		sections = append(sections, heading(style, speaker, inner))
 	}
 	for _, call := range turn.ToolCalls {
 		sections = append(sections, r.toolBlock(call, inner))
@@ -263,7 +275,7 @@ func (r *Renderer) renderTurn(turn ingest.Turn, width int) string {
 // message, tool output - is shown as the plain text it is, because it is
 // machine-shaped and markdown syntax in it is far more likely to be literal
 // than intended.
-func (r *Renderer) turnBody(kind Kind, content string, width int) string {
+func (r *Renderer) turnBody(kind Kind, style lipgloss.Style, content string, width int) string {
 	inner := width - gutterWidth
 	if inner < minRenderWidth {
 		inner = minRenderWidth
@@ -278,7 +290,21 @@ func (r *Renderer) turnBody(kind Kind, content string, width int) string {
 	if body == "" {
 		return ""
 	}
-	return prefixLines(r.gutter(kind), body)
+	return prefixLines(gutter(style), body)
+}
+
+// speaker names who wrote a turn of this kind, and the colour of its heading
+// and gutter.
+func (r *Renderer) speaker(kind Kind, harness ingest.Harness) (string, lipgloss.Style) {
+	if kind != KindAssistant || harness == "" {
+		return kind.Label(), r.style(kind)
+	}
+	name := strings.ToLower(schema.HarnessDisplayName(harness))
+	accent, ok := r.th.Palette.HarnessAccent(harness)
+	if !ok {
+		return name, r.style(kind)
+	}
+	return name, lipgloss.NewStyle().Foreground(r.th.Color(accent))
 }
 
 // toolBlock renders one tool call: a header naming the tool and what it was
@@ -294,7 +320,8 @@ func (r *Renderer) toolBlock(call ingest.ToolCall, width int) string {
 	if call.IsError {
 		kind = KindSystem
 	}
-	out := r.label(kind, header, width)
+	style := r.style(kind)
+	out := heading(style, header, width)
 
 	inner := width - gutterWidth
 	if inner < minRenderWidth {
@@ -302,18 +329,17 @@ func (r *Renderer) toolBlock(call ingest.ToolCall, width int) string {
 	}
 	body, omitted := boundLines(plainText(call.Result, inner))
 	if body != "" {
-		out += "\n" + prefixLines(r.gutter(kind), body)
+		out += "\n" + prefixLines(gutter(style), body)
 	}
 	if omitted > 0 {
-		out += "\n" + prefixLines(r.gutter(kind), r.note(fmt.Sprintf(moreLinesFormat, omitted), inner))
+		out += "\n" + prefixLines(gutter(style), r.note(fmt.Sprintf(moreLinesFormat, omitted), inner))
 	}
 	return out
 }
 
-// label renders one block's lowercase chrome heading in its kind's color,
-// clipped to width.
-func (r *Renderer) label(kind Kind, text string, width int) string {
-	return r.style(kind).Bold(true).Render(oneLine(text, width))
+// heading renders one block's lowercase chrome heading, clipped to width.
+func heading(style lipgloss.Style, text string, width int) string {
+	return style.Bold(true).Render(oneLine(text, width))
 }
 
 // note renders one line of the pane's own muted chrome - what was left out, and
@@ -337,8 +363,8 @@ func oneLine(text string, width int) string {
 // gutter is the styled two-cell rail every block's body sits behind. It is what
 // makes a turn's extent visible at a glance without a border, which the design
 // language has no radius for anyway.
-func (r *Renderer) gutter(kind Kind) string {
-	return r.style(kind).Render(gutterGlyph) + " "
+func gutter(style lipgloss.Style) string {
+	return style.Render(gutterGlyph) + " "
 }
 
 // style resolves one kind's palette token.
@@ -346,9 +372,8 @@ func (r *Renderer) gutter(kind Kind) string {
 // The tokens are chosen for separation rather than meaning: the two voices of
 // the conversation are the two most distinct tokens, the agent's private
 // reasoning recedes into the muted ink the rest of the chrome uses, and tool
-// steps take the remaining accent. Amber is deliberately NOT used - it is the
-// app's scarce selection accent, and a transcript would spend it on every
-// other line.
+// steps take the remaining accent. Amber is only ever a harness's own accent
+// (see speaker), never a kind's: it is the app's scarce selection accent.
 func (r *Renderer) style(kind Kind) lipgloss.Style {
 	p := r.th.Palette
 	var pair theme.ColorPair

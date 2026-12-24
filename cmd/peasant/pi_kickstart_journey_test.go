@@ -135,8 +135,10 @@ func TestPiKickstartMountedDiscoveryThroughStoredImport(t *testing.T) {
 				}
 				send(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 				view = flattenPane(program.View())
-				if !strings.Contains(view, row.Preview) || !strings.Contains(view, "harness: pi") || !strings.Contains(view, row.Title) || !strings.Contains(view, row.Project) {
-					t.Fatalf("mounted discovered selection/source preview missing: %s", view)
+				for _, want := range []string{row.Preview, "2 turns", "pi Pi answer", row.Title, row.Project} {
+					if !strings.Contains(view, want) {
+						t.Fatalf("mounted discovered selection/source preview is missing %q: %s", want, view)
+					}
 				}
 				if _, err := os.Stat(defaults.ResolveDBFilePathWith(root).String()); !os.IsNotExist(err) {
 					t.Fatalf("preview imported before consent: %v", err)

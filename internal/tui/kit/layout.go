@@ -2,6 +2,7 @@ package kit
 
 import (
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 )
@@ -16,6 +17,21 @@ func FitCell(s string, width int) string {
 		return ""
 	}
 	return padLine(truncateLine(s, width), width)
+}
+
+// CutMiddle shortens one PLAIN-TEXT line, such as a path, to width terminal
+// cells by leaving out its middle. The end says more than the start, so it gets
+// the odd cell.
+func CutMiddle(s string, width int) string {
+	size := lipgloss.Width(s)
+	if width <= 0 {
+		return ""
+	}
+	if size <= width {
+		return s
+	}
+	start := (width - 1) / 2
+	return ansi.Truncate(s, start, "") + "…" + ansi.TruncateLeft(s, size-(width-1-start), "")
 }
 
 // Indent returns n spaces for a plain-text indent. A surface that needs a

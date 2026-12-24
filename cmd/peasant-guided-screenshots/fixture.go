@@ -194,12 +194,12 @@ func (s selectionState) requiresBothThemes() bool {
 		s == selectionStateRemoteLess
 }
 
-// selectionRemoteLessPathSuffix is the rendered project label of the
-// remote-less fixture directory: the shortest distinct resolved path suffix.
-// The capture drives the cursor onto the row with it and then asserts the
-// checked row text, so a placeholder or an absolute physical path fails the
-// capture instead of passing as an unrelated row.
-const selectionRemoteLessPathSuffix = "projects/notes"
+// selectionRemoteLessLabel starts the rendered project label of the
+// remote-less fixture directory, which a narrow capture cuts after it. The
+// capture drives the cursor onto the row with it and then asserts the checked
+// row text, so a placeholder fails the capture instead of passing as an
+// unrelated row.
+const selectionRemoteLessLabel = "/fixtures/projects"
 
 // pushState is the closed set of push-wizard screens the harness captures: the
 // consent prompt that opens the wizard, the selection tree over a project row,
@@ -933,8 +933,8 @@ func validateSheets(sheets []sheetFixture) error {
 		sheetDiscovery:       {kind: sheetKindDiscovery, theme: captureThemeDark, width: 1800, height: 3600},
 		sheetPullProgress:    {kind: sheetKindPullProgress, theme: captureThemeDark, width: 1800, height: 3600},
 		sheetUpgradeProgress: {kind: sheetKindUpgradeProgress, theme: captureThemeDark, width: 1800, height: 15000},
-		sheetSetupDark:       {kind: sheetKindSetup, theme: captureThemeDark, width: 1800, height: 9000},
-		sheetSetupLight:      {kind: sheetKindSetup, theme: captureThemeLight, width: 1800, height: 9000},
+		sheetSetupDark:       {kind: sheetKindSetup, theme: captureThemeDark, width: 1800, height: 10800},
+		sheetSetupLight:      {kind: sheetKindSetup, theme: captureThemeLight, width: 1800, height: 10800},
 	}
 	seen := make(map[sheetName]bool, len(sheets))
 	for _, sheet := range sheets {

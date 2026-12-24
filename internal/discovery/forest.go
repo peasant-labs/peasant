@@ -3,8 +3,11 @@ package discovery
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -89,7 +92,7 @@ func BuildForest(cohort []PreparedSessionListing, ingested map[string]bool, rela
 	}
 
 	sort.Strings(projectOrder)
-	labels := projectLabels(projectOrder, projects)
+	saved, labels := savedProjectNames(projectOrder, projects), projectLabels(projectOrder, projects, homeFolder())
 	var nodes []onboarding.Node
 	for _, pKey := range projectOrder {
 		p := projects[pKey]
@@ -98,7 +101,7 @@ func BuildForest(cohort []PreparedSessionListing, ingested map[string]bool, rela
 			ID:        p.identity.CohortKey.String(),
 			Kind:      onboarding.NodeKindProject,
 			Label:     labels[pKey],
-			Candidate: projectCandidate(representative, p.rows),
+			Candidate: projectCandidate(representative, p.rows, saved[pKey]),
 			State:     onboarding.NodeStateNone,
 		}
 		sort.Strings(p.order)
@@ -155,12 +158,18 @@ type projectAgg struct {
 	branches map[string]*branchAgg
 }
 
-func projectCandidate(row PreparedSessionListing, rows []PreparedSessionListing) ingest.DiscoveryCandidate {
+// projectCandidate is the identity a saved choice of the project carries. A
+// project with no name of its own is saved under savedName, never under the
+// label, so a label can change without losing a choice.
+func projectCandidate(row PreparedSessionListing, rows []PreparedSessionListing, savedName string) ingest.DiscoveryCandidate {
 	candidate := ingest.DiscoveryCandidate{
 		GitRemote:          row.Listing.GitRemote,
 		ProjectName:        normalizedProjectName(row.Listing),
 		RemoteMultiplicity: row.Candidate.RemoteMultiplicity,
 		NameMultiplicity:   row.Candidate.NameMultiplicity,
+	}
+	if candidate.ProjectName == "" {
+		candidate.ProjectName = savedName
 	}
 	if clonePath, unique := UniqueClonePath(rows); unique {
 		candidate.ClonePath = clonePath
@@ -182,6 +191,7 @@ func sessionNode(row PreparedSessionListing, counts SubagentRelation, parentID s
 		Labels:     onboarding.Labels{Location: row.RepositoryIdentity.GitDirectory.String()},
 		Harness:    defaults.Harness(sess.Harness),
 		SessionID:  sess.SessionID,
+		Date:       sess.Date,
 		ChildCount: countSubagents(sess.SubagentIDs, counts, map[string]bool{sess.SessionID: true}),
 		Candidate:  row.Candidate,
 		State:      onboarding.NodeStateNone,
@@ -217,7 +227,10 @@ func UniqueClonePath(rows []PreparedSessionListing) (ingest.ClonePath, bool) {
 	return clonePath, clonePath != ""
 }
 
-func projectLabels(order []string, projects map[string]*projectAgg) map[string]string {
+// savedProjectNames names each project the way configuration files already do.
+// Saved choices hold these strings, so this must keep returning what it always
+// has. It is not for display: see projectLabels.
+func savedProjectNames(order []string, projects map[string]*projectAgg) map[string]string {
 	labels := make(map[string]string, len(order))
 	pathGroups := map[string][]string{}
 	for _, key := range order {
@@ -254,6 +267,100 @@ func projectLabels(order []string, projects map[string]*projectAgg) map[string]s
 		}
 	}
 	return labels
+}
+
+// projectLabels names each project for a person: "owner/repository" when it has
+// a remote, and its folder, like "~/code/notes", when it has none. Projects that
+// would share a name also get the remote's host, or else their folder.
+func projectLabels(order []string, projects map[string]*projectAgg, home string) map[string]string {
+	folders := make(map[string]ingest.ClonePath, len(order))
+	all := make([]ingest.ClonePath, 0, len(order))
+	hosted := make(map[string]string, len(order))
+	sharing := map[string][]string{}
+	labels := make(map[string]string, len(order))
+	for _, key := range order {
+		folders[key] = representativeClonePath(projects[key].rows, projects[key].identity.GitDirectory)
+		all = append(all, folders[key])
+	}
+	for _, key := range order {
+		remote, ok := projectlabel.FromRemote(ProjectRepresentative(projects[key].rows).Listing.GitRemote)
+		if !ok {
+			labels[key] = folderLabel(folders[key], all, home)
+			continue
+		}
+		hosted[key] = remote
+		_, repository, _ := strings.Cut(remote, ":")
+		sharing[repository] = append(sharing[repository], key)
+	}
+	for repository, keys := range sharing {
+		hosts := map[string]int{}
+		for _, key := range keys {
+			hosts[hosted[key]]++
+		}
+		for _, key := range keys {
+			label := repository
+			if len(hosts) > 1 {
+				label = hosted[key]
+			}
+			if hosts[hosted[key]] > 1 {
+				label = fmt.Sprintf("%s (%s)", label, folderLabel(folders[key], all, home))
+			}
+			labels[key] = label
+		}
+	}
+	return labels
+}
+
+// folderLabelParts is how many folders a label shows before it leaves out the
+// ones in the middle.
+const folderLabelParts = 3
+
+// folderLabel shortens a folder for display. The person's own folder is "~". A
+// deep folder keeps only its end, long enough to differ from every other.
+func folderLabel(folder ingest.ClonePath, all []ingest.ClonePath, home string) string {
+	short := homeRelative(folder.String(), home)
+	separator := string(filepath.Separator)
+	if len(strings.Split(strings.Trim(strings.TrimPrefix(short, "~"), separator), separator)) <= folderLabelParts {
+		return short
+	}
+	end := selectionprojection.ShortestDistinctCloneSuffix(folder, all)
+	if strings.HasPrefix(end, "…") {
+		return short // Only the whole path tells it apart.
+	}
+	if strings.HasPrefix(short, "~") {
+		return "~" + separator + "…" + separator + end
+	}
+	return "…" + separator + end
+}
+
+// homeFolder is the person's own folder as a resolved path, which is how the
+// folders of a forest are written. It is empty when there is none.
+func homeFolder() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		return resolved
+	}
+	return home
+}
+
+// DisplayFolder writes a resolved folder with "~" for the person's own folder.
+func DisplayFolder(path string) string { return homeRelative(path, homeFolder()) }
+
+// homeRelative writes a path inside home with "~".
+func homeRelative(path, home string) string {
+	if home == "" {
+		return path
+	}
+	if path == home {
+		return "~"
+	}
+	if inside, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok {
+		return "~" + string(filepath.Separator) + inside
+	}
+	return path
 }
 
 func representativeClonePath(rows []PreparedSessionListing, fallback ingest.RepositoryPath) ingest.ClonePath {

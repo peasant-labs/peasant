@@ -25,11 +25,14 @@ requiredNames:
   - a-list-that-goes-on-above-says-so
   - a-list-that-fits-says-nothing
   - a-saved-choice-shows-what-is-out
+  - left-out-and-enter-stay-apart
+  - a-gap-keeps-the-import-row-apart
+  - a-short-window-gives-up-that-gap
 cases:
   - name: opens-on-the-first-project-with-everything-in
-    wantCursor: "github.com:acme/billing-api"
+    wantCursor: acme/billing-api
     wantChosen: 12
-    wantShown: ["harness   all 12", "claude code 6", "codex 3", "▾ github.com:acme/billing-api", "8 of 8", "import 12 sessions"]
+    wantShown: ["harness   all 12", "claude code 6", "codex 3", "▾ acme/billing-api", "8 of 8", "import 12 sessions"]
     wantHidden: ["leave out"]
   - name: enter-leaves-one-session-out
     press: [/, retry backoff, enter, down, down, enter]
@@ -61,7 +64,7 @@ cases:
   - name: filter-by-harness-narrows-the-list
     press: [f]
     wantShown: ["claude code 6", "Draft the refunds endpoint"]
-    wantHidden: ["Explain the ledger migration", "▾ notes"]
+    wantHidden: ["Explain the ledger migration", "▾ ~/code/notes"]
   - name: all-or-none-changes-only-what-is-shown
     press: [f, a]
     wantChosen: 6
@@ -71,15 +74,15 @@ cases:
     wantHidden: ["fix/rounding", "feat/refunds"]
   - name: turning-branches-off-on-a-branch-moves-to-its-project
     press: [down, shift+b]
-    wantCursor: "github.com:acme/billing-api"
+    wantCursor: acme/billing-api
   - name: collapse-all-shows-projects-only
     press: [ctrl+o]
-    wantShown: ["▸ github.com:acme/billing-api", "▸ notes"]
+    wantShown: ["▸ acme/billing-api", "▸ ~/code/notes"]
     wantHidden: ["fix/rounding", "Load the charts on demand"]
   - name: left-folds-the-group-around-a-session
     press: [shift+b, down, down, left]
-    wantCursor: "github.com:acme/billing-api"
-    wantShown: ["▸ github.com:acme/billing-api"]
+    wantCursor: acme/billing-api
+    wantShown: ["▸ acme/billing-api"]
     wantHidden: ["Draft the refunds endpoint"]
   - name: search-narrows-while-typing
     press: [/, retry]
@@ -113,7 +116,7 @@ cases:
     press: [shift+g]
     wantCursor: Load the charts on demand
     wantShown: ["Load the charts on demand", "import 12 sessions"]
-    wantHidden: ["▾ github.com:acme/billing-api"]
+    wantHidden: ["▾ acme/billing-api"]
   - name: a-list-that-goes-on-below-says-so
     height: 14
     wantShown: ["more below"]
@@ -129,3 +132,12 @@ cases:
     saved: "version: 1\nselection:\n  mode: selected\n  harnesses:\n    codex: {sessions: [ses_notesIndex]}\n"
     wantChosen: 1
     wantShown: ["0 of 8", "1 of 1", "import 1 session"]
+  - name: left-out-and-enter-stay-apart
+    press: [down, down, enter]
+    wantShown: ["leave out  enter"]
+  - name: a-gap-keeps-the-import-row-apart
+    height: 14
+    wantShown: ["more below\n\n  import 12 sessions"]
+  - name: a-short-window-gives-up-that-gap
+    height: 13
+    wantShown: ["more below\n  import 12 sessions"]

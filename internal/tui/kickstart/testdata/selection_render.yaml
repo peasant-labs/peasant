@@ -45,7 +45,7 @@ renderAssertions:
     - case: default-dark
       wantContains:
         [+ 2 child sessions, already imported, harness, claude code, cursor,
-         "project: github.com:acme/tool", "git directory: /fixtures/claude/acme-tool"]
+         "1 Git branch, 2 sessions", /fixtures/claude/acme-tool]
       wantMissing: [child subagent, grandchild subagent]
     - case: narrowed-dark
       wantContains: [+ 2 child sessions, claude code]
@@ -55,10 +55,10 @@ renderAssertions:
       wantMissing: [claude code 3]
     - case: session-cursor-dark
       wantContains:
-        ["harness: claude code", you, please refactor the ingest pipeline, os.Rename]
-      wantMissing: [imported session]
+        [imported session, claude code, Git branch main, you, please refactor the ingest pipeline, os.Rename]
+      wantMissing: ["harness:"]
     - case: session-cursor-narrow
-      wantContains: ["harness: claude code", please refactor the ingest]
+      wantContains: [claude code, Git branch main, please refactor the ingest]
       wantMissing: [child sessions, already imported]
     - case: search-editing-dark
       wantContains: ["search: a▏", "backspace: delete", "enter: keep filter", "esc: clear filter"]
@@ -114,7 +114,7 @@ previewAssertions:
     # Scrolled past the prose at the top of the body, so the first words are no
     # longer on screen and the code below them is.
     - case: preview-scrolled-dark
-      wantVisible: [os.Rename, assistant, write to a temp directory first]
+      wantVisible: [os.Rename, claude code, write to a temp directory first]
       wantMissing: [please refactor]
       wantFocusMarker: right
 listings:

@@ -43,9 +43,15 @@ func NewTextField(t theme.Theme, placeholder string) TextField {
 	return TextField{theme: t, inner: ti, width: TextFieldMinSize.Width}
 }
 
-// SetPrompt replaces the mark before the text. It counts toward the field's
+// SetPrompt replaces the mark before the text, and its style while the field has
+// the keyboard. It counts toward the field's
 // width, so call it before SetSize.
-func (f *TextField) SetPrompt(prompt string) { f.inner.Prompt = prompt }
+func (f *TextField) SetPrompt(prompt string, focused lipgloss.Style) {
+	f.inner.Prompt = prompt
+	styles := f.inner.Styles()
+	styles.Focused.Prompt = focused
+	f.inner.SetStyles(styles)
+}
 
 // Focus gives the field keyboard focus and returns the cursor-blink command
 // the wrapped input starts on focus.

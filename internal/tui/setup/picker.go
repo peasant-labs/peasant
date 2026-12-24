@@ -21,10 +21,12 @@ import (
 const importRow = " import"
 
 // listChrome is the rows above the list: search, its rule, harnesses, a gap.
-// listFoot is the gap and the import row below it.
+// listFoot is what is below it: how much is out of view, a gap, the import row.
+// A list shorter than roomyList gives up that gap for one more session.
 const (
 	listChrome = 4
-	listFoot   = 2
+	listFoot   = 3
+	roomyList  = 14
 )
 
 // picker is the list of sessions to import: search, harness filter, projects,
@@ -73,7 +75,7 @@ func newPicker(t theme.Theme, forest onboarding.Forest) *picker {
 		chosen: map[string]bool{}, folded: map[string]bool{}, branches: true,
 		search: kit.NewTextField(t, "search sessions"),
 	}
-	p.search.SetPrompt("› ")
+	p.search.SetPrompt("› ", p.look.amberStrong)
 	seen := map[defaults.Harness]bool{}
 	p.nodes = make([]onboarding.Node, len(forest.Nodes))
 	for i, node := range forest.Nodes {
@@ -252,7 +254,7 @@ func (p *picker) Focused() bool { return p.focused }
 
 func (p *picker) SetSize(width, height int) {
 	p.width, p.height = min(width, listWidth), height
-	p.search.SetSize(max(p.width-16, 10), 1)
+	p.search.SetSize(max(p.columns().value-1, 10), 1)
 }
 
 // HighlightedID is the row whose preview is shown.
@@ -359,8 +361,14 @@ func (p *picker) clearSearch() {
 	p.settle()
 }
 
-// filtered reports whether a kept search narrows the list.
-func (p *picker) filtered() bool { return !p.searching() && p.query() != "" }
+// filtered reports whether a kept search or a harness narrows the list.
+func (p *picker) filtered() bool { return !p.searching() && (p.query() != "" || p.only != "") }
+
+// clearFilters brings every session back.
+func (p *picker) clearFilters() {
+	p.only = ""
+	p.clearSearch()
+}
 
 func (p *picker) cursorToTop() {
 	if rows := p.rows(); len(rows) > 0 {
@@ -446,14 +454,21 @@ func (p *picker) settle() {
 	p.cursor = rows[0].node.ID
 }
 
-func (p *picker) listHeight() int { return max(p.height-listChrome-listFoot, 1) }
+func (p *picker) listHeight() int { return max(p.height-listChrome-p.foot(), 1) }
+
+func (p *picker) foot() int {
+	if p.height < roomyList {
+		return listFoot - 1
+	}
+	return listFoot
+}
 
 // columns are where a row's harness, value and enter hint start.
 type columns struct{ harness, value, enter int }
 
 func (p *picker) columns() columns {
-	c := columns{enter: p.width - 6}
-	c.value = c.enter - 10
+	c := columns{enter: p.width - 5}
+	c.value = c.enter - 11
 	c.harness = c.value - 13
 	return c
 }
@@ -483,7 +498,11 @@ func (p *picker) View() string {
 	out = append(out, list...)
 	// The import row follows the list, and stays on the last row once the list
 	// fills the page.
-	out = append(out, p.beyond(len(rows)-p.offset-height, "below"), p.importLine())
+	out = append(out, p.beyond(len(rows)-p.offset-height, "below"))
+	if p.foot() == listFoot {
+		out = append(out, "")
+	}
+	out = append(out, p.importLine())
 	return strings.Join(out, "\n")
 }
 
@@ -502,7 +521,7 @@ func (p *picker) searchLine() string {
 	case p.searching():
 		text = p.search.View()
 	case p.query() != "":
-		text = p.look.amberStrong.Render("› ") + p.look.ink.Render(p.search.Value())
+		text = p.look.amberStrong.Render("› ") + p.look.strong.Render(p.search.Value())
 	}
 	if p.query() == "" {
 		return text
@@ -513,7 +532,8 @@ func (p *picker) searchLine() string {
 		word = "match"
 	}
 	right := p.look.ink3.Render(fmt.Sprintf("%d %s", count, word))
-	return text + kit.Indent(max(p.width-lipgloss.Width(text)-lipgloss.Width(right), 1)) + right
+	column := min(p.columns().value, p.width-lipgloss.Width(right))
+	return text + kit.Indent(max(column-lipgloss.Width(text), 1)) + right
 }
 
 // harnessLine names every harness with its count, the one in force underlined.
@@ -528,7 +548,7 @@ func (p *picker) harnessLine() string {
 	p.only = only
 	items := []string{p.facet("all", p.look.ink3, all, only == "")}
 	for _, harness := range p.harness {
-		items = append(items, p.facet(discovery.HarnessLabel(harness.String()), p.look.of(harness), counts[harness], only == harness))
+		items = append(items, p.facet(discovery.HarnessLabel(harness.String()), p.look.harness(harness), counts[harness], only == harness))
 	}
 	line := p.look.ink4.Render("harness") + kit.Indent(3) + strings.Join(items, kit.Indent(4))
 	if lipgloss.Width(line) > p.width {
@@ -545,7 +565,8 @@ func (p *picker) facet(name string, style lipgloss.Style, count int, current boo
 }
 
 func (p *picker) row(row listRow) string {
-	at := row.node.ID == p.cursor
+	// The search has the keyboard while someone types in it, so no row does.
+	at := row.node.ID == p.cursor && !p.searching()
 	if row.node.Kind == onboarding.NodeKindSession {
 		return p.sessionRow(row, at)
 	}
@@ -565,15 +586,19 @@ func (p *picker) row(row listRow) string {
 	if row.in == row.of {
 		count = p.look.done
 	}
-	left := kit.Indent(2*row.depth) + p.look.ink4.Render(fold) +
+	left := p.look.ink4.Render(fold) +
 		name.Render(ansi.Truncate(row.node.Label, max(c.value-2*row.depth-4, 1), "…"))
-	return p.placed(at, left, cell{c.value, count.Render(fmt.Sprintf("%d of %d", row.in, row.of))}, p.enter(at, c))
+	chosen := count.Render(fmt.Sprintf("%d of %d", row.in, row.of))
+	if p.searching() {
+		chosen = "" // The number of matches is above this column.
+	}
+	return p.placed(at, 2*row.depth, left, cell{c.value, chosen}, p.enter(at, c))
 }
 
 func (p *picker) sessionRow(row listRow, at bool) string {
 	c := p.columns()
 	chosen := p.chosen[row.node.ID]
-	title, harness := p.look.ink, p.look.of(row.node.Harness)
+	title, harness := p.look.ink, p.look.harness(row.node.Harness)
 	value, valueStyle := "import", p.look.done
 	if !chosen {
 		title, harness, value, valueStyle = p.look.ink4, p.look.ink4, "leave out", p.look.ink4
@@ -586,14 +611,14 @@ func (p *picker) sessionRow(row listRow, at bool) string {
 		title, mark = p.look.amberStrong, p.look.amberStrong.Render("› ")
 	}
 	room := max(c.harness-2*row.depth-4, 1)
-	left := kit.Indent(2*row.depth) + mark + p.matched(ansi.Truncate(row.node.Label, room, "…"), title)
-	return p.placed(at, left,
+	left := mark + p.matched(ansi.Truncate(row.node.Label, room, "…"), title)
+	return p.placed(at, 2*row.depth, left,
 		cell{c.harness, harness.Render(discovery.HarnessLabel(row.node.Harness.String()))},
-		cell{c.value, valueStyle.Render(value)}, p.enter(at, c))
+		cell{c.value, valueStyle.Render(value)}, p.enter(at && !row.node.Locked, c))
 }
 
 func (p *picker) enter(at bool, c columns) cell {
-	if !at || p.searching() {
+	if !at {
 		return cell{}
 	}
 	return cell{c.enter, p.look.ink4.Render(p.keys[keymap.ActionConfirm].Help().Key)}
@@ -614,19 +639,20 @@ type cell struct {
 	text   string
 }
 
-// placed puts cells at their columns after left, and shades the cursor's row.
-func (p *picker) placed(at bool, left string, cells ...cell) string {
+// placed starts a row at its indent, puts cells at their columns after it, and
+// shades the cursor's row.
+func (p *picker) placed(at bool, start int, left string, cells ...cell) string {
 	text := left
 	for _, c := range cells {
 		if c.text == "" {
 			continue
 		}
-		text += kit.Indent(max(c.column-lipgloss.Width(text), 1)) + c.text
+		text += kit.Indent(max(c.column-start-lipgloss.Width(text), 1)) + c.text
 	}
-	if !at {
-		return text
+	if at {
+		text = shaded(p.theme, text, p.width-start)
 	}
-	return shaded(p.theme, text, p.width)
+	return kit.Indent(start) + text
 }
 
 // shaded paints one row on the hover surface.

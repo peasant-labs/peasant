@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"sort"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/onboarding"
@@ -34,6 +35,22 @@ type PreviewContext struct {
 	Branches       []string
 	Branch         string
 	SessionCount   int
+	// LastUsed is when the newest of its sessions was last used, and Folder is
+	// where that session ran.
+	LastUsed time.Time
+	Folder   string
+}
+
+// GitBranchCount is how many Git branches the row covers. The row for sessions
+// without a Git branch is not one.
+func (c PreviewContext) GitBranchCount() int {
+	count := 0
+	for _, branch := range c.Branches {
+		if branch != branchlessPlaceholder {
+			count++
+		}
+	}
+	return count
 }
 
 // PreviewContexts returns project and branch metadata keyed by node ID. It
@@ -83,6 +100,8 @@ func previewContext(root onboarding.Node, selectedBranch *onboarding.Node, child
 	branchSet := map[string]struct{}{}
 	gitSet := map[string]struct{}{}
 	sessionCount := 0
+	var lastUsed time.Time
+	folder := ""
 	for _, child := range covered {
 		if child.Kind == onboarding.NodeKindBranch && child.Label != "" {
 			branchSet[child.Label] = struct{}{}
@@ -102,6 +121,12 @@ func previewContext(root onboarding.Node, selectedBranch *onboarding.Node, child
 		if gitDirectory := session.Labels.Location; gitDirectory != "" {
 			gitSet[gitDirectory] = struct{}{}
 		}
+		if session.Date.After(lastUsed) || folder == "" {
+			folder = session.Candidate.ClonePath.String()
+		}
+		if session.Date.After(lastUsed) {
+			lastUsed = session.Date
+		}
 	}
 	if len(remoteSet) == 0 {
 		if remote := previewRemote(root.Candidate.GitRemote); remote != "" {
@@ -118,6 +143,8 @@ func previewContext(root onboarding.Node, selectedBranch *onboarding.Node, child
 		Branches:       sortedValues(branchSet),
 		Branch:         branchName,
 		SessionCount:   sessionCount,
+		LastUsed:       lastUsed,
+		Folder:         folder,
 	}
 }
 

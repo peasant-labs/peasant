@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
@@ -173,6 +176,14 @@ func WithSessionMoreTurns(more SessionMoreTurnsFunc, hasMore SessionHasMoreFunc)
 	}
 }
 
+// WithPreviewClock sets the time dates are written against: one in the same year
+// needs no year.
+func WithPreviewClock(now func() time.Time) ListingPreviewOption {
+	return func(preview *ListingPreview) {
+		preview.now = now
+	}
+}
+
 // WithListingPreviewContextSource enables project and branch detail bodies from
 // the exact scanner forest that supplied the highlighted row.
 func WithListingPreviewContextSource(source ListingPreviewContextSource) ListingPreviewOption {
@@ -196,8 +207,8 @@ const notASessionBody = "select a session to preview it."
 // ListingPreview is the preview source the selection tree renders beside its
 // rows: for the highlighted session it shows the WHOLE recorded transcript -
 // role-tagged turns, prose and fenced code laid out through the shared
-// markdown renderer - under a short header naming the session's project,
-// harness, and branch.
+// markdown renderer - under its title, harness, date and Git branch. A project
+// or a Git branch gets a few facts about what it holds.
 //
 // The header comes from the SAME discovery listing the tree was folded from,
 // and the turns come from the local store. A row that is not a session, and a
@@ -229,6 +240,7 @@ type ListingPreview struct {
 	// it, the last chunk landing would take the draw bound back and hide most of
 	// what the reader had just spent scrolls loading.
 	extended map[string]bool
+	now      func() time.Time
 }
 
 // NewListingPreview builds the selection step's preview over the discovery
@@ -247,6 +259,7 @@ func NewListingPreview(th theme.Theme, sessions []ftue.SessionListing, turns Ses
 		renderer: transcriptview.New(th),
 		th:       th,
 		extended: map[string]bool{},
+		now:      time.Now,
 	}
 	for _, opt := range opts {
 		opt(preview)
@@ -330,16 +343,16 @@ func (p *ListingPreview) load(id string, read func(string) ([]ingest.Turn, bool,
 	if !ok {
 		if p.contexts != nil {
 			if context, found := p.contexts.ListingPreviewContext(id); found {
-				lines := discovery.RepositoryPreviewLines(context, previewMetadataValue)
-				if context.Kind == ListingPreviewProject && len(p.discoveryNotes) > 0 {
-					lines = append(append([]string{"discovery notes"}, p.discoveryNotes...), lines...)
+				body := listingContextBody{th: p.th, context: context, now: p.now()}
+				if context.Kind == ListingPreviewProject {
+					body.notes = p.discoveryNotes
 				}
-				return listingContextBody{th: p.th, lines: lines}, false, nil
+				return body, false, nil
 			}
 		}
 		return sessionBody{th: p.th, note: notASessionBody}, false, nil
 	}
-	body := sessionBody{th: p.th, header: headerLines(sess)}
+	body := sessionBody{th: p.th, session: sess, turns: sess.TurnCount, now: p.now()}
 	if p.turns == nil {
 		// No reader at all: nothing can say more than that the store does not
 		// hold the session yet.
@@ -375,11 +388,15 @@ func (p *ListingPreview) load(id string, read func(string) ([]ingest.Turn, bool,
 		body.note = emptyNote(sess)
 		return body, false, nil
 	}
-	body.transcript = p.document(id, recorded)
+	body.transcript = p.document(id, recorded).SpokenBy(ingest.Harness(sess.Harness))
 	if p.notice != nil && !more {
 		body.notice = p.notice(id)
 	}
 	body.endNotice = endNotice
+	if whole := !more && !p.Continuable(id) && body.notice == "" && endNotice == ""; body.turns == 0 && whole {
+		// A scan doesn't count turns. The transcript does, once all of it is here.
+		body.turns = ingest.ConversationTurnCount(recorded)
+	}
 	return body, more, nil
 }
 
@@ -425,41 +442,82 @@ func previewMetadataValue(value string) string {
 	return strings.Join(strings.Fields(mdrender.Sanitize(value)), " ")
 }
 
+// previewDate writes a day in the pane's lowercase chrome, with its year only
+// when that isn't this year.
+func previewDate(date, now time.Time) string {
+	date, now = date.Local(), now.Local()
+	format := "Jan 2"
+	if date.Year() != now.Year() {
+		format = "Jan 2, 2006"
+	}
+	return strings.ToLower(date.Format(format))
+}
+
+// harnessName is a harness's name in its own accent.
+func harnessName(th theme.Theme, harness string) string {
+	style := th.Styles().Base
+	if accent, ok := th.Palette.HarnessAccent(ingest.Harness(harness)); ok {
+		style = lipgloss.NewStyle().Foreground(th.Color(accent))
+	}
+	return style.Render(discovery.HarnessLabel(harness))
+}
+
+// previewTitle writes the name of what is previewed, whole.
+func previewTitle(th theme.Theme, title string, width int) string {
+	strong := lipgloss.NewStyle().Foreground(th.Color(th.Palette.InkStrong)).Bold(true)
+	return strong.Render(ansi.Wrap(previewMetadataValue(title), width, ""))
+}
+
+// listingContextBody says what a project or a Git branch holds.
 type listingContextBody struct {
-	th    theme.Theme
-	lines []string
+	th      theme.Theme
+	context ListingPreviewContext
+	notes   []string
+	now     time.Time
 }
 
 var _ kit.PreviewBody = listingContextBody{}
 
 func (b listingContextBody) Render(width int) string {
 	if width <= 0 {
-		return strings.Join(b.lines, "\n")
+		return ansi.Strip(b.Render(unboundedPreviewWidth))
 	}
-	styles := b.th.Styles()
-	lines := make([]string, 0, len(b.lines))
-	for _, line := range b.lines {
-		lines = append(lines, styles.Base.Render(ansi.Wrap(line, width, "")))
+	ink3 := lipgloss.NewStyle().Foreground(b.th.Color(b.th.Palette.Ink3))
+	name, holds := b.context.Project, ""
+	if b.context.Kind == ListingPreviewBranch {
+		name = b.context.Branch
+	} else if branches := b.context.GitBranchCount(); branches == 1 {
+		holds = "1 Git branch, "
+	} else if branches > 1 {
+		holds = fmt.Sprintf("%d Git branches, ", branches)
+	}
+	holds += fmt.Sprintf("%d %s", b.context.SessionCount, defaults.SessionWord(b.context.SessionCount))
+	lines := []string{previewTitle(b.th, name, width), ink3.Render(ansi.Truncate(holds, width, "…"))}
+	if len(b.context.Harnesses) > 0 {
+		names := make([]string, len(b.context.Harnesses))
+		for i, harness := range b.context.Harnesses {
+			names[i] = harnessName(b.th, harness)
+		}
+		lines = append(lines, ansi.Wrap(strings.Join(names, ink3.Render(", ")), width, ""))
+	}
+	if !b.context.LastUsed.IsZero() {
+		lines = append(lines, ink3.Render(ansi.Truncate("last used "+previewDate(b.context.LastUsed, b.now), width, "…")))
+	}
+	if b.context.Folder != "" {
+		lines = append(lines, ink3.Render(kit.CutMiddle(previewMetadataValue(discovery.DisplayFolder(b.context.Folder)), width)))
+	}
+	if len(b.notes) > 0 {
+		lines = append(lines, "")
+		for _, note := range append([]string{"discovery notes"}, b.notes...) {
+			lines = append(lines, b.th.Styles().Base.Render(ansi.Wrap(note, width, "")))
+		}
 	}
 	return strings.Join(lines, "\n")
 }
 
-// headerLines names the highlighted session in the pane's own lowercase chrome.
-//
-// It does NOT repeat the session title. A title is derived from the session's
-// first user message, and that message is the first thing the transcript below
-// renders - printing both put the same sentence on screen twice, which is what
-// this header replaced.
-func headerLines(sess ftue.SessionListing) []string {
-	lines := []string{fmt.Sprintf("harness: %s", discovery.HarnessLabel(sess.Harness))}
-	if sess.ProjectName != "" {
-		lines = append(lines, fmt.Sprintf("project: %s", sess.ProjectName))
-	}
-	if sess.Branch != "" {
-		lines = append(lines, fmt.Sprintf("branch: %s", sess.Branch))
-	}
-	return lines
-}
+// unboundedPreviewWidth lays a body out without a pane, where no line needs to
+// be cut.
+const unboundedPreviewWidth = 1 << 12
 
 // sessionBody is one loaded preview: the header chrome, and then EITHER the
 // recorded transcript or a plain explanation of why there is none.
@@ -468,8 +526,11 @@ func headerLines(sess ftue.SessionListing) []string {
 // that had to switch between two body types would be re-deriving that at every
 // draw.
 type sessionBody struct {
-	th         theme.Theme
-	header     []string
+	th      theme.Theme
+	session ftue.SessionListing
+	// turns is how many turns the session has, or zero when nobody counted.
+	turns      int
+	now        time.Time
 	transcript transcriptview.Document
 	// notice stands WITH the transcript rather than instead of it: it says what
 	// the loaded turns leave out. note replaces a transcript that is not there.
@@ -483,6 +544,29 @@ type sessionBody struct {
 
 var _ kit.PreviewBody = sessionBody{}
 
+// head names the session: its title, its harness with its date and turns, and
+// its Git branch.
+func (b sessionBody) head(width int) string {
+	ink3 := lipgloss.NewStyle().Foreground(b.th.Color(b.th.Palette.Ink3))
+	facts := harnessName(b.th, b.session.Harness)
+	if !b.session.Date.IsZero() {
+		facts += kit.Indent(3) + ink3.Render(previewDate(b.session.Date, b.now))
+	}
+	if b.turns > 0 {
+		word := "turns"
+		if b.turns == 1 {
+			word = "turn"
+		}
+		facts += kit.Indent(3) + ink3.Render(fmt.Sprintf("%d %s", b.turns, word))
+	}
+	lines := []string{previewTitle(b.th, sessionLabel(b.session), width), ansi.Truncate(facts, width, "…")}
+	if b.session.Branch != "" {
+		branch := lipgloss.NewStyle().Foreground(b.th.Color(b.th.Palette.Ink4)).Render("Git branch ") + ink3.Render(previewMetadataValue(b.session.Branch))
+		lines = append(lines, ansi.Truncate(branch, width, "…"))
+	}
+	return strings.Join(lines, "\n")
+}
+
 // headerSeparator ends the pane's own chrome: one blank line between what the
 // pane wrote about the session and the conversation the session recorded.
 const headerSeparator = "\n\n"
@@ -494,13 +578,9 @@ func (b sessionBody) Render(width int) string {
 		return b.plain()
 	}
 	styles := b.th.Styles()
-	var parts []string
-	if len(b.header) > 0 {
-		head := make([]string, 0, len(b.header))
-		for _, line := range b.header {
-			head = append(head, styles.Muted.Render(ansi.Truncate(line, width, "")))
-		}
-		parts = append(parts, strings.Join(head, "\n"))
+	parts := []string{}
+	if b.session.SessionID != "" {
+		parts = append(parts, b.head(width))
 	}
 	if b.notice != "" {
 		parts = append(parts, styles.Muted.Render(ansi.Wrap(b.notice, width, "")))
@@ -528,9 +608,9 @@ func (b sessionBody) Render(width int) string {
 // transcript or the plain note - mirroring [textBody.Render]'s width<=0
 // short-circuit.
 func (b sessionBody) plain() string {
-	var parts []string
-	if len(b.header) > 0 {
-		parts = append(parts, strings.Join(b.header, "\n"))
+	parts := []string{}
+	if b.session.SessionID != "" {
+		parts = append(parts, ansi.Strip(b.head(unboundedPreviewWidth)))
 	}
 	if b.notice != "" {
 		parts = append(parts, b.notice)

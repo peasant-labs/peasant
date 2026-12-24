@@ -3,6 +3,7 @@ package onboarding
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -161,9 +162,11 @@ type Node struct {
 	Harness    defaults.Harness
 	SessionID  string
 	ChildCount int
-	Candidate  ingest.DiscoveryCandidate
-	State      NodeState
-	Locked     bool
+	// Date is when a session was last used. Group rows have none.
+	Date      time.Time
+	Candidate ingest.DiscoveryCandidate
+	State     NodeState
+	Locked    bool
 	// ExplicitBranch is editor provenance: a saved rule named branches, so a
 	// later derive must not widen those branches to every branch.
 	ExplicitBranch bool

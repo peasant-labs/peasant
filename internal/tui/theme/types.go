@@ -11,6 +11,8 @@ package theme
 import (
 	"fmt"
 	"image/color"
+
+	"github.com/peasant-labs/peasant/internal/defaults"
 )
 
 // Mode selects which side of a ColorPair a component renders. It is the
@@ -76,5 +78,24 @@ func (c ColorPair) For(mode Mode) color.Color {
 				"fix: construct the Mode via theme.ModeDark/theme.ModeLight (or theme.New with a validated config.Theme), "+
 				"never a bare string.",
 			mode))
+	}
+}
+
+// HarnessAccent is fairtrade's accent for a harness's name. ok is false for a
+// harness that has none, which is drawn like any other text.
+func (p Palette) HarnessAccent(harness defaults.Harness) (accent ColorPair, ok bool) {
+	switch harness {
+	case defaults.HarnessClaudeCode:
+		return p.Amber, true
+	case defaults.HarnessCursor:
+		return p.Clay, true
+	case defaults.HarnessCodex:
+		return p.Olive, true
+	case defaults.HarnessOpenCode:
+		return p.Mauve, true
+	case defaults.HarnessGeminiCLI:
+		return p.Teal, true
+	default:
+		return ColorPair{}, false
 	}
 }

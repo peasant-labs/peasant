@@ -894,7 +894,7 @@ func TestKickstartPreflightRootFailureNamesTheFallback(t *testing.T) {
 // TestKickstartPreview_WithoutAStoreStillNamesSessions proves the first-run
 // path: with no database on disk yet, openKickstartStore yields no store and a
 // no-op close, and the preview still names each discovered session by its
-// harness and project and says it is not imported - which is exactly true
+// title, harness and Git branch and says it is not imported - which is exactly true
 // before the first import.
 func TestKickstartPreview_WithoutAStoreStillNamesSessions(t *testing.T) {
 	t.Parallel()
@@ -914,7 +914,7 @@ func TestKickstartPreview_WithoutAStoreStillNamesSessions(t *testing.T) {
 		t.Fatalf("preview body without a store: %v", err)
 	}
 	got := flattenPane(body.Render(doc.Width))
-	for _, want := range []string{"harness: claude code", "project: acme/tool", "not imported yet"} {
+	for _, want := range []string{"imported session claude code", "Git branch main", "not imported yet"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("preview must contain %q; got:\n%s", want, got)
 		}
@@ -943,7 +943,7 @@ func TestKickstartPreview_WithoutAStoreReadsTheHarnessTranscript(t *testing.T) {
 		t.Fatalf("preview a discovered session with no store: %v", err)
 	}
 	got := flattenPane(body.Render(doc.Width))
-	for _, want := range []string{"harness: claude code", "you", "please refactor the ingest pipeline"} {
+	for _, want := range []string{"fresh session claude code", "you", "please refactor the ingest pipeline"} {
 		if !strings.Contains(got, needle(want)) {
 			t.Errorf("preview must contain %q; got:\n%s", want, got)
 		}

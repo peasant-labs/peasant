@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/lipgloss/v2"
 
@@ -35,6 +36,7 @@ type previewBodyCase struct {
 // previewBodyDocument is the whole fixture plus its row-count guard. Stored maps
 // a session id to the RECORDED TURNS the local store holds for it.
 type previewBodyDocument struct {
+	Now               time.Time                         `yaml:"now"`
 	ExpectedCaseCount int                               `yaml:"expectedCaseCount"`
 	Repositories      []repositoryPathFixture           `yaml:"repositories"`
 	Listings          []ftue.SessionListing             `yaml:"listings"`
@@ -153,8 +155,7 @@ func needle(s string) string { return strings.Join(strings.Fields(s), " ") }
 // fixture listing: an imported session shows its WHOLE recorded transcript,
 // role tags and highlighted code included, a not-yet-imported one says so
 // plainly, a session with no branch omits the branch line, and a project or
-// branch row explains what to highlight instead. No case shows the session
-// title, which the transcript's own first turn already says.
+// branch row says what it holds.
 func TestListingPreview_BodyPerRowKind(t *testing.T) {
 	t.Parallel()
 	doc := loadPreviewBodies(t)
@@ -180,6 +181,7 @@ func TestListingPreview_BodyPerRowKind(t *testing.T) {
 				doc.Listings,
 				storedTurns(t, doc),
 				kickstart.WithListingPreviewContextSource(source),
+				kickstart.WithPreviewClock(func() time.Time { return doc.Now }),
 			)
 			highlight := previewHighlightID(t, roots, c)
 			body, err := preview.Body(highlight)
@@ -369,7 +371,7 @@ func TestListingPreview_ReadFailureSurfaces(t *testing.T) {
 
 // TestListingPreview_NoStoreStillNamesTheSession proves the first-run path: with
 // no local store at all the preview still names the highlighted session by its
-// harness and project and says it is not imported yet, rather than failing or
+// title, harness and Git branch and says it is not imported yet, rather than failing or
 // rendering blank.
 func TestListingPreview_NoStoreStillNamesTheSession(t *testing.T) {
 	t.Parallel()
@@ -381,7 +383,7 @@ func TestListingPreview_NoStoreStillNamesTheSession(t *testing.T) {
 		t.Fatalf("load preview: %v", err)
 	}
 	got := flattenPane(body.Render(50))
-	for _, want := range []string{"harness: claude code", "project: acme/tool", "not imported yet"} {
+	for _, want := range []string{doc.Listings[0].Title, "claude code", "Git branch main", "not imported yet"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("preview must contain %q; got:\n%s", want, got)
 		}
