@@ -408,11 +408,21 @@ func (p *Program) sessionOptions() []option {
 		}
 	}
 	rows := []option{all, {id: chooseSome, label: "choose which ones"}, skip}
-	if chosen := p.choice.chosen(); len(chosen) > 0 && !slices.Equal(chosen, unlocked(offered)) {
+	if saved := p.savedChoice(offered); saved > 0 {
 		// Enter on the first row must not undo a choice made before.
-		rows = append([]option{{id: chooseSaved, label: fmt.Sprintf("import the %d you chose before", len(chosen))}}, rows...)
+		rows = append([]option{{id: chooseSaved, label: fmt.Sprintf("import the %d you chose before", saved)}}, rows...)
 	}
 	return rows
+}
+
+// savedChoice counts the sessions of a choice made before, or is 0 when there
+// is none or it is the same as importing all that is offered.
+func (p *Program) savedChoice(offered []onboarding.Node) int {
+	chosen := p.choice.chosen()
+	if slices.Equal(chosen, unlocked(offered)) {
+		return 0
+	}
+	return len(chosen)
 }
 
 func (p *Program) sessionsPage(out *page) {
@@ -444,11 +454,16 @@ func (p *Program) sessionsPage(out *page) {
 		count := len(offered)
 		b.text(p.look.strong, 0, fmt.Sprintf("%d %s found on this computer", count, defaults.SessionWord(count)))
 		b.text(p.look.ink3, 0, p.foundIn(offered))
-		switch {
-		case apart == 1:
-			b.text(p.look.ink3, 0, "1 more has no project folder on this computer. choose it in the list, or it stays out.")
-		case apart > 1:
-			b.text(p.look.ink3, 0, fmt.Sprintf("%d more have no project folder on this computer. choose them in the list, or they stay out.", apart))
+		if apart > 0 {
+			has, stay := "1 more has", " choose it in the list, or it stays out."
+			if apart > 1 {
+				has, stay = fmt.Sprintf("%d more have", apart), " choose them in the list, or they stay out."
+			}
+			if p.savedChoice(offered) > 0 {
+				// The choice made before may hold some of them.
+				stay = ""
+			}
+			b.text(p.look.ink3, 0, has+" no project folder on this computer."+stay)
 		}
 	}
 	if p.notice != "" {

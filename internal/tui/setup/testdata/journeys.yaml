@@ -53,6 +53,7 @@ requiredNames:
   - a-saved-choice-that-contradicts-itself
   - one-session-found
   - some-project-folders-are-gone
+  - a-saved-choice-holds-some-without-a-folder
   - importing-all-leaves-out-what-has-no-folder
   - one-session-has-a-folder
   - every-project-folder-is-gone
@@ -414,6 +415,12 @@ cases:
       - "2 more have no project folder on this computer. choose them in the list, or they stay out."
       - "› import all 10"
       - choose which ones
+  - name: a-saved-choice-holds-some-without-a-folder
+    config: "version: 1\nselection:\n  mode: selected\n  autoIngestNewBranches: false\n  harnesses:\n    codex: {sessions: [ses_ledgerNotes, ses_notesIndex]}\n"
+    gone: [/home/wren/code/notes]
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown: ["1 more has no project folder on this computer.", "› import the 2 you chose before", import all 11]
+    wantHidden: [stays out]
   - name: importing-all-leaves-out-what-has-no-folder
     gone: [/home/wren/code/web-dashboard, /home/wren/code/notes, /home/wren/code/cli]
     press: [down, enter, enter, down, down, enter, enter, enter]
