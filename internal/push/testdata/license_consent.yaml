@@ -26,18 +26,18 @@ cases:
     configured: "CC-BY-4.0"
     want_license: "CC0-1.0"
     want_explicit: true
-    line: "this push will publish under CC0 1.0, including the published sessions it updates."
+    line: "this will publish under CC0 1.0, including the published sessions it updates."
   - name: flag-without-default
     run_license: "CC-BY-SA-4.0"
     change_license: true
     configured: ""
     want_license: "CC-BY-SA-4.0"
     want_explicit: true
-    line: "this push will publish under CC BY-SA 4.0, including the published sessions it updates."
+    line: "this will publish under CC BY-SA 4.0, including the published sessions it updates."
   - name: flag-cc-by
     run_license: "CC-BY-4.0"
     change_license: true
     configured: ""
     want_license: "CC-BY-4.0"
     want_explicit: true
-    line: "this push will publish under CC BY 4.0, including the published sessions it updates."
+    line: "this will publish under CC BY 4.0, including the published sessions it updates."

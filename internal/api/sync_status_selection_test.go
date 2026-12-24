@@ -16,7 +16,7 @@ import (
 func TestSyncIngestStatusKeepsExcludedInUnchanged(t *testing.T) {
 	t.Parallel()
 	h := &syncHandler{}
-	h.ingestResult = &ingest.PipelineResult{Summary: ingest.PipelineSummary{Unchanged: 2, ExcludedBySelection: 3}}
+	h.finishIngest(&ingest.PipelineResult{Summary: ingest.PipelineSummary{Unchanged: 2, ExcludedBySelection: 3}}, &builtIngest{})
 	rec := httptest.NewRecorder()
 	h.handleSyncIngestStatus(rec, httptest.NewRequest(http.MethodGet, "/api/v1/sync/ingest/status", nil))
 	var body struct {

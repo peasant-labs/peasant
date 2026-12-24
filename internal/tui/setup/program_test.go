@@ -5,10 +5,12 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unicode"
@@ -55,6 +57,10 @@ const (
 	// importMore brings more sessions than were chosen, and importPartly fewer.
 	importMore   outcome = "more"
 	importPartly outcome = "partly"
+	// importFull stores some sessions and then meets a full disk. importNoRoom
+	// can't even make its folder.
+	importFull   outcome = "full"
+	importNoRoom outcome = "no-room"
 	// importInterrupted is a stopped import that fails in its own words, as a
 	// database read does.
 	importInterrupted outcome = "interrupted"
@@ -222,7 +228,7 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 				case callWaits:
 					return nil, w.Park(ctx)
 				case callFails:
-					return nil, errors.New("the disk is full")
+					return nil, errors.New("another harvest is running")
 				case importInterrupted:
 					_ = w.Park(ctx)
 					return nil, errors.New("read the stored sessions: interrupted (9)")
@@ -231,6 +237,10 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 					return &ftue.IngestResult{Unchanged: 3, Errors: 2, Diagnostics: []ingest.DiagnosticEntry{{}, {}}}, nil
 				case importMore:
 					return &ftue.IngestResult{New: len(listings) + 2}, nil
+				case importFull:
+					return &ftue.IngestResult{New: 10, Errors: 16, DiskFull: true}, nil
+				case importNoRoom:
+					return nil, fmt.Errorf("pipeline failed: pipeline start: %w", &fs.PathError{Op: "mkdir", Path: "/data/peasant/peasant-sync", Err: syscall.ENOSPC})
 				case importPartly:
 					return &ftue.IngestResult{New: 10, Errors: 2, Diagnostics: []ingest.DiagnosticEntry{{}}}, nil
 				}

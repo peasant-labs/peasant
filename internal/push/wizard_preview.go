@@ -115,11 +115,11 @@ func NewPublishedTurns(entries StoredEntriesFunc, redactor redact.JSONRedactor) 
 // Preview chrome. Every line the pane writes itself is lower-case, like the
 // rest of the wizard.
 const (
-	previewNoSessionNote  = "select a session to see what this push sends."
+	previewNoSessionNote  = "select a session to see what is published."
 	previewNoTranscript   = "no transcript is stored for this session yet."
-	previewSelectedNote   = "selected: this session is in the push."
+	previewSelectedNote   = "selected: this session will be published."
 	previewUnselectedNote = "not selected: this session stays on your machine."
-	previewWithheldNote   = "withheld: this branch matches more than one project, so peasant cannot tell which one records it. this session stays out of the push."
+	previewWithheldNote   = "withheld: this branch matches more than one project, so peasant cannot tell which one records it. this session is not published."
 	previewProjectHint    = "press space to select every session in this project."
 	// previewNeedsIngestNote sits ABOVE the available transcript rather than
 	// replacing it: it states what publication still needs, and never claims the

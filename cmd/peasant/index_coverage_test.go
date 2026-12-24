@@ -155,7 +155,7 @@ func TestHarvestSummary_PrintsCoverageSplit(t *testing.T) {
 			// The measured split replaces the bare attempt count: with
 			// coverage the summary must never claim the bare number, since
 			// that sentence cannot tell empty from retained.
-			if strings.Contains(printed, "were imported but NOT indexed") {
+			if strings.Contains(printed, "were NOT indexed") {
 				t.Errorf("measured coverage must replace the bare attempt count, not repeat it:\n%s", printed)
 			}
 		})

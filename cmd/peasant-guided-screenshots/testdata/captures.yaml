@@ -142,7 +142,7 @@ setup:
     - key: import-failed
       import: fails
       press: [down, enter, enter, down, down, enter, enter, enter]
-      wantContains: ["the import didn't finish", "the disk is full", "› try again"]
+      wantContains: ["the import didn't finish", "the disk is full.", "16 sessions couldn't be imported.", "› try again"]
     - key: done
       press: [down, enter, enter, down, down, enter, enter, enter]
       wantContains: ["you're set up", "counting the ones your sessions started", "› open your sessions", "finish"]
@@ -586,7 +586,7 @@ pushStates:
   - key: needs-ingest
     wantContains: ["push-incomplete-0004", "needs ingest", "run peasant ingest", "not selected:"]
   - key: start
-    wantContains: ["push to peasant online", "session(s) are ready to push", "yes"]
+    wantContains: ["publish to peasant online", "session(s) are ready to publish", "yes"]
   - key: selection
     wantContains: ["selected", "withheld by a branch conflict", "needs ingest", "tab", "project: peasant", "sessions: 2"]
   - key: session-preview
@@ -594,7 +594,7 @@ pushStates:
   - key: consent
     wantContains: ["metadata", "known patterns", "before it publishes them to peasant online"]
   - key: receipt
-    wantContains: ["to peasant online.", "nothing is removed from this machine.", "sessions in this push"]
+    wantContains: ["to peasant online.", "nothing is removed from this machine.", "sessions to publish"]
   - key: help
     wantContains: ["keyboard shortcuts", "navigation", "actions", "press ? or esc to close"]
 

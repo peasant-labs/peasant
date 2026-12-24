@@ -6,7 +6,7 @@
 # an attempt. Without deduplication, one session can produce contradictory output:
 #
 #     peasant harvest: 1 sessions (1 new, 0 updated, 0 unchanged, 0 errors)
-#     warning: 2 session(s) were imported but NOT indexed
+#     warning: 2 session(s) were NOT indexed
 #
 # - a warning falsifiable against the line directly above it. A line added to
 # make a silent failure visible must not itself be wrong; that is the same class

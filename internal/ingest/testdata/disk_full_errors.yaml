@@ -1,0 +1,18 @@
+# Which errors say that nothing more can be written, however deep they are
+# wrapped. leaf names the error at the bottom.
+requiredNames:
+  - no-error
+  - a-write-to-a-full-disk
+  - a-write-over-the-quota
+  - a-database-on-a-full-disk
+  - a-locked-database
+  - a-refused-permission
+  - words-alone-decide-nothing
+cases:
+  - {name: no-error, leaf: none, want: false}
+  - {name: a-write-to-a-full-disk, leaf: no-space, want: true}
+  - {name: a-write-over-the-quota, leaf: quota, want: true}
+  - {name: a-database-on-a-full-disk, leaf: database-full, want: true}
+  - {name: a-locked-database, leaf: database-busy, want: false}
+  - {name: a-refused-permission, leaf: permission, want: false}
+  - {name: words-alone-decide-nothing, leaf: words, want: false}

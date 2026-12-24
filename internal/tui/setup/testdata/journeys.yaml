@@ -64,6 +64,9 @@ requiredNames:
   - publishing-is-offered-when-logged-in
   - an-import-that-brings-more-than-was-chosen
   - an-import-that-fails
+  - an-import-that-fills-the-disk
+  - an-import-with-no-room-to-start
+  - trying-again-after-a-full-disk
   - trying-an-import-again
   - an-import-with-problems
   - running-the-next-command
@@ -435,7 +438,25 @@ cases:
     import: fails
     press: [down, enter, enter, down, down, enter, enter, enter]
     wantImports: 1
-    wantShown: ["the import didn't finish", the disk is full, "your settings are saved. nothing is published.", "› try again"]
+    wantShown: ["the import didn't finish", another harvest is running, "your settings are saved. nothing is published.", "› try again"]
+  # Some sessions were stored before the disk filled up. That is no finished
+  # setup, however many they are.
+  - name: an-import-that-fills-the-disk
+    import: full
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantImports: 1
+    wantShown: ["the import didn't finish", the disk is full., 16 sessions couldn't be imported., "your settings are saved. nothing is published.", "› try again"]
+    wantHidden: ["you're set up", sessions imported]
+  - name: an-import-with-no-room-to-start
+    import: no-room
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantImports: 1
+    wantShown: ["the import didn't finish", the disk is full., "› try again"]
+    wantHidden: ["you're set up", mkdir, no space left]
+  - name: trying-again-after-a-full-disk
+    import: full
+    press: [down, enter, enter, down, down, enter, enter, enter, enter]
+    wantImports: 2
   - name: trying-an-import-again
     import: fails
     press: [down, enter, enter, down, down, enter, enter, enter, enter]

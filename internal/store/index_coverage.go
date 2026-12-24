@@ -27,6 +27,30 @@ var _ ingest.IndexCoverageReader = (*Store)(nil)
 // the real chunk loop. Production stores leave it nil.
 type sessionMembershipChunkQuery func(conn *sqlite.Conn, chunk []ingest.SessionID, record func(ingest.SessionID)) error
 
+// ReadableSessionIDs names the sessions the store holds with a transcript. A
+// session whose row was stored and whose transcript was not is left out.
+func (s *Store) ReadableSessionIDs(ctx context.Context) (map[string]bool, error) {
+	stored, err := s.AllSessionIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]ingest.SessionID, len(stored))
+	for i, id := range stored {
+		ids[i] = ingest.SessionID(id)
+	}
+	empty, err := s.SessionsWithoutEntries(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	readable := make(map[string]bool, len(stored))
+	for _, id := range ids {
+		if !empty[id] {
+			readable[id.String()] = true
+		}
+	}
+	return readable, nil
+}
+
 // SessionsWithoutEntries reports which of the given sessions hold no
 // session_entries rows. Every distinct requested session is present in the
 // answer: true means no entries rows exist for it, false means at least one

@@ -757,8 +757,8 @@ func TestWizard_Receipt_CountsThePushAndNotADeletion(t *testing.T) {
 	}
 	screen := strings.Join(strings.Fields(ansi.Strip(m.viewString())), " ")
 	for _, want := range []string{
-		"push 2 session(s) to peasant online.",
-		"1 session(s) are not selected and are not pushed.",
+		"publish 2 session(s) to peasant online.",
+		"1 session(s) are not selected and are not published.",
 		"nothing is removed from this machine.",
 		wizardReceiptDetails,
 	} {
@@ -782,10 +782,10 @@ func TestWizard_Receipt_OmitsTheSkippedLineWhenNothingIsSkipped(t *testing.T) {
 	m = pressKey(m, keyEnter())
 	m = pressKey(m, keyEnter())
 	screen := strings.Join(strings.Fields(ansi.Strip(m.viewString())), " ")
-	if !strings.Contains(screen, "push 3 session(s) to peasant online.") {
+	if !strings.Contains(screen, "publish 3 session(s) to peasant online.") {
 		t.Errorf("the receipt must count the whole push; got:\n%s", screen)
 	}
-	if strings.Contains(screen, "are not selected and are not pushed") {
+	if strings.Contains(screen, "are not selected and are not published") {
 		t.Errorf("the receipt must not report a skipped set that is empty; got:\n%s", screen)
 	}
 }

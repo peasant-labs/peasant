@@ -1,0 +1,61 @@
+# What a run says when it can't store everything it read. Each case runs the
+# real pipeline over three recorded sessions into a real store, and makes the
+# named write fail for the named sessions. No disk is really full.
+#
+# at is the write that fails: copy (the saved files), row (the session's row)
+# or content (the transcript's entries). cause is what the write answers.
+# noRoom is the disk refusing a small test write as well.
+requiredNames:
+  - everything-is-stored
+  - the-saved-copy-hits-a-full-disk
+  - the-row-hits-a-full-disk
+  - the-content-hits-a-full-disk
+  - nothing-fits
+  - one-session-the-store-refuses
+  - the-database-does-not-say-why-and-the-disk-is-full
+  - the-database-does-not-say-why-and-the-disk-has-room
+sessions:
+  - 14560000-0000-4000-8000-000000000001
+  - 14560000-0000-4000-8000-000000000002
+  - 14560000-0000-4000-8000-000000000003
+cases:
+  - name: everything-is-stored
+    want: {new: 3, errors: 0, readable: 3, diskFull: false}
+  - name: the-saved-copy-hits-a-full-disk
+    at: copy
+    cause: disk
+    failing: [14560000-0000-4000-8000-000000000002, 14560000-0000-4000-8000-000000000003]
+    want: {new: 1, errors: 2, readable: 1, diskFull: true}
+  - name: the-row-hits-a-full-disk
+    at: row
+    cause: database-full
+    failing: [14560000-0000-4000-8000-000000000003]
+    want: {new: 2, errors: 1, readable: 2, diskFull: true}
+  - name: the-content-hits-a-full-disk
+    at: content
+    cause: database-full
+    failing: [14560000-0000-4000-8000-000000000002, 14560000-0000-4000-8000-000000000003]
+    want: {new: 1, errors: 2, readable: 1, diskFull: true}
+  - name: nothing-fits
+    at: content
+    cause: database-full
+    failing: [14560000-0000-4000-8000-000000000001, 14560000-0000-4000-8000-000000000002, 14560000-0000-4000-8000-000000000003]
+    want: {new: 0, errors: 3, readable: 0, diskFull: true}
+  # Not stored is not imported, whatever the reason. Only the full disk is one
+  # the person is told to act on.
+  - name: one-session-the-store-refuses
+    at: content
+    cause: other
+    failing: [14560000-0000-4000-8000-000000000002]
+    want: {new: 2, errors: 1, readable: 2, diskFull: false}
+  - name: the-database-does-not-say-why-and-the-disk-is-full
+    at: row
+    cause: database-io
+    noRoom: true
+    failing: [14560000-0000-4000-8000-000000000003]
+    want: {new: 2, errors: 1, readable: 2, diskFull: true}
+  - name: the-database-does-not-say-why-and-the-disk-has-room
+    at: row
+    cause: database-io
+    failing: [14560000-0000-4000-8000-000000000003]
+    want: {new: 2, errors: 1, readable: 2, diskFull: false}

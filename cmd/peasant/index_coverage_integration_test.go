@@ -373,7 +373,7 @@ func TestHarvestIndexCoverage_RealStoreThroughSummaryAndJSON(t *testing.T) {
 			} else if strings.Contains(printed, "kept their previous entries") {
 				t.Errorf("no failed session retained its entries, yet the summary says some did:\n%s", printed)
 			}
-			if strings.Contains(printed, "were imported but NOT indexed") {
+			if strings.Contains(printed, "were NOT indexed") {
 				t.Errorf("measured coverage must replace the bare attempt count, not repeat it. got:\n%s", printed)
 			}
 			if spec.WantFailedAttempts > 0 {

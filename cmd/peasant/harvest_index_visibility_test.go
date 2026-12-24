@@ -81,7 +81,7 @@ func TestHarvestSummary_SaysNothingExtraWhenIndexingSucceeded(t *testing.T) {
 //
 // The defect the counter exists to correct was a WRONG PRINTED NUMBER: the run
 // said "1 sessions (1 new, ...)" and then, on the very next line, "2 session(s)
-// were imported but NOT indexed" - falsifiable against the line directly above
+// were NOT indexed" - falsifiable against the line directly above
 // it. countIndexFailures was then pinned by a nine-row corpus and the PRINTED
 // number was not: the two tests above drive the real renderer but assert only
 // that "NOT indexed" and "index:" appear, over a log carrying one failing
@@ -141,7 +141,7 @@ func TestHarvestSummary_PrintsTheNumberOfSessionsItCounted(t *testing.T) {
 			// The count, inside the sentence that carries it. It cannot be
 			// satisfied by the session total one line above, which is what the
 			// shipped defect contradicted.
-			warning := fmt.Sprintf("%d session(s) were imported but NOT indexed", testCase.WantCount)
+			warning := fmt.Sprintf("%d session(s) were NOT indexed", testCase.WantCount)
 			if !strings.Contains(printed, warning) {
 				t.Errorf("the summary must warn %q. This log records %d row(s) across %d session(s), so a count over rows "+
 					"prints a different number here - and the number it prints sits directly beneath the session total, "+

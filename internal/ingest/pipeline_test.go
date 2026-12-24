@@ -1833,12 +1833,13 @@ func TestPipeline_WithStore_InsertError_NonFatal(t *testing.T) {
 		t.Fatalf("Run: %v (store failure should not propagate)", err)
 	}
 
-	// Disk writes must still succeed.
-	if result.Summary.New != 1 {
-		t.Errorf("Summary.New = %d, want 1", result.Summary.New)
+	// The saved copy was written, but a session the store refused was not
+	// imported.
+	if result.Summary.New != 0 {
+		t.Errorf("Summary.New = %d, want 0", result.Summary.New)
 	}
-	if result.Summary.Errors != 0 {
-		t.Errorf("Summary.Errors = %d, want 0 (store error is non-fatal)", result.Summary.Errors)
+	if result.Summary.Errors != 1 {
+		t.Errorf("Summary.Errors = %d, want the session the store refused", result.Summary.Errors)
 	}
 
 	// Store error must be surfaced in summary (not silently swallowed).
@@ -3307,11 +3308,11 @@ func TestPipeline_WithAnalyzer_IndexStoreError_NotPassedToCompute(t *testing.T) 
 		t.Fatalf("Run: %v", err)
 	}
 
-	// Both disk writes should succeed.
-	if result.Summary.New != 2 {
-		t.Errorf("Summary.New = %d, want 2", result.Summary.New)
+	// Both saved copies were written, but neither transcript was stored.
+	if result.Summary.New != 0 || result.Summary.Errors != 2 {
+		t.Errorf("Summary counts %d new and %d failed, want both failed", result.Summary.New, result.Summary.Errors)
 	}
-	// But indexing fails for both (IndexErr applies globally in StubMetricsStore).
+	// Indexing fails for both (IndexErr applies globally in StubMetricsStore).
 	if result.Summary.Indexed != 0 {
 		t.Errorf("Summary.Indexed = %d, want 0 (metricsStore.IndexSessionEntries fails)", result.Summary.Indexed)
 	}
@@ -5826,17 +5827,12 @@ func TestPipeline_GoroutineLifecycle_ParentChild(t *testing.T) {
 	if len(result.Sessions) != 2 {
 		t.Fatalf("Sessions len = %d, want 2", len(result.Sessions))
 	}
-	if result.Summary.Errors != 0 {
-		for _, sr := range result.Sessions {
-			if sr.Error != nil {
-				t.Logf("Session %s error: %v", sr.SessionID, sr.Error)
-			}
-		}
-		t.Errorf("Summary.Errors = %d, want 0 (store error is non-fatal)", result.Summary.Errors)
+	// The store refused the parent and the child, so neither was imported.
+	if result.Summary.Errors != 2 {
+		t.Errorf("Summary.Errors = %d, want both sessions the store refused", result.Summary.Errors)
 	}
-	// new = 2 (parent + child).
-	if result.Summary.New != 2 {
-		t.Errorf("Summary.New = %d, want 2", result.Summary.New)
+	if result.Summary.New != 0 {
+		t.Errorf("Summary.New = %d, want 0", result.Summary.New)
 	}
 
 	// Store error must surface in Summary.StoreError (not silently dropped).
@@ -5973,11 +5969,11 @@ func TestPipeline_AuditLog_PreservedThroughGoroutineRefactor(t *testing.T) {
 	}
 
 	// Verify result is correct.
-	if result.Summary.New != 2 {
-		t.Errorf("Summary.New = %d, want 2", result.Summary.New)
+	if result.Summary.New != 0 {
+		t.Errorf("Summary.New = %d, want 0: the store refused both sessions", result.Summary.New)
 	}
-	if result.Summary.Errors != 0 {
-		t.Errorf("Summary.Errors = %d, want 0 (store error is non-fatal)", result.Summary.Errors)
+	if result.Summary.Errors != 2 {
+		t.Errorf("Summary.Errors = %d, want both sessions the store refused", result.Summary.Errors)
 	}
 	if result.Summary.StoreError == nil {
 		t.Error("Summary.StoreError = nil, want non-nil (injected store error)")
@@ -5990,12 +5986,12 @@ func TestPipeline_AuditLog_PreservedThroughGoroutineRefactor(t *testing.T) {
 
 	entry := logger.Entries[0]
 
-	// Session counts must reflect what actually processed, not what was stored.
-	if entry.SessionsNew != 2 {
-		t.Errorf("log entry SessionsNew = %d, want 2", entry.SessionsNew)
+	// The log says what the summary says.
+	if entry.SessionsNew != 0 {
+		t.Errorf("log entry SessionsNew = %d, want 0", entry.SessionsNew)
 	}
-	if entry.SessionsError != 0 {
-		t.Errorf("log entry SessionsError = %d, want 0 (disk write errors, not store errors)", entry.SessionsError)
+	if entry.SessionsError != 2 {
+		t.Errorf("log entry SessionsError = %d, want both sessions the store refused", entry.SessionsError)
 	}
 
 	// Timestamps must be set.

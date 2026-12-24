@@ -17,6 +17,10 @@ type writtenCountsSession struct {
 	Status   string `yaml:"status"`
 	Failed   bool   `yaml:"failed"`
 	Excluded bool   `yaml:"excluded"`
+	// NotStored is a session the store did not take, and Indexed one whose
+	// transcript this run stored.
+	NotStored bool `yaml:"notStored"`
+	Indexed   bool `yaml:"indexed"`
 }
 
 type writtenCountsCase struct {
@@ -24,12 +28,15 @@ type writtenCountsCase struct {
 	Summary struct {
 		New     int `yaml:"new"`
 		Updated int `yaml:"updated"`
+		// Unchanged is what the summary counts, WantUnchanged what is left of it.
+		Unchanged int `yaml:"unchanged"`
 	} `yaml:"summary"`
-	Existed     []string               `yaml:"existed"`
-	Sessions    []writtenCountsSession `yaml:"sessions"`
-	NoResult    bool                   `yaml:"noResult"`
-	WantNew     int                    `yaml:"wantNew"`
-	WantUpdated int                    `yaml:"wantUpdated"`
+	Existed       []string               `yaml:"existed"`
+	Sessions      []writtenCountsSession `yaml:"sessions"`
+	NoResult      bool                   `yaml:"noResult"`
+	WantNew       int                    `yaml:"wantNew"`
+	WantUpdated   int                    `yaml:"wantUpdated"`
+	WantUnchanged int                    `yaml:"wantUnchanged"`
 }
 
 type writtenCountsDocument struct {
@@ -62,7 +69,7 @@ func TestPipelineResultWritten(t *testing.T) {
 			var result *ingest.PipelineResult
 			if !row.NoResult {
 				result = &ingest.PipelineResult{}
-				result.Summary.New, result.Summary.Updated = row.Summary.New, row.Summary.Updated
+				result.Summary.New, result.Summary.Updated, result.Summary.Unchanged = row.Summary.New, row.Summary.Updated, row.Summary.Unchanged
 				for _, session := range row.Sessions {
 					status, ok := statuses[session.Status]
 					if !ok {
@@ -72,9 +79,12 @@ func TestPipelineResultWritten(t *testing.T) {
 					if err != nil {
 						t.Fatalf("fixture session id %q: %v", session.ID, err)
 					}
-					entry := ingest.SessionResult{SessionID: id, Status: status, ExcludedBySelection: session.Excluded}
+					entry := ingest.SessionResult{SessionID: id, Status: status, ExcludedBySelection: session.Excluded, Indexed: session.Indexed}
 					if session.Failed {
 						entry.Error = errors.New("the fixture session failed")
+					}
+					if session.NotStored {
+						entry.NotStored = errors.New("the store did not take it")
 					}
 					result.Sessions = append(result.Sessions, entry)
 				}
@@ -84,8 +94,9 @@ func TestPipelineResultWritten(t *testing.T) {
 				existed[id] = true
 			}
 			got := result.Written(func(id ingest.SessionID) bool { return existed[id.String()] })
-			if got.New != row.WantNew || got.Updated != row.WantUpdated {
-				t.Fatalf("Written = %+v, want %d new and %d updated", got, row.WantNew, row.WantUpdated)
+			want := ingest.WrittenCounts{New: row.WantNew, Updated: row.WantUpdated, Unchanged: row.WantUnchanged}
+			if got != want {
+				t.Fatalf("Written = %+v, want %+v", got, want)
 			}
 		})
 	}

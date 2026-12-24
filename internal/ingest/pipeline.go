@@ -180,7 +180,7 @@ type SessionResult struct {
 	// None and source_compare write no refresh outcome row.
 	Decision   RefreshDecision
 	OutputPath string // Final output directory (empty for dry-run, skipped, or error).
-	Error      error  // non-nil if processing failed; check Error before trusting Status.
+	Error      error  // non-nil if processing failed; check Failure before trusting Status.
 	// ExcludedBySelection marks a session the saved selection left out. Its
 	// Status stays DiffUnchanged for callers that only skip it.
 	ExcludedBySelection bool
@@ -189,9 +189,22 @@ type SessionResult struct {
 	// this flag, never the diff status: a session first seen while active is
 	// claimed, and a forced or rebuilt re-process is not.
 	FirstStored bool
-	// Prevent the same invocation's stale-index sweep from bypassing a failed
-	// reconciliation. This is execution state, not a serialized success marker.
-	mirrorPending bool
+	// NotStored is why the store did not take what the run read from this
+	// session: its row or its transcript is missing from the store, though the
+	// saved copy was written. Such a session was not imported. The next harvest
+	// stores it.
+	NotStored error
+	// Indexed is true when the run stored this session's transcript entries. An
+	// unchanged session is indexed when an earlier run stored only its row.
+	Indexed bool
+}
+
+// Failure is why the session was not imported, or nil when it was.
+func (r SessionResult) Failure() error {
+	if r.Error != nil {
+		return r.Error
+	}
+	return r.NotStored
 }
 
 // PipelineConfig holds runtime configuration for the pipeline.
@@ -1566,7 +1579,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 			queued[im.session.SessionID] = true
 		}
 		for _, result := range drainResults {
-			if result.mirrorPending {
+			if result.NotStored != nil {
 				queued[result.SessionID] = true
 			}
 		}
@@ -2653,6 +2666,9 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 		}
 		errMsg := err.Error()
 		result.logEntry = p.makeIndexLogEntry(im, IndexOutcomeError, 0, result.startedAt, nil, &errMsg)
+		if DiskFull(err) {
+			result.logEntry.StoreErr = err
+		}
 		return result
 	}
 	result.output = output
@@ -2712,7 +2728,9 @@ func (p *Pipeline) bindPublicationIndex(ctx context.Context, result indexParseRe
 	}
 	slog.Warn(logPrefix+": bind index to metadata capture", "session_id", sid, "error", err)
 	errMsg := err.Error()
-	return p.makeIndexLogEntry(result.im, IndexOutcomeError, 0, result.startedAt, nil, &errMsg), time.Since(start)
+	logEntry := p.makeIndexLogEntry(result.im, IndexOutcomeError, 0, result.startedAt, nil, &errMsg)
+	logEntry.StoreErr = err
+	return logEntry, time.Since(start)
 }
 
 type indexWriteFlush struct {
@@ -2982,6 +3000,7 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 			slog.Warn(logPrefix+": store session entries", "session_id", result.im.session.SessionID, "error", writeErr)
 			errMsg := writeErr.Error()
 			logEntry := p.makeIndexLogEntry(result.im, IndexOutcomeError, result.entryCount, result.startedAt, nil, &errMsg)
+			logEntry.StoreErr = writeErr
 			record(position, indexedMeta{session: result.im.session, startMs: result.im.startMs}, logEntry, p.makeIndexProfileSession(result, logEntry, perSessionWriteDuration))
 			continue
 		}
@@ -2991,6 +3010,7 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 			slog.Warn(logPrefix+": store session images", "session_id", result.im.session.SessionID, "error", err)
 			errMsg := err.Error()
 			logEntry := p.makeIndexLogEntry(result.im, IndexOutcomeError, result.entryCount, result.startedAt, nil, &errMsg)
+			logEntry.StoreErr = err
 			record(position, indexedMeta{session: result.im.session, startMs: result.im.startMs}, logEntry, p.makeIndexProfileSession(result, logEntry, perSessionWriteDuration))
 			continue
 		}
@@ -5410,8 +5430,9 @@ func (p *Pipeline) indexComputeAndFinalize(
 	pipelineResult.Summary.RefusedRecordKinds = AggregateRecordKindRefusals(refusedKinds)
 	pipelineResult.Summary.RetainedUnknownKinds = aggregateRetainedUnknownCounts(retainedUnknown)
 	pipelineResult.IndexCoverage = p.resolveIndexCoverage(ctx, indexLogEntries, logPrefix)
+	p.markStored(sessionResults, indexLogEntries)
 	for _, sr := range sessionResults {
-		if sr.Error != nil {
+		if sr.Failure() != nil {
 			pipelineResult.Summary.Errors++
 			continue
 		}

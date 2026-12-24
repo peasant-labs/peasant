@@ -574,6 +574,10 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	if !skipDB {
 		db, err := openRunStore(cmd, flags.dryRun, string(resolvedOutput), cfg.Write, storeUpgradeProgressMounted)
 		if err != nil {
+			if err = ingest.ExplainDiskFull(fs, string(defaults.ResolveDataDirPathWith(dataDirOverride(cmd))), err); ingest.DiskFull(err) {
+				cmd.SilenceUsage = true
+				return diskFullError(err)
+			}
 			return fmt.Errorf("open analytics store: %w", err)
 		}
 		defer db.Close()
@@ -722,6 +726,23 @@ type harvestOutputOptions struct {
 // session, in human and --json mode alike. Callers match it with errors.Is.
 var errSessionsFailed = errors.New("session(s) failed")
 
+// sessionsFailed is the error of a run that left sessions behind, or nil.
+func sessionsFailed(result *ingest.PipelineResult) error {
+	switch {
+	case result.Summary.Errors == 0:
+		return nil
+	case result.DiskFull():
+		return fmt.Errorf("%d %w: %s %s", result.Summary.Errors, errSessionsFailed, ingest.DiskFullReason, diskFullRemedy)
+	}
+	return fmt.Errorf("%d %w", result.Summary.Errors, errSessionsFailed)
+}
+
+const diskFullRemedy = "free some space, then run 'peasant harvest' again"
+
+func diskFullError(err error) error {
+	return fmt.Errorf("%s %s: %w", ingest.DiskFullReason, diskFullRemedy, err)
+}
+
 // outputHarvest consumes only the committed execution, after terminal and logger
 // cleanup. In particular, cancellation during that cleanup cannot change output.
 func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harvestOutputOptions) error {
@@ -734,6 +755,9 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 		return harvestCancellationError(execution.ctxErr)
 	}
 	if execution.kind == harvestCompletionFailed {
+		if ingest.DiskFull(execution.runErr) {
+			return diskFullError(execution.runErr)
+		}
 		return fmt.Errorf("pipeline failed: %w", execution.runErr)
 	}
 	result := execution.result
@@ -767,11 +791,11 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 		}
 		// The exit code must not depend on the output format: a script that
 		// asks for JSON learns about a failed session the same way.
-		if result.Summary.Errors > 0 {
+		if err := sessionsFailed(result); err != nil {
 			// Usage text would land on stdout after the document and make
 			// it unparseable.
 			cmd.SilenceUsage = true
-			return fmt.Errorf("%d %w", result.Summary.Errors, errSessionsFailed)
+			return err
 		}
 		return nil
 	}
@@ -797,10 +821,7 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 	}
 
 	// 11. Exit code: 1 if any errors occurred during ingestion.
-	if result.Summary.Errors > 0 {
-		return fmt.Errorf("%d %w", result.Summary.Errors, errSessionsFailed)
-	}
-	return nil
+	return sessionsFailed(result)
 }
 
 // printScopeWarnings prints the stored-but-unreadable block once per unreadable
@@ -1541,8 +1562,8 @@ func printJSONWithRunLog(w io.Writer, result *ingest.PipelineResult, runLog stri
 			ExcludedBySelection: sr.ExcludedBySelection,
 			OutputPath:          sr.OutputPath,
 		}
-		if sr.Error != nil {
-			js.Error = sr.Error.Error()
+		if failure := sr.Failure(); failure != nil {
+			js.Error = failure.Error()
 		}
 		out.Sessions = append(out.Sessions, js)
 	}
@@ -1644,8 +1665,9 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 	// no index line even though the index log and JSON output recorded the refusal.
 	//
 	// Index failures are counted from the log rather than from the summary because
-	// the summary has no field for them; they are not pipeline Errors, since the
-	// import itself succeeded.
+	// the summary has no field for them. A transcript the store did not take is a
+	// pipeline error too; one whose source was refused is not, since its copy was
+	// saved and a later version can read it.
 	indexFailures := countIndexFailures(result.IndexLog)
 	if s.Indexed > 0 || s.Computed > 0 || indexFailures > 0 {
 		fmt.Fprintln(w)
@@ -1686,7 +1708,7 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 			fmt.Fprintln(w, "  Run 'peasant harvest --json' for the reason on each.")
 		}
 	} else if indexFailures > 0 {
-		fmt.Fprintf(w, "  warning: %d session(s) were imported but NOT indexed; the run could not check whether "+
+		fmt.Fprintf(w, "  warning: %d session(s) were NOT indexed; the run could not check whether "+
 			"they kept their previous entries.\n",
 			indexFailures)
 		fmt.Fprintln(w, "  Run 'peasant harvest --json' for the reason on each.")
@@ -1697,7 +1719,7 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 	}
 
 	shouldPrintSession := func(sr ingest.SessionResult) bool {
-		return sr.Error != nil || sr.Status != ingest.DiffUnchanged
+		return sr.Failure() != nil || sr.Status != ingest.DiffUnchanged
 	}
 
 	// Build subagent maps using ParentUUID (semantic, not path-based).
@@ -1733,7 +1755,7 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 	// printRoot outputs one root session row and, in verbose mode, expands its subagents.
 	printRoot := func(sr ingest.SessionResult) {
 		statusStr := sr.Status.String()
-		if sr.Error != nil {
+		if sr.Failure() != nil {
 			statusStr = "error"
 		}
 		// printReason names a failure directly under its row; without it the
@@ -1759,7 +1781,7 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 					string(sr.Harness),
 					string(sr.SessionID))
 			}
-			printReason(sr.Error, "")
+			printReason(sr.Failure(), "")
 			// Expand each subagent on its own indented line.
 			for _, sub := range subagentsByParent[sr.SessionID] {
 				if sub.OutputPath != "" {
@@ -1772,7 +1794,7 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 						"", "",
 						string(sub.SessionID))
 				}
-				printReason(sub.Error, strings.Repeat(" ", 13))
+				printReason(sub.Failure(), strings.Repeat(" ", 13))
 			}
 		} else {
 			// Default mode summarizes subagents beside the provider and output path.
@@ -1794,12 +1816,12 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 					string(sr.SessionID),
 					suffix)
 			}
-			printReason(sr.Error, "")
+			printReason(sr.Failure(), "")
 			// A failed subagent has no row of its own here, so its reason
 			// names it.
 			for _, sub := range subagentsByParent[sr.SessionID] {
-				if sub.Error != nil {
-					printReason(fmt.Errorf("subagent %s: %w", sub.SessionID, sub.Error), "")
+				if failure := sub.Failure(); failure != nil {
+					printReason(fmt.Errorf("subagent %s: %w", sub.SessionID, failure), "")
 				}
 			}
 		}

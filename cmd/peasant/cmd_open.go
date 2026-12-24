@@ -353,8 +353,8 @@ func openHarvestOutcome(execution harvestExecution, id ingest.SessionID) error {
 		return fmt.Errorf("store session %s: %w", id, result.Summary.StoreError)
 	}
 	for _, session := range result.Sessions {
-		if session.SessionID == id && session.Error != nil {
-			return fmt.Errorf("record session %s: %w", id, session.Error)
+		if session.SessionID == id && session.Failure() != nil {
+			return fmt.Errorf("record session %s: %w", id, session.Failure())
 		}
 	}
 	if slices.Contains(ingest.FailedIndexSessions(result.IndexLog), id) {

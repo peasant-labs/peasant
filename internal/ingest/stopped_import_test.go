@@ -124,16 +124,16 @@ func TestImportAfterAStoppedOneReportsOnlyWhatStaysUnreadable(t *testing.T) {
 
 			ctx, stop := context.WithCancel(t.Context())
 			defer stop()
-			// A stopped run ends without an error, and it counts sessions as
-			// new that it did not index. The import that setup's tests stand in
-			// for the real one ends like this too.
+			// A stopped run ends without an error, and counts what the stop cut
+			// short as failed. The import that setup's tests stand in for the
+			// real one ends like this too.
 			stopped := run(ctx, stoppingStore{Store: db, stop: stop})
 			halfDone := unindexed()
 			if ctx.Err() == nil || len(halfDone) == 0 {
 				t.Fatalf("the stop left no session half done: stopped=%v", ctx.Err() != nil)
 			}
-			if stopped.Summary.New == 0 || stopped.Summary.Indexed != 0 {
-				t.Fatalf("a stopped run counts new=%d indexed=%d; want some new and none indexed", stopped.Summary.New, stopped.Summary.Indexed)
+			if stopped.Summary.New != 0 || stopped.Summary.Errors == 0 || stopped.Summary.Indexed != 0 {
+				t.Fatalf("a stopped run counts new=%d failed=%d indexed=%d; want the sessions it cut short counted as failed", stopped.Summary.New, stopped.Summary.Errors, stopped.Summary.Indexed)
 			}
 
 			var lost []ingest.SessionID

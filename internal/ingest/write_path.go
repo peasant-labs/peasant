@@ -383,7 +383,7 @@ func (p *Pipeline) mirrorDrainedBatch(ctx context.Context, results []workerResul
 			}
 			failure := fmt.Errorf("record saved session %s: %w; the saved files were kept and the next harvest reads the session again", wr.result.SessionID, cause)
 			failed[wr.result.SessionID] = true
-			wr.result.mirrorPending = true
+			wr.result.NotStored = failure
 			// Only a pair that did not exist before this run is still
 			// first-stored evidence. A pair already on disk may belong to a
 			// session stored before the run (a rebuild, a reindex or a
@@ -393,9 +393,9 @@ func (p *Pipeline) mirrorDrainedBatch(ctx context.Context, results []workerResul
 				p.writePendingClaimMarker(wr.result.OutputPath)
 			}
 			p.reportSessionDiagnostic(wr.result.SessionID, DiagnosticEntry{ErrorType: "artifact_mirror_pending", Location: string(wr.result.SessionID), Message: failure.Error(), Remediation: "Restore database access and rerun harvest to record the saved session."})
-			// The pair is on disk; only the row is missing. Preserve the run's
-			// file counts, but push the failure so the run reports it and does
-			// not authorize indexing on a session with no row.
+			// The pair is on disk; only the row is missing. The session counts
+			// as failed, and the failure is pushed so the run does not
+			// authorize indexing on a session with no row.
 			errCh <- failure
 		}
 		page = page[:0]

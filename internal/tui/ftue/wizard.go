@@ -61,7 +61,9 @@ type IngestResult struct {
 	// run; with New, Updated, Unchanged and Errors it adds up to the total.
 	ExcludedBySelection int
 	Errors              int
-	Duration            time.Duration
+	// DiskFull is true when sessions failed because the disk is full.
+	DiskFull bool
+	Duration time.Duration
 	// ProviderCounts holds per-provider breakdown of new + updated counts.
 	ProviderCounts []ProviderIngestCount
 	// Diagnostics are nonfatal pipeline warnings, kept separate from errors.

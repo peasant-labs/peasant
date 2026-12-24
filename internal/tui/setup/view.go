@@ -865,6 +865,9 @@ func firstLine(err error) string {
 	if err == nil {
 		return ""
 	}
+	if ingest.DiskFull(err) {
+		return ingest.DiskFullReason
+	}
 	first := ""
 	for line := range strings.Lines(err.Error()) {
 		line = strings.TrimSpace(line)

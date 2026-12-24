@@ -1,0 +1,35 @@
+# What the browser's setup is told when an import ends. sessions are the run's:
+# new, or failed with the named cause. ended is an error that ended the run
+# before it could store anything.
+requiredNames:
+  - every-session-came-in
+  - a-few-could-not-be-read
+  - one-could-not-be-read
+  - the-disk-filled-up
+  - there-was-no-room-to-start
+  - the-run-ended-for-another-reason
+cases:
+  - name: every-session-came-in
+    new: 3
+    want: {state: idle, new: 3}
+  - name: a-few-could-not-be-read
+    new: 10
+    failed: 2
+    cause: unreadable
+    want: {state: idle, new: 10, note: "2 sessions couldn't be imported."}
+  - name: one-could-not-be-read
+    new: 2
+    failed: 1
+    cause: unreadable
+    want: {state: idle, new: 2, note: "1 session couldn't be imported."}
+  - name: the-disk-filled-up
+    new: 10
+    failed: 16
+    cause: disk
+    want: {state: failed, error: the disk is full.}
+  - name: there-was-no-room-to-start
+    ended: disk
+    want: {state: failed, error: the disk is full.}
+  - name: the-run-ended-for-another-reason
+    ended: unreadable
+    want: {state: failed, error: the source can't be read}

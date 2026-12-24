@@ -88,8 +88,8 @@ cases:
 assertions:
   - state: start
     wantContains:
-      - "push to peasant online"
-      - "3 session(s) are ready to push"
+      - "publish to peasant online"
+      - "3 session(s) are ready to publish"
       - "yes"
       - "no"
     wantMissing:
@@ -146,9 +146,9 @@ assertions:
       - "No raw data will leave your machine"
   - state: receipt
     wantContains:
-      - "push 3 session(s) to peasant online."
+      - "publish 3 session(s) to peasant online."
       - "nothing is removed from this machine."
-      - "sessions in this push"
+      - "sessions to publish"
     wantMissing:
       - "Proceed?"
       - "leave this machine"

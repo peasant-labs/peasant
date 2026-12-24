@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,8 +107,10 @@ func renderHarvestRunLog(w io.Writer, result *ingest.PipelineResult, options har
 
 	var failed []string
 	for _, sr := range result.Sessions {
-		if sr.Error != nil {
-			failed = append(failed, fmt.Sprintf("%s %s: %v", sr.Harness, sr.SessionID, sr.Error))
+		// A session that was not indexed is listed below, with that reason.
+		unindexed := slices.ContainsFunc(indexFailures, func(failure harvestIndexFailure) bool { return failure.sessionID == sr.SessionID })
+		if failure := sr.Failure(); failure != nil && (sr.Error != nil || !unindexed) {
+			failed = append(failed, fmt.Sprintf("%s %s: %v", sr.Harness, sr.SessionID, failure))
 		}
 	}
 	for _, failure := range indexFailures {
