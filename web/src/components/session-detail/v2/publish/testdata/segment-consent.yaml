@@ -4,6 +4,7 @@
 requiredNames:
   - scan-version-follows-revision
   - partial-segments-omit-no-new-turns
+  - unread-directory-does-not-call-the-session-long
   - complete-segments-compare-new-turns
   - push-names-session-and-level
   - advanced-revision-complete-segments-publish-bar
@@ -28,7 +29,16 @@ cases:
     turns:
       - timestamp: "2026-07-15T07:00:00Z"
     forbid: "no new turns since you published"
-    expectedReason: "loaded 1 of 8 segments; new turns are not compared until the rest of the transcript is loaded"
+    expectedReason: "this session is long, so the number of new turns isn't shown."
+  - name: unread-directory-does-not-call-the-session-long
+    kind: comparison
+    revision: "7"
+    loadedSegments: 0
+    totalSegments: 0
+    publishedAt: "2026-07-15T08:00:00Z"
+    turns: []
+    forbid: "no new turns since you published"
+    expectedReason: "the new turns aren't counted yet."
   - name: complete-segments-compare-new-turns
     kind: comparison
     revision: "7"

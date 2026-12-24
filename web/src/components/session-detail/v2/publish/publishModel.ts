@@ -61,11 +61,10 @@ export function compareLoadedTurns(options: {
   turns: readonly { timestamp: string }[];
   publishedAt: string | undefined;
 }): TurnComparison {
-  if (options.totalSegments <= 0 || options.loadedSegments < options.totalSegments) {
-    return {
-      comparable: false,
-      reason: `loaded ${options.loadedSegments} of ${options.totalSegments} segments; new turns are not compared until the rest of the transcript is loaded`,
-    };
+  // Before the directory answers, the page doesn't know how long the session is.
+  if (options.totalSegments <= 0) return { comparable: false, reason: "the new turns aren't counted yet." };
+  if (options.loadedSegments < options.totalSegments) {
+    return { comparable: false, reason: "this session is long, so the number of new turns isn't shown." };
   }
   return { comparable: true, newTurns: countNewTurns(options.turns, options.publishedAt) };
 }
