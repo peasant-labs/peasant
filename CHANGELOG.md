@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.38.2] - 2026-12-24
+
+- keep the text of Codex's completed items (#1470)
+- keep a session's pictures when an import is cut short (#1471)
+
 ## [0.38.1] - 2026-12-24
 
 - mark the optional setup step, and draw closed steps as plain text (#1463)
