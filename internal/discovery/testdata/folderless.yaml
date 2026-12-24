@@ -13,6 +13,7 @@ requiredNames:
   - a-chosen-session-is-saved-by-its-id
   - the-whole-group-is-saved-by-id-and-not-as-a-project
   - a-saved-rule-for-an-absent-folder-is-kept-beside-the-choice
+  - a-session-left-out-stays-out-though-its-remote-is-chosen
   - subagents-and-agent-runs-are-not-listed
 cases:
   - name: one-folder-is-gone
@@ -60,6 +61,16 @@ cases:
     chosen: [ses_old2]
     wantSaved: {claude-code: {projects: [{name: elsewhere, clonePaths: [/fixtures/elsewhere]}], sessions: [ses_old2]}}
     wantImported: [ses_old2]
+  # A deleted worktree of a project that is still here. The rule for the project
+  # holds its remote, which the session shares, so it is left out by its id.
+  - name: a-session-left-out-stays-out-though-its-remote-is-chosen
+    gone: [/fixtures/tool-worktree]
+    listings:
+      - {harness: claude-code, projectName: tool, gitRemote: "git@github.com:acme/tool.git", workingDir: /fixtures/tool, branch: main, sessionId: ses_tool}
+      - {harness: claude-code, projectName: tool, gitRemote: "git@github.com:acme/tool.git", workingDir: /fixtures/tool-worktree, branch: main, sessionId: ses_worktree}
+    wantRows: [project acme/tool, branch main, session ses_tool, group folder no longer on this computer, session ses_worktree]
+    chosen: [ses_tool]
+    wantImported: [ses_tool]
   - name: subagents-and-agent-runs-are-not-listed
     gone: [/fixtures/old]
     listings:

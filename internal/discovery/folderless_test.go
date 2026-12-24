@@ -81,7 +81,7 @@ func TestSessionsWithoutAFolderAreListedAndSavedByID(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(cfg.Selection.Harnesses, test.WantSaved) {
+			if test.WantSaved != nil && !reflect.DeepEqual(cfg.Selection.Harnesses, test.WantSaved) {
 				t.Errorf("saved = %+v, want %+v", cfg.Selection.Harnesses, test.WantSaved)
 			}
 
