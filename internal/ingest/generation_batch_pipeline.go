@@ -74,6 +74,9 @@ func (p *Pipeline) commitNativeBatch(ctx context.Context, jobs []generationCommi
 	var activations []GenerationActivation
 	var staged []GenerationStaged
 	var outcomes []NativeActivationResult
+	for i := range jobs {
+		p.saveImagesFirst(ctx, &jobs[i].commit.prepared)
+	}
 	p.runStoreWrite(lane, StageIndex, func() {
 		// Hold each input guard through the batch call. A refusal excludes only
 		// that candidate; the store still applies its own per-session C0 CAS.

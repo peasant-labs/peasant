@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/peasant-labs/peasant/internal/attachments"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -36,13 +37,7 @@ func (s *Store) AttachmentStoreWithHooks(hooks attachments.Hooks) *attachments.S
 
 type attachmentRows struct{ store *Store }
 
-func (r attachmentRows) UpsertAttachment(ctx context.Context, row attachments.Row) error {
-	conn, err := r.store.pool.Take(ctx)
-	if err != nil {
-		return fmt.Errorf("store attachment upsert: take connection: %w", err)
-	}
-	defer r.store.pool.Put(conn)
-	err = sqlitex.ExecuteTransient(conn, `
+const sqlUpsertAttachment = `
 INSERT INTO session_attachments (
     session_id, source_entry_ref, partition_id, sha256, media_type, byte_size, width, height, omitted_reason
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -53,7 +48,19 @@ ON CONFLICT(session_id, source_entry_ref) DO UPDATE SET
     byte_size = excluded.byte_size,
     width = excluded.width,
     height = excluded.height,
-    omitted_reason = excluded.omitted_reason`, &sqlitex.ExecOptions{Args: attachmentArgs(row)})
+    omitted_reason = excluded.omitted_reason`
+
+// sqlSaveAttachment keeps a stored image when the new reading only omits it.
+const sqlSaveAttachment = sqlUpsertAttachment + `
+WHERE excluded.omitted_reason IS NULL OR session_attachments.omitted_reason IS NOT NULL`
+
+func (r attachmentRows) UpsertAttachment(ctx context.Context, row attachments.Row) error {
+	conn, err := r.store.pool.Take(ctx)
+	if err != nil {
+		return fmt.Errorf("store attachment upsert: take connection: %w", err)
+	}
+	defer r.store.pool.Put(conn)
+	err = sqlitex.ExecuteTransient(conn, sqlUpsertAttachment, &sqlitex.ExecOptions{Args: attachmentArgs(row)})
 	if err != nil {
 		return fmt.Errorf("store attachment upsert for session %q ref %q: %w", row.SessionID, row.SourceEntryRef, err)
 	}
@@ -150,34 +157,50 @@ FROM session_attachments WHERE session_id = ? ORDER BY source_entry_ref`, &sqlit
 	return rows, nil
 }
 
-func (r attachmentRows) ReplaceSessionAttachments(ctx context.Context, sessionID string, rows []attachments.Row) error {
+func (r attachmentRows) SaveSessionAttachments(ctx context.Context, sessionID string, rows []attachments.Row) (err error) {
 	conn, err := r.store.pool.Take(ctx)
 	if err != nil {
-		return fmt.Errorf("store attachment replace: take connection: %w", err)
+		return fmt.Errorf("store attachment save: take connection: %w", err)
 	}
 	defer r.store.pool.Put(conn)
-	end, err := beginWrite(conn, "replace the attachments of session "+sessionID)
+	end, err := beginWrite(conn, "save the attachments of session "+sessionID)
 	if err != nil {
-		return fmt.Errorf("store attachment replace for session %q: %w", sessionID, err)
+		return fmt.Errorf("store attachment save for session %q: %w", sessionID, err)
 	}
-	err = sqlitex.ExecuteTransient(conn, `DELETE FROM session_attachments WHERE session_id = ?`, &sqlitex.ExecOptions{Args: []any{sessionID}})
-	if err != nil {
-		end(&err)
-		return fmt.Errorf("store attachment replace for session %q: delete previous rows: %w", sessionID, err)
-	}
+	defer end(&err)
 	for _, row := range rows {
 		row.SessionID = sessionID
-		if insertErr := sqlitex.ExecuteTransient(conn, `
-INSERT INTO session_attachments (
-    session_id, source_entry_ref, partition_id, sha256, media_type, byte_size, width, height, omitted_reason
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, &sqlitex.ExecOptions{Args: attachmentArgs(row)}); insertErr != nil {
-			err = insertErr
-			end(&err)
-			return fmt.Errorf("store attachment replace for session %q ref %q: %w", sessionID, row.SourceEntryRef, insertErr)
+		if err = sqlitex.ExecuteTransient(conn, sqlSaveAttachment, &sqlitex.ExecOptions{Args: attachmentArgs(row)}); err != nil {
+			return fmt.Errorf("store attachment save for session %q ref %q: %w", sessionID, row.SourceEntryRef, err)
 		}
 	}
-	end(&err)
-	return err
+	return nil
+}
+
+func (r attachmentRows) KeepSessionAttachments(ctx context.Context, sessionID string, refs []string) error {
+	conn, err := r.store.pool.Take(ctx)
+	if err != nil {
+		return fmt.Errorf("store attachment cleanup: take connection: %w", err)
+	}
+	defer r.store.pool.Put(conn)
+	var others []string
+	if err := sqlitex.ExecuteTransient(conn, `SELECT source_entry_ref FROM session_attachments WHERE session_id = ?`, &sqlitex.ExecOptions{
+		Args: []any{sessionID},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			if ref := stmt.ColumnText(0); !slices.Contains(refs, ref) {
+				others = append(others, ref)
+			}
+			return nil
+		},
+	}); err != nil {
+		return fmt.Errorf("store attachment cleanup for session %q: list rows: %w", sessionID, err)
+	}
+	for _, ref := range others {
+		if err := sqlitex.ExecuteTransient(conn, `DELETE FROM session_attachments WHERE session_id = ? AND source_entry_ref = ?`, &sqlitex.ExecOptions{Args: []any{sessionID, ref}}); err != nil {
+			return fmt.Errorf("store attachment cleanup for session %q ref %q: %w", sessionID, ref, err)
+		}
+	}
+	return nil
 }
 
 func (r attachmentRows) DeleteSessionAttachments(ctx context.Context, sessionID string) error {
@@ -233,26 +256,33 @@ func (s *Store) PersistImage(ctx context.Context, pending attachments.Pending) e
 	return nil
 }
 
-// ReplaceSessionImages installs the activated generation's image set and drops
-// every other attachment row for that session. A rejected attempt never calls
-// this, so it cannot overwrite the active generation or leave an orphan row.
-// It does not collect: a file the replace left unreferenced stays on disk
-// until CollectUnreferencedImages runs at the end of the run.
-func (s *Store) ReplaceSessionImages(ctx context.Context, sessionID string, pending []attachments.Pending) error {
+// SaveSessionImages stores the images of one session beside the ones it already
+// has. The pipeline calls it before the transcript that shows them is stored,
+// so a run that is cut short never leaves a finished session without its images.
+// The image directory is made only when there is an image file to write.
+func (s *Store) SaveSessionImages(ctx context.Context, sessionID string, pending []attachments.Pending) error {
 	if s.attachments == nil {
-		return fmt.Errorf("store attachment replace for session %q: the attachment store was not constructed; open the database before activating a generation", sessionID)
+		return fmt.Errorf("store attachment save for session %q: the attachment store was not constructed; open the database before saving images", sessionID)
 	}
-	if err := s.EnsureAttachmentDir(); err != nil {
-		return err
+	return s.attachments.SaveSession(ctx, sessionID, pending)
+}
+
+// KeepSessionImages drops the images of one session that are not in refs. The
+// pipeline calls it once the transcript that shows refs is the stored one. It
+// does not collect: a file no row references any more stays on disk until
+// CollectUnreferencedImages runs at the end of the run.
+func (s *Store) KeepSessionImages(ctx context.Context, sessionID string, refs []string) error {
+	if s.attachments == nil {
+		return nil
 	}
-	return s.attachments.ReplaceSession(ctx, sessionID, pending)
+	return s.attachments.KeepSession(ctx, sessionID, refs)
 }
 
 // CollectUnreferencedImages removes the image files no attachment row
 // references. The pipeline calls it once per run, from its cleanup stage,
 // after the last activation: one listing of referenced digests and one
 // listing of the image directory, under the lock shared with Put and
-// ReplaceSession. A run that stops before its cleanup stage leaves the
+// SaveSession. A run that stops before its cleanup stage leaves the
 // unreferenced files in place, and the next run's collection removes them.
 func (s *Store) CollectUnreferencedImages(ctx context.Context) error {
 	// A store with no image directory holds no image files to collect.

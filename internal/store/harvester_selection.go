@@ -182,7 +182,8 @@ ORDER BY s.session_id`
 // ListSessionsNeedingRepair selects the sessions a crash between the two write
 // commits can leave: a row whose pair hash is recorded but whose index input
 // proof was cleared, and a row whose current publication capture the index is
-// not yet bound to. Both settle in one ordinary harvest, so the next unchanged
+// not yet bound to. An index write whose images could not be saved leaves the
+// proof out too, so those sessions are listed until their images are stored. Both settle in one ordinary harvest, so the next unchanged
 // harvest selects nothing. It is harness-scoped and reads no file.
 func (s *Store) ListSessionsNeedingRepair(ctx context.Context, targets map[ingest.Harness]ingest.HarvesterVersions, scope ingest.StoreScope) ([]ingest.SessionID, error) {
 	if err := scope.Validate("ListSessionsNeedingRepair"); err != nil {

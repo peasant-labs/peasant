@@ -10,3 +10,6 @@ requiredNames:
   - prune_keeps_blob_referenced_by_another_session
   - route_serves_64_hex_and_fails_closed
   - partition_key_is_session_and_source_ref
+  - saving_images_removes_none
+  - an_omission_keeps_the_stored_image
+  - omitted_images_make_no_directory

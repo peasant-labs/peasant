@@ -51,9 +51,14 @@ type Rows interface {
 	// ListSessionAttachments returns every row for one session. The projection
 	// joins these rows; the entry extra is not a second copy of the metadata.
 	ListSessionAttachments(ctx context.Context, sessionID string) ([]Row, error)
-	// ReplaceSessionAttachments installs one session's attachment set and
-	// deletes every other row for that session. The caller holds the store lock.
-	ReplaceSessionAttachments(ctx context.Context, sessionID string, rows []Row) error
+	// SaveSessionAttachments adds rows to one session in one transaction and
+	// removes none. A row that names a stored image is never replaced by an
+	// omission. The caller holds the store lock.
+	SaveSessionAttachments(ctx context.Context, sessionID string, rows []Row) error
+	// KeepSessionAttachments deletes the session's rows whose source ref is not
+	// in refs. It writes nothing when there is none. The caller holds the store
+	// lock.
+	KeepSessionAttachments(ctx context.Context, sessionID string, refs []string) error
 }
 
 // Pending is one image the indexer is ready to store. Bytes are nil when the
@@ -283,24 +288,26 @@ func (s *Store) GC(ctx context.Context) (GCResult, error) {
 	return result, nil
 }
 
-// ReplaceSession installs one session's attachment set under the lock shared
-// with GC. Rows not in the new set are deleted. Accepted bytes are written
-// before the row replace, so a failed replace leaves the previous rows and
-// treats the new file as unreferenced garbage.
-func (s *Store) ReplaceSession(ctx context.Context, sessionID string, pending []Pending) error {
+// SaveSession stores the images of one session and keeps every image the session
+// already has, so it can run before the transcript that shows them is stored.
+// Files are written before the rows. A save that is cut short leaves files no
+// row references, which the next GC removes.
+func (s *Store) SaveSession(ctx context.Context, sessionID string, pending []Pending) error {
 	if sessionID == "" {
-		return fmt.Errorf("attachment replace failed at attachments.Store.ReplaceSession: the session id is empty, so the previous rows cannot be identified; pass the session id before installing images")
+		return fmt.Errorf("attachment save failed at attachments.Store.SaveSession: the session id is empty, so the rows cannot be keyed; pass the session id before saving images")
+	}
+	if len(pending) == 0 {
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows := make([]Row, 0, len(pending))
 	// Identical images share img-<sha256>. The table key is that ref, not the
-	// entry index or partition, so two staged rows for one digest would fail
-	// the insert and roll the attachment write back after the generation is
-	// already committed. Keep one row per ref. A different digest stays.
+	// entry index or partition, so one row is kept per ref. A different digest
+	// stays.
 	indexByRef := make(map[string]int, len(pending))
 	for _, item := range pending {
-		row, err := s.prepareReplacementRow(sessionID, item)
+		row, err := s.prepareRow(sessionID, item)
 		if err != nil {
 			return err
 		}
@@ -311,23 +318,34 @@ func (s *Store) ReplaceSession(ctx context.Context, sessionID string, pending []
 		indexByRef[row.SourceEntryRef] = len(rows)
 		rows = append(rows, row)
 	}
-	if err := s.rows.ReplaceSessionAttachments(ctx, sessionID, rows); err != nil {
-		return fmt.Errorf("attachment replace failed at attachments.Store.ReplaceSession for session %q: %w; the previous rows were kept if the replace rolled back, and a newly written file with no row is collected by the next GC; retry activation", sessionID, err)
+	if err := s.rows.SaveSessionAttachments(ctx, sessionID, rows); err != nil {
+		return fmt.Errorf("attachment save failed at attachments.Store.SaveSession for session %q: %w; the previous rows were kept, and a newly written file with no row is collected by the next GC; save the images again", sessionID, err)
 	}
 	return nil
 }
 
-// prepareReplacementRow addresses one staged image and writes its blob. The
+// KeepSession drops the images of one session that its stored transcript no
+// longer shows. refs names the ones it does.
+func (s *Store) KeepSession(ctx context.Context, sessionID string, refs []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.rows.KeepSessionAttachments(ctx, sessionID, refs); err != nil {
+		return fmt.Errorf("attachment cleanup failed at attachments.Store.KeepSession for session %q: %w; every row was kept", sessionID, err)
+	}
+	return nil
+}
+
+// prepareRow addresses one staged image and writes its blob. The
 // caller collapses rows that share a source ref before the insert.
-func (s *Store) prepareReplacementRow(sessionID string, item Pending) (Row, error) {
+func (s *Store) prepareRow(sessionID string, item Pending) (Row, error) {
 	row := item.Row
 	row.SessionID = sessionID
 	if row.SourceEntryRef == "" {
-		return Row{}, fmt.Errorf("attachment replace failed at attachments.Store.ReplaceSession for session %q: one image has no source ref, so it cannot be keyed; stage a content-addressed ref before activation", sessionID)
+		return Row{}, fmt.Errorf("attachment save failed at attachments.Store.SaveSession for session %q: one image has no source ref, so it cannot be keyed; stage a content-addressed ref before activation", sessionID)
 	}
 	if row.OmittedReason == "" {
 		if len(item.Bytes) == 0 {
-			return Row{}, fmt.Errorf("attachment replace failed at attachments.Store.ReplaceSession for session %q ref %q: an accepted image has no bytes, so there is nothing to address; set an omission reason or pass the decoded bytes", sessionID, row.SourceEntryRef)
+			return Row{}, fmt.Errorf("attachment save failed at attachments.Store.SaveSession for session %q ref %q: an accepted image has no bytes, so there is nothing to address; set an omission reason or pass the decoded bytes", sessionID, row.SourceEntryRef)
 		}
 		sum := sha256.Sum256(item.Bytes)
 		row.SHA256 = hex.EncodeToString(sum[:])

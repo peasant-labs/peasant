@@ -10,14 +10,14 @@ import (
 
 // TestAssignImagePartitionsKeepsSameIndexHistory proves two images at the same
 // entry index, one in main and one in earlier history, keep distinct partitions.
-// A skipped activation is not an installing disposition, so it cannot write rows.
+// Only an accepted generation drops the rows it does not show.
 func TestAssignImagePartitionsKeepsSameIndexHistory(t *testing.T) {
 	t.Parallel()
-	if activationInstallsImages(ActivationSkipped) || activationInstallsImages(ActivationLatestAttemptPreview) || activationInstallsImages(ActivationNotCommitted) {
-		t.Fatal("a skipped, held, or rejected attempt would install image rows")
+	if activationReplacesImages(ActivationSkipped) || activationReplacesImages(ActivationLatestAttemptPreview) || activationReplacesImages(ActivationNotCommitted) {
+		t.Fatal("a skipped, held, or rejected attempt would drop stored image rows")
 	}
-	if !activationInstallsImages(ActivationCommittedNow) || !activationInstallsImages(ActivationAlreadyCommitted) {
-		t.Fatal("an accepted generation would not install image rows")
+	if !activationReplacesImages(ActivationCommittedNow) || !activationReplacesImages(ActivationAlreadyCommitted) {
+		t.Fatal("an accepted generation would keep image rows it does not show")
 	}
 	mainRef := "img-" + contentAddress([]byte("png"))
 	earlierRef := "img-" + contentAddress([]byte("earlier"))

@@ -23,3 +23,9 @@ cases:
     action: route
   - name: partition_key_is_session_and_source_ref
     action: partition_key
+  - name: saving_images_removes_none
+    action: save_adds
+  - name: an_omission_keeps_the_stored_image
+    action: save_omission
+  - name: omitted_images_make_no_directory
+    action: save_without_files
