@@ -172,7 +172,7 @@ cases:
     body: '{"key": "village.connected", "value": true}'
     status: 400
     key: village.connected
-    errorContains: ["changes when you sign in to village or sign out", "Nothing was changed"]
+    errorContains: ["changes when you log in to village or log out", "Nothing was changed"]
   - name: a write to the saved selection is refused
     file: |
       version: 1

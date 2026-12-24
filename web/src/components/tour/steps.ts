@@ -82,7 +82,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   {
     anchor: TOUR_ANCHORS.picker,
     title: 'pick a project',
-    body: 'Each row is one codebase: sessions, recorded coverage, last work, open changes. Click through to its changes.',
+    body: 'Each row is one codebase: sessions, files from sessions, last work, open changes. Click through to its changes.',
     // With a single project the home embeds that project's changes list (no
     // picker) — the anchor never mounts and the step skips gracefully.
     route: { kind: 'static', path: '/' },
@@ -108,7 +108,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   {
     anchor: TOUR_ANCHORS.change,
     title: 'a change',
-    body: 'The story first (what was asked and the recorded work), then the changed slice and files.',
+    body: 'The story first (what was asked and the sessions behind it), then the changed slice and files.',
     // Jump through the first change row (?branch= rides in the query string).
     route: {
       kind: 'dynamic',
@@ -124,7 +124,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   {
     anchor: TOUR_ANCHORS.transcript,
     title: 'session transcript',
-    body: 'Every recorded turn, its file touches, and the way back to the change it shaped.',
+    body: 'Every turn, its file touches, and the way back to the change it shaped.',
     // The change detail's work rail links tasks into /projects/<name>/<id>.
     route: {
       kind: 'dynamic',

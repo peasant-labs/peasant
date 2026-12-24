@@ -166,7 +166,7 @@ export function parseReviewRoute(pathname: string): ProjectRoute {
   return parseSingleProjectRoute(pathname, '/review');
 }
 
-/** Parse the retired `/projects/{project}` detail route for its map redirect. */
+/** Parse the retired `/projects/{project}` detail route for its redirect to the project's sessions. */
 export function parseProjectDetailRoute(pathname: string): ProjectRoute {
   const segments = routeSegments(pathname, '/projects');
   if (!Array.isArray(segments)) return segments;
@@ -223,10 +223,8 @@ export function mapHref(projectHash: ProjectHash, state: MapRouteOptions = {}): 
 }
 
 /**
- * `/sessions/{projectHash}` — every recorded session for one project.
- *
- * A separate route from `/projects/{hash}`, which deliberately redirects to the
- * code map (and the map is capability-gated, so it is not always reachable).
+ * `/sessions/{projectHash}`: every indexed session for one project. The
+ * retired `/projects/{project}` address redirects here.
  */
 export function sessionsHref(projectHash: ProjectHash): string {
   return `/sessions/${projectHash}`;

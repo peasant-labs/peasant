@@ -1,11 +1,11 @@
 copy:
   searchPlaceholder: "search projects…"
   searchAccessibleName: search projects
-  coverageVisibleLabel: recorded files / total files
-  coverageHelpName: recorded files out of total project files
-  coverageHelpText: recorded files have an edit captured in a saved AI conversation. total files are all files measured in this project.
+  coverageVisibleLabel: files from sessions
+  coverageHelpName: files from sessions, out of all files in the project
+  coverageHelpText: how many of a project's files were edited in an indexed session.
   outcomeHelpName: how session outcomes are estimated
-  outcomeSource: computed at ingest time from recorded error patterns, not a verified result.
+  outcomeSource: estimated from error patterns when the session is indexed, not a verified result.
   outcomeLimit: the current data includes the label, not a reason for an individual result.
 pickerCases:
   - name: shared Home picker explains coverage and search
@@ -17,7 +17,7 @@ pickerCases:
     recordedFiles: 34
     totalFiles: 37
     searchQuery: alpha
-    expectedCoverageLabel: 34 recorded files out of 37 total files
+    expectedCoverageLabel: 34 of 37 files from sessions
     expectedLinkName: Open the sessions of alpha-project
     expectedHref: /sessions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   - name: shared Map picker explains coverage and search
@@ -29,7 +29,7 @@ pickerCases:
     recordedFiles: 34
     totalFiles: 37
     searchQuery: alpha
-    expectedCoverageLabel: 34 recorded files out of 37 total files
+    expectedCoverageLabel: 34 of 37 files from sessions
     expectedLinkName: Open the map of alpha-project
     expectedHref: /map/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 outcomeCases:
@@ -39,7 +39,7 @@ outcomeCases:
     mapLabel: resolved
     taskTitle: resolved fixture task
     entryIndex: 1
-    definition: "resolved: no notable recorded error pattern."
+    definition: "resolved: no notable error pattern."
   - name: mounted partial outcome exposes heuristic help
     outcome: partial
     sessionId: clarity-partial

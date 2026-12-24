@@ -7,7 +7,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Skeleton } from '@/lib/ft-ui';
 import { SessionDetailV2 } from '@/components/session-detail/v2/SessionDetailV2';
 import { adoptPositionedBootRead, peekPositionedBootRead, startPositionedInitialRead, type PositionedInitialRead } from '@/components/session-detail/v2/lib/positionedTransport';
-import { formatMapRouteState, mapHref, parseMapRouteState, parseProjectDetailRoute, parseTranscriptRoute, parseTranscriptRouteQuery, transcriptHref, type ProjectHash, type TranscriptHrefOptions, type TranscriptRouteQuery } from '@/lib/navigation/projectRoutes';
+import { parseProjectDetailRoute, parseTranscriptRoute, parseTranscriptRouteQuery, sessionsHref, transcriptHref, type TranscriptHrefOptions, type TranscriptRouteQuery } from '@/lib/navigation/projectRoutes';
 import { ProjectIdentityPhase, useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
 import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
 
@@ -16,9 +16,8 @@ import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
  * Review drill into while preserving the viewer route.
  *
  * The legacy /projects list and /projects/[name] detail pages are retired:
- * the changes-first Home picker and the Map rail's session list (every
- * session, zero-touch included) replaced them in the Changes/Map/Contribute
- * IA. Old links redirect — list → Home, detail → that project's map.
+ * Home and /sessions/[project] replaced them. Old links redirect: the list to
+ * Home, a project to its sessions once the project is known to exist here.
  */
 export function ProjectsRouter() {
   const [mounted, setMounted] = useState(false);
@@ -43,6 +42,9 @@ function ProjectsRouterMounted() {
   const route = parseTranscriptRoute(pathname);
   const detailRoute = parseProjectDetailRoute(pathname);
   const query = parseTranscriptRouteQuery(searchParams ?? '');
+  const detailIdentity = detailRoute.kind === ProjectRouteKind.Canonical
+    ? detailRoute.projectHash
+    : detailRoute.kind === ProjectRouteKind.Legacy ? detailRoute.projectLabel : null;
   const isViewer = route.kind === ProjectRouteKind.Canonical || route.kind === ProjectRouteKind.Legacy;
   const earlySessionId = isViewer && query ? route.sessionId : null;
 
@@ -88,15 +90,14 @@ function ProjectsRouterMounted() {
   }, [earlySessionId]);
 
   useEffect(() => {
-    if (isViewer || detailRoute.kind === ProjectRouteKind.Legacy) return;
-    if (detailRoute.kind === ProjectRouteKind.Canonical) router.replace(canonicalProjectDetailDestination(detailRoute.projectHash, searchParams?.toString() ?? ''));
-    else if (route.kind === ProjectRouteKind.Missing) router.replace('/');
-  }, [detailRoute, isViewer, route, router, searchParams]);
+    if (isViewer || detailIdentity !== null) return;
+    if (route.kind === ProjectRouteKind.Missing) router.replace('/');
+  }, [detailIdentity, isViewer, route, router]);
 
   if (isViewer && !query) return <p role="alert">This transcript link contains malformed navigation state. Return Home and open the session again.</p>;
   if (route.kind === ProjectRouteKind.Canonical && query) return <ResolvedProjectViewer projectLabel={route.projectHash} sessionId={route.sessionId} query={query} canonical initialRead={initialRead} onPositionedMount={markPositionedMount} />;
   if (route.kind === ProjectRouteKind.Legacy && query) return <LegacyProjectViewer projectLabel={route.projectLabel} sessionId={route.sessionId} query={query} initialRead={initialRead} onPositionedMount={markPositionedMount} />;
-  if (detailRoute.kind === ProjectRouteKind.Legacy) return <LegacyProjectDetail projectLabel={detailRoute.projectLabel} search={searchParams?.toString() ?? ''} />;
+  if (detailIdentity !== null) return <ProjectDetailRedirect identity={detailIdentity} />;
   if (route.kind === ProjectRouteKind.Malformed) return <p role="alert">{route.message}</p>;
 
   // Redirecting (effect above) — show a brief affordance instead of a blank
@@ -108,18 +109,13 @@ function ProjectsRouterMounted() {
   );
 }
 
-function canonicalProjectDetailDestination(projectHash: ProjectHash, search: string): string {
-  const canonicalPath = mapHref(projectHash);
-  const state = parseMapRouteState(canonicalPath, search);
-  return state ? formatMapRouteState(state) : canonicalPath;
-}
-
-function LegacyProjectDetail({ projectLabel, search }: { projectLabel: string; search: string }) {
+/** Looks the project up first, so an unknown one says so instead of showing an empty session list. */
+function ProjectDetailRedirect({ identity }: { identity: string }) {
   const router = useRouter();
-  const { state, retry } = useProjectIdentity(projectLabel);
+  const { state, retry } = useProjectIdentity(identity);
   useEffect(() => {
-    if (state.phase === ProjectIdentityPhase.Ready && state.requestedIdentity === projectLabel) router.replace(canonicalProjectDetailDestination(state.projectHash, search));
-  }, [router, search, state]);
+    if (state.phase === ProjectIdentityPhase.Ready && state.requestedIdentity === identity) router.replace(sessionsHref(state.projectHash));
+  }, [identity, router, state]);
   if (state.phase === ProjectIdentityPhase.Missing || state.phase === ProjectIdentityPhase.Error) return <ProjectIdentityProblem state={state} onRetry={retry} />;
   return <ProjectsRouteSkeleton />;
 }

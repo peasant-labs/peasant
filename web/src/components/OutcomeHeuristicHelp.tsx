@@ -16,10 +16,10 @@ export function OutcomeHeuristicHelp({ className }: { className?: string }) {
         content={(
           <span className="block text-left">
             <span className="block">
-              computed at ingest time from recorded error patterns, not a verified result.
+              estimated from error patterns when the session is indexed, not a verified result.
             </span>
             <span className="mt-1 block">
-              <strong>resolved:</strong> no notable recorded error pattern.
+              <strong>resolved:</strong> no notable error pattern.
             </span>
             <span className="block">
               <strong>partial:</strong> some errors, an ending error, or a moderate error cluster.

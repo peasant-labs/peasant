@@ -60,8 +60,8 @@ export default function LegacyHomeBrowse({ view }: { view: 'projects' | 'grouped
   const times = rows.flatMap(row => row.lastWorkMs === null ? [] : [row.lastWorkMs]);
   const tiles: TileSpec[] = [
     { key: 'projects', label: 'projects', value: rows.length.toLocaleString(), icon: FolderOpen },
-    { key: 'sessions', label: 'ai conversations', value: totalSessions.toLocaleString(), icon: MessageSquare },
-    { key: 'files', label: 'files built with ai', value: hasCoverage && totalFiles > 0 ? `${Math.round(recorded / totalFiles * 100)}%` : '—', sub: hasCoverage ? `${recorded.toLocaleString()} of ${totalFiles.toLocaleString()} files` : undefined, icon: Sparkles },
+    { key: 'sessions', label: 'sessions', value: totalSessions.toLocaleString(), icon: MessageSquare },
+    { key: 'files', label: 'files from sessions', value: hasCoverage && totalFiles > 0 ? `${Math.round(recorded / totalFiles * 100)}%` : '—', sub: hasCoverage ? `${recorded.toLocaleString()} of ${totalFiles.toLocaleString()} files` : undefined, icon: Sparkles },
     { key: 'open', label: 'unmerged branches', value: hasOpen ? openChanges.toLocaleString() : '—', sub: times.length ? `last worked ${formatRelative(Math.max(...times))}` : undefined, icon: GitBranch },
   ];
   return <div className="flex flex-col gap-4" data-browse-view={view}>

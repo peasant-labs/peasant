@@ -204,12 +204,12 @@ export function ProjectRail({
         </p>
       </RailSection>
 
-      <RailSection title="AI-built files">
+      <RailSection title="Files from sessions">
         {coverage ? (
           <p className="text-[length:var(--fs-label)] text-ink-2">
             <span className="font-mono tabular-nums text-ink">{coverage.recorded}</span> of{' '}
-            <span className="font-mono tabular-nums text-ink">{coverage.total}</span> files have a
-            saved ai conversation behind them
+            <span className="font-mono tabular-nums text-ink">{coverage.total}</span> files were
+            edited in an indexed session
           </p>
         ) : coverageLoading ? (
           <SkeletonBox className="h-4 w-40" />
@@ -220,7 +220,7 @@ export function ProjectRail({
         )}
       </RailSection>
 
-      <RailSection title="Recent AI conversations">
+      <RailSection title="Recent sessions">
         {recentTasks?.some((task) => task.outcome) && (
           <OutcomeHeuristicHelp className="mb-2" />
         )}
@@ -292,9 +292,9 @@ function AllConversations({
   const hidden = filtered.length - shown.length;
 
   return (
-    <RailSection title="All conversations">
+    <RailSection title="All sessions">
       {sessions.length === 0 ? (
-        <p className="text-[length:var(--fs-label)] text-ink-4">no conversations indexed for this project.</p>
+        <p className="text-[length:var(--fs-label)] text-ink-4">no sessions indexed for this project.</p>
       ) : (
         <>
           {sessions.length > FILTER_THRESHOLD && (
@@ -305,13 +305,13 @@ function AllConversations({
                 setQuery(e.target.value);
                 setExpanded(false);
               }}
-              aria-label="Filter conversations"
-              placeholder="Filter conversations…"
+              aria-label="Filter sessions"
+              placeholder="Filter sessions…"
               className="mb-2 w-full border border-rule bg-surface px-2 py-1 text-[length:var(--fs-label)] text-ink placeholder:text-ink-4 focus-mono"
             />
           )}
           {filtered.length === 0 ? (
-            <p className="text-[length:var(--fs-label)] text-ink-4">no conversations match.</p>
+            <p className="text-[length:var(--fs-label)] text-ink-4">no sessions match.</p>
           ) : (
             <ul className="flex flex-col">
               {shown.map((s) => {
@@ -320,7 +320,7 @@ function AllConversations({
                 <li key={s.id}>
                   <Link
                     href={transcriptHref(projectHash, s.id, { origin: RouteOrigin.Map, returnLocation: returnTo })}
-                    aria-label={`Open the conversation ${s.id}`}
+                    aria-label={`Open the session ${s.id}`}
                     className="block px-1 py-1.5 -mx-1 hover:bg-surface-hover transition-colors focus-mono cursor-pointer"
                   >
                     <span
@@ -545,18 +545,18 @@ export function NodeRail({
             </RailSection>
           )}
 
-          <RailSection title="AI-built files">
+          <RailSection title="Files from sessions">
             {detail.sessionCount === 0 ? (
-              <p className="text-[length:var(--fs-label)] text-ink-3">no indexed conversations touch this code.</p>
+              <p className="text-[length:var(--fs-label)] text-ink-3">no indexed session touches this code.</p>
             ) : (
               <>
                 <p className="text-[length:var(--fs-label)] text-ink-2">
                   <span className="font-mono tabular-nums text-ink">{detail.recordedFiles}</span> of{' '}
                   <span className="font-mono tabular-nums text-ink">{detail.totalFiles}</span> files
-                  have a saved conversation behind them
+                  were edited in an indexed session
                 </p>
                 <p className="mt-1 font-mono tabular-nums text-[length:var(--fs-label)] text-ink-3">
-                  {detail.sessionCount} conversation{detail.sessionCount !== 1 ? 's' : ''} &middot;{' '}
+                  {detail.sessionCount} session{detail.sessionCount !== 1 ? 's' : ''} &middot;{' '}
                   {detail.taskCount} request{detail.taskCount !== 1 ? 's' : ''}
                 </p>
                 {detail.lastTouchMs !== undefined && (
@@ -568,10 +568,10 @@ export function NodeRail({
             )}
           </RailSection>
 
-          <RailSection title="Conversations that built this">
+          <RailSection title="Sessions that built this">
             {hasShapedOutcome && <OutcomeHeuristicHelp className="mb-2" />}
             {shapedRows.length === 0 ? (
-              <p className="text-[length:var(--fs-label)] text-ink-4">no indexed conversations or updates.</p>
+              <p className="text-[length:var(--fs-label)] text-ink-4">no indexed sessions or updates.</p>
             ) : (
               <ul className="flex flex-col">
                 {shapedRows.map((row) => (
@@ -604,7 +604,7 @@ export function NodeRail({
                         </span>
                         <span className="mt-0.5 flex items-center gap-2 text-[length:var(--fs-label)]">
                           {row.commit.sessionIds.length === 0 && (
-                            <span className="text-ink-4">no ai conversation captured</span>
+                            <span className="text-ink-4">no indexed session</span>
                           )}
                           <span className="font-mono tabular-nums text-ink-4">
                             {relTime(row.commit.timeMs, nowMs)}
@@ -613,7 +613,7 @@ export function NodeRail({
                         {row.commit.sessionIds.length > 0 && (
                           <ul
                             className="mt-1 flex flex-col gap-0.5"
-                            aria-label={`Conversations behind commit ${row.commit.subject}`}
+                            aria-label={`Sessions behind commit ${row.commit.subject}`}
                           >
                             {row.commit.sessionIds.map((sessionId) => {
                               const session = sessionsById.get(sessionId);
@@ -674,7 +674,7 @@ export function NodeRail({
       {coupling.length > 0 && (
         <RailSection title="Usually changed alongside">
           <p className="mb-2 text-[length:var(--fs-label)] leading-snug text-ink-3">
-            These areas tend to change in the same conversations.
+            These areas tend to change in the same sessions.
           </p>
           <ul className="flex flex-col">
             {coupling.map((c) => (
@@ -702,7 +702,7 @@ export function NodeRail({
         <>
           <RailSection title="Effort totals">
             <p className="mb-2 text-[length:var(--fs-label)] leading-snug text-ink-3">
-              Across every indexed conversation that touched this area.
+              Across every indexed session that touched this area.
             </p>
             <div className="flex flex-col gap-1">
               <FootnoteRow label="times the AI retried" value={String(detail.retryLoops)} />

@@ -481,7 +481,7 @@ describe('HomePage — the changes-first picker', () => {
     // "projects" labels BOTH the stat tile and the breadcrumb, so match on
     // presence rather than uniqueness (same as "unmerged branches" below).
     expect((await screen.findAllByText('projects')).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('files built with ai')).toBeInTheDocument();
+    expect(screen.getAllByText('files from sessions')).toHaveLength(2);
     expect(screen.getByText('40%')).toBeInTheDocument();
     expect(screen.getByText('40 of 100 files')).toBeInTheDocument();
     // "unmerged branches" labels BOTH the stat tile and the picker column.
@@ -693,7 +693,7 @@ describe('HomePage — the changes-first picker', () => {
     expect(screen.queryByRole('link', { name: /Open the line of work/ })).not.toBeInTheDocument();
     expect(document.querySelector('[data-tour="changes-list"]')).toBeNull();
     // A single-project install still gets the aggregate KPI grid.
-    expect(screen.getByText('files built with ai')).toBeInTheDocument();
+    expect(screen.getAllByText('files from sessions')).toHaveLength(2);
   });
 
   it('renders a single-project row from the sessions channel when summaries fail', async () => {

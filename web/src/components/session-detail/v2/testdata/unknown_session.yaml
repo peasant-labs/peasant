@@ -1,0 +1,23 @@
+# What a session address shows when its channel fails before any detail arrives.
+# `status` is the transcript read's answer; it decides which failure this is.
+requiredNames:
+  - a-session-this-computer-does-not-have
+  - an-address-no-session-can-have
+  - a-read-that-failed
+channelMessage: 'failed to load session_detail: store adapter: session sess-fault-placement: session not found'
+cases:
+  - name: a-session-this-computer-does-not-have
+    status: 404
+    shows: [session not found, peasant has no session at this link on this computer.]
+    hides: [store adapter, transcript unavailable, try again]
+    links: {see this project’s sessions: /sessions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, go to home: /}
+  - name: an-address-no-session-can-have
+    status: 400
+    shows: [session not found, peasant has no session at this link on this computer.]
+    hides: [store adapter, transcript unavailable, try again]
+    links: {see this project’s sessions: /sessions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, go to home: /}
+  - name: a-read-that-failed
+    status: 500
+    shows: [transcript unavailable, store adapter, try again]
+    hides: [peasant has no session at this link]
+    links: {}
