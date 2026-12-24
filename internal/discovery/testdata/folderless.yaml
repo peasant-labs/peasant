@@ -35,7 +35,7 @@ cases:
     listings:
       - {harness: cursor, projectName: "", sessionId: ses_loose}
       - {harness: codex, projectName: old, workingDir: /fixtures/old, sessionId: ses_old}
-    wantRows: [group folder no longer on this computer, session ses_old, group no folder recorded, session ses_loose]
+    wantRows: [group folder no longer on this computer, session ses_old, group no project folder, session ses_loose]
     chosen: [ses_loose]
     wantSaved: {cursor: {sessions: [ses_loose]}}
     wantImported: [ses_loose]

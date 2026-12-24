@@ -29,7 +29,7 @@ const (
 	folderGoneID     = "group:folder-gone"
 	folderGoneLabel  = "folder no longer on this computer"
 	folderNeverID    = "group:folder-not-recorded"
-	folderNeverLabel = "no folder recorded"
+	folderNeverLabel = "no project folder"
 )
 
 // PrepareSessionListings delegates to the shared cohort rule.
