@@ -46,6 +46,8 @@ type kickstartSetupDeps struct {
 	runModel    func(tea.Model) error
 	openBrowser func(url string) error
 	runNext     func(cmd *cobra.Command, args []string) error
+	// clock is the time of day, or nil for this computer's.
+	clock kickstart.Clock
 }
 
 // runKickstartSetup is what `peasant kickstart` does: it opens the terminal
@@ -86,7 +88,7 @@ func runKickstartSetupWith(cmd *cobra.Command, configPath string, port int, deps
 		Theme: th, Context: ctx, Source: kickstartSetupSource(cmd, configPath),
 		Connected: func() bool { return villageAlreadyConnected(configDirOverride(cmd)) },
 		Login:     kickstartLoginFunc(cmd, configPath), LoginWait: auth.LoginWaitWords(),
-		Browser: server.open,
+		Browser: server.open, Clock: deps.clock,
 		Scan: func(ctx context.Context, progress discovery.ScanProgress) (setup.Found, error) {
 			dbPath := string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd)))
 			inventory, listings, subagents, err := discoverSessions(ctx, configPath, dbPath, progress)

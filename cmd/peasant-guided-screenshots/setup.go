@@ -38,11 +38,13 @@ const (
 	setupFails setupOutcome = "fails"
 	// setupEmpty is a scan that finds no sessions.
 	setupEmpty setupOutcome = "empty"
+	// setupLate is a scan that ends after the state's last press.
+	setupLate setupOutcome = "after-the-keys"
 )
 
 func (o setupOutcome) valid() bool {
 	switch o {
-	case setupWorks, setupWaits, setupFails, setupEmpty:
+	case setupWorks, setupWaits, setupFails, setupEmpty, setupLate:
 		return true
 	default:
 		return false
@@ -117,6 +119,8 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 	configPath := filepath.Join(directory, "config.yaml")
 	now := timeDateForCapture()
 	ticked := false
+	scanning, endScan := context.WithCancel(ctx)
+	defer endScan()
 
 	program := setup.New(setup.Deps{
 		Theme: th, Context: ctx, LoginWait: auth.LoginWaitWords(),
@@ -166,6 +170,9 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 			case setupWaits:
 				progress.SetProgress(3, 9)
 				return setup.Found{}, driver.Park(ctx)
+			case setupLate:
+				progress.SetProgress(3, 9)
+				_ = driver.Park(scanning)
 			case setupFails:
 				return setup.Found{}, errors.New("the index of codex can't be read")
 			case setupEmpty:
@@ -197,11 +204,18 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 		return "", err
 	}
 	for _, entry := range state.Press {
+		// A person reads what is on screen before the next key.
+		now = now.Add(2 * time.Second)
 		for _, press := range setupPresses(entry) {
 			if err := driver.Send(press); err != nil {
 				return "", err
 			}
 		}
+	}
+	endScan()
+	// Any message lets the driver run what the end of the scan brings.
+	if err := driver.Send(tea.WindowSizeMsg{Width: size.Width, Height: size.Height}); err != nil {
+		return "", err
 	}
 	return program.View().Content, nil
 }

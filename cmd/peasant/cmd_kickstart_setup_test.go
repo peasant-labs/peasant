@@ -24,6 +24,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/peasant/internal/testkit/teadrive"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/internal/tui/kickstart"
 )
 
 //go:embed testdata/kickstart_setup.yaml
@@ -158,7 +159,9 @@ func TestKickstartSetupFromTheRealCommand(t *testing.T) {
 			port := freeTCPPort(t)
 			page := dashboardBaseURL(port) + setupPagePath
 			var opened, next []string
+			now := time.Now()
 			stand := kickstartSetupDeps{
+				clock:       kickstart.ClockFunc(func() time.Time { return now }),
 				openBrowser: func(url string) error { opened = append(opened, url); return nil },
 				runNext: func(_ *cobra.Command, args []string) error {
 					if _, served := api.ServedLoopbackAddr(port); served {
@@ -186,6 +189,8 @@ func TestKickstartSetupFromTheRealCommand(t *testing.T) {
 								}
 							}
 						}
+						// A person reads what is on screen before the next key.
+						now = now.Add(time.Minute)
 						key, ok := setupKeys[name]
 						if !ok {
 							t.Fatalf("the fixture presses an unknown key %q", name)

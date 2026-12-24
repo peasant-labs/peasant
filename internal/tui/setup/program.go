@@ -7,6 +7,7 @@ package setup
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -165,6 +166,10 @@ type (
 	}
 )
 
+// settling is how long new rows of the sessions page are shown before enter
+// chooses one. An enter pressed sooner was meant for what was there before.
+const settling = time.Second
+
 // Program is the whole terminal setup.
 type Program struct {
 	deps Deps
@@ -174,6 +179,11 @@ type Program struct {
 	width, height int
 	screen        screen
 	cursor        int
+	// moved is set when the person moved the cursor on this screen, or since the
+	// scan it shows began.
+	moved bool
+	// changed is when the rows of the sessions page last became other ones.
+	changed time.Time
 	// leaving is the question asked before unsaved steps are given up.
 	leaving bool
 	// kept is the cursor to return to when the person stays.
@@ -211,7 +221,7 @@ type Program struct {
 	found      Found
 	choice     *choice
 	opening    bool
-	// waited is set when the sessions page opened before the scan had ended.
+	// waited is set when the sessions page was there before the scan had ended.
 	waited bool
 
 	// picker is the list, kept with its ticks for as long as listed, the choice
@@ -280,8 +290,25 @@ func (p *Program) spin() tea.Cmd {
 }
 
 func (p *Program) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	before := p.sessionRows()
 	cmd := p.update(msg)
+	if !slices.EqualFunc(before, p.sessionRows(), option.same) {
+		p.changed = p.deps.Clock.Now()
+	}
 	return p, tea.Batch(cmd, p.spin())
+}
+
+// sessionRows are the rows of the sessions page while it is on screen.
+func (p *Program) sessionRows() []option {
+	if p.screen != screenSessions {
+		return nil
+	}
+	return p.options()
+}
+
+// settled reports whether a person can have read the rows enter chooses from.
+func (p *Program) settled() bool {
+	return p.screen != screenSessions || p.deps.Clock.Now().Sub(p.changed) >= settling
 }
 
 func (p *Program) update(msg tea.Msg) tea.Cmd {
@@ -384,19 +411,24 @@ func (p *Program) forward(msg tea.Msg) tea.Cmd {
 
 // show moves to a screen and forgets what the last one had to say.
 func (p *Program) show(next screen) {
-	p.screen, p.cursor, p.kept, p.problem, p.notice, p.copied = next, 0, 0, "", "", false
+	p.screen, p.cursor, p.moved, p.kept, p.problem, p.notice, p.copied = next, 0, false, 0, "", "", false
 	// Results that were on their way when a screen opens may still arrive. A
 	// person who is waiting for them can skip.
 	p.waited = next == screenSessions && p.scan == onboarding.ScanRunning
 }
 
 // keepRow runs a change that nobody pressed a key for, such as a scan that
-// ended, and leaves the cursor on the row it was on. Enter must not come to mean
-// something else under a person's finger.
+// ended, and leaves the cursor on the row it was on. The sessions page has one
+// row while the scan runs, so there the cursor goes to the first row of the
+// result unless the person moved it themselves.
 func (p *Program) keepRow(change func()) {
 	before := p.options()
 	change()
 	after := p.options()
+	if p.screen == screenSessions && !p.moved {
+		p.cursor = 0
+		return
+	}
 	if p.cursor < len(before) {
 		for i, row := range after {
 			if row.same(before[p.cursor]) {
@@ -474,11 +506,13 @@ func (p *Program) press(press tea.KeyPressMsg) tea.Cmd {
 		p.copied = true
 		return tea.SetClipboard(p.loginURL)
 	case keymap.ActionUp:
-		p.cursor = max(p.cursor-1, 0)
+		p.cursor, p.moved = max(p.cursor-1, 0), true
 	case keymap.ActionDown:
-		p.cursor = min(p.cursor+1, max(len(p.options())-1, 0))
+		p.cursor, p.moved = min(p.cursor+1, max(len(p.options())-1, 0)), true
 	case keymap.ActionConfirm:
-		return p.choose()
+		if p.settled() {
+			return p.choose()
+		}
 	}
 	return nil
 }
@@ -655,6 +689,7 @@ func (p *Program) choose() tea.Cmd {
 		p.importCount = 0
 		p.show(screenDone)
 	case chooseScanAgain:
+		p.cursor, p.moved, p.waited = 0, false, true
 		return p.startScan()
 	case chooseImportAgain:
 		return p.startImport(p.importCount)

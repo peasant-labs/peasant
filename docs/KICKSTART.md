@@ -38,7 +38,10 @@ Then come three steps. A line at the top shows where you are, and a finished ste
    first, and changes neither `config.yaml` nor Claude Code's settings.
 
 After the save, peasant shows how many sessions it found and where they came from. The scan starts
-with the first step, so it has usually ended by then.
+with the first step, so it has usually ended by then. If it has not, the page waits with
+`skip for now` as the only choice, and the cursor goes to the import when the sessions appear. For the
+first second after the choices change, `enter` does nothing, so a key meant for the page before can't
+start or skip an import.
 
 - **import all** takes every session listed.
 - **choose which ones** opens the list. Everything starts in when nothing was chosen or imported

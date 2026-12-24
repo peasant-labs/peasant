@@ -31,7 +31,19 @@ requiredNames:
   - a-file-changed-meanwhile-is-not-overwritten
   - looking-for-sessions
   - skipping-while-still-looking
-  - results-keep-the-cursor-on-skip
+  - the-list-opens-on-the-import-however-long-the-scan-took
+  - enter-on-a-list-that-has-been-read-imports
+  - enter-as-the-list-arrives-does-nothing
+  - an-arrow-during-the-scan-keeps-the-cursor-on-skip
+  - enter-twice-on-save-does-not-skip
+  - enter-twice-on-save-does-not-import
+  - a-long-scan-that-finds-nothing
+  - a-long-scan-that-fails-opens-on-scan-again
+  - enter-as-a-scan-fails-does-nothing
+  - enter-twice-on-scan-again-does-not-skip
+  - scanning-again-opens-on-the-import
+  - an-arrow-while-scanning-again-keeps-the-cursor-on-skip
+  - setup-opened-again-opens-on-the-saved-choice
   - a-new-setting-keeps-the-cursor-on-continue
   - a-setting-that-goes-leaves-continue-working
   - finished-steps-are-ticked-on-one-side
@@ -253,11 +265,84 @@ cases:
     scan: waits
     press: [down, enter, enter, down, down, enter, enter, enter]
     wantShown: ["you're set up", no sessions are imported yet.]
-  - name: results-keep-the-cursor-on-skip
+  - name: the-list-opens-on-the-import-however-long-the-scan-took
     scan: waits
     foundAfter: 7
     press: [down, enter, enter, down, down, enter, enter]
+    wantShown: [12 sessions found on this computer, "› import all 12", choose which ones, skip for now]
+  - name: enter-on-a-list-that-has-been-read-imports
+    scan: waits
+    foundAfter: 7
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantImports: 1
+  - name: enter-as-the-list-arrives-does-nothing
+    scan: waits
+    foundAfter: 7
+    hurried: 1
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantShown: ["› import all 12"]
+  - name: an-arrow-during-the-scan-keeps-the-cursor-on-skip
+    scan: waits
+    foundAfter: 8
+    press: [down, enter, enter, down, down, enter, enter, down]
     wantShown: [import all 12, "› skip for now"]
+  - name: enter-twice-on-save-does-not-skip
+    scan: waits
+    hurried: 1
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantShown: [looking for sessions on this computer, "› skip for now"]
+  - name: enter-twice-on-save-does-not-import
+    hurried: 1
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantShown: ["› import all 12"]
+    wantSaved: true
+  - name: a-long-scan-that-finds-nothing
+    scan: waits
+    scanEnds: empty
+    foundAfter: 7
+    hurried: 1
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantShown: [didn't find any sessions, "› skip for now", scan again]
+  - name: a-long-scan-that-fails-opens-on-scan-again
+    scan: waits
+    scanEnds: fails
+    foundAfter: 7
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown: [couldn't look for sessions, "› scan again", skip for now]
+  - name: enter-as-a-scan-fails-does-nothing
+    scan: waits
+    scanEnds: fails
+    foundAfter: 7
+    hurried: 1
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantShown: [couldn't look for sessions, "› scan again"]
+    wantScans: 1
+  - name: enter-twice-on-scan-again-does-not-skip
+    scan: fails
+    scanAgain: waits
+    hurried: 1
+    press: [down, enter, enter, down, down, enter, enter, enter, enter]
+    wantShown: [looking for sessions on this computer, "› skip for now"]
+    wantScans: 2
+  - name: scanning-again-opens-on-the-import
+    scan: empty
+    scanAgain: waits
+    foundAfter: 9
+    press: [down, enter, enter, down, down, enter, enter, down, enter]
+    wantShown: ["› import all 12"]
+    wantScans: 2
+  - name: an-arrow-while-scanning-again-keeps-the-cursor-on-skip
+    scan: empty
+    scanAgain: waits
+    foundAfter: 10
+    press: [down, enter, enter, down, down, enter, enter, down, enter, down]
+    wantShown: [import all 12, "› skip for now"]
+  - name: setup-opened-again-opens-on-the-saved-choice
+    config: "version: 1\nselection:\n  mode: selected\n  autoIngestNewBranches: false\n  harnesses:\n    codex: {sessions: [ses_ledgerNotes, ses_notesIndex]}\n"
+    scan: waits
+    foundAfter: 7
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown: ["› import the 2 you chose before", import all 12, skip for now]
   - name: a-new-setting-keeps-the-cursor-on-continue
     scan: waits
     claudeAbsent: true
