@@ -6,6 +6,12 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.37.0] - 2026-12-24
+
+- ask who owns local sessions only when some have no owner (#1446)
+- make the session list read like the approved boards (#1451)
+- say plainly when a long session's new turns aren't counted (#1455)
+
 ## [0.36.0] - 2026-12-24
 
 - keep publishes running in the background, stop them truthfully, and send large sessions in parts (#1432)
