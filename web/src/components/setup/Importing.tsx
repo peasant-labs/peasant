@@ -51,6 +51,9 @@ export function Importing({
   let title: string = SETUP_COPY.importing;
   if (done) title = imported === 0 ? SETUP_COPY.importedNothing : SETUP_COPY.imported;
   else if (ingest.state === KickstartIngestState.Failed) title = SETUP_COPY.importStopped;
+  // Every session was read and the import still failed. A full bar would say that
+  // they all came in.
+  const readAll = !running && !done && progress !== null && progress.done >= progress.total;
   const left = running && progress !== null ? formatTimeLeft({ ...progress.pace, left: progress.total - progress.done }) : null;
 
   return (
@@ -92,25 +95,27 @@ export function Importing({
             </Button>
           )}
         </div>
-        <div className="setup-total">
-          <div className="setup-total-line">
-            <span className="setup-total-n" role="status">
-              {count}
-            </span>
-            {seconds > 0 && <span className="setup-total-t">{formatElapsed(seconds)}{running ? ' so far' : ''}{left !== null && ` · ${left}`}</span>}
+        {!readAll && (
+          <div className="setup-total">
+            <div className="setup-total-line">
+              <span className="setup-total-n" role="status">
+                {count}
+              </span>
+              {seconds > 0 && <span className="setup-total-t">{formatElapsed(seconds)}{running ? ' so far' : ''}{left !== null && ` · ${left}`}</span>}
+            </div>
+            <div
+              className="setup-bar"
+              role="progressbar"
+              aria-label="sessions imported"
+              aria-valuemin={0}
+              aria-valuemax={progress?.total ?? 100}
+              aria-valuenow={done ? (progress?.total ?? 100) : progress?.done}
+              data-looking={running && progress === null ? true : undefined}
+            >
+              <span style={{ transform: `scaleX(${percent / 100})` }} />
+            </div>
           </div>
-          <div
-            className="setup-bar"
-            role="progressbar"
-            aria-label="sessions imported"
-            aria-valuemin={0}
-            aria-valuemax={progress?.total ?? 100}
-            aria-valuenow={done ? (progress?.total ?? 100) : progress?.done}
-            data-looking={running && progress === null ? true : undefined}
-          >
-            <span style={{ transform: `scaleX(${percent / 100})` }} />
-          </div>
-        </div>
+        )}
       </div>
     </SetupShell>
   );

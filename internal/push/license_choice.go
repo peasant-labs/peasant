@@ -38,7 +38,7 @@ func NewLicenseChoice(runCfg PipelineConfig, cfg *config.Config) LicenseChoice {
 func (c LicenseChoice) ConsentLine() string {
 	phrase := config.PublishConsentPhrase(c.License)
 	if c.Explicit {
-		return "this push will " + phrase + ", including the published sessions it updates."
+		return "this will " + phrase + ", including the published sessions it updates."
 	}
 	return "a session published for the first time will " + phrase +
 		", unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."

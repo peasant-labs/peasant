@@ -279,8 +279,8 @@ func TestAutoClaimCarriesFirstStoredAcrossFirstMirrorFailure(t *testing.T) {
 	if len(claimed) != 0 {
 		t.Fatalf("first run claimed = %v, want none after the injected mirror failure", claimed)
 	}
-	if first.Summary.New != 1 {
-		t.Fatalf("first run new sessions = %d, want the session counted as new", first.Summary.New)
+	if first.Summary.New != 0 || first.Summary.Errors != 1 {
+		t.Fatalf("first run counts %d new and %d failed, want the session counted as failed", first.Summary.New, first.Summary.Errors)
 	}
 	if markers := pendingClaimMarkers(t, string(cfg.OutputDir)); len(markers) != 1 {
 		t.Fatalf("pending-claim markers after the failed mirror = %v, want one", markers)

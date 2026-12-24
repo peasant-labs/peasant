@@ -515,7 +515,11 @@ func buildFTUEIngestRunner(cmd *cobra.Command, configPath string) (ftue.IngestRu
 // pipeline run rather than parallel counters.
 func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (ftue.IngestRunnerFunc, *ingest.ProgressState) {
 	progState := ingest.NewProgressState()
-	return func(ctx context.Context, answers ftue.WizardAnswers) (*ftue.IngestResult, error) {
+	return func(ctx context.Context, answers ftue.WizardAnswers) (imported *ftue.IngestResult, err error) {
+		defer func() {
+			err = ingest.ExplainDiskFull(&ingest.OSFileSystem{}, string(defaults.ResolveDataDirPathWith(dataDirOverride(cmd))), err)
+		}()
+
 		// Suppress log output so it doesn't corrupt the TUI alt-screen.
 		origLogger := slog.Default()
 		slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -624,13 +628,9 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 		}
 		// What the store holds before the run decides whether a session that is
 		// still being written counts as new or updated.
-		stored, err := db.AllSessionIDs(ctx)
+		storedBefore, err := db.ReadableSessionIDs(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("read the sessions the local store already holds: %w; the import did not start and nothing was changed; fix the store error above and retry", err)
-		}
-		storedBefore := make(map[string]bool, len(stored))
-		for _, id := range stored {
-			storedBefore[id] = true
 		}
 		result, err := pipeline.Run(ctx)
 		if err != nil {
@@ -643,15 +643,17 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 
 // kickstartIngestResult is the wizard's view of a pipeline run. Sessions the
 // selection excluded are carried as their own count so the wizard's totals
-// add up. existed says whether the store held a session before the run.
+// add up. existed says whether the store held a session's transcript before the
+// run.
 func kickstartIngestResult(result *ingest.PipelineResult, existed func(ingest.SessionID) bool) *ftue.IngestResult {
 	s, written := result.Summary, result.Written(existed)
 	view := &ftue.IngestResult{
 		New:                 written.New,
 		Updated:             written.Updated,
-		Unchanged:           s.Unchanged,
+		Unchanged:           written.Unchanged,
 		ExcludedBySelection: s.ExcludedBySelection,
 		Errors:              s.Errors,
+		DiskFull:            result.DiskFull(),
 		Duration:            result.Duration,
 		ProviderCounts:      aggregateProviderCounts(result.Sessions, existed),
 		Diagnostics:         append([]ingest.DiagnosticEntry(nil), result.Diagnostics...),
@@ -715,7 +717,7 @@ func ftueSources(cfg *config.Config, answers ftue.WizardAnswers) map[defaults.Ha
 func aggregateProviderCounts(sessions []ingest.SessionResult, existed func(ingest.SessionID) bool) []ftue.ProviderIngestCount {
 	providerMap := map[string]*ftue.ProviderIngestCount{}
 	for _, sr := range sessions {
-		if sr.Error != nil {
+		if sr.Failure() != nil {
 			continue
 		}
 		name := schema.HarnessDisplayName(sr.Harness)

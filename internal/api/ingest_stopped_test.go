@@ -73,8 +73,8 @@ func TestStoppedImportIsCompletedByTheNextServer(t *testing.T) {
 	}
 
 	runWebIngest(t, next, false)
-	if wire := next.ingestWire(); wire.New+wire.Updated != total-stored.sessions {
-		t.Errorf("importing again wrote %d sessions, want the %d that were missing", wire.New+wire.Updated, total-stored.sessions)
+	if wire := next.ingestWire(); wire.New+wire.Updated != total-stored.indexed {
+		t.Errorf("importing again says %d sessions came in, want the %d that could not be read before", wire.New+wire.Updated, total-stored.indexed)
 	}
 	if after := storedWithEntries(t, hs, output, ids); after.sessions != total || after.indexed != total {
 		t.Fatalf("after importing again %d sessions are stored and %d have entries, want %d of each (the stopped import left %d and %d)", after.sessions, after.indexed, total, stored.sessions, stored.indexed)

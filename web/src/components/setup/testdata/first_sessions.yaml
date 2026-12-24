@@ -23,6 +23,7 @@ requiredNames:
   - an-import-says-about-how-long-is-left
   - an-import-with-nothing-new-says-so
   - an-import-that-fails-can-be-tried-again
+  - an-import-that-fails-after-the-last-session-shows-no-total
   - an-import-that-a-stopped-server-took-with-it-is-over
   - a-page-opened-during-an-import-shows-it-to-its-end
   - a-late-answer-from-before-the-import-does-not-end-it
@@ -223,6 +224,24 @@ cases:
       - expectText: [the store is locked]
       - click: try again
       - expectCalls: {route: "POST /api/v1/sync/ingest", count: 1}
+
+  # The disk filled up while the sessions were being stored. All of them were
+  # read, and a full bar would say that all of them came in.
+  - name: an-import-that-fails-after-the-last-session-shows-no-total
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
+    steps:
+      - expectText: [2 chosen]
+      - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: running, progress: {EXTRACT+WRITE: {total: 40, done: 40, ended: true}}}}}
+      - click: import 2
+      - expectText: [40 of 40 sessions]
+      - push: {kind: ingest, sessionId: ses-selection, revision: 5, ingest: {state: failed, new: 0, updated: 0, error: the disk is full.}}
+      - expectText: [import stopped, the disk is full.]
+      - expectNoText: [40 of 40 sessions]
+      - expectControl: {role: progressbar, name: sessions imported, present: false}
+      - expectControl: {role: button, name: try again}
 
   # A server that was started after the import stopped has run none, and says so.
   - name: an-import-that-a-stopped-server-took-with-it-is-over

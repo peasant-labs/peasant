@@ -185,7 +185,7 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 				case setupWaits:
 					return nil, driver.Park(ctx)
 				case setupFails:
-					return nil, errors.New("the disk is full")
+					return &ftue.IngestResult{New: 10, Errors: 16, DiskFull: true}, nil
 				}
 				// The scan's listings hold one session the list never offers.
 				return &ftue.IngestResult{New: len(listings)}, nil

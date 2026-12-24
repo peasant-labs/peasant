@@ -85,8 +85,8 @@ type syncHandler struct {
 	// still being written when the run read it.
 	ingestWritten ingest.WrittenCounts
 	// ingestNote is what the finished run says beside its counts: how many
-	// sessions the saved selection withheld because its rules disagree. It is
-	// empty when none were.
+	// sessions couldn't be imported, and how many the saved selection withheld
+	// because its rules disagree. It is empty when none were.
 	ingestNote  string
 	ingestError error
 	// sessionIngest is set while a one-session re-index runs, so it and the
@@ -1536,8 +1536,8 @@ func sessionIngestFailure(result *ingest.PipelineResult, id ingest.SessionID) st
 			continue
 		}
 		reached = true
-		if session.Error != nil {
-			return fmt.Sprintf("re-indexing this session: %v", session.Error)
+		if failure := session.Failure(); failure != nil {
+			return fmt.Sprintf("re-indexing this session: %v", failure)
 		}
 	}
 	for _, entry := range result.IndexLog {
@@ -1571,13 +1571,30 @@ func (h *syncHandler) runIngestPipeline(progState *ingest.ProgressState) {
 		h.setIngestError(fmt.Errorf("pipeline failed: %w", err))
 		return
 	}
+	h.finishIngest(result, built)
+}
 
+// finishIngest records what a run that came to its end did. A few sessions that
+// couldn't be imported are said beside the counts. A run that could not write
+// any more failed: what it stored stays, and trying again brings in the rest.
+func (h *syncHandler) finishIngest(result *ingest.PipelineResult, built *builtIngest) {
+	if result.DiskFull() {
+		h.setIngestError(errors.New(ingest.DiskFullReason))
+		return
+	}
 	written := result.Written(func(id ingest.SessionID) bool { return built.storedBefore[id.String()] })
+	notes := make([]string, 0, 2)
+	if failed := result.Summary.Errors; failed > 0 {
+		notes = append(notes, fmt.Sprintf("%d %s couldn't be imported.", failed, defaults.SessionWord(failed)))
+	}
+	if withheld := built.conflicts.Summary(h.selectionConfigPath()); withheld != "" {
+		notes = append(notes, withheld)
+	}
 	h.mu.Lock()
 	h.ingestStatus = "done"
 	h.ingestResult = result
 	h.ingestWritten = written
-	h.ingestNote = built.conflicts.Summary(h.selectionConfigPath())
+	h.ingestNote = strings.Join(notes, " ")
 	h.mu.Unlock()
 }
 
@@ -1600,7 +1617,8 @@ type builtIngest struct {
 	// conflicts names sessions the saved selection withheld because its rules
 	// disagree. It is nil unless the selection filter was installed.
 	conflicts *selectionfilter.ConflictRecorder
-	// storedBefore holds the ids of the sessions the store held before the run.
+	// storedBefore holds the ids of the sessions the store held, with their
+	// transcript, before the run.
 	// Only a whole-machine import reads the store for it; a session scope leaves
 	// it nil.
 	storedBefore map[string]bool
@@ -1706,9 +1724,9 @@ func (h *syncHandler) newIngestPipeline(progState *ingest.ProgressState, scope *
 			_ = db.Close()
 			return nil, fmt.Errorf("read the sessions the local store already holds: %w; the import did not start and nothing was changed; fix the store error above and retry", readErr)
 		}
-		storedBefore = make(map[string]bool, len(stored))
-		for _, row := range stored {
-			storedBefore[row.SessionID] = true
+		if storedBefore, readErr = db.ReadableSessionIDs(context.Background()); readErr != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("read which stored sessions have a transcript: %w; the import did not start and nothing was changed; fix the store error above and retry", readErr)
 		}
 		// The saved selection applies to a full import. An explicit session
 		// re-index keeps the allowlist scope of `peasant harvest --session`
@@ -1753,8 +1771,13 @@ func (h *syncHandler) newIngestPipeline(progState *ingest.ProgressState, scope *
 	return &builtIngest{pipeline: pipeline, release: func() { _ = db.Close() }, conflicts: selectionConflicts, storedBefore: storedBefore}, nil
 }
 
-// setIngestError records a pipeline error under the mutex.
+// setIngestError records a pipeline error under the mutex. A full disk is said
+// in plain words; the log keeps which write met it.
 func (h *syncHandler) setIngestError(err error) {
+	if err = ingest.ExplainDiskFull(&ingest.OSFileSystem{}, string(h.dataDir()), err); ingest.DiskFull(err) {
+		slog.Error("web ingest: the disk is full", "error", err)
+		err = errors.New(ingest.DiskFullReason)
+	}
 	h.mu.Lock()
 	h.ingestStatus = "error"
 	h.ingestError = err
@@ -1823,7 +1846,7 @@ func (h *syncHandler) handleSyncIngestStatus(w http.ResponseWriter, _ *http.Requ
 			"new":     written.New,
 			"updated": written.Updated,
 			// Local API contract unchanged: excluded sessions stay in "unchanged".
-			"unchanged": result.Summary.Unchanged + result.Summary.ExcludedBySelection,
+			"unchanged": written.Unchanged + result.Summary.ExcludedBySelection,
 			"errors":    result.Summary.Errors,
 			"indexed":   result.Summary.Indexed,
 			"computed":  result.Summary.Computed,

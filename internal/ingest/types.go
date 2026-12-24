@@ -236,6 +236,10 @@ type IndexLogEntry struct {
 	StartedAt      int64  // Unix millis
 	FinishedAt     *int64 // Unix millis — nil if indexing did not complete
 	ErrorMessage   *string
+	// StoreErr is why the store did not take what this attempt read. It is nil
+	// when the attempt stored it, and when it was the source that was refused:
+	// that is no failure to store.
+	StoreErr error `json:"-"`
 	// ParseDuration, WriteDuration and Bytes are the attempt's measured parse
 	// time, write time and parsed bytes. Nil means not measured: the attempt
 	// did not parse. They are stored in index_log only.

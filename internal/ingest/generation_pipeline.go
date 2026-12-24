@@ -616,7 +616,9 @@ func (p *Pipeline) finishGenerationResult(ctx context.Context, prepared prepared
 				return indexedMeta{session: im.session, startMs: im.startMs, indexed: true}, logEntry, profile
 			}
 		}
-		return fail(fmt.Errorf("%s: activate managed generation for session %s: %w; the stored generation and producer stamps are unchanged", logPrefix, im.session.SessionID, activationErr))
+		refused, logEntry, profile := fail(fmt.Errorf("%s: activate managed generation for session %s: %w; the stored generation and producer stamps are unchanged", logPrefix, im.session.SessionID, activationErr))
+		logEntry.StoreErr = activationErr
+		return refused, logEntry, profile
 	}
 	// Per-invocation counting, never crash-global exactly-once: only
 	// CommittedNow counts once. AlreadyCommitted is an idempotent repair with
@@ -637,6 +639,7 @@ func (p *Pipeline) finishGenerationResult(ctx context.Context, prepared prepared
 			slog.Warn(logPrefix+": managed generation committed but its images were not stored", "session_id", im.session.SessionID, "error", err)
 			errMsg := err.Error()
 			logEntry := p.makeIndexLogEntry(im, IndexOutcomeError, entriesCount, result.startedAt, nil, &errMsg)
+			logEntry.StoreErr = err
 			profile := p.makeIndexProfileSession(result, logEntry, 0)
 			return indexedMeta{session: im.session, startMs: im.startMs, indexed: true}, logEntry, profile
 		}

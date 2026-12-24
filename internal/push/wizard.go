@@ -149,7 +149,7 @@ func (p wizardPage) String() string {
 	case pageRedactionPreview:
 		return "what leaves your machine"
 	case pageFinalConfirm:
-		return "confirm push"
+		return "confirm"
 	default:
 		return "unknown"
 	}
@@ -158,12 +158,12 @@ func (p wizardPage) String() string {
 // Page chrome the frame title carries. The wizard keeps all chrome
 // lower-case, like every other kit surface.
 const (
-	wizardTitle          = "push to peasant online"
-	wizardCancelledText  = "push cancelled."
+	wizardTitle          = "publish to peasant online"
+	wizardCancelledText  = "publishing cancelled."
 	unknownProjectLabel  = "(unknown project)"
 	projectNodePrefix    = "project:"
 	wizardSummaryRows    = 1
-	wizardReceiptDetails = "sessions in this push"
+	wizardReceiptDetails = "sessions to publish"
 )
 
 // PushWizardModel is the top-level BubbleTea model for the push wizard. Every
@@ -229,9 +229,9 @@ func NewPushWizard(th theme.Theme, sessions []PushWizardSession, turns Published
 // the user reads the size of the action before answering it.
 func startPrompt(count int) string {
 	if count == 1 {
-		return "push 1 session to peasant online?"
+		return "publish 1 session to peasant online?"
 	}
-	return fmt.Sprintf("push %d sessions to peasant online?", count)
+	return fmt.Sprintf("publish %d sessions to peasant online?", count)
 }
 
 func publishableSessionCount(sessions []PushWizardSession) int {
@@ -659,9 +659,9 @@ func (m PushWizardModel) applyConfirmResult(msg kit.ConfirmResultMsg) (tea.Model
 // finalPrompt is the last question the user answers before anything uploads.
 func finalPrompt(count int) string {
 	if count == 1 {
-		return "push 1 session now?"
+		return "publish 1 session now?"
 	}
-	return fmt.Sprintf("push %d sessions now?", count)
+	return fmt.Sprintf("publish %d sessions now?", count)
 }
 
 // ---------------------------------------------------------------------------
@@ -724,7 +724,7 @@ func (m PushWizardModel) startBody(width, height int) string {
 	styles := m.th.Styles()
 	panel := kit.NewPanel(m.th)
 	panel.SetSize(width, height)
-	panel.Wrapped(styles.Base, fmt.Sprintf("%d session(s) are ready to push.", publishableSessionCount(m.sessions)))
+	panel.Wrapped(styles.Base, fmt.Sprintf("%d session(s) are ready to publish.", publishableSessionCount(m.sessions)))
 	panel.Blank()
 	panel.Wrapped(styles.Muted, "peasant online keeps what you publish. you choose the sessions on the next page.")
 	panel.Blank()
@@ -822,7 +822,7 @@ func (m PushWizardModel) noticePanel(width int) kit.Panel {
 
 	selected := m.selectedSessions()
 	if len(selected) == 0 {
-		panel.Wrapped(styles.Base, "no sessions are selected for push.")
+		panel.Wrapped(styles.Base, "no sessions are selected to publish.")
 		panel.Blank()
 		panel.Wrapped(styles.Muted, "press esc to go back and select sessions.")
 		return panel
@@ -938,9 +938,9 @@ func (m PushWizardModel) receiptBody(width, height int) string {
 	// maintainer read on a real store. The lines below name the action, name the
 	// sessions the action skips, and say outright that the machine keeps
 	// everything.
-	panel.Wrapped(styles.Header, fmt.Sprintf("push %d session(s) to peasant online.", len(selected)))
+	panel.Wrapped(styles.Header, fmt.Sprintf("publish %d session(s) to peasant online.", len(selected)))
 	if skipped := len(m.sessions) - len(selected); skipped > 0 {
-		panel.Wrapped(styles.Muted, fmt.Sprintf("%d session(s) are not selected and are not pushed.", skipped))
+		panel.Wrapped(styles.Muted, fmt.Sprintf("%d session(s) are not selected and are not published.", skipped))
 	}
 	panel.Wrapped(styles.Muted, "nothing is removed from this machine.")
 	panel.Blank()

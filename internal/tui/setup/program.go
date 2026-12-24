@@ -6,6 +6,7 @@ package setup
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/animation"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/discovery"
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
 	"github.com/peasant-labs/peasant/internal/tui/ingestprogress"
@@ -941,6 +943,9 @@ func (p *Program) importDone(m importDoneMsg) tea.Cmd {
 	p.result = m.result
 	if !p.stopped {
 		p.importErr, p.outcome.Result = m.err, m.result
+		if m.err == nil && m.result != nil && m.result.DiskFull {
+			p.importErr = errors.New(ingest.DiskFullReason)
+		}
 	}
 	p.show(screenDone)
 	return nil

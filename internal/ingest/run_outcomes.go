@@ -27,14 +27,15 @@ type sessionDiagnostic struct {
 func (p *Pipeline) runOutcomes(results []SessionResult, indexLog []IndexLogEntry, createdAt int64) []RunOutcome {
 	var outcomes []RunOutcome
 	for _, result := range results {
-		if result.Error == nil {
+		failure := result.Failure()
+		if failure == nil {
 			continue
 		}
 		// Untyped worker errors have no existing finer reason code. Reuse the
 		// existing error outcome rather than classifying arbitrary error text.
 		reason := OutcomeReasonError
 		var acquisition *adapterAcquisitionError
-		if errors.As(result.Error, &acquisition) {
+		if errors.As(failure, &acquisition) {
 			// The capture failed. This is not the diagnostic of the same wire
 			// spelling, which says a refresh fell back to the stored pair.
 			reason = OutcomeReasonAdapterCaptureFailed
