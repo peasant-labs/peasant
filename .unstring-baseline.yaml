@@ -1009,7 +1009,7 @@ rules:
     internal/tui/theme/types_test.go: 3
     internal/tui/transcriptview/draw_bound_test.go: 1
     internal/tui/transcriptview/transcriptview_test.go: 1
-    scripts/harvester-version-guard/main.go: 2
+    scripts/harvester-version-guard/main.go: 1
     scripts/harvester-version-guard/main_test.go: 1
     scripts/post-merge-evidence/main_test.go: 4
     scripts/profile_push_copy_setup_test.go: 2

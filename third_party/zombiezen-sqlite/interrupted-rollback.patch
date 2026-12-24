@@ -1,0 +1,217 @@
+--- a/sqlite.go
++++ b/sqlite.go
+@@ -55,6 +55,8 @@
+ 	conn   uintptr
+ 	stmts  map[string]*Stmt // query -> prepared statement
+ 	closed bool
++
++	rollbackFailed bool
+ 
+ 	cancelCh   chan struct{}
+ 	doneCh     <-chan struct{}
+@@ -274,6 +276,42 @@
+ 		}
+ 	}
+ 	return ""
++}
++
++// ResetRunning resets every statement still running on the connection,
++// including the ones SQLite runs for itself: the full-text index keeps a reader
++// open for the rest of a transaction that wrote to it.
++//
++// SQLite only forgets an interrupt once no statement is running, so while one
++// is, every new statement fails with [ResultInterrupt], ROLLBACK included.
++// Resetting them lets the transaction be rolled back.
++//
++// A [Blob] that is still open must not be used after this call.
++func (c *Conn) ResetRunning() {
++	if c == nil {
++		return
++	}
++	for ptr := lib.Xsqlite3_next_stmt(c.tls, c.conn, 0); ptr != 0; ptr = lib.Xsqlite3_next_stmt(c.tls, c.conn, ptr) {
++		if lib.Xsqlite3_stmt_busy(c.tls, ptr) != 0 {
++			// The result is the error the statement last stopped with, which its
++			// own caller has already seen.
++			lib.Xsqlite3_reset(c.tls, ptr)
++		}
++	}
++	for _, stmt := range c.stmts {
++		stmt.lastHasRow = false
++	}
++}
++
++// MarkRollbackFailed records that a rollback on the connection failed, so the
++// transaction it was meant to end may still be open.
++func (c *Conn) MarkRollbackFailed() { c.rollbackFailed = true }
++
++// StuckInTransaction reports whether the connection is still inside a
++// transaction that a rollback failed to end. A transaction that is open on
++// purpose does not count.
++func (c *Conn) StuckInTransaction() bool {
++	return c.rollbackFailed && !c.AutocommitEnabled()
+ }
+ 
+ // SetInterrupt assigns a channel to control connection execution lifetime.
+--- a/sqlitex/pool.go
++++ b/sqlitex/pool.go
+@@ -48,13 +48,18 @@
+ // Pool is a pool of SQLite connections.
+ // It is safe for use by multiple goroutines concurrently.
+ type Pool struct {
++	// free holds one entry per connection that is not taken. A nil entry stands
++	// for a discarded connection: the next Take that receives it opens another.
+ 	free    chan *sqlite.Conn
+ 	closed  chan struct{}
+ 	prepare ConnPrepareFunc
++	uri     string
++	flags   sqlite.OpenFlags
+ 
+-	mu     sync.Mutex
+-	all    map[*sqlite.Conn]context.CancelFunc
+-	inited map[*sqlite.Conn]struct{}
++	mu        sync.Mutex
++	all       map[*sqlite.Conn]context.CancelFunc
++	inited    map[*sqlite.Conn]struct{}
++	discarded int // connections discarded and not opened again yet
+ }
+ 
+ // Open opens a fixed-size pool of SQLite connections.
+@@ -102,6 +107,7 @@
+ 	// const sqlitex_pool = sqlite.OpenFlags(0x01000000)
+ 	// flags |= sqlitex_pool
+ 
++	p.uri, p.flags = uri, flags
+ 	p.all = make(map[*sqlite.Conn]context.CancelFunc)
+ 	for i := 0; i < poolSize; i++ {
+ 		conn, err := sqlite.OpenConn(uri, flags)
+@@ -144,6 +150,12 @@
+ func (p *Pool) Take(ctx context.Context) (*sqlite.Conn, error) {
+ 	select {
+ 	case conn := <-p.free:
++		if conn == nil {
++			var err error
++			if conn, err = p.reopen(); err != nil {
++				return nil, fmt.Errorf("get sqlite connection: %w", err)
++			}
++		}
+ 		ctx, cancel := context.WithCancel(ctx)
+ 		conn.SetInterrupt(ctx.Done())
+ 
+@@ -184,6 +196,10 @@
+ //
+ // Applications must ensure that all non-nil Conns returned from [Pool.Get]
+ // are returned to the same Pool with Put.
++//
++// A connection still inside a transaction that a rollback failed to end is
++// closed and never handed out again. Closing it discards the transaction. A
++// transaction left open on purpose stays open for the next Take.
+ func (p *Pool) Put(conn *sqlite.Conn) {
+ 	if conn == nil {
+ 		// See https://github.com/zombiezen/go-sqlite/issues/17
+@@ -212,16 +228,47 @@
+ 
+ 	conn.SetInterrupt(nil)
+ 	cancel()
++	if conn.StuckInTransaction() {
++		p.discard(conn)
++		conn = nil
++	}
+ 	p.free <- conn
++}
++
++// discard closes a connection that cannot be used again. Whoever left it in
++// that state has already had the error; a failure to close adds nothing to it.
++func (p *Pool) discard(conn *sqlite.Conn) {
++	p.mu.Lock()
++	delete(p.all, conn)
++	delete(p.inited, conn)
++	p.discarded++
++	p.mu.Unlock()
++	conn.ResetRunning()
++	conn.Close()
+ }
+ 
++// reopen opens the connection a nil entry in p.free stands for. On an error the
++// entry goes back, so a later Take tries again.
++func (p *Pool) reopen() (*sqlite.Conn, error) {
++	conn, err := sqlite.OpenConn(p.uri, p.flags)
++	if err != nil {
++		p.free <- nil
++		return nil, err
++	}
++	p.mu.Lock()
++	p.all[conn] = func() {}
++	p.discarded--
++	p.mu.Unlock()
++	return conn, nil
++}
++
+ // Close interrupts and closes all the connections in the Pool,
+ // blocking until all connections are returned to the Pool.
+ func (p *Pool) Close() (err error) {
+ 	close(p.closed)
+ 
+ 	p.mu.Lock()
+-	n := len(p.all)
++	n := len(p.all) + p.discarded
+ 	cancelList := make([]context.CancelFunc, 0, n)
+ 	for conn, cancel := range p.all {
+ 		cancelList = append(cancelList, cancel)
+@@ -234,6 +281,9 @@
+ 	}
+ 	for closed := 0; closed < n; closed++ {
+ 		conn := <-p.free
++		if conn == nil {
++			continue
++		}
+ 		if err2 := conn.Close(); err == nil {
+ 			err = err2
+ 		}
+--- a/sqlitex/savepoint.go
++++ b/sqlitex/savepoint.go
+@@ -110,12 +110,14 @@
+ 		oldDoneCh := conn.SetInterrupt(nil)
+ 		defer conn.SetInterrupt(oldDoneCh)
+ 
+-		err := Execute(conn, fmt.Sprintf("ROLLBACK TO %q;", name), nil)
++		err := executeRollback(conn, fmt.Sprintf("ROLLBACK TO %q;", name))
+ 		if err != nil {
++			conn.MarkRollbackFailed()
+ 			panic(orig + err.Error())
+ 		}
+ 		err = Execute(conn, fmt.Sprintf("RELEASE %q;", name), nil)
+ 		if err != nil {
++			conn.MarkRollbackFailed()
+ 			panic(orig + err.Error())
+ 		}
+ 
+@@ -224,8 +226,9 @@
+ 		oldDoneCh := conn.SetInterrupt(nil)
+ 		defer conn.SetInterrupt(oldDoneCh)
+ 
+-		err := Execute(conn, "ROLLBACK;", nil)
++		err := executeRollback(conn, "ROLLBACK;")
+ 		if err != nil {
++			conn.MarkRollbackFailed()
+ 			panic(orig + err.Error())
+ 		}
+ 
+@@ -235,3 +238,18 @@
+ 	}
+ 	return endFn, nil
+ }
++
++// executeRollback runs a ROLLBACK or ROLLBACK TO statement on a connection
++// whose interrupt has been cleared.
++//
++// An interrupt that arrived while the transaction was open can still refuse it:
++// see [sqlite.Conn.ResetRunning]. Only that refusal is retried, once. Any other
++// error, or a second refusal, is returned, and the transaction is still open.
++func executeRollback(conn *sqlite.Conn, query string) error {
++	err := Execute(conn, query, nil)
++	if sqlite.ErrCode(err) != sqlite.ResultInterrupt {
++		return err
++	}
++	conn.ResetRunning()
++	return Execute(conn, query, nil)
++}

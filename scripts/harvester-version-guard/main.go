@@ -118,6 +118,16 @@ func run(base, candidate string) error {
 			return fmt.Errorf("extract guarded revision: %w: %s", err, out)
 		}
 	}
+	return compareTrees(temp, baseTree, candidateTree, capture)
+}
+
+// captureFunc runs one tree's parsers over a corpus and returns what they
+// produced. It is capture, except in the test of compareTrees.
+type captureFunc func(tree, corpus, fallbackCorpus, temp, builder string, nativeCorpus []byte, observedNames string, nativeRoot string) (snapshot, error)
+
+// compareTrees compares what the parsers of two extracted revisions produce,
+// and fails when an output changed without its version increasing.
+func compareTrees(temp, baseTree, candidateTree string, capture captureFunc) error {
 	// Preserve both input corpora. Removed or edited fixtures cannot hide an old
 	// behavior, and additions only demand a bump if the parsers actually differ.
 	// Materialize native SQLite with one shared fixture builder, never with
@@ -128,7 +138,8 @@ func run(base, candidate string) error {
 	}
 	nativeCorpora := make(map[string][]byte)
 	for _, corpus := range []string{baseTree, candidateTree} {
-		nativeCorpora[corpus], err = os.ReadFile(filepath.Join(corpus, "internal/ingest/testfixture/testdata/opencode_sqlite.yaml"))
+		var err error
+		nativeCorpora[corpus], err = os.ReadFile(filepath.Join(corpus, nativeCorpusPath))
 		if err != nil {
 			return err
 		}
@@ -142,8 +153,12 @@ func run(base, candidate string) error {
 		// The shared builder returns paths, never driver Conn/Stmt types. Older
 		// production keeps its driver and module graph; only otherwise-absent
 		// package support is supplied.
-		if err := supplyFixtureDriver(tree, candidateTree); err != nil {
+		differing, err := supplyFixtureDriver(tree, candidateTree)
+		if err != nil {
 			return err
+		}
+		if len(differing) > 0 {
+			fmt.Printf("The base's SQLite driver differs in %s; each revision runs with its own, so a change reported below may come from the driver\n", strings.Join(differing, ", "))
 		}
 	}
 	baseNames, err := testfixture.CaseNames(nativeCorpora[baseTree])
@@ -210,6 +225,7 @@ func run(base, candidate string) error {
 }
 
 const (
+	nativeCorpusPath        = "internal/ingest/testfixture/testdata/opencode_sqlite.yaml"
 	fixtureDriverPath       = "third_party/zombiezen-sqlite"
 	fixtureDriverImportPath = "github.com/peasant-labs/peasant/" + fixtureDriverPath
 	corpusEnv               = "PEASANT_GUARD_CORPUS"
@@ -277,62 +293,80 @@ func fixtureDriverPackageFiles(files map[string][]byte, packages map[string]bool
 	return selected
 }
 
-func supplyFixtureDriver(tree, candidateTree string) error {
+// supplyFixtureDriver gives tree the candidate's driver when it has none. A
+// driver tree already has is never changed: the parsers of a revision are
+// compared as they shipped, with the driver they shipped with. It returns the
+// driver files the fixture builder uses that differ between the two.
+func supplyFixtureDriver(tree, candidateTree string) (differing []string, err error) {
 	source := filepath.Join(candidateTree, fixtureDriverPath)
 	if _, err := os.Stat(source); os.IsNotExist(err) {
-		return nil // Earlier candidate builders use their original module dependency.
+		return nil, nil // Earlier candidate builders use their original module dependency.
 	} else if err != nil {
-		return err
+		return nil, err
 	}
 	files, err := fixtureDriverFiles(source)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, ok := files["sqlite.go"]; !ok {
-		return fmt.Errorf("shared fixture driver lacks sqlite.go")
+		return nil, fmt.Errorf("shared fixture driver lacks sqlite.go")
 	}
 	if tree == candidateTree {
-		return nil
+		return nil, nil
 	}
 	destination := filepath.Join(tree, fixtureDriverPath)
 	if _, err := os.Stat(destination); err == nil {
 		existing, err := fixtureDriverFiles(destination)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		// The builder is compiled separately with each tree. Compare every
 		// source file of the union of their actual driver dependency packages,
-		// but leave unrelated packages (such as migrations) historical. Never
-		// overwrite any part of an existing production driver.
+		// but leave unrelated packages (such as migrations) out.
 		required, err := fixtureDriverPackages(tree)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		candidateRequired, err := fixtureDriverPackages(candidateTree)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for name := range candidateRequired {
 			required[name] = true
 		}
-		if !reflect.DeepEqual(fixtureDriverPackageFiles(existing, required), fixtureDriverPackageFiles(files, required)) {
-			return fmt.Errorf("cannot replace historical production driver with shared fixture support in %s", filepath.Base(tree))
-		}
-		return nil
+		return differingFiles(fixtureDriverPackageFiles(existing, required), fixtureDriverPackageFiles(files, required)), nil
 	} else if !os.IsNotExist(err) {
-		return err
+		return nil, err
 	}
 	for relative, data := range files {
 		target := filepath.Join(destination, relative)
 		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-			return err
+			return nil, err
 		}
 		if err := os.WriteFile(target, data, 0600); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	fmt.Printf("Supplied candidate SQLite support for shared fixture builder in %s; production imports and go.mod unchanged\n", filepath.Base(tree))
-	return nil
+	return nil, nil
+}
+
+// differingFiles names, in order, the files that are not the same in both sets,
+// including those only one of them has.
+func differingFiles(a, b map[string][]byte) []string {
+	var names []string
+	for name, data := range a {
+		if other, ok := b[name]; !ok || !bytes.Equal(data, other) {
+			names = append(names, name)
+		}
+	}
+	for name := range b {
+		if _, ok := a[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // unobservedNative lists the passed cases the probe did not process. A name is

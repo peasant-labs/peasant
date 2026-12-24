@@ -1,0 +1,49 @@
+# Each case writes to a table with a full-text index, interrupts the
+# connection, and ends the transaction with the resulting error.
+#
+#   scope      transaction, or savepoint (inside an open outer transaction)
+#   interrupt  between-statements: the interrupt arrives while no statement of
+#              ours runs; during-statement: it stops a long insert part way
+#   rows       rows written before the interrupt
+#   deny       refuse the rollback itself, so it really fails
+#   want       rolled-back, or panic (the rollback failed and says so)
+required_names:
+  - a transaction interrupted between statements rolls back
+  - a large transaction interrupted between statements rolls back
+  - a transaction interrupted during a statement rolls back
+  - a savepoint interrupted between statements rolls back and keeps the outer write
+  - a transaction whose rollback is refused stays a loud error
+  - a savepoint whose rollback is refused stays a loud error
+cases:
+  - name: a transaction interrupted between statements rolls back
+    scope: transaction
+    interrupt: between-statements
+    rows: 1
+    want: rolled-back
+  - name: a large transaction interrupted between statements rolls back
+    scope: transaction
+    interrupt: between-statements
+    rows: 3000
+    want: rolled-back
+  - name: a transaction interrupted during a statement rolls back
+    scope: transaction
+    interrupt: during-statement
+    rows: 1
+    want: rolled-back
+  - name: a savepoint interrupted between statements rolls back and keeps the outer write
+    scope: savepoint
+    interrupt: between-statements
+    rows: 1
+    want: rolled-back
+  - name: a transaction whose rollback is refused stays a loud error
+    scope: transaction
+    interrupt: between-statements
+    rows: 1
+    deny: true
+    want: panic
+  - name: a savepoint whose rollback is refused stays a loud error
+    scope: savepoint
+    interrupt: between-statements
+    rows: 1
+    deny: true
+    want: panic
