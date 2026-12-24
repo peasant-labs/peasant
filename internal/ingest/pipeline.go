@@ -1156,7 +1156,8 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		// SessionFilter: skip sessions rejected by the selection index filter.
 		// Codex and OpenCode children receive their own selection decision: the
 		// filter runs against the child itself, and no parent is rescued or
-		// widened because a child exists. A positively selected child is not
+		// widened because a child exists. The filter leaves a child out when the
+		// session that started it is out. A positively selected child is not
 		// rescued from its own explicit exclusion or denied SessionFilter, and
 		// a selected child never admits its parent or siblings. Every other
 		// harness keeps its existing inheritance: root sessions are checked

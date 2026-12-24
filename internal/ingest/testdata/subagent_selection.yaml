@@ -1,0 +1,47 @@
+# Which subagent sessions an import with a saved selection takes in. Every case
+# runs once for each harness, through the real selection filter and pipeline.
+#
+# Sessions: "chosen" and "left-out" are listed; each started one subagent
+# session. "orphan" was started by a session that is not on this computer.
+# branch is the Git branch a subagent session recorded. All are in one project.
+# wantImported is what comes in for a harness that decides subagent sessions on
+# their own; wantInherited, when it differs, for one that does not.
+requiredNames:
+  - a-left-out-sessions-subagent-stays-out
+  - a-left-out-sessions-subagent-stays-out-with-new-branches-on
+  - a-subagent-on-another-chosen-branch-stays-out-with-its-left-out-parent
+  - a-chosen-sessions-subagent-is-decided-on-its-own
+  - choosing-a-subagent-does-not-bring-in-its-parent
+harnesses: [codex, opencode, claude-code]
+cases:
+  - name: a-left-out-sessions-subagent-stays-out
+    projects: [{gitRemote: "https://github.com/acme/tool.git", branches: [main]}]
+    exclude: [left-out]
+    subagentBranch: main
+    wantImported: [chosen, chosen-subagent, orphan]
+    wantInherited: [chosen, chosen-subagent]
+  - name: a-left-out-sessions-subagent-stays-out-with-new-branches-on
+    newBranches: true
+    projects: [{gitRemote: "https://github.com/acme/tool.git", branches: [main]}]
+    exclude: [left-out]
+    subagentBranch: agent/worktree-1
+    wantImported: [chosen, chosen-subagent, orphan]
+    wantInherited: [chosen, chosen-subagent]
+  # Nothing names the left-out session: its branch is not a chosen one.
+  - name: a-subagent-on-another-chosen-branch-stays-out-with-its-left-out-parent
+    projects: [{gitRemote: "https://github.com/acme/tool.git", branches: [main]}]
+    leftOutBranch: feat/other
+    subagentBranch: main
+    wantImported: [chosen, chosen-subagent, orphan]
+    wantInherited: [chosen, chosen-subagent]
+  - name: a-chosen-sessions-subagent-is-decided-on-its-own
+    projects: [{gitRemote: "https://github.com/acme/tool.git", branches: [main]}]
+    exclude: [left-out]
+    subagentBranch: agent/worktree-1
+    wantImported: [chosen]
+    wantInherited: [chosen, chosen-subagent]
+  - name: choosing-a-subagent-does-not-bring-in-its-parent
+    sessions: [left-out-subagent]
+    subagentBranch: main
+    wantImported: [left-out-subagent]
+    wantInherited: []
