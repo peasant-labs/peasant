@@ -682,7 +682,8 @@ func (p *Program) choose() tea.Cmd {
 	case chooseSaved:
 		return p.saveChoice(p.choice.chosen())
 	case chooseAll:
-		return p.saveChoice(unlocked(p.choice.sessions()))
+		rows, _ := p.choice.offered()
+		return p.saveChoice(unlocked(rows))
 	case chooseSome:
 		return p.openPicker()
 	case chooseSkip:
@@ -971,10 +972,10 @@ func (p *Program) importDone(m importDoneMsg) tea.Cmd {
 	}
 	p.importing = false
 	p.importCancel()
-	// How a stopped import ends says nothing: it can fail in its own words, or
-	// end without an error and count what the stop cut short as failed. So a
-	// stop is a stop, as it is for `peasant harvest`, and nothing is reported.
-	p.stopped = p.stopping
+	// A stopped import can fail in its own words, so any error after a stop is
+	// the stop, and nothing is reported. Without one, every session was in when
+	// the stop landed.
+	p.stopped = p.stopping && m.err != nil
 	p.result = m.result
 	if !p.stopped {
 		p.importErr, p.outcome.Result = m.err, m.result

@@ -1,0 +1,222 @@
+# The module specifiers tsImports reads from one TypeScript file, in order. The
+# same cases run against the tree-sitter grammar in a cgo build. parser_differs
+# names a case where the two are meant to disagree, and says why.
+required_names:
+  - every-import-form
+  - every-export-form
+  - type-only
+  - not-a-static-import
+  - multi-line-clause
+  - names-that-look-like-keywords
+  - string-names-in-a-clause
+  - import-attributes
+  - no-semicolons
+  - comments-inside-and-around
+  - in-a-comment
+  - in-a-string
+  - in-a-template
+  - after-a-template-with-code
+  - after-nested-templates
+  - after-regular-expressions-with-quotes
+  - after-a-division
+  - after-jsx-text
+  - after-jsx-closing-tags
+  - in-a-module-declaration
+  - shebang
+  - byte-order-mark
+  - windows-line-ends
+  - empty-specifier
+  - empty-file
+  - unfinished-import
+  - unfinished-string
+  - in-jsx-text
+cases:
+  - name: every-import-form
+    source: |
+      import "./side-effect";
+      import a from "./default";
+      import * as b from "./namespace";
+      import { c, d as e } from './named';
+      import f, { g } from "./default-and-named";
+      import h, * as i from "./default-and-namespace";
+    imports: [./side-effect, ./default, ./namespace, ./named, ./default-and-named, ./default-and-namespace]
+  - name: every-export-form
+    source: |
+      export * from "./all";
+      export * as ns from "./namespace";
+      export { a, b as c } from "./named";
+      export { default } from "./default";
+      export { local };
+      export const from = "./not-a-module";
+      export default "./not-a-module-either";
+      export function f() { return "./no"; }
+    imports: [./all, ./namespace, ./named, ./default]
+  - name: type-only
+    source: |
+      import type { A } from "./a";
+      import type B from "./b";
+      import { type C, d } from "./c";
+      export type { D } from "./d";
+      export type E = { from: "./no" };
+    imports: [./a, ./b, ./c, ./d]
+  - name: not-a-static-import
+    source: |
+      const lazy = import("./lazy");
+      import("./lazy-statement");
+      const url = import.meta.url;
+      const old = require("./old");
+      import legacy = require("./legacy");
+      import Alias = Space.Name;
+      const o = { import: "./key", export: "./key" };
+      o.import;
+    imports: []
+  - name: multi-line-clause
+    source: |
+      import {
+        a,
+        b as c,
+      } from
+        "./named";
+      export {
+        a,
+      } from "./again";
+    imports: [./named, ./again]
+  - name: names-that-look-like-keywords
+    source: |
+      import from from "./from";
+      import type from "./type";
+      import { from } from "./names";
+      import { type as from } from "./renamed";
+    imports: [./from, ./type, ./names, ./renamed]
+  - name: string-names-in-a-clause
+    source: |
+      export { a as "b-c" } from "./named";
+    imports: [./named]
+  - name: import-attributes
+    source: |
+      import data from "./data.json" with { type: "json" };
+      import next from "./next";
+    imports: [./data.json, ./next]
+  - name: no-semicolons
+    source: |
+      import a from "./a"
+      import b from "./b"
+      const c = a
+      export * from "./c"
+    imports: [./a, ./b, ./c]
+  - name: comments-inside-and-around
+    source: |
+      /* first */ import a from "./a"; // it's fine
+      import /* { */ b /* } */ from /* "./no" */ "./b";
+      import {
+        // don't stop here
+        c,
+      } from "./c";
+    imports: [./a, ./b, ./c]
+  - name: in-a-comment
+    source: |
+      // import a from "./line";
+      /*
+      import b from "./block";
+      */
+      import c from "./c";
+    imports: [./c]
+  - name: in-a-string
+    source: |
+      const a = "import x from './no'";
+      const b = 'export * from "./no"';
+      const c = 'it\'s
+      import c from "./c";
+    parser_differs: the third string has no end, so the grammar sees a syntax error
+    imports: [./c]
+  - name: in-a-template
+    source: |
+      const code = `
+      import a from "./no";
+      export * from "./no";
+      `;
+      import b from "./b";
+    imports: [./b]
+  - name: after-a-template-with-code
+    source: |
+      const a = `${b ? `x` : "`"} \` ${{ c: "}" }.c}`;
+      import d from "./d";
+    imports: [./d]
+  - name: after-nested-templates
+    source: |
+      const a = `1 ${`2 ${`3 ${() => { return "`"; }}`}`} "`;
+      import d from "./d";
+    imports: [./d]
+  - name: after-regular-expressions-with-quotes
+    source: |
+      const a = /`/g;
+      const b = x.replace(/["'`/]/, "");
+      const c = () => { return /'/; };
+      const d = [/\/`/, /[/`]/];
+      import e from "./e";
+    imports: [./e]
+  - name: after-a-division
+    source: |
+      const a = b / c; const d = `/`;
+      const e = (b) / 2; const f = g[0] / 2; const h = `/`;
+      import i from "./i";
+    imports: [./i]
+  - name: after-jsx-text
+    tsx: true
+    source: |
+      const a = <p>Don't stop at http://example.com</p>;
+      const b = <p>it's {`one`} and/or "two</p>;
+      import c from "./c";
+    imports: [./c]
+  - name: after-jsx-closing-tags
+    tsx: true
+    source: |
+      const a = <><b>{x}</b>{`t`}<br /><i>{y}</i></>;
+      import c from "./c";
+    imports: [./c]
+  - name: in-a-module-declaration
+    source: |
+      declare module "x" {
+        import a from "./a";
+        export * from "./b";
+      }
+    imports: [./a, ./b]
+  - name: shebang
+    source: |
+      #!/usr/bin/env -S node --title=it's
+      import a from "./a";
+    imports: [./a]
+  - name: byte-order-mark
+    source: "\uFEFFimport a from \"./a\";\n"
+    imports: [./a]
+  - name: windows-line-ends
+    source: "import a from \"./a\"\r\n// it's\r\nexport * from './b'\r\n"
+    imports: [./a, ./b]
+  - name: empty-specifier
+    source: |
+      import "";
+      import a from "./a";
+    imports: [./a]
+  - name: empty-file
+    source: ""
+    imports: []
+  - name: unfinished-import
+    source: |
+      import {
+      import a from "./a";
+      import b
+    imports: []
+  - name: unfinished-string
+    source: |
+      import a from "./a
+      import b from "./b";
+    imports: [./b]
+  - name: in-jsx-text
+    tsx: true
+    source: |
+      const a = <pre>import b from "./no"</pre>;
+      const c = <pre>
+        import d from "./text"
+      </pre>;
+    parser_differs: tags are not tracked, so an import that is alone on a line of text counts
+    imports: [./text]

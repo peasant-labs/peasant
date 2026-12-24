@@ -56,13 +56,16 @@ func CleanPreviewValue(value string) string {
 	return strings.Join(strings.Fields(cleaned), " ")
 }
 
-// RepositoryPreviewLines is what a project or a branch row previews: the
-// project, the branch when the row is one, the harnesses, remotes, git
+// RepositoryPreviewLines is what a project, a group or a branch row previews: the
+// project or the group's name, the branch when the row is one, the harnesses, remotes, git
 // directories, worktrees and branches the row covers, and how many sessions it
 // holds. clean makes each value from the machine safe for the surface that draws
 // it. The lines carry no markup and no trailing white space.
 func RepositoryPreviewLines(context PreviewContext, clean func(string) string) []string {
 	lines := []string{"project: " + clean(context.Project)}
+	if context.Kind == PreviewGroup {
+		lines[0] = clean(context.Project)
+	}
 	if context.Kind == PreviewBranch && context.Branch != "" {
 		lines = append(lines, "branch: "+clean(context.Branch))
 	}

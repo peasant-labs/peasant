@@ -38,6 +38,7 @@ type mapGuardFixture struct {
 		Code               string   `yaml:"code"`
 		RequiredFragments  []string `yaml:"requiredFragments"`
 		ForbiddenFragments []string `yaml:"forbiddenFragments"`
+		LoggedFragments    []string `yaml:"loggedFragments"`
 	} `yaml:"cases"`
 }
 

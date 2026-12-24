@@ -21,6 +21,7 @@ cases:
     code: map_provider_failure
     requiredFragments: [local provider failed, No partial data was returned, Retry]
     forbiddenFragments: [selection_visibility, saved kickstart selection, peasant kickstart]
+    loggedFragments: [teammate]
   - name: missing project is stable
     errorKind: project
     endpoint: map
@@ -70,6 +71,7 @@ cases:
     code: map_provider_failure
     requiredFragments: [local provider failed, No partial data was returned, inspect the Peasant server logs]
     forbiddenFragments: [secret-database-password]
+    loggedFragments: ["map or changes: a request failed", secret-database-password]
   - name: missing guard hash is actionable
     errorKind: guard-missing
     endpoint: guard
@@ -98,6 +100,7 @@ cases:
     code: search_provider_failure
     requiredFragments: [Search results could not be loaded, local search provider failed, No partial search results were returned]
     forbiddenFragments: [Map or changes data, selection_visibility, peasant kickstart]
+    loggedFragments: ["search: a request failed", teammate]
   - name: search provider failure is operation aware
     errorKind: search-provider
     endpoint: search
@@ -105,3 +108,4 @@ cases:
     code: search_provider_failure
     requiredFragments: [Search results could not be loaded, local search provider failed, No partial search results were returned, inspect the Peasant server logs]
     forbiddenFragments: [Map or changes data, secret-search-provider]
+    loggedFragments: ["search: a request failed", secret-search-provider]

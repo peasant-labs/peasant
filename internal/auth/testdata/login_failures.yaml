@@ -4,6 +4,8 @@
 #
 # query:    the callback request the browser makes. Absent means it makes none.
 # waitsOut: the request does not end the login, so it runs to its wait.
+# health:   the stand-in's answer when it is asked if it is up (absent is 200, 0
+#           closes the connection). A login it stops opens no browser.
 # exchange: the stand-in's answer to the code exchange (0 closes the connection).
 # want:     the failure, the one-line cause and what the log must say.
 #
@@ -22,6 +24,8 @@ requiredNames:
   - exchange-incomplete
   - no-answer
   - browser-did-not-open
+  - online-is-down
+  - online-is-broken
 cases:
   - name: refused-on-github
     query: 'error=access_denied&state={state}'
@@ -63,3 +67,11 @@ cases:
   - name: browser-did-not-open
     openerFails: true
     want: {failure: no-answer, cause: nothing came back within 5 minutes, log: ['not opened: no launcher for', 'state=[hidden]']}
+  # Both used to open a browser on a page that could not answer, and then wait
+  # the full five minutes.
+  - name: online-is-down
+    health: 0
+    want: {failure: online-unreachable, cause: this computer could not reach peasant online, log: [ask peasant online if it is up]}
+  - name: online-is-broken
+    health: 503
+    want: {failure: online-refused, cause: peasant online answered with an error (status 503), log: [the health check returned status 503]}

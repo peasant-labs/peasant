@@ -13,7 +13,7 @@
 //   - file:    leaves ("internal/ingest/pipeline.go")
 //
 // Import edges are extracted per file (Go via the stdlib go/parser in
-// ImportsOnly mode; TypeScript/TSX via tree-sitter) and aggregated up to
+// ImportsOnly mode; TypeScript/TSX via tsImports, in every build) and aggregated up to
 // package (directory) level. Layer/Order assignment is deterministic: the
 // same input always yields the same layout — see layering.go for the
 // algorithm.

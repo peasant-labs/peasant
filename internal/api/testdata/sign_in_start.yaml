@@ -1,0 +1,16 @@
+# POST /api/v1/sync/login when peasant online cannot take a sign-in. The route
+# used to answer pending, and the page then waited five minutes.
+#
+# health: what peasant online answers when it is asked if it is up (0 closes the
+#         connection).
+# want:   the refusal. Its text also names the log file.
+requiredNames:
+  - online-is-down
+  - online-is-broken
+cases:
+  - name: online-is-down
+    health: 0
+    want: {status: 502, code: village_unreachable, text: this computer could not reach peasant online.}
+  - name: online-is-broken
+    health: 503
+    want: {status: 500, code: "", text: peasant online answered with an error (status 503).}

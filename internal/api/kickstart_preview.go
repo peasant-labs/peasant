@@ -49,7 +49,7 @@ func (st *kickstartSessions) previewTarget(id, nodeID string) (kickstartPreviewT
 			continue
 		}
 		target := kickstartPreviewTarget{node: node, listings: sess.listings, scanGen: sess.scanGen}
-		if node.Kind == onboarding.NodeKindProject || node.Kind == onboarding.NodeKindBranch {
+		if node.Kind != onboarding.NodeKindSession {
 			target.repository, target.isRepo = discovery.PreviewContexts(sess.forest)[node.ID]
 		}
 		return target, nil

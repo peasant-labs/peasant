@@ -46,6 +46,7 @@ func TestPicker(t *testing.T) {
 		Cases         []struct {
 			Name        string   `yaml:"name"`
 			Saved       string   `yaml:"saved"`
+			Gone        []string `yaml:"gone"`
 			Height      int      `yaml:"height"`
 			Press       []string `yaml:"press"`
 			WantCursor  string   `yaml:"wantCursor"`
@@ -66,6 +67,7 @@ func TestPicker(t *testing.T) {
 				saved = "version: 1\n"
 			}
 			source, _ := testSource(t, saved)
+			source.Paths = plainPaths(test.Gone)
 			picked, err := openChoice(context.Background(), source, testFound(t))
 			if err != nil {
 				t.Fatal(err)

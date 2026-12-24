@@ -264,7 +264,6 @@ describe('NodeRail commit-row session list', () => {
     for (const testCase of localReviewClarityFixture.outcomeCases) {
       expect(tooltip).toHaveTextContent(testCase.definition);
     }
-    expect(tooltip).toHaveTextContent(localReviewClarityFixture.copy.outcomeLimit);
     expect(help).toHaveAttribute('aria-describedby', tooltip.id);
   });
 

@@ -39,6 +39,11 @@ type LoginOptions struct {
 	// the answer comes back to a port here. A caller that sets it shows the
 	// address itself, so nothing is written to stderr.
 	OnURL func(string)
+	// OnReady is called once this login can be answered: peasant online was
+	// reached and the local port is open. A login that fails before it never
+	// opened a browser, so a caller that must answer now can wait for whichever
+	// comes first, this call or the error.
+	OnReady func()
 }
 
 // LoginWith logs in through the browser. A login that did not finish returns a
@@ -47,7 +52,7 @@ func LoginWith(ctx context.Context, opts LoginOptions) (*Credentials, error) {
 	return loginFromWith(ctx, opts, browserLoginRun{open: browser.Open, wait: defaults.LoginTimeout}.login, time.Now)
 }
 
-type browserLoginFunc func(context.Context, *loginAttempt, func(string)) (*Credentials, error)
+type browserLoginFunc func(context.Context, *loginAttempt, LoginOptions) (*Credentials, error)
 
 func loginFromWith(ctx context.Context, opts LoginOptions, login browserLoginFunc, now func() time.Time) (*Credentials, error) {
 	if login == nil {
@@ -77,7 +82,7 @@ func loginFromWith(ctx context.Context, opts LoginOptions, login browserLoginFun
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("login cancelled: %w", err)
 	}
-	credentials, err := login(ctx, attempt, opts.OnURL)
+	credentials, err := login(ctx, attempt, opts)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return nil, err
@@ -109,7 +114,14 @@ type browserLoginRun struct {
 // login performs the browser/callback exchange and returns the received
 // credentials without choosing a local store. loginFromWith exclusively owns
 // the path-aware pre-check and save on either side of this network boundary.
-func (r browserLoginRun) login(ctx context.Context, attempt *loginAttempt, onURL func(string)) (*Credentials, error) {
+func (r browserLoginRun) login(ctx context.Context, attempt *loginAttempt, opts LoginOptions) (*Credentials, error) {
+	// Nothing can come back from a server that is down: the browser would show
+	// its own error page, and the wait below would run to its end. So the server
+	// is asked first, and no browser opens for a login that cannot finish.
+	if err := checkOnline(ctx, attempt.villageURL); err != nil {
+		return nil, err
+	}
+
 	state, err := generateRandomState()
 	if err != nil {
 		return nil, loginFailure(LoginFailureInternal, fmt.Errorf("generate state: %w", err))
@@ -131,17 +143,20 @@ func (r browserLoginRun) login(ctx context.Context, attempt *loginAttempt, onURL
 	}()
 
 	loginURL := fmt.Sprintf("%s/api/v1/auth/cli/login?port=%d&state=%s", attempt.villageURL, attempt.port, state)
+	if opts.OnReady != nil {
+		opts.OnReady()
+	}
 	// Report the URL to the caller BEFORE opening the browser or blocking on the
 	// callback below, so a caller that cannot rely on stderr (e.g. a TUI
 	// alt-screen) can still surface it up front.
-	if onURL != nil {
-		onURL(loginURL)
+	if opts.OnURL != nil {
+		opts.OnURL(loginURL)
 	}
 	// Opening the browser is best-effort, but a failure MUST be surfaced — the
 	// login blocks on the OAuth callback, so the user has to know to open the
 	// URL themselves if no browser appeared. A caller that took the URL already
 	// shows it, and may own the whole screen.
-	if attempt.browserErr = r.open(loginURL); attempt.browserErr != nil && onURL == nil {
+	if attempt.browserErr = r.open(loginURL); attempt.browserErr != nil && opts.OnURL == nil {
 		fmt.Fprintf(os.Stderr, "Warning: could not open browser automatically: %v\n", attempt.browserErr)
 		fmt.Fprintf(os.Stderr, "Open this URL to continue login: %s\n", loginURL)
 	}

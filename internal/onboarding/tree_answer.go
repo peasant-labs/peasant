@@ -46,6 +46,24 @@ func SelectedSessionIDs(forest Forest) []string {
 	return selected
 }
 
+// FolderlessSessionIDs lists, in forest order, the sessions that sit in a group
+// row instead of a project: their project folder can't be resolved.
+func FolderlessSessionIDs(forest Forest) []string {
+	groups := map[string]bool{}
+	for _, node := range forest.Nodes {
+		if node.Kind == NodeKindGroup {
+			groups[node.ID] = true
+		}
+	}
+	var ids []string
+	for _, node := range forest.Nodes {
+		if node.Kind == NodeKindSession && groups[node.ParentID] {
+			ids = append(ids, node.ID)
+		}
+	}
+	return ids
+}
+
 // LockedRows counts the rows a forest marks locked.
 func LockedRows(forest Forest) int {
 	locked := 0

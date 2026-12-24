@@ -38,6 +38,7 @@ type ScannerTreeSource struct {
 	repositoryResolver ingest.RepositoryIdentityResolver
 	previewMu          sync.RWMutex
 	previewContexts    map[string]ListingPreviewContext
+	unlisted           int
 }
 
 // ScannerOption configures a ScannerTreeSource at construction.
@@ -115,16 +116,25 @@ var _ kit.TreeSource = (*ScannerTreeSource)(nil)
 var _ ListingPreviewContextSource = (*ScannerTreeSource)(nil)
 
 // Load projects the discovery forest into the terminal tree. A listing whose
-// working directory cannot be resolved does not become a project row. It still
-// participates in ambiguity annotation.
+// working directory cannot be resolved does not become a row here. It still
+// participates in ambiguity annotation, and Unlisted counts it.
 func (s *ScannerTreeSource) Load(ctx context.Context) ([]*kit.TreeNode, error) {
 	prepared := prepareSessionListings(ctx, s.sessions, s.resolver, s.repositoryResolver)
 	forest := discovery.BuildForest(prepared, s.ingested, s.subagents)
 	contexts := discovery.PreviewContexts(forest)
 	s.previewMu.Lock()
 	s.previewContexts = contexts
+	s.unlisted = len(onboarding.FolderlessSessionIDs(forest))
 	s.previewMu.Unlock()
 	return treeFromForest(forest, s.ingested), nil
+}
+
+// Unlisted is how many sessions the latest load left off the tree, because their
+// project folder can't be resolved. Setup lists them in a group of their own.
+func (s *ScannerTreeSource) Unlisted() int {
+	s.previewMu.RLock()
+	defer s.previewMu.RUnlock()
+	return s.unlisted
 }
 
 // ListingPreviewContext returns metadata for a project or branch row from the
