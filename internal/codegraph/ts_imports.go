@@ -29,10 +29,10 @@ func tsImports(src []byte) []string {
 			continue
 		}
 		var specifier string
-		switch token.text {
-		case "import":
+		switch tsKeyword(token.text) {
+		case tsKeywordImport:
 			specifier, token = s.importSource()
-		case "export":
+		case tsKeywordExport:
 			specifier, token = s.exportSource()
 		default:
 			token = s.next()
@@ -43,6 +43,16 @@ func tsImports(src []byte) []string {
 	}
 	return out
 }
+
+// tsKeyword is a word of TypeScript's import and export statements.
+type tsKeyword string
+
+const (
+	tsKeywordImport tsKeyword = "import"
+	tsKeywordExport tsKeyword = "export"
+	tsKeywordFrom   tsKeyword = "from"
+	tsKeywordType   tsKeyword = "type"
+)
 
 // tsTokenKind classifies the tokens the scanner tells apart.
 type tsTokenKind int
@@ -66,6 +76,10 @@ type tsToken struct {
 	startsStatement bool
 }
 
+func (t tsToken) isKeyword(word tsKeyword) bool {
+	return t.kind == tsTokenWord && t.text == string(word)
+}
+
 func (t tsToken) isMark(mark string) bool { return t.kind == tsTokenMark && t.text == mark }
 
 // importSource reads the statement after the word `import` and returns its
@@ -82,7 +96,7 @@ func (s *tsScanner) importSource() (string, tsToken) {
 // `export {}`, each with an optional `type`, can name a module.
 func (s *tsScanner) exportSource() (string, tsToken) {
 	token := s.next()
-	if token.kind == tsTokenWord && token.text == "type" {
+	if token.isKeyword(tsKeywordType) {
 		token = s.next()
 	}
 	if !token.isMark("*") && !token.isMark("{") {
@@ -109,7 +123,7 @@ func (s *tsScanner) fromSource(token tsToken) (string, tsToken) {
 		default:
 			return "", token
 		}
-		afterFrom = token.kind == tsTokenWord && token.text == "from"
+		afterFrom = token.isKeyword(tsKeywordFrom)
 		token = s.next()
 	}
 }
