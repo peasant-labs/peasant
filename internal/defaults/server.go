@@ -84,7 +84,6 @@ const (
 	RouteSessionSummaries  Route = "/api/v1/session-summaries"
 	RouteAnnotations       Route = "/api/v1/annotations"
 	RouteAnnotationsBatch  Route = "/api/v1/annotations/batch"
-	RouteAnnotation        Route = "/api/v1/annotations/{id}"
 	RouteAnnotationTypes   Route = "/api/v1/annotation-types"
 	RouteSessionTranscript Route = "/api/v1/sessions/{id}/transcript"
 	// RouteSessionTranscriptSegments is the transcript's only global index: one
