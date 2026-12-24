@@ -55,12 +55,12 @@ sheets:
     kind: setup
     title: "terminal setup: first page, three steps, sessions, list, import and last page, dark theme"
     theme: dark
-    viewport: {width: 1800, height: 12500}
+    viewport: {width: 1800, height: 13100}
   - name: setup-light
     kind: setup
     title: "terminal setup: first page, three steps, sessions, list, import and last page, light theme"
     theme: light
-    viewport: {width: 1800, height: 12500}
+    viewport: {width: 1800, height: 13100}
 
 # Every state is captured in both themes and at 80x24 and 120x40.
 setup:
@@ -69,6 +69,7 @@ setup:
     - browser
     - how-youll-use
     - logging-in
+    - logging-in-for-long
     - login-refused
     - import-and-privacy
     - review
@@ -100,6 +101,11 @@ setup:
       login: waits
       press: [down, enter, down, enter]
       wantContains: ["› online", "logging in", "https://api.village.example.org", "stops waiting after 5 minutes.", "c copy the address"]
+    - key: logging-in-for-long
+      login: waits
+      press: [down, enter, down, enter]
+      later: 40s
+      wantContains: ["› online", "if your browser says the log in failed", "esc stop waiting"]
     - key: login-refused
       login: fails
       press: [down, enter, down, enter]
