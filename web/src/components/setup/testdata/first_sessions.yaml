@@ -40,7 +40,11 @@ cases:
       - expectText: [ledger, orchard, 3 sessions, what you leave out stays out. choose it any time in settings.]
       - expectNoText: [chosen, last active]
       - expectControl: {role: button, name: import, disabled: true}
+      # No number: the step is an extra after the three.
+      - expectControl: {role: button, name: first sessions (optional)}
+      - expectControl: {role: button, name: review & save}
       - click: skip for now
+      - expectNoControlMatching: {role: button, pattern: "review & save|first sessions"}
       - expectText: [peasant is set up, no sessions imported yet.]
       - expectNoCalls: "/commit"
       - expectLink: {name: choose sessions, href: /selection}
@@ -326,10 +330,9 @@ cases:
       - expectText: [2 chosen]
       - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: running}}}
       - click: import 2
-      - expectText: [importing your sessions]
-      - click: review & save
-      - expectText: [importing your sessions]
-      - expectNoRedirect: true
+      - expectText: [importing your sessions, review & save]
+      # The finished steps stay on the rail as words: there is nothing to press.
+      - expectNoControlMatching: {role: button, pattern: "how you'll use|import & privacy|review & save"}
 
   - name: nothing-is-said-missing-while-the-list-is-read-again
     server:

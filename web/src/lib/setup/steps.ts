@@ -17,6 +17,9 @@ export function opensFirstSessions(raw: string | null | undefined): boolean {
   return raw === FIRST_SESSIONS_STEP;
 }
 
+/** The optional step as the rail draws it, after the server's steps. */
+export const FIRST_SESSIONS_RAIL_STEP = Object.freeze({ id: FIRST_SESSIONS_STEP, label: 'first sessions (optional)', optional: true });
+
 /** The rail while the server's steps are not in hand: after the save, on a reload. */
 export const SAVED_STEPS = Object.freeze([
   { id: 'village', label: "how you'll use" },

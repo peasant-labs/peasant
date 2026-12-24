@@ -10,7 +10,7 @@ import { useKickstartSession } from '@/lib/kickstart/useKickstartSession';
 import { useVillageSignIn } from '@/lib/kickstart/useVillageSignIn';
 import { KickstartCloseReason, KickstartConnectAnswer, KickstartScope, KickstartStopKind } from '@/lib/kickstart/values';
 import { footAnswerField, nextVisibleStop, previousVisibleStop, reviewStop, stopByKey, visibleStops } from '@/lib/kickstart/view';
-import { FIRST_SESSIONS_STEP } from '@/lib/setup/steps';
+import { FIRST_SESSIONS_RAIL_STEP } from '@/lib/setup/steps';
 import { HowStep } from './HowStep';
 import { ImportPrivacyStep } from './ImportPrivacyStep';
 import { ReviewSaveStep } from './ReviewSaveStep';
@@ -142,7 +142,7 @@ export function SetupSteps({
     <SetupShell
       title={stop.title}
       rail={{
-        steps: [...visible.map((candidate) => ({ id: candidate.key, label: candidate.title })), { id: FIRST_SESSIONS_STEP, label: 'first sessions (optional)' }],
+        steps: [...visible.map((candidate) => ({ id: candidate.key, label: candidate.title })), FIRST_SESSIONS_RAIL_STEP],
         current: stop.key,
         completed: before,
         reachable: NONE,
