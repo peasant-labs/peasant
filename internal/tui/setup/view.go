@@ -2,6 +2,7 @@ package setup
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -395,20 +396,21 @@ func (p *Program) sessionOptions() []option {
 	if p.choice == nil {
 		return []option{again, skip}
 	}
-	count := len(p.choice.sessions())
-	switch count {
+	offered, apart := p.choice.offered()
+	all := option{id: chooseAll, label: fmt.Sprintf("import all %d", len(offered))}
+	switch len(offered) {
 	case 0:
 		return []option{skip, again}
 	case 1:
-		return []option{{id: chooseAll, label: "import it"}, skip}
+		all.label = "import it"
+		if apart == 0 {
+			return []option{all, skip}
+		}
 	}
-	rows := []option{
-		{id: chooseAll, label: fmt.Sprintf("import all %d", count)},
-		{id: chooseSome, label: "choose which ones"}, skip,
-	}
-	if chosen := len(p.choice.chosen()); chosen > 0 && chosen < count {
+	rows := []option{all, {id: chooseSome, label: "choose which ones"}, skip}
+	if chosen := p.choice.chosen(); len(chosen) > 0 && !slices.Equal(chosen, unlocked(offered)) {
 		// Enter on the first row must not undo a choice made before.
-		rows = append([]option{{id: chooseSaved, label: fmt.Sprintf("import the %d you chose before", chosen)}}, rows...)
+		rows = append([]option{{id: chooseSaved, label: fmt.Sprintf("import the %d you chose before", len(chosen))}}, rows...)
 	}
 	return rows
 }
@@ -438,9 +440,16 @@ func (p *Program) sessionsPage(out *page) {
 		}
 		b.text(p.look.ink3, 0, onboarding.SetupNoSessionsBody)
 	default:
-		count := len(p.choice.sessions())
+		offered, apart := p.choice.offered()
+		count := len(offered)
 		b.text(p.look.strong, 0, fmt.Sprintf("%d %s found on this computer", count, defaults.SessionWord(count)))
-		b.text(p.look.ink3, 0, p.foundIn())
+		b.text(p.look.ink3, 0, p.foundIn(offered))
+		switch {
+		case apart == 1:
+			b.text(p.look.ink3, 0, "1 more has no project folder on this computer. choose it in the list, or it stays out.")
+		case apart > 1:
+			b.text(p.look.ink3, 0, fmt.Sprintf("%d more have no project folder on this computer. choose them in the list, or they stay out.", apart))
+		}
 	}
 	if p.notice != "" {
 		b.gap()
@@ -452,9 +461,9 @@ func (p *Program) sessionsPage(out *page) {
 }
 
 // foundIn names the harnesses and counts the projects of the sessions found.
-func (p *Program) foundIn() string {
+func (p *Program) foundIn(sessions []onboarding.Node) string {
 	seen := map[defaults.Harness]bool{}
-	for _, node := range p.choice.sessions() {
+	for _, node := range sessions {
 		seen[node.Harness] = true
 	}
 	var names []string
@@ -464,6 +473,9 @@ func (p *Program) foundIn() string {
 		}
 	}
 	projects := p.choice.projects()
+	if projects == 0 {
+		return fmt.Sprintf("from %s, with no project folder on this computer.", list(names))
+	}
 	word := "projects"
 	if projects == 1 {
 		word = "project"

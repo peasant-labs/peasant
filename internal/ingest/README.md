@@ -204,7 +204,10 @@ When topology cannot be proved, discovery fails safe instead of grouping by remo
 
 - A failure before Git's common directory is available falls back to the exact `ClonePath`.
 - A later topology failure falls back to the resolved physical `GitDirectory` when available.
-- A working directory that cannot be resolved does not produce a project root for that load.
+- A working directory that cannot be resolved does not produce a project root for that load. Its
+  sessions are listed in a group of their own, "folder no longer on this computer", which starts
+  not selected. A choice of one is saved by its session id, never as a project or branch rule. The
+  dense `peasant config` editor does not list that group; it leaves a saved choice of it as it is.
 
 This conservative fallback can split checkouts that would otherwise belong to one logical project,
 for example when one linked worktree resolves successfully while another has inaccessible or stale Git

@@ -682,7 +682,8 @@ func (p *Program) choose() tea.Cmd {
 	case chooseSaved:
 		return p.saveChoice(p.choice.chosen())
 	case chooseAll:
-		return p.saveChoice(unlocked(p.choice.sessions()))
+		rows, _ := p.choice.offered()
+		return p.saveChoice(unlocked(rows))
 	case chooseSome:
 		return p.openPicker()
 	case chooseSkip:

@@ -6,6 +6,8 @@ requiredNames:
   - a-saved-choice-is-where-the-list-starts
   - a-choice-saved-elsewhere-is-refused-once
   - without-a-configuration-nothing-is-saved
+  - a-first-run-starts-without-the-sessions-that-have-no-folder
+  - a-chosen-session-without-a-folder-is-chosen-when-the-list-opens-again
 cases:
   - name: a-first-run-starts-with-every-session
     config: "version: 1\n"
@@ -44,3 +46,20 @@ cases:
     wantChosen: [all]
     choose: [all]
     wantError: there is no configuration file yet
+  - name: a-first-run-starts-without-the-sessions-that-have-no-folder
+    config: "version: 1\n"
+    gone: [/home/wren/code/billing-api, /home/wren/code/web-dashboard]
+    wantChosen: [ses_cliUpload, ses_notesIndex]
+    choose: [ses_cliUpload, ses_notesIndex, ses_boardCharts]
+    wantAdmitted: [ses_boardCharts, ses_cliUpload, ses_notesIndex]
+  - name: a-chosen-session-without-a-folder-is-chosen-when-the-list-opens-again
+    config: |
+      version: 1
+      selection:
+        mode: selected
+        harnesses:
+          claude-code: {sessions: [ses_boardCharts]}
+    gone: [/home/wren/code/web-dashboard]
+    wantChosen: [ses_boardCharts]
+    choose: [ses_boardCharts, ses_ledgerRetry]
+    wantAdmitted: [ses_boardCharts, ses_ledgerRetry]

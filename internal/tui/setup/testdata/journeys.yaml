@@ -52,6 +52,12 @@ requiredNames:
   - importing-the-saved-choice-again
   - a-saved-choice-that-contradicts-itself
   - one-session-found
+  - some-project-folders-are-gone
+  - importing-all-leaves-out-what-has-no-folder
+  - one-session-has-a-folder
+  - every-project-folder-is-gone
+  - importing-all-when-no-folder-is-left
+  - choosing-one-without-a-folder
   - no-sessions-found
   - scanning-again
   - a-scan-that-fails
@@ -399,6 +405,44 @@ cases:
     press: [down, enter, enter, down, down, enter, enter]
     wantShown: [1 session found on this computer, "from claude code, in 1 project.", "› import it", skip for now]
     wantHidden: [choose which ones]
+  - name: some-project-folders-are-gone
+    gone: [/home/wren/code/web-dashboard]
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown:
+      - 10 sessions found on this computer
+      - "in 3 projects."
+      - "2 more have no project folder on this computer. choose them in the list, or they stay out."
+      - "› import all 10"
+      - choose which ones
+  - name: importing-all-leaves-out-what-has-no-folder
+    gone: [/home/wren/code/web-dashboard, /home/wren/code/notes, /home/wren/code/cli]
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantAdmitted: [ses_ledgerExplain, ses_ledgerNotes, ses_ledgerRetry, ses_ledgerSdk, ses_refundsDraft, ses_refundsRetry, ses_roundingFlaky, ses_roundingNames]
+    wantImports: 1
+  - name: one-session-has-a-folder
+    gone: [/home/wren/code/billing-api, /home/wren/code/web-dashboard, /home/wren/code/notes]
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown: [1 session found on this computer, 11 more have no project folder on this computer., "› import it", choose which ones]
+  - name: every-project-folder-is-gone
+    gone: [/home/wren/code/billing-api, /home/wren/code/web-dashboard, /home/wren/code/cli, /home/wren/code/notes]
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown:
+      - 12 sessions found on this computer
+      - "from claude code, codex, opencode and cursor, with no project folder on this computer."
+      - "› import all 12"
+      - choose which ones
+    wantHidden: [didn't find any sessions, " more "]
+  - name: importing-all-when-no-folder-is-left
+    gone: [/home/wren/code/billing-api, /home/wren/code/web-dashboard, /home/wren/code/cli, /home/wren/code/notes]
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantAdmitted: [ses_boardCharts, ses_boardKeys, ses_cliUpload, ses_ledgerExplain, ses_ledgerNotes, ses_ledgerRetry, ses_ledgerSdk, ses_notesIndex, ses_refundsDraft, ses_refundsRetry, ses_roundingFlaky, ses_roundingNames]
+    wantImports: 1
+  - name: choosing-one-without-a-folder
+    gone: [/home/wren/code/billing-api, /home/wren/code/web-dashboard, /home/wren/code/cli]
+    # The search leaves the one session without a folder that is wanted.
+    press: [down, enter, enter, down, down, enter, enter, down, enter, "/", charts, enter, a, esc, G, down, enter]
+    wantAdmitted: [ses_boardCharts, ses_notesIndex]
+    wantImports: 1
   - name: no-sessions-found
     scan: empty
     press: [down, enter, enter, down, down, enter, enter]

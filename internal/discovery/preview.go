@@ -21,6 +21,8 @@ const (
 	PreviewUnknown PreviewKind = iota
 	PreviewProject
 	PreviewBranch
+	// PreviewGroup is a group of sessions that no project holds.
+	PreviewGroup
 )
 
 // PreviewContext is the resolved repository metadata shown for a project or
@@ -53,13 +55,13 @@ func (c PreviewContext) GitBranchCount() int {
 	return count
 }
 
-// PreviewContexts returns project and branch metadata keyed by node ID. It
+// PreviewContexts returns project, group and branch metadata keyed by node ID. It
 // does not rerun Git and does not reconstruct identity from display labels.
 func PreviewContexts(forest onboarding.Forest) map[string]PreviewContext {
 	children := childrenByParent(forest)
 	contexts := make(map[string]PreviewContext)
 	for _, node := range forest.Nodes {
-		if node.Kind != onboarding.NodeKindProject {
+		if node.Kind != onboarding.NodeKindProject && node.Kind != onboarding.NodeKindGroup {
 			continue
 		}
 		contexts[node.ID] = previewContext(node, nil, children)
@@ -86,6 +88,9 @@ func childrenByParent(forest onboarding.Forest) map[string][]onboarding.Node {
 
 func previewContext(root onboarding.Node, selectedBranch *onboarding.Node, children map[string][]onboarding.Node) PreviewContext {
 	kind := PreviewProject
+	if root.Kind == onboarding.NodeKindGroup {
+		kind = PreviewGroup
+	}
 	covered := children[root.ID]
 	branchName := ""
 	if selectedBranch != nil {

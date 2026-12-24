@@ -89,6 +89,8 @@ type journey struct {
 	ClaudeAbsent bool `yaml:"claudeAbsent"`
 	// Finds keeps only one harness's sessions.
 	Finds defaults.Harness `yaml:"finds"`
+	// Gone are project folders that are no longer on this computer.
+	Gone []string `yaml:"gone"`
 	// The counts below are presses: after so many, the login is saved by
 	// someone else, a scan that waits ends, and the window shrinks to 52x16.
 	ConnectsAfter int `yaml:"connectsAfter"`
@@ -209,6 +211,7 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 	t.Helper()
 	source, retention := testSource(t, test.Config)
 	source.ClaudeInstalled = func() bool { return !test.ClaudeAbsent }
+	source.Paths = plainPaths(test.Gone)
 	w := &world{t: t, retention: retention, now: time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC)}
 	w.connected.Store(test.LoggedIn)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -3,7 +3,10 @@ package setup
 import (
 	"context"
 	_ "embed"
+	"fmt"
+	"io/fs"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -37,10 +40,13 @@ func testFound(t testing.TB) Found {
 }
 
 // plainPaths takes a folder's own spelling as its identity, so no test reads
-// this computer's folders.
-type plainPaths struct{}
+// this computer's folders. The folders it lists are gone.
+type plainPaths []string
 
-func (plainPaths) Resolve(dir string) (ingest.ClonePath, error) {
+func (p plainPaths) Resolve(dir string) (ingest.ClonePath, error) {
+	if slices.Contains(p, dir) {
+		return "", fmt.Errorf("resolve %s: %w", dir, fs.ErrNotExist)
+	}
 	return ingest.ClonePath(filepath.Clean(dir)), nil
 }
 

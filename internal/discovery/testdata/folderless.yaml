@@ -1,0 +1,69 @@
+# Sessions whose project folder can't be resolved: what the list shows, what a
+# choice over it saves, and what the canonical matcher then takes in.
+#
+# gone:         folders that are no longer on this computer.
+# chosen:       the sessions picked before saving. Absent means nothing is saved.
+# wantRows:     every row, group rows by label and sessions by id.
+# wantSaved:    the saved harness rules.
+# wantImported: the matcher's answer for every session, listed or not.
+requiredNames:
+  - one-folder-is-gone
+  - every-folder-is-gone
+  - a-folder-was-never-recorded
+  - a-chosen-session-is-saved-by-its-id
+  - the-whole-group-is-saved-by-id-and-not-as-a-project
+  - a-saved-rule-for-an-absent-folder-is-kept-beside-the-choice
+  - subagents-and-agent-runs-are-not-listed
+cases:
+  - name: one-folder-is-gone
+    gone: [/fixtures/old]
+    listings: &two
+      - {harness: claude-code, projectName: tool, workingDir: /fixtures/tool, branch: main, sessionId: ses_tool}
+      - {harness: codex, projectName: old, gitRemote: "git@github.com:acme/old.git", workingDir: /fixtures/old, branch: dev, sessionId: ses_old1}
+      - {harness: claude-code, projectName: old, workingDir: /fixtures/old, branch: main, sessionId: ses_old2}
+    wantRows: ["project /fixtures/tool", branch main, session ses_tool, group folder no longer on this computer, session ses_old1, session ses_old2]
+    chosen: [ses_tool]
+    wantSaved: {claude-code: {projects: [{name: tool, clonePaths: [/fixtures/tool], branches: [main]}]}}
+    wantImported: [ses_tool]
+  - name: every-folder-is-gone
+    gone: [/fixtures/old, /fixtures/tool]
+    listings: *two
+    wantRows: [group folder no longer on this computer, session ses_old1, session ses_old2, session ses_tool]
+  - name: a-folder-was-never-recorded
+    gone: [/fixtures/old]
+    listings:
+      - {harness: cursor, projectName: "", sessionId: ses_loose}
+      - {harness: codex, projectName: old, workingDir: /fixtures/old, sessionId: ses_old}
+    wantRows: [group folder no longer on this computer, session ses_old, group no folder recorded, session ses_loose]
+    chosen: [ses_loose]
+    wantSaved: {cursor: {sessions: [ses_loose]}}
+    wantImported: [ses_loose]
+  - name: a-chosen-session-is-saved-by-its-id
+    gone: [/fixtures/old]
+    listings: *two
+    wantRows: ["project /fixtures/tool", branch main, session ses_tool, group folder no longer on this computer, session ses_old1, session ses_old2]
+    chosen: [ses_old1]
+    wantSaved: {codex: {sessions: [ses_old1]}}
+    wantImported: [ses_old1]
+  - name: the-whole-group-is-saved-by-id-and-not-as-a-project
+    gone: [/fixtures/old, /fixtures/tool]
+    listings: *two
+    wantRows: [group folder no longer on this computer, session ses_old1, session ses_old2, session ses_tool]
+    chosen: ["group:folder-gone"]
+    wantSaved: {claude-code: {sessions: [ses_old2, ses_tool]}, codex: {sessions: [ses_old1]}}
+    wantImported: [ses_old1, ses_old2, ses_tool]
+  - name: a-saved-rule-for-an-absent-folder-is-kept-beside-the-choice
+    gone: [/fixtures/old]
+    saved: {claude-code: {projects: [{name: elsewhere, clonePaths: [/fixtures/elsewhere]}]}}
+    listings: *two
+    wantRows: ["project /fixtures/tool", branch main, session ses_tool, group folder no longer on this computer, session ses_old1, session ses_old2]
+    chosen: [ses_old2]
+    wantSaved: {claude-code: {projects: [{name: elsewhere, clonePaths: [/fixtures/elsewhere]}], sessions: [ses_old2]}}
+    wantImported: [ses_old2]
+  - name: subagents-and-agent-runs-are-not-listed
+    gone: [/fixtures/old]
+    listings:
+      - {harness: claude-code, projectName: old, workingDir: /fixtures/old, sessionId: ses_parent, subagentIds: [ses_child]}
+      - {harness: claude-code, projectName: old, workingDir: /fixtures/old, sessionId: ses_child}
+      - {harness: claude-code, projectName: old, workingDir: /fixtures/old, sessionId: ses_agent, origin: agent}
+    wantRows: [group folder no longer on this computer, session ses_parent]
