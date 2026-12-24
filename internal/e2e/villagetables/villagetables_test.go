@@ -5,12 +5,12 @@ package villagetables
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	regexp "github.com/wasilibs/go-re2"
 )
 
 var (
