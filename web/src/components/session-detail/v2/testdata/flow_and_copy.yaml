@@ -1,0 +1,77 @@
+# The flow graph and "copy transcript" on a mounted session. Every second turn is
+# the assistant's and makes one tool call; every second call failed.
+# loaded: the turns on the page. stored: the turns of the whole session.
+# reads: what each read of the whole session answers, in order.
+# clipboardItem: whether the browser has ClipboardItem. refused: it rejects the write.
+flow:
+  - name: every turn is loaded, so flow reads the session for its tool calls
+    loaded: 4
+    stored: 4
+    reads: [200]
+    drawn: {turns: 4, tools: 2, failed: 1}
+    says: ''
+  - name: every turn is loaded and the read fails, so flow keeps the turns and says so
+    loaded: 4
+    stored: 4
+    reads: [500]
+    drawn: {turns: 4, tools: 0, failed: 0}
+    says: could not read the tool calls
+  - name: a second try draws the tool calls
+    loaded: 4
+    stored: 4
+    reads: [500, 200]
+    drawn: {turns: 4, tools: 2, failed: 1}
+    says: ''
+  - name: turns are missing, so flow draws the whole session from one read
+    loaded: 4
+    stored: 8
+    reads: [200]
+    drawn: {turns: 8, tools: 4, failed: 2}
+    says: ''
+  - name: turns are missing and the read fails, so flow keeps the loaded turns
+    loaded: 4
+    stored: 8
+    reads: [500]
+    drawn: {turns: 4, tools: 0, failed: 0}
+    says: could not load the rest
+copy:
+  - name: every turn is loaded, so the copy has the tool calls
+    loaded: 4
+    stored: 4
+    reads: [200]
+    clipboardItem: true
+    copied: {turns: 4, tools: 2}
+    toast: copied as markdown
+  - name: turns are missing, so the copy has every turn
+    loaded: 4
+    stored: 8
+    reads: [200]
+    clipboardItem: true
+    copied: {turns: 8, tools: 4}
+    toast: copied as markdown
+  - name: a browser without ClipboardItem gets the text after the read
+    loaded: 4
+    stored: 8
+    reads: [200]
+    clipboardItem: false
+    copied: {turns: 8, tools: 4}
+    toast: copied as markdown
+  - name: every turn is loaded and the read fails, so nothing is copied
+    loaded: 4
+    stored: 4
+    reads: [500]
+    clipboardItem: true
+    toast: could not read the whole session, so nothing was copied. try again.
+  - name: turns are missing and the read fails, so nothing is copied
+    loaded: 4
+    stored: 8
+    reads: [500]
+    clipboardItem: false
+    toast: could not read the whole session, so nothing was copied. try again.
+  - name: the browser refuses the copy
+    loaded: 4
+    stored: 4
+    reads: [200]
+    clipboardItem: true
+    refused: true
+    toast: the browser did not allow the copy. try again.
