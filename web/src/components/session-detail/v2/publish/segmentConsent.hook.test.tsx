@@ -65,7 +65,7 @@ it('shows incomplete and complete comparison text in the update dialog', async (
   const view = render(<>{result.current.dialog}</>);
   await waitFor(() => {
     view.rerender(<>{result.current.dialog}</>);
-    expect(screen.getByText('loaded 1 of 8 segments; new turns are not compared until the rest of the transcript is loaded')).toBeTruthy();
+    expect(screen.getByText("this session is long, so the number of new turns isn't shown.")).toBeTruthy();
   });
   rerender({ loadedSegments: 8 });
   view.rerender(<>{result.current.dialog}</>);
