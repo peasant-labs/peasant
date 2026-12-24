@@ -10,6 +10,7 @@ import {
 export type CommitRowExpectedRow = {
   sessionId: string;
   expectedName: string;
+  /** The written name in the page ("Claude Code"). */
   expectedHarness: string | null;
 };
 
@@ -31,8 +32,9 @@ export type CommitRowManifest = {
   mutations: CommitRowMutation[];
 };
 
+/** The spoken name is what the reader sees: CSS shows the harness in lowercase. */
 export function commitRowAccessibleName(expected: Pick<CommitRowExpectedRow, 'expectedName' | 'expectedHarness'>): string {
-  return expected.expectedHarness ? `${expected.expectedHarness} ${expected.expectedName}` : expected.expectedName;
+  return expected.expectedHarness ? `${expected.expectedHarness.toLowerCase()} ${expected.expectedName}` : expected.expectedName;
 }
 
 export function assertCommitRowLink(link: HTMLElement, expected: CommitRowExpectedRow): void {

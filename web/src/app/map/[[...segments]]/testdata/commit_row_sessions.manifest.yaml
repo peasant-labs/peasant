@@ -22,10 +22,10 @@ mutations:
   - name: resolved provider identity mismatch reddens
     caseName: multi-session-commit-renders-name-and-harness-per-session
     sessionId: sess-alpha
-    find: '        expectedHarness: claude-code'
-    replace: '        expectedHarness: openai'
+    find: '        expectedHarness: Claude Code'
+    replace: '        expectedHarness: Codex'
   - name: unresolved fallback mismatch reddens
     caseName: session-id-absent-from-the-sessions-channel-renders-name-only
     sessionId: sess-not-yet-loaded
     find: '        expectedHarness: null'
-    replace: '        expectedHarness: claude-code'
+    replace: '        expectedHarness: Claude Code'

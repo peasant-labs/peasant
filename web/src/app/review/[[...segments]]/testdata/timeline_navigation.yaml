@@ -123,7 +123,7 @@ cases:
     expected:
       kind: navigate
       href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-linked?origin=Review&originBranch=develop&returnTo=v1.%2Freview%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    controlName: codex Linked route session
+    controlName: Codex Linked route session
     expectedRouterCalls:
       - [/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-linked?origin=Review&originBranch=develop&returnTo=v1.%2Freview%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
     mountedReview:
@@ -150,7 +150,7 @@ cases:
     expected:
       kind: navigate
       href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session%20with%20spaces?origin=Map&returnTo=v1.%2Fmap%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%3Fnode%3Dinternal%252Fingest
-    controlName: claude-code Unlinked route session
+    controlName: Claude Code Unlinked route session
     expectedRouterCalls:
       - [/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session%20with%20spaces?origin=Map&returnTo=v1.%2Fmap%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%3Fnode%3Dinternal%252Fingest]
     mountedReview:
@@ -173,7 +173,7 @@ cases:
     expected:
       kind: navigate
       href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-outside?origin=Review&returnTo=v1.%2Freview%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    controlName: gemini-cli Outside route session
+    controlName: Gemini CLI Outside route session
     expectedRouterCalls:
       - [/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-outside?origin=Review&returnTo=v1.%2Freview%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]
     mountedReview:

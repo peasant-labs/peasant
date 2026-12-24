@@ -1,6 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NOTE_TYPE_ID, NoteReader, type NoteDraft } from '@peasant-labs/fairtrade/ui';
+import { Harness, zBatchCreateAnnotationsRequest } from '@peasant-labs/schema';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
 import type { SessionAnnotationRow } from '@/lib/api/annotations';
 import type { ProjectHash } from '@/lib/navigation/projectRoutes';
 import { loadNamedCases } from '@/test/namedCases';
@@ -20,7 +22,9 @@ interface NotesCase {
   found?: string[];
 }
 
-const CASES = loadNamedCases<NotesCase>('src/components/session-detail/v2/lib/testdata/session_notes.yaml');
+const FIXTURE = 'src/components/session-detail/v2/lib/testdata/session_notes.yaml';
+const CASES = loadNamedCases<NotesCase>(FIXTURE);
+/** The fixture's links name this project. */
 const PROJECT = 'b'.repeat(64) as ProjectHash;
 /** Loopback, or the page's own origin. Anything else would take a note off this computer. */
 const HERE = new Set(['localhost', '127.0.0.1']);
@@ -32,12 +36,11 @@ const annotation = (row: NoteRow) => ({
   targetKind: 'entry', targetSessionId: 'here', isPrimary: false, annotatorKind: 'human', annotatorName: 'human-web',
   typeId: NOTE_TYPE_ID, typeName: 'Note', createdAt: BigInt(0), ...row,
 }) as unknown as SessionAnnotationRow;
-const place = <T,>(value: T): T => JSON.parse(JSON.stringify(value).replaceAll('PROJECT', PROJECT)) as T;
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('useSessionNotes', () => {
-  it.each(CASES.map((row) => [row.name, place(row)] as const))('%s', async (_name, row) => {
+  it.each(CASES.map((row) => [row.name, row] as const))('%s', async (_name, row) => {
     const annotations = (row.annotations ?? []).map(annotation);
     everywhere = { annotations: [...annotations, ...(row.elsewhere ?? []).map(annotation)] };
     const calls: string[] = [];
@@ -45,18 +48,18 @@ describe('useSessionNotes', () => {
       const url = new URL(String(input), 'http://localhost');
       expect(HERE.has(url.hostname), url.href).toBe(true);
       const method = init?.method ?? 'GET';
-      if (method === 'POST') {
-        const [sent] = (JSON.parse(String(init?.body)) as { annotations: (NoteRow & { sessionId: string })[] }).annotations;
+      if (method === LocalRoute.CreateAnnotation.method) {
+        const [sent] = zBatchCreateAnnotationsRequest.parse(JSON.parse(String(init?.body))).annotations!;
         calls.push(`POST ${sent.sessionId} ${sent.targetEntryIndex}-${sent.targetEntryEndIndex} ${sent.value}`);
         return Response.json({ ids: ['new-1'] });
       }
-      if (method === 'DELETE') {
+      if (method === LocalRoute.DeleteAnnotation.method) {
         const id = url.pathname.split('/').at(-1)!;
         calls.push(`DELETE ${id}`);
         return id === row.refuseDelete ? new Response('no', { status: 500 }) : new Response(null, { status: 204 });
       }
       if (url.pathname.endsWith('/search')) return Response.json({ items: [], page: 1, perPage: 25, total: 0, nextItems: [], revision: '0', ordinarySessionTotal: 0, helperThreadTotal: 0 });
-      return Response.json({ sessions: [{ id: 'there', projectHash: PROJECT, project: 'demo-app', preview: 'Add retries' }] });
+      return Response.json({ sessions: [{ id: 'there', harness: Harness.ClaudeCode, startTime: '2026-12-01T09:00:00Z', durationMins: 5, totalTokens: 100, turnCount: 4, toolCallCount: 1, projectHash: PROJECT, project: 'demo-app', preview: 'Add retries' }] });
     }));
     const { result } = renderHook(() => useSessionNotes({
       sessionId: 'here', projectHash: PROJECT, annotations, reload: async () => { calls.push('reload'); },

@@ -1,6 +1,6 @@
 import { LocalRoute } from '@peasant-labs/schema/local-api';
-import type { SessionSummary, SessionsPayload } from '@peasant-labs/schema';
-import { getApiBaseUrl } from './base';
+import { zSessionsPayload, type SessionSummary } from '@peasant-labs/schema';
+import { decodeLocalAnswer, localRefusal, readLocalAnswer } from './validated-local';
 
 export type { SessionSummary } from '@peasant-labs/schema';
 
@@ -11,7 +11,7 @@ export type { SessionSummary } from '@peasant-labs/schema';
 export async function fetchSessionSummaries(ids: readonly string[]): Promise<SessionSummary[]> {
   const { method, path } = LocalRoute.GetSessionSummariesByID;
   const query = new URLSearchParams({ ids: ids.join(',') });
-  const response = await fetch(`${getApiBaseUrl()}${path()}?${query}`, { method });
-  if (!response.ok) throw new Error(`${method} ${path()} failed (${response.status})`);
-  return ((await response.json()) as SessionsPayload).sessions ?? [];
+  const answer = await readLocalAnswer(`${path()}?${query}`, { method });
+  if (!answer.ok) throw localRefusal(path(), answer);
+  return decodeLocalAnswer(path(), answer, zSessionsPayload).sessions ?? [];
 }

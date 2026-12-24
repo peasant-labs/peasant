@@ -10,6 +10,7 @@ import {
   transcriptHref,
   RouteOrigin,
 } from '@/lib/navigation/projectRoutes';
+import { providerDisplayName } from '@/lib/ft-ui';
 import type { SessionSummary } from '@/types/messages';
 import type { Harness } from '@peasant-labs/schema';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
@@ -329,7 +330,7 @@ describe('NodeRail commit-row session list', () => {
         { origin: RouteOrigin.Map, originNode: 'internal/ingest' },
       ),
     );
-    expect(within(link).getByText(strikeMountedWebFixture.sessionDetail.harness).closest('.pv-name')).toBeInTheDocument();
+    expect(within(link).getByText(providerDisplayName(strikeMountedWebFixture.sessionDetail.harness)).closest('.pv-name')).toBeInTheDocument();
     expect(link.querySelector('.brand')).toBeInTheDocument();
   });
 });

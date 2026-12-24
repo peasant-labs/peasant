@@ -19,7 +19,8 @@ interface PageCase {
   busy: boolean;
 }
 
-const CASES = loadNamedCases<PageCase>('src/app/analytics/testdata/metrics_page.yaml');
+const FIXTURE = 'src/app/analytics/testdata/metrics_page.yaml';
+const CASES = loadNamedCases<PageCase>(FIXTURE);
 const PROJECT_HASH = 'a'.repeat(64) as ProjectHash;
 let row: PageCase = CASES[0];
 

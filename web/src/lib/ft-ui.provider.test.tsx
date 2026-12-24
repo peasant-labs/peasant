@@ -22,7 +22,7 @@ describe('ProviderName and ProviderIcon', () => {
 
     const displayName = providerDisplayName(harness);
     const name = document.querySelector('.pv-name');
-    expect(name?.querySelector('.pv-name-label')).toHaveTextContent(harness);
+    expect(name?.querySelector('.pv-name-label')).toHaveTextContent(displayName);
     expect(name?.querySelector('.brand')).toHaveAttribute('data-brand', 'gemini');
 
     const mark = screen.getByRole('img', { name: displayName });

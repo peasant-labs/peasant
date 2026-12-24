@@ -16,7 +16,8 @@ interface ReadCase {
   reads: number;
 }
 
-const CASES = loadNamedCases<ReadCase>('src/components/session-detail/v2/lib/testdata/whole_session.yaml');
+const FIXTURE = 'src/components/session-detail/v2/lib/testdata/whole_session.yaml';
+const CASES = loadNamedCases<ReadCase>(FIXTURE);
 const cook = (_detail: unknown, turns: unknown[]) => ({ turns }) as unknown as TranscriptViewModel;
 
 afterEach(() => vi.unstubAllGlobals());

@@ -12,7 +12,8 @@
 #     (mirrors the existing "no ai conversation captured" line)
 #   - expectedRows: one entry per commitSessionIds id, in the same order,
 #     naming what should render: the resolved display name and, only when
-#     the session resolves, the harness slug the DS ProviderName label shows
+#     the session resolves, the harness name the DS ProviderName puts in the
+#     page. CSS shows it in lowercase, and the link's spoken name is lowercase
 cases:
   - name: multi-session-commit-renders-name-and-harness-per-session
     commitSessionIds: [sess-alpha, sess-beta]
@@ -27,10 +28,10 @@ cases:
     expectedRows:
       - sessionId: sess-alpha
         expectedName: "Fix the ingest retry loop"
-        expectedHarness: claude-code
+        expectedHarness: Claude Code
       - sessionId: sess-beta
         expectedName: "Add regression coverage"
-        expectedHarness: codex
+        expectedHarness: Codex
 
   - name: zero-session-commit-falls-back-to-the-existing-boolean-copy
     commitSessionIds: []

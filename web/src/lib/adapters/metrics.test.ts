@@ -11,7 +11,8 @@ interface MetricsCase {
   want: MetricsSession;
 }
 
-const CASES = loadNamedCases<MetricsCase>('src/lib/adapters/testdata/metrics_sessions.yaml');
+const FIXTURE = 'src/lib/adapters/testdata/metrics_sessions.yaml';
+const CASES = loadNamedCases<MetricsCase>(FIXTURE);
 
 describe('metricsSessions', () => {
   it.each(CASES.map((row) => [row.name, row] as const))('%s', (_name, row) => {

@@ -3858,6 +3858,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
       return toggle;
     });
     await user.click(graphToggle);
+    // unstring-allow: copy-query-literal — the tab label is fairtrade's own and fairtrade exports no member for it
     await user.click(screen.getByRole('tab', { name: 'flow' }));
     const expectedTitle = strikeMountedWebFixture.sessionDetail.turns![0]!.content;
     const graphRoot = await waitFor(() => {

@@ -53,7 +53,7 @@ describe('mounted Review route with a Strike session', () => {
     });
 
     const providerName = sessionAction.querySelector('.pv-name');
-    expect(providerName).toHaveTextContent(strikeMountedWebFixture.sessionDetail.harness);
+    expect(providerName).toHaveTextContent('Strike');
     expect(providerName?.querySelector('.brand')).toBeInTheDocument();
     expect(view.container.querySelector('.gmp-changes-root')).toBeInTheDocument();
     expect(screen.getAllByText(strikeMountedWebFixture.reviewList.changes[0].branch).length).toBeGreaterThan(0);
