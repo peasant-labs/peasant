@@ -114,8 +114,8 @@ cases:
   - name: the-list-scrolls-to-the-cursor-in-a-short-window
     height: 12
     press: [shift+g]
-    wantCursor: Load the charts on demand
-    wantShown: ["Load the charts on demand", "import 12 sessions"]
+    wantCursor: Build an index of the notes folder
+    wantShown: ["Build an index of the notes folder", "import 12 sessions"]
     wantHidden: ["▾ acme/billing-api"]
   - name: a-list-that-goes-on-below-says-so
     height: 14

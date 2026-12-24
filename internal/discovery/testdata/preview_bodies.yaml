@@ -15,10 +15,11 @@
 # not carry. now is the time the dates are written against. expectedCaseCount is
 # the row-count guard.
 now: 2026-12-23T12:00:00Z
-expectedCaseCount: 7
+expectedCaseCount: 8
 repositories:
   - {clonePath: /fixtures/acme-tool, repositoryPath: /fixtures/repos/acme-tool.git}
   - {clonePath: /fixtures/acme-tool-linked, repositoryPath: /fixtures/repos/acme-tool-linked.git, cohortKey: "fixture:/fixtures/repos/acme-tool.git"}
+  - {clonePath: /fixtures/notes, repositoryPath: /fixtures/notes}
 listings:
   - harness: claude-code
     projectName: acme/tool
@@ -59,6 +60,12 @@ listings:
     branch: main
     title: codex worktree session
     sessionId: fresh-3
+  - harness: claude-code
+    workingDir: /fixtures/notes
+    branch: ""
+    title: a session outside any repository
+    date: 2026-12-05T12:00:00Z
+    sessionId: fresh-4
 stored:
   stored-1:
     - role: user
@@ -152,6 +159,15 @@ cases:
       - worktrees
       - "remote:"
       - (no branch detected)
+
+  - name: a-project-named-by-its-folder-shows-it-once
+    highlightKind: project
+    highlight: /fixtures/notes
+    width: 60
+    wantContains:
+      - /fixtures/notes 1 session claude code last used dec 5
+    wantMissing:
+      - last used dec 5 /fixtures/notes
 
   - name: a-branch-row-says-what-it-holds
     highlightKind: branch

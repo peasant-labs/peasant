@@ -34,6 +34,7 @@ func TestSavedNamesSurviveNewLabels(t *testing.T) {
 				WorkingDir  string `yaml:"workingDir"`
 				SavedName   string `yaml:"savedName"`
 				Label       string `yaml:"label"`
+				LeftOut     bool   `yaml:"leftOut"`
 			} `yaml:"projects"`
 		} `yaml:"cases"`
 	}
@@ -52,10 +53,14 @@ func TestSavedNamesSurviveNewLabels(t *testing.T) {
 					Harness: defaults.HarnessClaudeCode.String(), SessionID: project.Session, Branch: "main", Title: "a session",
 					ProjectName: project.ProjectName, GitRemote: project.GitRemote, WorkingDir: project.WorkingDir,
 				})
+				labels = append(labels, project.Label)
+				if project.LeftOut {
+					continue
+				}
 				want = append(want, config.ProjectSelection{
 					Name: project.SavedName, GitRemote: project.GitRemote, ClonePaths: []string{project.WorkingDir},
 				})
-				sessions, labels = append(sessions, project.Session), append(labels, project.Label)
+				sessions = append(sessions, project.Session)
 			}
 			saved := func(cfg *config.Config) []config.ProjectSelection {
 				return cfg.Selection.Harnesses[defaults.HarnessClaudeCode.String()].Projects
@@ -86,7 +91,9 @@ func TestSavedNamesSurviveNewLabels(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := onboarding.SelectedSessionIDs(picked.forest); len(got) != len(sessions) {
+			selected := onboarding.SelectedSessionIDs(picked.forest)
+			slices.Sort(selected)
+			if got := selected; !slices.Equal(got, sessions) {
 				t.Errorf("the saved choice opens with %v, want %v", got, sessions)
 			}
 			var drawn []string
@@ -115,13 +122,21 @@ func TestSavedNamesSurviveNewLabels(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, root := range roots {
-				check(root)
+				if chosen(root, sessions) {
+					check(root)
+				}
 			}
 			if got := settings.FromTreeNodes(roots).Harnesses[defaults.HarnessClaudeCode.String()].Projects; !same(got) {
 				t.Errorf("terminal settings would save %+v, want %+v", got, want)
 			}
 		})
 	}
+}
+
+// chosen reports whether a project holds one of the chosen sessions.
+func chosen(node *kit.TreeNode, sessions []string) bool {
+	return slices.Contains(sessions, node.ID) ||
+		slices.ContainsFunc(node.Children, func(child *kit.TreeNode) bool { return chosen(child, sessions) })
 }
 
 func check(node *kit.TreeNode) {

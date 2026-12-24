@@ -3,8 +3,8 @@
 # project name. Each project names its working directory relative to a real
 # temporary root, and TEMP_ROOT inside a gitRemote marks that same root so a
 # local-path remote stays absolute while the fixture itself stays
-# machine-independent. expectedLabels is the exact set of project labels Load
-# must render for the cohort.
+# machine-independent. expectedLabels is the exact list of project labels Load
+# must render for the cohort, in order: by name, ignoring case.
 #
 # requiredCaseNames is a deletion-protection manifest, not a row count: it
 # names every case that must remain present, and adding a new case never
@@ -20,6 +20,7 @@ requiredCaseNames:
   - unnamed-canonical-remote-is-owner-and-repository
   - one-repository-name-on-two-hosts-shows-the-host
   - two-clones-of-one-remote-show-their-folders
+  - projects-are-in-name-order-ignoring-case
 cases:
   - name: unnamed-non-git-single
     projects:
@@ -105,9 +106,9 @@ cases:
         git: true
         gitRemote: "git@github.com:acme/site.git"
     expectedLabels:
+      - acme/site
       - github.com:acme/tool
       - gitlab.com:acme/tool
-      - acme/site
 
   - name: two-clones-of-one-remote-show-their-folders
     projects:
@@ -120,3 +121,14 @@ cases:
     expectedLabels:
       - acme/tool (…/checkout/tool)
       - acme/tool (…/second/tool)
+
+  # The path lengths run the other way, so key order would fail here.
+  - name: projects-are-in-name-order-ignoring-case
+    projects:
+      - workingDir: labs/cc
+      - workingDir: labs/Bbbbb
+      - workingDir: labs/aaaaaaaa
+    expectedLabels:
+      - …/labs/aaaaaaaa
+      - …/labs/Bbbbb
+      - …/labs/cc

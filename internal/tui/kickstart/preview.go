@@ -503,8 +503,9 @@ func (b listingContextBody) Render(width int) string {
 	if !b.context.LastUsed.IsZero() {
 		lines = append(lines, ink3.Render(ansi.Truncate("last used "+previewDate(b.context.LastUsed, b.now), width, "…")))
 	}
-	if b.context.Folder != "" {
-		lines = append(lines, ink3.Render(kit.CutMiddle(previewMetadataValue(discovery.DisplayFolder(b.context.Folder)), width)))
+	// A project with no remote is named by its folder, which needs no second line.
+	if folder := discovery.DisplayFolder(b.context.Folder); folder != "" && folder != name {
+		lines = append(lines, ink3.Render(kit.CutMiddle(previewMetadataValue(folder), width)))
 	}
 	if len(b.notes) > 0 {
 		lines = append(lines, "")

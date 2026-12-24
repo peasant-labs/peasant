@@ -1,12 +1,14 @@
 # A choice saved before the list drew short project names. A project with no
 # name of its own and no Git remote was saved under the text the list drew for
 # it then. savedName is that text: it must still find the project, and a save
-# must write it again, whatever the list draws now.
+# must write it again, whatever the list draws now. A leftOut project is not in
+# the saved choice: it opens unticked, and a save must not write it.
 requiredNames:
   - a-folder-without-a-name
   - two-folders-that-end-the-same
   - a-folder-with-a-name
   - a-project-with-a-remote
+  - a-left-out-folder-stays-out
 cases:
   - name: a-folder-without-a-name
     projects:
@@ -21,3 +23,7 @@ cases:
   - name: a-project-with-a-remote
     projects:
       - {session: ses_cli, gitRemote: "https://github.com/ferncloud/cli", workingDir: /home/wren/code/cli, label: ferncloud/cli}
+  - name: a-left-out-folder-stays-out
+    projects:
+      - {session: ses_almanac, workingDir: /home/wren/labs/almanac, label: ~/labs/almanac, leftOut: true}
+      - {session: ses_notes, workingDir: /home/wren/labs/notes, savedName: labs/notes, label: ~/labs/notes}

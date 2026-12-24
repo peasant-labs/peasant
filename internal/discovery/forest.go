@@ -93,6 +93,10 @@ func BuildForest(cohort []PreparedSessionListing, ingested map[string]bool, rela
 
 	sort.Strings(projectOrder)
 	saved, labels := savedProjectNames(projectOrder, projects), projectLabels(projectOrder, projects, homeFolder())
+	// The list reads by name. The sort is stable, so equal names keep key order.
+	sort.SliceStable(projectOrder, func(i, j int) bool {
+		return strings.ToLower(labels[projectOrder[i]]) < strings.ToLower(labels[projectOrder[j]])
+	})
 	var nodes []onboarding.Node
 	for _, pKey := range projectOrder {
 		p := projects[pKey]
