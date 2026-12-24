@@ -1,6 +1,6 @@
 'use client';
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Copy, Download, Link as LinkIcon, X } from 'lucide-react';
@@ -53,6 +53,8 @@ import { sessionsHref, transcriptHref, EarlierHistoryParam, PublishParam, Transc
 import { useEntryLabels } from './lib/useEntryLabels';
 import { useSessionNotes } from './lib/useSessionNotes';
 import { useWholeSession } from './lib/useWholeSession';
+import { copyTextOnceRead } from './lib/copyTextOnceRead';
+import FlowGraph from './FlowGraph';
 import { relationshipLinkHref } from './lib/relationshipLink';
 import { useTranscriptReadingState } from './lib/useTranscriptReadingState';
 import { toTranscriptGitContext } from './lib/transcriptGit';
@@ -92,8 +94,13 @@ export const SessionDetailTestId = Object.freeze({
   AdapterVersion: closed('session-adapter-version', 'session-adapter-version'),
 } as const);
 
-/** Shared button/menu labels for progressive subagent paging and JSON download. */
+/** What the page says when "copy transcript" copied nothing. */
+const COPY_UNREAD = 'could not read the whole session, so nothing was copied. try again.';
+const COPY_REFUSED = 'the browser did not allow the copy. try again.';
+
+/** Shared button/menu labels for the copy, progressive subagent paging and JSON download. */
 export const SESSION_DETAIL_ACTIONS = Object.freeze({
+  CopyTranscript: 'copy transcript',
   DownloadJson: 'download json',
   LoadMoreSubagents: 'load more subagents',
 } as const);
@@ -192,7 +199,6 @@ function cookSession({ detail, turns, medians, commits, title }: SessionCookInpu
 }
 
 const attachmentUrl = (ref: string) => `/api/v1/attachments/${encodeURIComponent(ref)}`;
-const LazyTrajectoryGraph = lazy(() => import('./LazyTrajectoryGraph'));
 
 /**
  * Renders Fairtrade's drop-in `TranscriptViewer` composite. Production sessions
@@ -651,6 +657,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     setSourcePosition({ ...source, requestKey: `source:${sourceSequence.current}` });
   }, [setActiveTab]);
 
+  // the loaded turns, without their tool calls: whoever needs those reads the whole session
   const loadedWireTurns = useMemo<TurnDetail[]>(() => {
     const out: TurnDetail[] = [];
     for (const seg of loadedSegments) {
@@ -670,23 +677,36 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     return out;
   }, [loadedSegments]);
 
-  const copyMarkdown = useCallback(() => {
-    const md = turnsToMarkdown(loadedWireTurns);
-    if (!navigator.clipboard) return;
-    void navigator.clipboard.writeText(md).then(() => toast.ok('copied as markdown')).catch(() => undefined);
-  }, [toast, loadedWireTurns]);
-
   const { medians } = props;
   const cookWhole = useCallback(
     (whole: SessionDetailWire, wholeTurns: TurnDetail[]) => cookSession({ detail: whole, turns: wholeTurns, medians, commits: sessionCommits, title: sessionTitle }),
     [medians, sessionCommits, sessionTitle],
   );
-  const { wholeDocument, whole } = useWholeSession({
+  const { wholeDocument, whole, readWhole } = useWholeSession({
     sessionId,
     representation: positioned.viewerProps.directory?.revision ?? detail?.revision ?? '',
     totalTurns: positioned.viewerProps.directory?.totalTurns,
     cook: cookWhole,
   });
+
+  const shownSession = useRef<string | null>(null);
+  useEffect(() => {
+    shownSession.current = sessionId;
+    return () => { shownSession.current = null; };
+  }, [sessionId]);
+  const copyMarkdown = useCallback(() => {
+    const say = (tell: () => void) => { if (shownSession.current === sessionId) tell(); };
+    if (!navigator.clipboard) {
+      toast.err(COPY_REFUSED);
+      return;
+    }
+    const text = readWhole().then((session) => turnsToMarkdown(session.turns));
+    copyTextOnceRead(text).then(
+      () => say(() => toast.ok('copied as markdown')),
+      // the clipboard's own error does not say which of the two failed
+      () => text.then(() => say(() => toast.err(COPY_REFUSED)), () => say(() => toast.err(COPY_UNREAD))),
+    );
+  }, [toast, readWhole, sessionId]);
 
   const publishCoverage = useMemo(() => ({
     loadedSegments: loadedSegmentCount,
@@ -949,6 +969,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       selectSource={selectSource}
       graphTurns={graphTurns}
       wholeDocument={wholeDocument}
+      allTurnsLoaded={directoryComplete === true && loadedSegmentCount === directoryTotalSegments}
       computeGraphData={computeGraphData}
       provider={detail?.harness ?? vm.session?.harness}
       childDetailsBySessionId={sessionChildren.childDetailsBySessionId}
@@ -1174,6 +1195,7 @@ interface SessionDetailViewerBodyProps extends SharedSessionState {
   graphTurns: TurnDetail[];
   /** The read of the whole session; absent when the page already holds all of it. */
   wholeDocument?: WholeDocument;
+  allTurnsLoaded?: boolean;
   computeGraphData: () => {
     toolVMsByTurn: Map<number, ToolCallVM[]>;
     phases: ReturnType<typeof detectPhases>;
@@ -1224,6 +1246,7 @@ function SessionDetailViewerBody({
   selectSource,
   graphTurns,
   wholeDocument,
+  allTurnsLoaded = true,
   computeGraphData,
   provider,
   childDetailsBySessionId,
@@ -1239,7 +1262,7 @@ function SessionDetailViewerBody({
   const headerActions = publish.bar;
   const utilityActions = (
     <>
-      <button type="button" className="btn btn-ghost btn-sm" onClick={copyMarkdown} aria-label="copy transcript">
+      <button type="button" className="btn btn-ghost btn-sm" onClick={copyMarkdown} aria-label={SESSION_DETAIL_ACTIONS.CopyTranscript}>
         <Copy size={14} aria-hidden="true" />
       </button>
       {publish.utilities}
@@ -1326,17 +1349,17 @@ function SessionDetailViewerBody({
             graphSlot={() => {
               const { toolVMsByTurn, phases, annotations } = computeGraphData();
               return (
-                <Suspense fallback={<Skeleton className="h-[min(72vh,760px)] min-h-[480px]" />}>
-                  <LazyTrajectoryGraph
-                    turns={graphTurns}
-                    toolVMsByTurn={toolVMsByTurn}
-                    filteredTurns={graphTurns}
-                    phases={phases}
-                    annotations={annotations}
-                    searchMatches={[]}
-                    provider={provider}
-                  />
-                </Suspense>
+                <FlowGraph
+                  wholeDocument={wholeDocument}
+                  allTurnsLoaded={allTurnsLoaded}
+                  turns={graphTurns}
+                  toolVMsByTurn={toolVMsByTurn}
+                  filteredTurns={graphTurns}
+                  phases={phases}
+                  annotations={annotations}
+                  searchMatches={[]}
+                  provider={provider}
+                />
               );
             }}
             renderTurnActions={(turn) => {

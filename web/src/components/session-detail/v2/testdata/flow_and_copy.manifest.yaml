@@ -1,0 +1,13 @@
+flow:
+  - every turn is loaded, so flow reads the session for its tool calls
+  - every turn is loaded and the read fails, so flow keeps the turns and says so
+  - a second try draws the tool calls
+  - turns are missing, so flow draws the whole session from one read
+  - turns are missing and the read fails, so flow keeps the loaded turns
+copy:
+  - every turn is loaded, so the copy has the tool calls
+  - turns are missing, so the copy has every turn
+  - a browser without ClipboardItem gets the text after the read
+  - every turn is loaded and the read fails, so nothing is copied
+  - turns are missing and the read fails, so nothing is copied
+  - the browser refuses the copy

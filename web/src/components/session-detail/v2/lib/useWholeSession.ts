@@ -32,8 +32,8 @@ type Reading =
 
 /**
  * The positioned page's one read of the whole session, for the overview, the
- * graphs, and a search of every turn. The viewer asks for it; the transcript
- * itself never does. The read belongs to one version of one session: a change of
+ * graphs, a search of every turn, and a copy. The reader's own action asks for
+ * it; the transcript itself never does. The read belongs to one version of one session: a change of
  * either, or leaving the page, aborts it and drops its answer.
  *
  * The store revision moves whenever any session is indexed, so it is not compared.
@@ -43,45 +43,53 @@ type Reading =
 export function useWholeSession({ sessionId, representation, totalTurns, cook }: WholeSessionOptions): {
   wholeDocument: WholeDocument;
   whole: WholeSession | null;
+  /** Starts the read, or joins the one under way or done. Rejects when the session can't be read whole. */
+  readWhole: () => Promise<WholeSession>;
 } {
   const key = `${sessionId}\u0000${representation}`;
   const [reading, setReading] = useState<Reading | null>(null);
-  const inFlight = useRef<AbortController | null>(null);
+  const only = useRef<{ controller: AbortController; answer: Promise<WholeSession> } | null>(null);
   const latest = useRef({ key, totalTurns, cook });
   useEffect(() => {
     latest.current = { key, totalTurns, cook };
   });
 
   useEffect(() => () => {
-    inFlight.current?.abort();
-    inFlight.current = null;
+    only.current?.controller.abort();
+    only.current = null;
   }, [key]);
 
-  const load = useCallback(() => {
-    if (inFlight.current) return;
+  const readWhole = useCallback((): Promise<WholeSession> => {
+    if (only.current) return only.current.answer;
     const controller = new AbortController();
-    inFlight.current = controller;
+    const isCurrent = () => only.current?.controller === controller;
     setReading({ status: WholeDocumentStatus.Loading, key });
-    const settle = (next: Reading) => {
-      if (inFlight.current !== controller) return;
-      inFlight.current = null;
-      setReading(next);
-    };
-    readWholeSession(
+    const answer = readWholeSession(
       { sessionId },
       { signal: controller.signal, isCurrent: () => latest.current.key === key },
     ).then((read) => {
-      if (read.status === 'aborted') return;
+      if (read.status === 'aborted') throw new Error('the page moved on before the session was read');
       const detail = read.payload as SessionDetailReadPayload;
       const turns = detail.turns ?? [];
       const counted = latest.current.totalTurns;
-      if (counted !== undefined && counted !== turns.length) {
-        settle({ status: WholeDocumentStatus.Failed, key });
-        return;
+      if (counted !== undefined && counted !== turns.length) throw new Error('the session changed while it was read');
+      const whole = { detail, turns, viewModel: latest.current.cook(detail, turns) };
+      if (isCurrent()) setReading({ status: WholeDocumentStatus.Ready, key, whole });
+      return whole;
+    }).catch((error: unknown) => {
+      if (isCurrent()) {
+        only.current = null; // a later request reads again
+        setReading({ status: WholeDocumentStatus.Failed, key });
       }
-      settle({ status: WholeDocumentStatus.Ready, key, whole: { detail, turns, viewModel: latest.current.cook(detail, turns) } });
-    }).catch(() => settle({ status: WholeDocumentStatus.Failed, key }));
+      throw error;
+    });
+    only.current = { controller, answer };
+    return answer;
   }, [key, sessionId]);
+
+  const load = useCallback(() => {
+    readWhole().catch(() => undefined); // the status says it failed
+  }, [readWhole]);
 
   const current = reading?.key === key ? reading : null;
   const whole = current && 'whole' in current ? current.whole : null;
@@ -90,5 +98,5 @@ export function useWholeSession({ sessionId, representation, totalTurns, cook }:
     () => ({ status, viewModel: whole?.viewModel ?? null, load }),
     [status, whole, load],
   );
-  return { wholeDocument, whole };
+  return { wholeDocument, whole, readWhole };
 }
