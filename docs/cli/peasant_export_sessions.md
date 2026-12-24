@@ -37,6 +37,10 @@ itself, such as a closed pipe, can leave a partial document, and it also exits
 1, so treat stdout as a transcript only when the command exits 0. --stdout
 cannot be combined with --sessions-from, --output-dir, or --json.
 
+Peasant hides keys and passwords, emails and phone numbers, and your username
+in file paths, the way it does when you publish. People's names, project names
+and git links stay. --unredacted writes the full text instead.
+
 ```
 peasant export sessions [flags]
 ```
@@ -51,6 +55,7 @@ peasant export sessions [flags]
       --session string         Single session ID to export
       --sessions-from string   Read session ids from a file, or from standard input when the value is -. Accepts one id per line, a JSON array of ids, the JSON array that a --json listing prints, or a sessions review --json document, which gives only its clean sessions
       --stdout                 Write the one --session transcript JSON document to stdout instead of a file; nothing else is written to stdout
+      --unredacted             Write the full text: keep keys, passwords, emails and your username in the export
 ```
 
 ### Options inherited from parent commands
