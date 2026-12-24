@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +76,12 @@ func TestAttachmentStore(t *testing.T) {
 				testAttachmentRoute(t)
 			case "partition_key":
 				testAttachmentPartitionKey(t)
+			case "save_adds":
+				testAttachmentSaveAdds(t)
+			case "save_omission":
+				testAttachmentSaveOmission(t)
+			case "save_without_files":
+				testAttachmentSaveWithoutFiles(t)
 			default:
 				t.Fatalf("unknown attachment store action %q", fixture.Action)
 			}
@@ -302,6 +309,70 @@ func testAttachmentPartitionKey(t *testing.T) {
 	if other.SessionID == first.SessionID {
 		t.Fatal("two sessions collapsed to one attachment row")
 	}
+}
+
+func testAttachmentSaveAdds(t *testing.T) {
+	t.Helper()
+	db, files := openAttachmentFixture(t)
+	putImage(t, files, testutil.TestSessionUUID, "img-old", "main", "image/png", onePixelPNG(t))
+	added := pendingImage(testutil.TestSessionUUID, "img-new", "main", "image/png", coloredPNG(t, 1))
+	if err := db.SaveSessionImages(t.Context(), testutil.TestSessionUUID, []attachments.Pending{added}); err != nil {
+		t.Fatal(err)
+	}
+	if got := savedRefs(t, files); !slices.Equal(got, []string{"img-new", "img-old"}) {
+		t.Fatalf("images after a save = %v, want the old one kept beside the new one", got)
+	}
+	if err := db.KeepSessionImages(t.Context(), testutil.TestSessionUUID, []string{"img-new"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := savedRefs(t, files); !slices.Equal(got, []string{"img-new"}) {
+		t.Fatalf("images after the cleanup = %v, want only the one the transcript shows", got)
+	}
+}
+
+func testAttachmentSaveOmission(t *testing.T) {
+	t.Helper()
+	db, files := openAttachmentFixture(t)
+	stored := putImage(t, files, testutil.TestSessionUUID, "img-a", "main", "image/png", onePixelPNG(t))
+	omitted := attachments.Pending{Row: attachments.Row{SourceEntryRef: "img-a", PartitionID: "main", OmittedReason: string(schema.OmittedReasonUnsupported)}}
+	if err := db.SaveSessionImages(t.Context(), testutil.TestSessionUUID, []attachments.Pending{omitted}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := files.SessionRows(t.Context(), testutil.TestSessionUUID)
+	if err != nil || len(rows) != 1 || rows[0].SHA256 != stored.SHA256 || rows[0].OmittedReason != "" {
+		t.Fatalf("rows after an omission = %+v, %v, want the stored image", rows, err)
+	}
+}
+
+func testAttachmentSaveWithoutFiles(t *testing.T) {
+	t.Helper()
+	db, files := openAttachmentFixture(t)
+	if err := os.Remove(files.Dir()); err != nil {
+		t.Fatal(err)
+	}
+	omitted := attachments.Pending{Row: attachments.Row{SourceEntryRef: "img-a", PartitionID: "main", OmittedReason: string(schema.OmittedReasonUnsupported)}}
+	if err := db.SaveSessionImages(t.Context(), testutil.TestSessionUUID, []attachments.Pending{omitted}); err != nil {
+		t.Fatal(err)
+	}
+	if got := savedRefs(t, files); !slices.Equal(got, []string{"img-a"}) {
+		t.Fatalf("omitted image rows = %v, want one", got)
+	}
+	if _, err := os.Stat(files.Dir()); !os.IsNotExist(err) {
+		t.Fatalf("a save with no image file made the directory: %v", err)
+	}
+}
+
+func savedRefs(t *testing.T, files *attachments.Store) []string {
+	t.Helper()
+	rows, err := files.SessionRows(t.Context(), testutil.TestSessionUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := make([]string, len(rows))
+	for i, row := range rows {
+		refs[i] = row.SourceEntryRef
+	}
+	return refs
 }
 
 func openAttachmentFixture(t *testing.T) (*store.Store, *attachments.Store) {

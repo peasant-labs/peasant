@@ -2494,8 +2494,8 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 			// surface silently and change this dispatch, so a wrapper owns its
 			// optional surfaces explicitly.
 			usedGenerationCandidate := false
-			// Images are staged on the parse, not written. Activation installs
-			// the batch only when the generation is accepted.
+			// Images are staged on the parse, not written. They are saved just
+			// before the transcript that shows them.
 			stagedImages := &imageBatch{}
 			result.images = stagedImages
 			ctx = withImageStaging(ctx, stagedImages)
@@ -2831,6 +2831,8 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 	}
 	writes := make([]SessionEntryWrite, 0, len(results))
 	writePositions := make([]int, 0, len(results))
+	// imageErrs says, beside each write, why its images were not saved.
+	imageErrs := make([]error, 0, len(results))
 	nativePositions := make([]int, 0)
 	nowMs := time.Now().UnixMilli()
 	for i, result := range results {
@@ -2911,6 +2913,14 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 		if p.config.Force || p.config.Reindex || outcome == IndexOutcomeReindexed {
 			writeMode = SessionEntryWriteExplicitRebuild
 		}
+		// Images go first here too. Without them the entries are stored without
+		// the input proof, so the next import reads the session again.
+		inputProof := &result.input.inputHash
+		imagesErr := p.saveStagedImages(ctx, result)
+		if imagesErr != nil {
+			inputProof = nil
+		}
+		imageErrs = append(imageErrs, imagesErr)
 		writes = append(writes, SessionEntryWrite{
 			CaptureRevision:    result.im.captureRevision,
 			Mode:               writeMode,
@@ -2922,7 +2932,7 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 			IndexerVersion:     target.IndexerVersion,
 			IndexedAtMs:        nowMs,
 			ExpectedState:      result.input.expected,
-			IndexedInputHash:   &result.input.inputHash,
+			IndexedInputHash:   inputProof,
 			ArtifactIdentity:   artifactIdentity,
 		})
 		writePositions = append(writePositions, i)
@@ -3005,7 +3015,7 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 			continue
 		}
 		result.entryCount = writeResult.EntriesCount
-		if err := p.commitStagedImages(ctx, result); err != nil {
+		if err := imageErrs[i]; err != nil {
 			p.reportIndexRefusal(result.im.session.SessionID, err)
 			slog.Warn(logPrefix+": store session images", "session_id", result.im.session.SessionID, "error", err)
 			errMsg := err.Error()
@@ -3014,6 +3024,7 @@ func (p *Pipeline) flushIndexParseResultsBatch(ctx context.Context, results []in
 			record(position, indexedMeta{session: result.im.session, startMs: result.im.startMs}, logEntry, p.makeIndexProfileSession(result, logEntry, perSessionWriteDuration))
 			continue
 		}
+		p.dropOtherImages(ctx, result, logPrefix)
 		logEntry := p.makeIndexLogEntry(result.im, outcome, result.entryCount, result.startedAt, nil, nil)
 		indexed := indexedMeta{session: result.im.session, startMs: result.im.startMs, indexed: true, retainedUnknown: result.retainedUnknown}
 		if len(result.retainedUnknown) > 0 {

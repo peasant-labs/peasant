@@ -130,7 +130,7 @@ func testImageGCOncePerRun(t *testing.T, fixture imageGCCase) {
 		sessionID := fmt.Sprintf("dddddddd-dddd-4ddd-8ddd-%012d", i)
 		seedAttachmentSession(t, db, sessionID)
 		pending := []attachments.Pending{pendingImage(sessionID, fmt.Sprintf("img-%d", i), "main", "image/png", coloredPNG(t, i))}
-		if err := db.ReplaceSessionImages(t.Context(), sessionID, pending); err != nil {
+		if err := db.SaveSessionImages(t.Context(), sessionID, pending); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -150,11 +150,11 @@ func testImageGCOncePerRun(t *testing.T, fixture imageGCCase) {
 }
 
 // leaveUnreferencedImage installs one image for the fixture session and then
-// replaces the session's set with none, which leaves the file unreferenced.
+// drops the session's images, which leaves the file unreferenced.
 func leaveUnreferencedImage(t *testing.T, db *store.Store, files *attachments.Store) string {
 	t.Helper()
 	pending := []attachments.Pending{pendingImage(testutil.TestSessionUUID, "img-gone", "main", "image/png", onePixelPNG(t))}
-	if err := db.ReplaceSessionImages(t.Context(), testutil.TestSessionUUID, pending); err != nil {
+	if err := db.SaveSessionImages(t.Context(), testutil.TestSessionUUID, pending); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := files.SessionRows(t.Context(), testutil.TestSessionUUID)
@@ -162,11 +162,11 @@ func leaveUnreferencedImage(t *testing.T, db *store.Store, files *attachments.St
 		t.Fatalf("seed image rows = %+v, %v", rows, err)
 	}
 	path := filepath.Join(files.Dir(), rows[0].SHA256)
-	if err := db.ReplaceSessionImages(t.Context(), testutil.TestSessionUUID, nil); err != nil {
+	if err := db.KeepSessionImages(t.Context(), testutil.TestSessionUUID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("replacing a session's images collected mid-run: %v", err)
+		t.Fatalf("dropping a session's images collected mid-run: %v", err)
 	}
 	return path
 }

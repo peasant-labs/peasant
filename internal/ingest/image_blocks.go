@@ -59,16 +59,17 @@ type ImageFacts struct {
 	PartitionID   string
 }
 
-// imageStager collects images during parse. It does not write rows. Activation
-// installs the batch only after the generation is accepted.
+// imageStager collects images during parse. It does not write rows. The batch
+// is saved just before the transcript that shows it.
 type imageStager interface {
 	StageImage(pending attachments.Pending)
 }
 
 type imageStageKey struct{}
 
-// imageBatch is the per-parse collector. A rejected, held, or skipped attempt
-// drops the batch, so it cannot overwrite the active generation's rows.
+// imageBatch is the per-parse collector. Its images are keyed by their content,
+// so saving them for an attempt that is then rejected changes no image the
+// active generation shows.
 type imageBatch struct {
 	mu      sync.Mutex
 	pending []attachments.Pending

@@ -1,0 +1,36 @@
+# An import saves a session's transcript and its pictures in separate steps.
+# Each case cuts one import short around those steps, then imports again.
+#
+# cut names where the first import ends:
+#   stopped-after-transcript   the run is cancelled once the transcript is stored
+#   crashed-after-transcript   the process is gone at that point; what is on disk stays
+#   crashed-before-transcript  the process is gone just before the transcript is stored
+#   folder-refused             the picture folder can't be made
+#   none                       the first import finishes
+#
+# picture is the picture in the session: stored, broken (the bytes don't decode)
+# or none. sourceGone removes the original session file before the next import.
+# failed is how many sessions the first import counts as failed; it is left out
+# where that import never got to report.
+requiredNames:
+  - stop
+  - stop-original-gone
+  - crash-after-transcript
+  - crash-after-transcript-original-gone
+  - crash-before-transcript
+  - write-error
+  - write-error-original-gone
+  - write-error-without-pictures
+  - broken-picture-is-settled
+  - finished-import-is-settled
+cases:
+  - {name: stop, cut: stopped-after-transcript, picture: stored, wantPictures: 1}
+  - {name: stop-original-gone, cut: stopped-after-transcript, picture: stored, sourceGone: true, wantPictures: 1}
+  - {name: crash-after-transcript, cut: crashed-after-transcript, picture: stored, wantPictures: 1}
+  - {name: crash-after-transcript-original-gone, cut: crashed-after-transcript, picture: stored, sourceGone: true, wantPictures: 1}
+  - {name: crash-before-transcript, cut: crashed-before-transcript, picture: stored, wantPictures: 1}
+  - {name: write-error, cut: folder-refused, picture: stored, failed: 1, wantPictures: 1}
+  - {name: write-error-original-gone, cut: folder-refused, picture: stored, sourceGone: true, failed: 1, wantPictures: 1}
+  - {name: write-error-without-pictures, cut: folder-refused, picture: none, failed: 0, wantPictures: 0}
+  - {name: broken-picture-is-settled, cut: none, picture: broken, failed: 0, wantPictures: 0}
+  - {name: finished-import-is-settled, cut: none, picture: stored, failed: 0, wantPictures: 1}

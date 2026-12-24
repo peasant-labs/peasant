@@ -21,7 +21,7 @@ import (
 )
 
 // TestImagePersistFollowsActivation proves the production harvest writes an
-// attachment row only after the generation is accepted. The row is keyed by
+// attachment row for the generation it accepts. The row is keyed by
 // the content address, and a second identical harvest does not leave a second
 // row for the same bytes.
 func TestImagePersistFollowsActivation(t *testing.T) {
@@ -328,7 +328,7 @@ func installSharedHistoryImages(t *testing.T, database *store.Store, sid schema.
 		{Row: attachments.Row{SourceEntryRef: sharedRef, PartitionID: string(schema.EarlierHistoryUncertainMigrated), MediaType: "image/png", Width: 1, Height: 1}, Bytes: shared},
 		{Row: attachments.Row{SourceEntryRef: otherRef, PartitionID: string(schema.EarlierHistoryUncertainMigrated), MediaType: "image/png", Width: 1, Height: 1}, Bytes: other},
 	}
-	if err := database.ReplaceSessionImages(t.Context(), string(sid), pending); err != nil {
+	if err := database.SaveSessionImages(t.Context(), string(sid), pending); err != nil {
 		t.Fatalf("install history images: %v", err)
 	}
 }

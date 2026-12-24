@@ -252,9 +252,12 @@ func managedActivationCapture(input *CapturedIndexInput, session DiscoveredSessi
 // when the store implements GenerationStager and preparation succeeded;
 // it becomes activatable only through the guarded activation below.
 type preparedGeneration struct {
-	result       indexParseResult
-	activation   GenerationActivation
-	staged       GenerationStaged
+	result     indexParseResult
+	activation GenerationActivation
+	staged     GenerationStaged
+	// imagesErr is why the session's images could not be saved before its
+	// transcript, or nil.
+	imagesErr    error
 	entriesCount int
 	candidates   []RetainedUnknownKindCount
 }
@@ -497,6 +500,7 @@ func (p *Pipeline) commitGenerationResult(ctx context.Context, prepared prepared
 	if !ok || result.input == nil {
 		return fail(generationUnsupportedError(logPrefix, im.session.SessionID))
 	}
+	p.saveImagesFirst(ctx, &prepared)
 	var activationOutcome ActivationOutcome
 	var activationErr error
 	p.runStoreWrite(writeLane, StageIndex, func() {
@@ -517,17 +521,21 @@ func (p *Pipeline) commitGenerationResult(ctx context.Context, prepared prepared
 	return p.finishGenerationResult(ctx, prepared, outcome, logPrefix, activationOutcome, activationErr)
 }
 
-// activationInstallsImages reports whether this activation outcome is the
-// read authority. Held, skipped, and rejected attempts are not, so they must
-// not write attachment rows.
-func activationInstallsImages(disposition ActivationDisposition) bool {
+// activationReplacesImages reports whether this activation outcome made the
+// candidate the read authority. Only then are the images it does not show
+// dropped: after a held, skipped, or rejected attempt the stored transcript may
+// still show them.
+func activationReplacesImages(disposition ActivationDisposition) bool {
 	return disposition == ActivationCommittedNow || disposition == ActivationAlreadyCommitted
 }
 
-// sessionImageReplacer installs one accepted session's image set. A store that
-// cannot do this is not given image rows.
-type sessionImageReplacer interface {
-	ReplaceSessionImages(ctx context.Context, sessionID string, pending []attachments.Pending) error
+// sessionImageSaver stores the images of one session. A store that cannot do
+// this is not given image rows.
+type sessionImageSaver interface {
+	// SaveSessionImages adds images and removes none.
+	SaveSessionImages(ctx context.Context, sessionID string, pending []attachments.Pending) error
+	// KeepSessionImages drops the session's images that are not in refs.
+	KeepSessionImages(ctx context.Context, sessionID string, refs []string) error
 }
 
 // unreferencedImageCollector removes image files no attachment row references.
@@ -550,26 +558,52 @@ func (p *Pipeline) collectUnreferencedImages(ctx context.Context, logPrefix stri
 	}
 }
 
-// commitStagedImages installs the parse-time image batch. The caller decides
-// whether the attempt was accepted. This function does not consult activation
-// outcome itself.
-func (p *Pipeline) commitStagedImages(ctx context.Context, result indexParseResult) error {
-	if result.images == nil {
+// saveStagedImages stores the images a parse found, before the transcript that
+// shows them. A session is finished only when its transcript is stored with its
+// input proof, so an import that is cut short anywhere before that leaves a
+// session the next import reads again.
+func (p *Pipeline) saveStagedImages(ctx context.Context, result indexParseResult) error {
+	pending := result.images.snapshot()
+	if len(pending) == 0 {
 		return nil
 	}
-	pending := result.images.snapshot()
 	assignImagePartitions(result.generationCandidate, pending)
-	replacer, ok := p.store.(sessionImageReplacer)
+	saver, ok := p.store.(sessionImageSaver)
 	if !ok {
-		if len(pending) == 0 {
-			return nil
-		}
-		return fmt.Errorf("ingest: session %s staged %d images but the store cannot install attachment rows; no image row was written; configure a store that installs session images and retry", result.im.session.SessionID, len(pending))
+		return fmt.Errorf("ingest: session %s staged %d images but the store cannot save them; no image row was written; configure a store that saves session images and retry", result.im.session.SessionID, len(pending))
 	}
-	if err := replacer.ReplaceSessionImages(ctx, string(result.im.session.SessionID), pending); err != nil {
-		return fmt.Errorf("ingest: install images for session %s: %w", result.im.session.SessionID, err)
+	if err := saver.SaveSessionImages(ctx, string(result.im.session.SessionID), pending); err != nil {
+		return fmt.Errorf("ingest: save images for session %s: %w", result.im.session.SessionID, err)
 	}
 	return nil
+}
+
+// saveImagesFirst stores one candidate's images ahead of its activation. When
+// that fails, the transcript is still stored, so it can be read, but without the
+// input proof and without settling an incomplete attempt: the session stays
+// unfinished and the next import tries again.
+func (p *Pipeline) saveImagesFirst(ctx context.Context, prepared *preparedGeneration) {
+	if prepared.imagesErr = p.saveStagedImages(ctx, prepared.result); prepared.imagesErr != nil {
+		prepared.activation.IndexedInputHash = nil
+		prepared.activation.IncompleteSettle = IncompleteSettleRetryRequired
+	}
+}
+
+// dropOtherImages removes the images the stored transcript no longer shows. A
+// failure costs only space, and the session's next activation tries again.
+func (p *Pipeline) dropOtherImages(ctx context.Context, result indexParseResult, logPrefix string) {
+	saver, ok := p.store.(sessionImageSaver)
+	if !ok || result.images == nil {
+		return
+	}
+	pending := result.images.snapshot()
+	refs := make([]string, len(pending))
+	for i := range pending {
+		refs[i] = pending[i].Row.SourceEntryRef
+	}
+	if err := saver.KeepSessionImages(ctx, string(result.im.session.SessionID), refs); err != nil {
+		slog.Warn(logPrefix+": drop images the transcript no longer shows", "session_id", result.im.session.SessionID, "error", err)
+	}
 }
 
 // latestAttemptHeldReason is the durable free-text reason a kept latest attempt
@@ -577,6 +611,17 @@ func (p *Pipeline) commitStagedImages(ctx context.Context, result indexParseResu
 // held the latest attempt beside the active authority instead of advancing it,
 // and the cause line names why and what the user can do about it.
 const latestAttemptHeldReason = "latest attempt kept as an incomplete preview; the last-good generation stays the read authority; re-index the complete source to publish"
+
+// unsavedImages reports a session whose transcript is stored and whose images
+// are not. It counts as failed until an import stores them.
+func (p *Pipeline) unsavedImages(prepared preparedGeneration, logPrefix string) (indexedMeta, IndexLogEntry, IndexProfileSession) {
+	result := prepared.result
+	slog.Warn(logPrefix+": transcript stored but its images were not", "session_id", result.im.session.SessionID, "error", prepared.imagesErr)
+	errMsg := prepared.imagesErr.Error()
+	logEntry := p.makeIndexLogEntry(result.im, IndexOutcomeError, prepared.entriesCount, result.startedAt, nil, &errMsg)
+	logEntry.StoreErr = prepared.imagesErr
+	return indexedMeta{session: result.im.session, startMs: result.im.startMs, indexed: true}, logEntry, p.makeIndexProfileSession(result, logEntry, 0)
+}
 
 // finishGenerationResult is shared by single and batched activation so
 // refusal, retained accounting, skip, and post-commit sweep have one owner.
@@ -595,13 +640,8 @@ func (p *Pipeline) finishGenerationResult(ctx context.Context, prepared prepared
 			// rollback. CommittedNow counts once, AlreadyCommitted zero.
 			// Report repair pending honestly, not as a capture refusal, and
 			// never report duplicate successful retained occurrences.
-			if activationInstallsImages(activationOutcome.Disposition) {
-				// The generation is already the read authority. Install its
-				// images even when a later repair is still pending. A held or
-				// skipped attempt never reaches this disposition.
-				if err := p.commitStagedImages(ctx, prepared.result); err != nil {
-					slog.Warn(logPrefix+": managed generation committed but its images were not stored", "session_id", im.session.SessionID, "error", err)
-				}
+			if prepared.imagesErr != nil && activationReplacesImages(activationOutcome.Disposition) {
+				return p.unsavedImages(prepared, logPrefix)
 			}
 			if activationOutcome.Disposition == ActivationCommittedNow {
 				slog.Warn(logPrefix+": managed generation committed with pending repair", "session_id", im.session.SessionID, "candidate", activationOutcome.CandidateID, "error", activationErr)
@@ -630,19 +670,14 @@ func (p *Pipeline) finishGenerationResult(ctx context.Context, prepared prepared
 	// either: the superseded rows and orphans the staging flagged are
 	// deleted and the flag is cleared. A sweep failure never fails the
 	// session; the next harvest recovers it.
-	if activationInstallsImages(activationOutcome.Disposition) {
+	if activationReplacesImages(activationOutcome.Disposition) {
 		p.sweepCommittedSession(ctx, im.session.SessionID, logPrefix)
-		// The generation is the read authority. Install its images now. Held,
-		// skipped, and rejected dispositions are not installing dispositions,
-		// so they leave this batch unwritten and create no attachment rows.
-		if err := p.commitStagedImages(ctx, prepared.result); err != nil {
-			slog.Warn(logPrefix+": managed generation committed but its images were not stored", "session_id", im.session.SessionID, "error", err)
-			errMsg := err.Error()
-			logEntry := p.makeIndexLogEntry(im, IndexOutcomeError, entriesCount, result.startedAt, nil, &errMsg)
-			logEntry.StoreErr = err
-			profile := p.makeIndexProfileSession(result, logEntry, 0)
-			return indexedMeta{session: im.session, startMs: im.startMs, indexed: true}, logEntry, profile
+		if prepared.imagesErr == nil {
+			p.dropOtherImages(ctx, prepared.result, logPrefix)
 		}
+	}
+	if prepared.imagesErr != nil {
+		return p.unsavedImages(prepared, logPrefix)
 	}
 	var committed []RetainedUnknownKindCount
 	if activationOutcome.Disposition == ActivationCommittedNow {
