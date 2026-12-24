@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -37,6 +39,16 @@ func writeJSONError(w http.ResponseWriter, code int, msg string) {
 	writeAPIError(w, code, msg, "")
 }
 
+// logProviderFailure records why a provider failed. The answer to the browser
+// only says to look in the server's log, so without this the cause is lost. A
+// request the browser gave up on is not a failure.
+func logProviderFailure(message string, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	slog.Error(message, "error", err)
+}
+
 // writeMapError maps a provider error from the Map/Review surfaces to an
 // HTTP status with an inline JSON body.
 func writeMapError(w http.ResponseWriter, err error) {
@@ -54,6 +66,7 @@ func writeMapError(w http.ResponseWriter, err error) {
 	case errors.Is(err, codemap.ErrRepoNotFound):
 		writeAPIError(w, http.StatusNotFound, "Changes could not be loaded because the indexed project no longer resolves to a Git repository. No change data was returned. Restore the repository path or rerun kickstart, then retry.", "map_repository_not_found")
 	default:
+		logProviderFailure("map or changes: a request failed", err)
 		writeAPIError(w, http.StatusInternalServerError, "Map or changes data could not be loaded because the local provider failed while serving the request. No partial data was returned. Retry; if the failure repeats, inspect the Peasant server logs.", "map_provider_failure")
 	}
 }
@@ -318,6 +331,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	payload, err := s.cfg.Provider.Search(r.Context(), query, limit)
 	if err != nil {
+		logProviderFailure("search: a request failed", err)
 		writeAPIError(w, http.StatusInternalServerError, "Search results could not be loaded because the local search provider failed while serving the request. No partial search results were returned. Retry; if the failure repeats, inspect the Peasant server logs.", "search_provider_failure")
 		return
 	}

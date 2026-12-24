@@ -1,7 +1,5 @@
-// Pure-Go TypeScript import RESOLUTION: tsconfig discovery, path-alias
-// patterns, and file-candidate resolution. Deliberately cgo-free — the
-// tree-sitter EXTRACTION half lives in lang_ts_cgo.go (cgo builds only) with
-// a !cgo stub in lang_ts_nocgo.go.
+// TypeScript import RESOLUTION: tsconfig discovery, path-alias patterns, and
+// file-candidate resolution. Reading the specifiers is in ts_imports.go.
 
 package codegraph
 
