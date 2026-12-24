@@ -1,4 +1,4 @@
-expectedRows: 3
+expectedRows: 5
 cases:
   - name: clean save preserves a noncanonical commented config byte for byte
     scenario: existing-clean
@@ -36,3 +36,17 @@ cases:
     expectWriterCalls: 1
     expectConfigChanged: false
     expectClaudeChanged: true
+  - name: a save says that 1 of the sessions found has no project folder
+    scenario: existing-clean
+    configDocument: "version: 1\n"
+    initialRetention: 90
+    selectedRetention: 90
+    foldersGone: 1
+    expectNote: 1 session is not in the settings list, because the project folder is no longer on this computer. choose with peasant kickstart
+  - name: a save says that 2 of the sessions found has no project folder
+    scenario: existing-clean
+    configDocument: "version: 1\n"
+    initialRetention: 90
+    selectedRetention: 90
+    foldersGone: 2
+    expectNote: 2 sessions are not in the settings list, because the project folder is no longer on this computer. choose with peasant kickstart

@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.38.4] - 2026-12-24
+
+- draw the code map and review for TypeScript in released builds (#1478)
+- list the sessions whose project folder is gone, and say at once when a login can't work (#1481)
+
 ## [0.38.3] - 2026-12-24
 
 - open the session list on the import, not on skip (#1474)

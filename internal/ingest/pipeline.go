@@ -123,6 +123,12 @@ type PipelineResult struct {
 	// Diagnostics carries local nonfatal maintenance warnings to post-render
 	// reporting. It is not a new HTTP/WS or command JSON contract field.
 	Diagnostics []DiagnosticEntry `json:"-"`
+	// CutShort is true when the run's context ended before its last step that
+	// handles sessions. The run still ends without an error, but sessions were
+	// left out and its counts are not the counts of an import. A stop that
+	// lands later, while the run cleans up, cut nothing short. A dry run handles
+	// no session and never sets it.
+	CutShort bool `json:"-"`
 }
 
 // PipelineSummary holds aggregate counts for a pipeline run.
@@ -1150,7 +1156,8 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		// SessionFilter: skip sessions rejected by the selection index filter.
 		// Codex and OpenCode children receive their own selection decision: the
 		// filter runs against the child itself, and no parent is rescued or
-		// widened because a child exists. A positively selected child is not
+		// widened because a child exists. The filter leaves a child out when the
+		// session that started it is out. A positively selected child is not
 		// rescued from its own explicit exclusion or denied SessionFilter, and
 		// a selected child never admits its parent or siblings. Every other
 		// harness keeps its existing inheritance: root sessions are checked
@@ -5401,6 +5408,9 @@ func (p *Pipeline) indexComputeAndFinalize(
 	emitProgress(prog, ProgressEvent{Kind: KindEnd, Stage: StageAnnotate, Done: annotateDoneTotal, Total: annotateDoneTotal})
 	p.config.IndexProfiler.RecordStage(StageAnnotate, streamedAnnotateDuration+time.Since(annotateProfileStart), annotateDoneTotal, annotateDoneTotal)
 
+	// Every step that handles sessions is behind the run here.
+	cutShort := ctx.Err() != nil
+
 	// CLEANUP orphan .tmp-* directories.
 	cleanupProfileStart := time.Now()
 	emitProgress(prog, ProgressEvent{Kind: KindStart, Stage: StageCleanup})
@@ -5424,6 +5434,7 @@ func (p *Pipeline) indexComputeAndFinalize(
 		IndexLog:             indexLogEntries,
 		DiscoveryDiagnostics: p.discoveryDiagnostics,
 		ScopeReport:          p.scopeReport,
+		CutShort:             cutShort,
 	}
 	pipelineResult.Summary.StoreError = storeErr
 	pipelineResult.Summary.Indexed = indexed

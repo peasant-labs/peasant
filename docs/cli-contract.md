@@ -32,7 +32,8 @@ commands do today.
 
 Status 2 is raised by the refusals that `internal/clicontract` owns. An unknown
 flag or a flag with a missing value is reported by the flag parser and still
-exits 1.
+exits 1. `village push` and `village share` are the exception: they exit 3,
+because their callers read the status as whether anything was sent.
 
 ## Session ids in: `--sessions-from`
 

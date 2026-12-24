@@ -1,0 +1,24 @@
+# What a mistyped or refused flag exits with, through the root command. Nothing
+# is logged in, and no case gets as far as a request.
+# wantSaid is on stderr. Only a command that prints every flag shows its usage.
+requiredNames:
+  - push-with-an-unknown-flag
+  - push-with-an-invalid-value
+  - push-with-a-value-missing
+  - push-with-a-negative-time-budget
+  - push-that-is-quiet-and-verbose
+  - push-of-the-last-good-from-a-hook
+  - push-without-a-login
+  - share-with-an-unknown-flag
+  - another-command-with-an-unknown-flag
+cases:
+  - {name: push-with-an-unknown-flag, args: [village, push, --nosuch], wantExit: 3, wantSaid: ["unknown flag: --nosuch", "run 'peasant village push --help' to see its flags"]}
+  - {name: push-with-an-invalid-value, args: [village, push, --timeout, x], wantExit: 3, wantSaid: ['invalid argument "x" for "--timeout" flag', "run 'peasant village push --help' to see its flags"]}
+  - {name: push-with-a-value-missing, args: [village, push, --timeout], wantExit: 3, wantSaid: ["flag needs an argument: --timeout"]}
+  - {name: push-with-a-negative-time-budget, args: [village, push, --timeout, -5s], wantExit: 3, wantSaid: [--timeout must not be negative]}
+  - {name: push-that-is-quiet-and-verbose, args: [village, push, --quiet, --verbose], wantExit: 3, wantSaid: [--quiet, --verbose]}
+  - {name: push-of-the-last-good-from-a-hook, args: [village, push, --last-good, --require-auto-publish-rule], wantExit: 3, wantSaid: [--last-good cannot be combined]}
+  - {name: push-without-a-login, args: [village, push, --non-interactive], wantExit: 3, wantSaid: []}
+  - {name: share-with-an-unknown-flag, args: [village, share, --nosuch], wantExit: 3, wantSaid: ["unknown flag: --nosuch", "run 'peasant village share --help' to see its flags"]}
+  # Every other command keeps the status its contract documents.
+  - {name: another-command-with-an-unknown-flag, args: [harvest, --nosuch], wantExit: 1, wantSaid: ["unknown flag: --nosuch"], wantUsage: true}

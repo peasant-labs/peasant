@@ -636,6 +636,10 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 		if err != nil {
 			return nil, fmt.Errorf("pipeline failed: %w", err)
 		}
+		if result.CutShort {
+			// Its counts include what the stop cut short, so they are not shown.
+			return nil, fmt.Errorf("the import was stopped before every session was in: %w; what it stored stays, and importing again brings in the rest", context.Cause(ctx))
+		}
 
 		return kickstartIngestResult(result, func(id ingest.SessionID) bool { return storedBefore[id.String()] }), nil
 	}, progState

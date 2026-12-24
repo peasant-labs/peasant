@@ -31,8 +31,15 @@ import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/pr
 import { PublishProvider } from '@/contexts/PublishContext';
 import { SessionDetailV2, SessionDetailTestId } from './SessionDetailV2';
 import { artifactIdentityCases } from '@/test/fixtures/localOwner';
+import { loadContextNavigationFixture } from '@/test/contextNavigationFixture';
 
 const PROJECT_HASH = 'c'.repeat(64) as ProjectHash;
+const CONTEXT_NAVIGATION_PATH = 'src/components/session-detail/v2/testdata/context_navigation.yaml';
+const CONTEXT_NAVIGATION_MANIFEST_PATH = 'src/components/session-detail/v2/testdata/context_navigation.manifest.yaml';
+const contextNavigation = loadContextNavigationFixture(
+  readFileSync(resolve(process.cwd(), CONTEXT_NAVIGATION_PATH), 'utf8'),
+  readFileSync(resolve(process.cwd(), CONTEXT_NAVIGATION_MANIFEST_PATH), 'utf8'),
+);
 const FIXTURE_PATH = 'src/components/session-detail/v2/testdata/positioned_reader.yaml';
 const REVISION = '7';
 const REPRESENTATION_V1 = 'generation:gen-positioned-v1';
@@ -509,6 +516,47 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
     });
     expect(within(view.container).getByTestId(SessionDetailTestId.Owner.wire)).toHaveAttribute('data-owner', village.ownerText);
     expect(within(view.container).getByTestId(SessionDetailTestId.AdapterVersion.wire)).toHaveTextContent('producer adapter v3');
+  });
+
+  // The same relationship sets as the inline transcript's mounted route test.
+  // A positioned read serves only turns, so these rows come from the header.
+  it.each(contextNavigation.cases)('says where the session came from: $name', async (relation) => {
+    const tc = byName.get('codex_resume_renders_inline_provenance_marker_with_no_earlier_button')!;
+    metadataIdentity = {
+      relationships: relation.relationships,
+      relationshipNavigation: relation.navigation,
+      earlierHistory: [EarlierHistoryState.UncertainMigrated],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), 'http://localhost');
+      if (pathname === LocalRoute.GetSessionTranscriptOutline.path({ id: tc.sessionId })) return Response.json(makeOutline(tc));
+      if (pathname === LocalRoute.GetSessionTranscriptWindow.path({ id: tc.sessionId })) return Response.json(makeWindow(tc, null));
+      if (pathname === LocalRoute.GetSessionTranscriptSegments.path({ id: tc.sessionId })) {
+        return Response.json(makeDirectory(tc, TranscriptSegmentPartitionKind.Main));
+      }
+      if (pathname === LocalRoute.GetSessionTranscriptSegment.path({ id: tc.sessionId, index: 0 })) {
+        return Response.json({
+          context: makeContext(tc, tc.totalSegments * tc.turnsPerSegment, tc.totalSegments),
+          partition: { kind: TranscriptSegmentPartitionKind.Main },
+          index: 0,
+          rows: makeSegmentRows(tc, 0),
+          byteLength: tc.turnsPerSegment * 64,
+          hasOlder: false,
+          hasNewer: false,
+        });
+      }
+      return Response.json({ error: 'unexpected' }, { status: 404 });
+    }));
+
+    const view = mountSession(tc);
+    await waitFor(() => expect(view.container.textContent).toContain('segment 0 turn 0 content'));
+    const rows = [...view.container.querySelectorAll('.txn-context-source')].map((row) => ({
+      label: row.querySelector('.txn-context-row span')?.textContent ?? null,
+      linked: row.querySelector('.txn-context-link') !== null,
+      status: row.querySelector('.txn-context-status')?.textContent ?? null,
+      note: row.querySelector('.txn-context-note')?.textContent ?? null,
+    }));
+    expect(rows).toEqual(relation.expectedRows.map(({ link, ...row }) => ({ ...row, linked: link !== null })));
   });
 
   it('fast_2b_segment_0_renders_directly_without_skeleton_flash', async () => {

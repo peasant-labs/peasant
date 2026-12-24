@@ -787,7 +787,7 @@ entries:
   - { name: "internal/codegraph.TestDiff_NilGraphsTreatedAsEmpty", destination: retained-in-place }
   - { name: "internal/codegraph.TestGraph_Languages", destination: retained-in-place }
   - { name: "internal/codegraph.TestNodeKind_Validity", destination: retained-in-place }
-  - { name: "internal/codegraph.TestTSAnalysisAvailability", destination: retained-in-place }
+  - { name: "internal/codegraph.TestTSAnalysisAvailability", destination: "deleted:typescript-analysis-in-every-build" }
   - { name: "internal/codegraph.TestViolationKind_Validity", destination: retained-in-place }
   - { name: "internal/codemap.TestAttributeHunk", destination: retained-in-place }
   - { name: "internal/codemap.TestChangeDetail_BranchStateFailure_KnownBranch", destination: retained-in-place }

@@ -54,10 +54,11 @@ one distinction it cannot read out of prose: whether anything was published at a
      or a failed share. A session that is not ready, left out or unchanged is not a
      failure.
   3  the run failed BEFORE it sent peasant online anything to write — a missing or expired
-     login, an unreadable config, a store that would not open, a repository scope that
-     would not resolve, a named session the store does not hold, an unknown collective
-     (found by the one read that resolves --collective names), or a confirmation that
-     could not be asked. Nothing was published and nothing was recorded as published.
+     login, a flag it does not know or cannot read, an unreadable config, a store that
+     would not open, a repository scope that would not resolve, a named session the
+     store does not hold, an unknown collective (found by the one read that resolves
+     --collective names), or a confirmation that could not be asked. Nothing was
+     published and nothing was recorded as published.
 
 ```
 peasant village push [flags]

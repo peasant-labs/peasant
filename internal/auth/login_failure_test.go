@@ -33,6 +33,7 @@ type loginFailureCase struct {
 	Query       string `yaml:"query"`
 	OpenerFails bool   `yaml:"openerFails"`
 	WaitsOut    bool   `yaml:"waitsOut"`
+	Health      *int   `yaml:"health"`
 	Exchange    struct {
 		Status int    `yaml:"status"`
 		Body   string `yaml:"body"`
@@ -106,16 +107,24 @@ func TestLoginFailures(t *testing.T) {
 }
 
 func runLoginFailure(t *testing.T, tc loginFailureCase) {
-	online := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if tc.Exchange.Status == 0 {
+	online := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		status, body := tc.Exchange.Status, tc.Exchange.Body
+		if r.URL.Path == onlineHealthPath {
+			status, body = http.StatusOK, ""
+			if tc.Health != nil {
+				status = *tc.Health
+			}
+		}
+		if status == 0 {
 			panic(http.ErrAbortHandler)
 		}
-		w.WriteHeader(tc.Exchange.Status)
-		_, _ = io.WriteString(w, tc.Exchange.Body)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
 	}))
 	defer online.Close()
 
 	var state string
+	var ready bool
 	run := browserLoginRun{wait: testLoginAnswer, open: func(loginURL string) error {
 		address, sent, err := callbackAddress(loginURL, tc.Query)
 		if err != nil {
@@ -134,13 +143,13 @@ func runLoginFailure(t *testing.T, tc loginFailureCase) {
 		}
 		return nil
 	}}
-	if tc.Query == "" || tc.WaitsOut {
+	if tc.Health == nil && (tc.Query == "" || tc.WaitsOut) {
 		run.wait = testLoginWait
 	}
 	configHome, stateHome := t.TempDir(), t.TempDir()
 	started := time.Now()
 	credentials, err := loginFromWith(context.Background(), LoginOptions{
-		VillageURL: online.URL, ConfigHome: configHome, StateHome: stateHome, OnURL: func(string) {},
+		VillageURL: online.URL, ConfigHome: configHome, StateHome: stateHome, OnURL: func(string) {}, OnReady: func() { ready = true },
 	}, run.login, time.Now)
 	if credentials != nil || err == nil {
 		t.Fatalf("login = (%v, %v), want a failure", credentials, err)
@@ -178,10 +187,14 @@ func runLoginFailure(t *testing.T, tc loginFailureCase) {
 			t.Errorf("log misses %q:\n%s", fragment, data)
 		}
 	}
-	if state == "" {
-		t.Fatal("the login address carried no state")
+	if opened := state != ""; opened != (tc.Health == nil) || ready != opened {
+		t.Fatalf("a browser opened: %t, ready: %t; both only happen when peasant online is up", opened, ready)
 	}
-	for _, secret := range append(tc.Want.Absent, state, testLoginCode, testLoginKey) {
+	absent := append(tc.Want.Absent, testLoginCode, testLoginKey)
+	if state != "" {
+		absent = append(absent, state)
+	}
+	for _, secret := range absent {
 		if bytes.Contains(data, []byte(secret)) || strings.Contains(err.Error(), secret) {
 			t.Errorf("%q is in the log or the error:\n%s\n%v", secret, data, err)
 		}
@@ -189,6 +202,14 @@ func runLoginFailure(t *testing.T, tc loginFailureCase) {
 	if saved, loadErr := LoadCredentialsFrom(configHome); loadErr != nil || saved != nil {
 		t.Errorf("credentials after a failed login = (%v, %v), want none", saved, loadErr)
 	}
+}
+
+// onlineUp is peasant online where a test needs no more than that it is up.
+func onlineUp(t *testing.T) string {
+	t.Helper()
+	online := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(online.Close)
+	return online.URL
 }
 
 // TestLoginEndsWhenTheTabIsReloaded holds the hang down: a second callback used
@@ -213,7 +234,7 @@ func TestLoginEndsWhenTheTabIsReloaded(t *testing.T) {
 	}}
 	started := time.Now()
 	_, err := loginFromWith(context.Background(), LoginOptions{
-		VillageURL: "http://127.0.0.1:0", ConfigHome: t.TempDir(), StateHome: t.TempDir(), OnURL: func(string) {},
+		VillageURL: onlineUp(t), ConfigHome: t.TempDir(), StateHome: t.TempDir(), OnURL: func(string) {},
 	}, run.login, time.Now)
 	if elapsed := time.Since(started); elapsed >= testLoginAnswer {
 		t.Errorf("the login took %s, so the second page was never answered", elapsed)
@@ -234,7 +255,10 @@ func TestLoginSurvivesAReloadDuringTheExchange(t *testing.T) {
 	t.Parallel()
 	var exchanges atomic.Int32
 	reloaded := make(chan struct{})
-	online := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	online := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == onlineHealthPath {
+			return
+		}
 		if exchanges.Add(1) > 1 {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -309,7 +333,7 @@ func TestLoginEndsWithASpareConnectionOpen(t *testing.T) {
 	}}
 	started := time.Now()
 	_, err := loginFromWith(context.Background(), LoginOptions{
-		VillageURL: "http://127.0.0.1:0", ConfigHome: t.TempDir(), StateHome: t.TempDir(), OnURL: func(string) {},
+		VillageURL: onlineUp(t), ConfigHome: t.TempDir(), StateHome: t.TempDir(), OnURL: func(string) {},
 	}, run.login, time.Now)
 	if _, ok := AsLoginError(err); !ok {
 		t.Fatalf("login = %v, want a login failure", err)
@@ -326,7 +350,7 @@ func TestStoppedLoginLeavesNoLog(t *testing.T) {
 	stateHome := t.TempDir()
 	run := browserLoginRun{wait: testLoginAnswer, open: func(string) error { cancel(); return nil }}
 	_, err := loginFromWith(ctx, LoginOptions{
-		VillageURL: "http://127.0.0.1:0", ConfigHome: t.TempDir(), StateHome: stateHome, OnURL: func(string) {},
+		VillageURL: onlineUp(t), ConfigHome: t.TempDir(), StateHome: stateHome, OnURL: func(string) {},
 	}, run.login, time.Now)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("login = %v, want a cancelled login", err)

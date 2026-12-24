@@ -407,6 +407,9 @@ type availProject struct {
 	nameMultiplicity   ingest.DiscoveryIdentityMultiplicity
 	branches           map[string]struct{}
 	sessions           []availSession
+	// folderless marks a session that no project holds, on its own. It has no
+	// clone to save a rule for, so a choice of it is saved by its session id.
+	folderless bool
 }
 
 func (p availProject) candidate() ingest.DiscoveryCandidate {
@@ -652,6 +655,12 @@ func availableProjects(roots []*sNode) []availProject {
 	var projects []availProject
 	if projectFirst(roots) {
 		for _, projectNode := range roots {
+			if projectNode.kind == NodeKindGroup {
+				for _, session := range projectNode.children {
+					projects = append(projects, folderlessSession(session))
+				}
+				continue
+			}
 			byPath := map[string]*availProject{}
 			var order []string
 			for _, child := range projectNode.children {
@@ -700,6 +709,24 @@ func availableProjects(roots []*sNode) []availProject {
 	}
 	annotateMultiplicity(projects)
 	return projects
+}
+
+// folderlessSession is a session of a group row. Its evidence is its own and
+// never a neighbour's: the group holds sessions of unrelated projects.
+func folderlessSession(node *sNode) availProject {
+	branch := node.candidate.Branch
+	project := availProject{
+		node:               node,
+		harness:            node.candidate.Harness,
+		gitRemote:          node.candidate.GitRemote,
+		projectName:        node.candidate.ProjectName,
+		remoteMultiplicity: node.candidate.RemoteMultiplicity,
+		nameMultiplicity:   node.candidate.NameMultiplicity,
+		branches:           map[string]struct{}{branch: {}},
+		folderless:         true,
+	}
+	appendSession(&project, node, branch)
+	return project
 }
 
 func appendSessionsByPath(
@@ -1199,6 +1226,14 @@ func deriveProjectFirst(projects []availProject) config.SelectionConfig {
 				Chosen:          session.node.state == triAll,
 				ExplicitSession: session.node.explicitSession,
 			}
+		}
+		if project.folderless {
+			for _, session := range sessions {
+				if session.Chosen {
+					row.sessions = appendUnique(row.sessions, session.ID)
+				}
+			}
+			continue
 		}
 		rule := DeriveCheckout(sessions)
 		for _, sessionID := range rule.Sessions {
