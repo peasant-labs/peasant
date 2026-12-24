@@ -99,7 +99,7 @@ describe('LocalSidebar — the local shell chrome manifest', () => {
       <>
         <LocalSidebar />
         <nav aria-label="sections">
-          <a href="/analytics">analytics</a>
+          <a href="/village">online</a>
           <a href="/review">changes</a>
         </nav>
         <main>
@@ -109,7 +109,7 @@ describe('LocalSidebar — the local shell chrome manifest', () => {
       </>,
     );
     const failures = chromeFailures(manifest, { theme: 'light', shipped });
-    expect(failures).toContain('route /analytics: the persistent chrome links to it');
+    expect(failures).toContain('route /village: the persistent chrome links to it');
     expect(failures).toContain('route /review: the persistent chrome links to it');
     expect(failures).not.toContain('route /map: the persistent chrome links to it');
   });
@@ -133,14 +133,18 @@ describe('LocalSidebar — the local shell chrome manifest', () => {
     expect(document.querySelector('.asb-foot a.asb-settings')).toHaveAttribute('href', '/settings');
   });
 
-  it('marks home current on Home, a project and a transcript, and nothing on a route-only page', async () => {
+  it('marks home current on Home, a project and a transcript, metrics on its page, and nothing on a route-only page', async () => {
     for (const pathname of ['/', '/sessions/abc/', '/projects/abc/sess-1/']) {
       currentPathname = pathname;
       await mount();
       expect(document.querySelector('.asb-panel [aria-current="page"]')?.getAttribute('href')).toBe('/');
       cleanup();
     }
-    for (const pathname of ['/analytics/', '/village/']) {
+    currentPathname = '/analytics/';
+    await mount();
+    expect(document.querySelector('.asb-panel [aria-current="page"]')).toHaveTextContent('metrics');
+    cleanup();
+    for (const pathname of ['/review/peasant/', '/village/']) {
       currentPathname = pathname;
       await mount();
       expect(document.querySelector('.asb-panel [aria-current="page"]')).toBeNull();

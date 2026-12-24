@@ -1,0 +1,9 @@
+requiredNames:
+  - a note covers its first to its last turn
+  - a note is saved on this computer over the turns it covers
+  - a changed note is written before the old one goes
+  - a change that cannot remove the old note takes the new one back
+  - a deleted note is removed from the server
+  - a note that links to a covered turn is listed under it
+  - a link to a turn past the note is not listed under it
+  - two brackets find a note in another session

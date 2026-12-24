@@ -40,6 +40,8 @@ type annotationRepairCase struct {
 	WantEnd       int                               `yaml:"want_end"`
 	WantNoTarget  bool                              `yaml:"want_no_target"`
 	WantPushError bool                              `yaml:"want_push_error"`
+	// WantStaysLocal: a push succeeds and sends nothing for this annotation.
+	WantStaysLocal bool `yaml:"want_stays_local"`
 }
 
 type annotationRepairEntry struct {
@@ -235,6 +237,15 @@ func TestIndexSessionEntries_TargetAnchorRepairFixtures(t *testing.T) {
 			} else {
 				assertReindexTargetSpan(t, s, annotationID, tc.WantStart, tc.WantEnd)
 			}
+			if tc.WantStaysLocal {
+				summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, push.AnnotationSelection{}, true, 1)
+				if err != nil {
+					t.Fatalf("a private note with a lost target stopped the push: %v", err)
+				}
+				if summary.Total != 0 {
+					t.Fatalf("push selected %d annotation(s), want none: a private note never leaves this computer", summary.Total)
+				}
+			}
 			if tc.WantPushError {
 				_, err := push.PushAnnotationsSelected(context.Background(), nil, s, push.AnnotationSelection{}, true, 1)
 				if err == nil {
@@ -340,13 +351,14 @@ func loadAnnotationRepairFixtures(t *testing.T) annotationRepairFixtures {
 		t.Fatalf("parse annotation repair fixtures: %v", err)
 	}
 	requiredNames := map[string]bool{
-		"resolved-entry-id":               false,
-		"resolved-tool-call-id":           false,
-		"resolved-content-fingerprint":    false,
-		"unresolved-human-ambiguous":      false,
-		"unresolved-human-no-match":       false,
-		"unresolved-human-missing-target": false,
-		"superseded-classifier-ambiguous": false,
+		"resolved-entry-id":                            false,
+		"resolved-tool-call-id":                        false,
+		"resolved-content-fingerprint":                 false,
+		"unresolved-human-ambiguous":                   false,
+		"unresolved-human-no-match":                    false,
+		"unresolved-human-missing-target":              false,
+		"unresolved-private-note-does-not-stop-a-push": false,
+		"superseded-classifier-ambiguous":              false,
 	}
 	for _, tc := range fixtures.Cases {
 		if _, ok := requiredNames[tc.Name]; ok {

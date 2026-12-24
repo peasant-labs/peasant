@@ -1,0 +1,4 @@
+requiredNames:
+  - no call is marked as failed, so the choice is not shown
+  - the match is outside the failed call, so the choice is not shown
+  - one failed call matches, so the choice shows its count

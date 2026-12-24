@@ -276,6 +276,7 @@ func (s *Server) Listen(ctx context.Context) error {
 	mux.HandleFunc("GET "+defaults.RouteAnnotationTypes.String(), ah.handleGetAnnotationTypes)
 	mux.HandleFunc("POST "+defaults.RouteAnnotations.String(), ah.handleCreateAnnotation)
 	mux.HandleFunc("POST "+defaults.RouteAnnotationsBatch.String(), ah.handleBatchCreateAnnotations)
+	mux.HandleFunc(schemaroute.LocalDeleteAnnotation.MuxPattern(), ah.handleDeleteAnnotation)
 
 	// Sync/push routes
 	sh := &syncHandler{

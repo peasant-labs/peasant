@@ -1,0 +1,9 @@
+requiredNames:
+  - before the session list arrives
+  - before the quality list arrives
+  - the app stopped before anything arrived
+  - the session list failed
+  - the quality list failed
+  - both lists arrived
+  - the app stopped after the lists arrived
+  - nothing is indexed

@@ -1,0 +1,14 @@
+# How the session list and the quality list become the metrics page's sessions.
+cases:
+  - name: the quality list adds the tokens written
+    session: {id: s1, harness: claude-code, startTime: '2026-08-12T10:00:00Z', durationMins: 42, totalTokens: 5000, turnCount: 30, conversationTurnCount: 12, toolCallCount: 9, project: demo-app, projectHash: hash-1}
+    quality: [{id: s1, outputTokens: 700}]
+    want: {id: s1, startTime: '2026-08-12T10:00:00Z', harness: claude-code, projectKey: hash-1, projectLabel: demo-app, durationMins: 42, totalTokens: 5000, outputTokens: 700, turnCount: 12, toolCallCount: 9}
+  - name: a session the quality list does not hold has no written count
+    session: {id: s2, harness: codex, startTime: '2026-08-12T10:00:00Z', durationMins: 1, totalTokens: 10, turnCount: 3, toolCallCount: 0, project: demo-app, projectHash: hash-1}
+    quality: [{id: s1, outputTokens: 700}]
+    want: {id: s2, startTime: '2026-08-12T10:00:00Z', harness: codex, projectKey: hash-1, projectLabel: demo-app, durationMins: 1, totalTokens: 10, turnCount: 3, toolCallCount: 0}
+  - name: a session without a project hash is keyed by its project
+    session: {id: s3, harness: codex, startTime: '2026-08-12T10:00:00Z', durationMins: 1, totalTokens: 10, turnCount: 3, toolCallCount: 0, project: demo-app}
+    quality: []
+    want: {id: s3, startTime: '2026-08-12T10:00:00Z', harness: codex, projectKey: demo-app, projectLabel: demo-app, durationMins: 1, totalTokens: 10, turnCount: 3, toolCallCount: 0}

@@ -42,6 +42,15 @@ type DataProvider interface {
 	Search(ctx context.Context, query string, limit int) (*schema.SearchPayload, error)
 }
 
+// UserAnnotationProvider lists the user's own annotations of one type across
+// every session. It is a narrow seam rather than part of DataProvider: only a
+// provider backed by the store can answer it.
+type UserAnnotationProvider interface {
+	UserAnnotationsByType(ctx context.Context, typeID string) ([]schema.AnnotationSummary, error)
+}
+
+var _ UserAnnotationProvider = (*StoreDataProvider)(nil)
+
 // MockProviderFactory creates a mock DataProvider. Set by the mock package
 // via init() to break the import cycle (api → mock → api).
 var MockProviderFactory func() DataProvider

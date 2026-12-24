@@ -6,9 +6,11 @@ import { SessionDetailV2 } from './SessionDetailV2';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { PublishProvider } from '@/contexts/PublishContext';
+import { loadNamedCases } from '@/test/namedCases';
 
 const PROJECT_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as ProjectHash;
 const PATHNAME = '/projects/alpha-project/sess-12345678';
+const SEARCH_ERRORS_CASES = 'src/components/session-detail/v2/testdata/search_errors_choice.yaml';
 const activeTurnCallbacks = vi.hoisted(() => [] as string[]);
 const fields = ['name', 'search', 'turns', 'targetRole', 'targetDepth', 'action', 'applyRouterResult', 'expectedScrolls', 'expectedRouter', 'expectedCallbacks', 'expectedHistory'] as const;
 const transitionFields = ['name', 'initialSearch', 'rerenderSearch', 'turns', 'expectedScrolls', 'expectedRouter', 'expectedCallbacks', 'expectedHistory'] as const;
@@ -307,4 +309,34 @@ describe('transcript host preferences and attachments', () => {
     expect(view.container.querySelector('[data-image-omitted="missing"]')).toBeInTheDocument();
     expect(view.container.querySelectorAll('img[src*="/api/v1/attachments/"]')).toHaveLength(1);
   });
+
+  for (const { name, query, result, isError, all, choice, shown } of loadNamedCases<{ name: string; query: string; result: string; isError: boolean; all: string; choice: string; shown: boolean }>(SEARCH_ERRORS_CASES)) {
+    it(`search: ${name}`, async () => {
+      // The page's own rule, so the test fails when it is gone or stops matching.
+      const rules = readFileSync(resolve(process.cwd(), 'src/app/globals.css'), 'utf8').match(/^\.txn-search-kinds [^{]*\{[^}]*\}/gm) ?? [];
+      const style = document.createElement('style');
+      style.textContent = rules.join('\n');
+      document.head.append(style);
+      try {
+        session([
+          { index: 0, role: 'user', depth: 0, content: 'look in the harbour', timestamp: '2026-07-15T08:00:00Z', toolCalls: [] },
+          { index: 1, role: 'assistant', depth: 0, content: 'looking', timestamp: '2026-07-15T08:00:01Z',
+            toolCalls: [{ id: 'call-1', name: 'Bash', arguments: '{"command":"ls"}', result, isError }] },
+        ]);
+        const view = render(<TestDetail />);
+        await waitFor(() => expect(view.container.querySelector('.txn-app')).toBeInTheDocument());
+        fireEvent.keyDown(window, { key: 'f', metaKey: true });
+        fireEvent.change(await screen.findByRole('textbox'), { target: { value: query } });
+        const choices = view.container.querySelectorAll('.txn-search-kind');
+        const errors = choices[choices.length - 1];
+        expect(choices[0]).toHaveTextContent(all);
+        expect(errors).toHaveTextContent(choice);
+        if (shown) expect(errors).toBeVisible();
+        else expect(errors).not.toBeVisible();
+        expect(choices[0]).toBeVisible();
+      } finally {
+        style.remove();
+      }
+    });
+  }
 });

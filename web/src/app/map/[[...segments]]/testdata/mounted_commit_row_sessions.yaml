@@ -22,7 +22,7 @@ cases:
     expectedRows:
       - sessionId: sess-map-live
         expectedName: "Trace the mounted map session"
-        expectedHarness: claude-code
+        expectedHarness: Claude Code
       - sessionId: sess-other-project
         expectedName: "sess-oth"
         expectedHarness: null

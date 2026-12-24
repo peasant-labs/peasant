@@ -1,0 +1,10 @@
+# The one read of a whole session for the overview, the graphs and search.
+# stored: the turns the server answers with. counted: what the segment directory says; absent before it answers.
+# after: what happens between the request and its answer.
+cases:
+  - {name: nothing is read until the viewer asks, stored: 3, counted: 3, load: false, status: idle, reads: 0}
+  - {name: the stored turns are read once, stored: 3, counted: 3, load: true, status: ready, turns: 3, reads: 1}
+  - {name: a read before the directory answers is kept, stored: 3, load: true, status: ready, turns: 3, reads: 1}
+  - {name: turns that do not line up with the directory are refused, stored: 4, counted: 3, load: true, status: failed, reads: 1}
+  - {name: a server error is a failed read, stored: 3, counted: 3, load: true, httpStatus: 500, status: failed, reads: 1}
+  - {name: another version of the session drops the answer, stored: 3, counted: 3, load: true, after: new version, status: idle, reads: 1}

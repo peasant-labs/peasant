@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -78,26 +79,11 @@ func (h *annotationHandler) handleGetAnnotations(w http.ResponseWriter, r *http.
 		return
 	}
 
-	rows, err := h.annotationStore.GetAnnotationsForSession(r.Context(), sessionID)
+	rows, err := sessionAnnotationRows(r.Context(), h.annotationStore, sessionID)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to fetch annotations")
 		return
 	}
-
-	// Session-level lookup omits entry-level (per-turn) annotations — including
-	// ingest-generated rule labels — so fetch and append those too.
-	entryRows, err := h.annotationStore.GetEntryAnnotationsForSession(r.Context(), sessionID)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to fetch annotations")
-		return
-	}
-	rows = append(rows, entryRows...)
-	associationRows, err := h.annotationStore.GetAssociationAnnotationsForSession(r.Context(), sessionID)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "failed to fetch annotations")
-		return
-	}
-	rows = append(rows, associationRows...)
 
 	summaries, err := annotationLocalRows(r.Context(), h.annotationStore, rows)
 	if err != nil {
@@ -109,6 +95,24 @@ func (h *annotationHandler) handleGetAnnotations(w http.ResponseWriter, r *http.
 	if err := json.NewEncoder(w).Encode(summaries); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to marshal annotations")
 	}
+}
+
+// sessionAnnotationRows returns every non-superseded annotation of one session:
+// on the session, on its entries (per-turn labels), and on its commits.
+func sessionAnnotationRows(ctx context.Context, s *store.Store, sessionID string) ([]store.AnnotationRow, error) {
+	rows, err := s.GetAnnotationsForSession(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("annotations for session: %w", err)
+	}
+	entryRows, err := s.GetEntryAnnotationsForSession(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("entry annotations for session: %w", err)
+	}
+	associationRows, err := s.GetAssociationAnnotationsForSession(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("association annotations for session: %w", err)
+	}
+	return append(append(rows, entryRows...), associationRows...), nil
 }
 
 // handleGetAnnotationTypes handles GET /api/v1/annotation-types.
@@ -457,6 +461,47 @@ func (h *annotationHandler) handleBatchCreateAnnotations(w http.ResponseWriter, 
 		// broadcasts above so shutdown drains it too.
 		h.async(h.hub.RefreshQuality)
 	}
+}
+
+// handleDeleteAnnotation handles DELETE /api/v1/annotations/{id}. It removes one
+// annotation of a type the user writes, with every annotation that targets it.
+// Labels the server derives answer 409: a re-index would only write them again.
+func (h *annotationHandler) handleDeleteAnnotation(w http.ResponseWriter, r *http.Request) {
+	if h.annotationStore == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "annotation store not available")
+		return
+	}
+	id := r.PathValue("id")
+	sessionID, err := h.annotationStore.DeleteUserAnnotation(r.Context(), id)
+	switch {
+	case errors.Is(err, store.ErrAnnotationNotFound):
+		writeJSONError(w, http.StatusNotFound, "no annotation has this id; it may already be deleted")
+		return
+	case errors.Is(err, store.ErrAnnotationNotUserType):
+		writeJSONError(w, http.StatusConflict, "peasant derived this label, so it cannot be deleted; nothing was changed")
+		return
+	case err != nil:
+		writeJSONError(w, http.StatusInternalServerError, "failed to delete the annotation; nothing was changed")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+
+	if h.hub == nil {
+		return
+	}
+	if sessionID != "" {
+		h.async(func(ctx context.Context) {
+			rows, err := sessionAnnotationRows(ctx, h.annotationStore, sessionID)
+			if err != nil {
+				return
+			}
+			h.hub.Broadcast(TopicAnnotations, ServerMessage{
+				Type: MsgAnnotations,
+				Data: &AnnotationsPayload{Axis: AxisSession, ID: sessionID, Annotations: annotationRowsToSummaries(rows)},
+			})
+		})
+	}
+	h.async(h.hub.RefreshQuality)
 }
 
 // claimNewAnnotation points a just-created web annotation at the signed-in

@@ -1,7 +1,7 @@
 'use client';
 import { TargetKind as SchemaTargetKind } from '@peasant-labs/schema';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   fetchAnnotationTypes,
   fetchSessionAnnotations,
@@ -9,6 +9,7 @@ import {
   type AnnotationType,
   type SessionAnnotationRow,
 } from '@/lib/api/annotations';
+import { NOTE_TYPE_ID } from '@peasant-labs/fairtrade/ui';
 import type { SavedTurnLabel } from '../canvas/TurnLabelPopover';
 
 export interface UseEntryLabelsResult {
@@ -18,15 +19,20 @@ export interface UseEntryLabelsResult {
   labelsByEntry: Map<number, SavedTurnLabel[]>;
   /** Merge a freshly-saved label optimistically. */
   addLabel: (label: SavedTurnLabel) => void;
+  /** Every annotation of the session, as served. */
+  annotations: SessionAnnotationRow[];
+  /** Reads the annotations again; resolves once the answer is in `annotations`. */
+  reloadAnnotations: () => Promise<void>;
 }
 
 /**
  * Map a backend annotation row to a SavedTurnLabel, carrying the projected
  * owner and author identities through when the row projected them. Returns
- * null for annotations that do not target a single entry (no targetEntryIndex).
+ * null for annotations that do not target a single entry (no targetEntryIndex),
+ * and for notes, which the transcript shows beside the turn instead.
  */
 export function summaryToTurnLabel(a: SessionAnnotationRow): SavedTurnLabel | null {
-  if (a.targetKind !== SchemaTargetKind.Entry || a.targetEntryIndex == null) return null;
+  if (a.targetKind !== SchemaTargetKind.Entry || a.targetEntryIndex == null || a.typeId === NOTE_TYPE_ID) return null;
   return {
     entryIndex: a.targetEntryIndex,
     typeId: a.typeId,
@@ -99,7 +105,17 @@ export function useEntryLabels(sessionId: string): UseEntryLabelsResult {
     };
   }, [sessionId]);
 
-  const entryTypes = useMemo(() => entryApplicableTypes(allTypes), [allTypes]);
+  const shownSession = useRef(sessionId);
+  useEffect(() => {
+    shownSession.current = sessionId;
+  }, [sessionId]);
+  const reloadAnnotations = useCallback(async () => {
+    const rows = await fetchSessionAnnotations(sessionId);
+    if (shownSession.current === sessionId) setServerAnnotations(rows);
+  }, [sessionId]);
+
+  // free text on a turn is a note, written in the margin; the label menu keeps the closed values
+  const entryTypes = useMemo(() => entryApplicableTypes(allTypes).filter((type) => type.typeId !== NOTE_TYPE_ID), [allTypes]);
 
   const labelsByEntry = useMemo(() => {
     const map = groupEntryAnnotations(serverAnnotations);
@@ -117,5 +133,5 @@ export function useEntryLabels(sessionId: string): UseEntryLabelsResult {
     setOptimistic((prev) => [...prev, label]);
   }, []);
 
-  return { entryTypes, labelsByEntry, addLabel };
+  return { entryTypes, labelsByEntry, addLabel, annotations: serverAnnotations, reloadAnnotations };
 }

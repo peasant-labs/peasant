@@ -367,7 +367,7 @@ the §5 regression gate. Needs both dev servers up: FAIRTRADE `pnpm dev` (:5180)
   before that a link would be dead, so it must be absent), what must not come back (`connection-pill`,
   `share-button`, `section-nav` — fairtrade's sub-nav included, wherever it mounts — and
   `header-row`, the retired one-row header), the route-only sections that must
-  still resolve (`/analytics`, `/review`, `/map`) and that nothing outside `<main>` may link to, the
+  still resolve (`/village`, `/review`, `/map`) and that nothing outside `<main>` may link to, the
   palette commands forbidden (`proj-changes:`, `proj-map:`) and required, and the live region's
   announcements (`stopped`, `stillStopped`, `back`). The component tests (`LocalSidebar.test.tsx`, `CommandPalette.test.tsx`,
   `LayoutShell.capabilities.test.tsx`) read the same file through `shell-chrome-manifest.mjs`, so the unit

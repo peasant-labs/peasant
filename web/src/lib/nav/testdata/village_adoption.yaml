@@ -5,9 +5,9 @@
 #   online through its collectives link, and /village still mounts its page.
 navRoutes:
   - [home, /]
+  - [analytics, /analytics]
   - [settings, /settings]
 routeOnly:
   - [village, online, /village]
-  - [analytics, analytics, /analytics]
   - [changes, changes, /review]
   - [map, code map, /map]

@@ -13,6 +13,7 @@ import {
 } from '@/lib/ft-ui';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { formatTokens } from '@/lib/sessions/columns';
+import { harnessName } from '@/lib/harnessName';
 import { displayProject } from '@/lib/quality/utils';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
@@ -93,7 +94,7 @@ function SessionCell({ session }: { session: SessionSummary }) {
   const project = session.project ? displayProject(session.project) : '—';
   const primary = rowTitle(session);
   const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, session.owner);
-  const label = `${primary}, ${session.harness}, ${displayedTurnCount(session)} turns, ${session.totalTokens.toLocaleString()} tokens${session.project ? `, ${project}` : ''}${ownerText ? `, ${ownerText}` : ''}`;
+  const label = `${primary}, ${harnessName(session.harness)}, ${displayedTurnCount(session)} turns, ${session.totalTokens.toLocaleString()} tokens${session.project ? `, ${project}` : ''}${ownerText ? `, ${ownerText}` : ''}`;
 
   const body = (
     <>

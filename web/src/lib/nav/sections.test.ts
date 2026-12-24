@@ -63,7 +63,7 @@ describe('local app sections', () => {
     expect(visibleNavSections(new Set(['code_map_navigation_v1'])).map((section) => section.id)).toEqual(NAV_EXPECTATIONS.navRoutes.map(([id]) => id));
   });
 
-  it('keep online, analytics, changes and the code map on their routes, by URL only', () => {
+  it('keep online, changes and the code map on their routes, by URL only', () => {
     expect(ROUTE_ONLY_SECTIONS.map((section) => [section.id, section.label, section.href])).toEqual(NAV_EXPECTATIONS.routeOnly);
   });
 

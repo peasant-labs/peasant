@@ -32,4 +32,7 @@ mutations:
       - visible sparse target reaches the real viewer
       - applying scope reveal positions without remount
       - renders retained images via the local route and does not request missing images
+      - 'search: no call is marked as failed, so the choice is not shown'
+      - 'search: the match is outside the failed call, so the choice is not shown'
+      - 'search: one failed call matches, so the choice shows its count'
     expectedFailurePattern: mounted positioning scroll invariant failed

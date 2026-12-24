@@ -40,7 +40,7 @@ func (s *Store) ReadAnnotationPushSnapshot(ctx context.Context, selection ingest
 	if err := s.validateIndexFormatIDsOnConn(conn, coordinateSessions); err != nil {
 		return snapshot, err
 	}
-	unresolved, err := listUnresolvedAnnotationTargetAnchorsOnConn(conn, "")
+	unresolved, err := listUnresolvedAnnotationTargetAnchorsOnConn(conn, "", pushedTypeOrigins)
 	if err != nil {
 		return snapshot, err
 	}

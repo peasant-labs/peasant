@@ -19,10 +19,10 @@ mutations:
   - name: mounted resolved provider identity mismatch reddens
     caseName: mounted-code-map-selection-resolves-only-the-project-session
     sessionId: sess-map-live
-    find: '        expectedHarness: claude-code'
-    replace: '        expectedHarness: openai'
+    find: '        expectedHarness: Claude Code'
+    replace: '        expectedHarness: Codex'
   - name: mounted fallback identity mismatch reddens
     caseName: mounted-code-map-selection-resolves-only-the-project-session
     sessionId: sess-other-project
     find: '        expectedHarness: null'
-    replace: '        expectedHarness: claude-code'
+    replace: '        expectedHarness: Claude Code'

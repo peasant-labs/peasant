@@ -1059,7 +1059,7 @@ func TestHub_Annotations_SnapshotOnSubscribe(t *testing.T) {
 }
 
 // TestHub_Annotations_UnsupportedAxis verifies that subscribing to annotations
-// with an unsupported axis (e.g., "type") returns an error message.
+// with an unsupported axis (e.g., "project") returns an error message.
 func TestHub_Annotations_UnsupportedAxis(t *testing.T) {
 	t.Parallel()
 
@@ -1101,13 +1101,13 @@ func TestHub_Annotations_UnsupportedAxis(t *testing.T) {
 		t.Fatalf("json.Unmarshal (connected): %v", err)
 	}
 
-	// Subscribe with axis=type (not yet implemented).
+	// Subscribe with axis=project, which no page reads.
 	subscribeMsg := api.ClientMessage{
 		Type: api.MsgSubscribe,
 		Channels: []api.ChannelSubscription{{
 			Topic: api.TopicAnnotations,
-			Axis:  schema.AxisType,
-			ID:    "quality.session_outcome",
+			Axis:  schema.AxisProject,
+			ID:    "project-hash",
 		}},
 	}
 	if err := conn.Write(ctx, websocket.MessageText, mustMarshalJSON(subscribeMsg)); err != nil {

@@ -947,8 +947,16 @@ label.share-send-row { cursor: pointer; }
 
    The composite exposes no prop for it, so SessionDetailV2 lifts the viewer's
    tab (its supported controlled-tab path) and stamps this class on the wrapper
-   whenever the active tab is not `highlights`. */
-.txn-hints-hidden .txn-hint {
+   whenever the active tab is not `highlights`. While search is open the strip
+   says how to move and close, so it shows then on every tab. */
+.txn-hints-hidden:not(:has(.txn-search-top)) .txn-hint {
+  display: none;
+}
+
+/* Search counts the matches in failed calls last, as "errors 0" when there are
+   none. An import can lose the mark of a failed call (peasant#1453), so a zero
+   here is not known to be true. The choice shows when there is a match. */
+.txn-search-kinds > .txn-search-kind:last-child:disabled {
   display: none;
 }
 
@@ -1027,9 +1035,6 @@ label.share-send-row { cursor: pointer; }
 @media (max-width: 47.99rem) {
   .page-title { font-size: var(--fs-xl); }
 }
-/* analytics: the frame holds only the title; the overview's own head follows
-   on the same left edge */
-.analytics-head { padding-bottom: 0; }
 
 /* The project picker (map, changes): a wide screen reads each project as a
    row under column heads; a phone stacks the counts under the name, each with

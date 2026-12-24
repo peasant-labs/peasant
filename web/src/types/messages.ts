@@ -33,6 +33,7 @@ export {
 } from '@peasant-labs/schema';
 
 export type {
+  AnnotationsPayload,
   AnnotationSummary,
   DashboardPayload,
   QualityPayload,

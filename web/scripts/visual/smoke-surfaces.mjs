@@ -44,10 +44,10 @@ export const SMOKE_SURFACE_DEFS = Object.freeze([
   },
   {
     id: 'analytics',
-    label: 'analytics',
+    label: 'metrics',
     path: () => '/analytics/',
-    mount: '.gan-root',
-    cap: '.gan-root',
+    mount: '.gan-m',
+    cap: '.gan-m',
   },
 ])
 

@@ -53,10 +53,12 @@ JOIN annotations a ON a.id = ata.annotation_id
 JOIN annotators ann ON ann.id = a.annotator_id
 JOIN annotator_kinds ak ON ak.id = ann.kind_id
 JOIN annotation_types t ON t.id = a.annotation_type_id
+JOIN type_origins o ON o.id = t.origin_id
 WHERE ata.state = 'unresolved'
   AND a.superseded_by IS NULL
   AND a.retired_at IS NULL
   AND (? = '' OR ata.session_id = ?)
+  AND (? = 0 OR o.name = 'system')
 ORDER BY ata.session_id, ata.annotation_id`
 )
 
@@ -148,13 +150,24 @@ func (s *Store) ListUnresolvedAnnotationTargetAnchors(ctx context.Context, sessi
 	}
 	defer s.pool.Put(conn)
 
-	return listUnresolvedAnnotationTargetAnchorsOnConn(conn, sessionID)
+	return listUnresolvedAnnotationTargetAnchorsOnConn(conn, sessionID, everyTypeOrigin)
 }
 
-func listUnresolvedAnnotationTargetAnchorsOnConn(conn *sqlite.Conn, sessionID string) ([]ingest.AnnotationTargetAnchorRow, error) {
+// unresolvedAnchorScope says whose unresolved targets a read lists.
+type unresolvedAnchorScope int
+
+const (
+	everyTypeOrigin unresolvedAnchorScope = iota
+	// pushedTypeOrigins lists only what a push can send. An annotation of a type
+	// the user writes stays on this computer, so a lost target on one must not
+	// stop the session's other annotations.
+	pushedTypeOrigins
+)
+
+func listUnresolvedAnnotationTargetAnchorsOnConn(conn *sqlite.Conn, sessionID string, scope unresolvedAnchorScope) ([]ingest.AnnotationTargetAnchorRow, error) {
 	var rows []ingest.AnnotationTargetAnchorRow
 	if err := sqlitex.ExecuteTransient(conn, sqlListUnresolvedAnnotationTargetAnchors, &sqlitex.ExecOptions{
-		Args: []any{sessionID, sessionID},
+		Args: []any{sessionID, sessionID, int(scope)},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			row := ingest.AnnotationTargetAnchorRow{
 				AnnotationID:  stmt.ColumnText(0),

@@ -156,6 +156,20 @@ func (p *ProgressiveProvider) AnnotationsForSession(ctx context.Context, session
 	return prov.AnnotationsForSession(ctx, sessionID)
 }
 
+// UserAnnotationsByType routes the cross-session read to the provider that backs
+// the annotations section.
+func (p *ProgressiveProvider) UserAnnotationsByType(ctx context.Context, typeID string) ([]schema.AnnotationSummary, error) {
+	prov, err := p.getProvider(defaults.MockSections.Annotations)
+	if err != nil {
+		return nil, err
+	}
+	annotations, ok := prov.(UserAnnotationProvider)
+	if !ok {
+		return nil, fmt.Errorf("progressive provider: annotations by type: provider %T lists annotations of one session only; disable the mocked annotations section, then retry", prov)
+	}
+	return annotations.UserAnnotationsByType(ctx, typeID)
+}
+
 func (p *ProgressiveProvider) ProjectFamiliarity(ctx context.Context, projectHash schema.ProjectHash) (*schema.FamiliarityPayload, error) {
 	prov, err := p.getProvider(defaults.MockSections.Familiarity)
 	if err != nil {

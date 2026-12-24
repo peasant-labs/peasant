@@ -2,16 +2,18 @@
  * Minimal REST client for entry-level (per-turn) annotation labeling in the
  * live v2 transcript viewer.
  *
- * Three calls only:
+ * The calls:
  *   - fetchAnnotationTypes()    GET  /api/v1/annotation-types
  *   - fetchSessionAnnotations() GET  /api/v1/annotations?session_id=X
  *   - batchCreateAnnotations()  POST /api/v1/annotations/batch
+ *   - deleteAnnotation()        DELETE /api/v1/annotations/{id}
  *
  * The single-create endpoint (POST /api/v1/annotations) does NOT support entry
  * targeting, so saving a turn label always goes through the batch endpoint with
  * a single-item array.
  */
 
+import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { getApiBaseUrl } from './base';
 import {
   AnnotationStatus,
@@ -188,13 +190,15 @@ export async function batchCreateAnnotations(
 }
 
 /**
- * Save a single entry-level label on a turn. Convenience wrapper that builds
- * the single-item batch with entry targeting (`targetEntryIndex` = entryIndex,
- * `targetEntryEndIndex` = entryIndex + 1) and the web annotator.
+ * Save a single entry-level label on a turn, or on the turns up to and
+ * including `lastEntryIndex`. Convenience wrapper that builds the single-item
+ * batch with entry targeting (`targetEntryEndIndex` is the entry after the last)
+ * and the web annotator.
  */
 export async function saveTurnLabel(args: {
   sessionId: string;
   entryIndex: number;
+  lastEntryIndex?: number;
   typeId: string;
   value: string;
 }): Promise<string> {
@@ -205,7 +209,7 @@ export async function saveTurnLabel(args: {
     isPrimary: false,
     annotatorName: ANNOTATOR_NAME_HUMAN_WEB,
     targetEntryIndex: args.entryIndex,
-    targetEntryEndIndex: args.entryIndex + 1,
+    targetEntryEndIndex: (args.lastEntryIndex ?? args.entryIndex) + 1,
   };
   const res = await batchCreateAnnotations([req]);
   const id = res.ids?.[0];
@@ -247,4 +251,18 @@ export async function saveTurnLabels(args: {
     );
   }
   return ids;
+}
+
+/**
+ * DELETE /api/v1/annotations/{id}. Removes one annotation the user wrote, with
+ * every annotation that targets it. An annotation that is already gone is the
+ * outcome the caller asked for, so a 404 is not an error. The server refuses
+ * (409) a label Peasant derived.
+ */
+export async function deleteAnnotation(id: string): Promise<void> {
+  const { method, path } = LocalRoute.DeleteAnnotation;
+  const resp = await fetch(`${getApiBaseUrl()}${path({ id })}`, { method });
+  if (resp.ok || resp.status === 404) return;
+  const body = await resp.text().catch(() => '');
+  throw new Error(`${method} /api/v1/annotations/{id} failed (${resp.status}): ${body}`);
 }

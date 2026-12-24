@@ -164,7 +164,7 @@ rules:
     web/scripts/journey/transcript-viewport.journey.mjs: 13
     web/scripts/visual/home-pages-visual.mjs: 15
     web/scripts/visual/root-page-visual.mjs: 6
-    web/src/app/analytics/AnalyticsPageClient.test.tsx: 8
+    web/src/app/analytics/AnalyticsPageClient.test.tsx: 2
     web/src/app/map/[[...segments]]/CodeMapComposition.test.tsx: 10
     web/src/app/map/[[...segments]]/MapRail.test.tsx: 2
     web/src/app/map/[[...segments]]/MapRouter.test.tsx: 10
@@ -212,7 +212,7 @@ rules:
     web/src/components/session-detail/v2/SessionDetailV2.notIndexed.test.tsx: 2
     web/src/components/session-detail/v2/SessionDetailV2.realViewer.test.tsx: 11
     web/src/components/session-detail/v2/SessionDetailV2.sessionExtras.test.tsx: 8
-    web/src/components/session-detail/v2/SessionDetailV2.strike.test.tsx: 2
+    web/src/components/session-detail/v2/SessionDetailV2.strike.test.tsx: 1
     web/src/components/session-detail/v2/SessionDetailV2.test.tsx: 19
     web/src/components/session-detail/v2/canvas/TurnLabelPopover.test.tsx: 38
     web/src/components/session-detail/v2/panels/DetectedPullRequests.test.tsx: 4
@@ -261,7 +261,6 @@ rules:
     web/scripts/visual/shell-nav-gate.mjs: 2
     web/scripts/visual/strike-smoke-fixture.mjs: 1
     web/scripts/visual/transcript-input-gate.mjs: 1
-    web/src/app/analytics/dashboard-10k.test.tsx: 2
     web/src/app/home-adapter.test.tsx: 2
     web/src/app/kickstart/SettingsLinks.test.tsx: 1
     web/src/app/map/lib/codeMapRouteState.test.ts: 2
@@ -1215,7 +1214,6 @@ rules:
     web/src/lib/share/push.test.ts: 1
     web/src/test/kickstartHarness.tsx: 1
   jsx-literal-testid:
-    web/src/app/analytics/AnalyticsPageClient.test.tsx: 1
     web/src/app/map/[[...segments]]/MapPageClient.tsx: 1
     web/src/app/map/[[...segments]]/MapShell.test.tsx: 2
     web/src/app/projects/[[...segments]]/ProjectsRouter.test.tsx: 1
@@ -1241,7 +1239,6 @@ rules:
     web/src/contexts/__tests__/WebSocketContext.test.tsx: 24
     web/src/hooks/useTheme.test.tsx: 1
   testid-query-literal:
-    web/src/app/analytics/AnalyticsPageClient.test.tsx: 3
     web/src/app/map/[[...segments]]/MapShell.test.tsx: 43
     web/src/app/projects/[[...segments]]/ProjectsRouter.test.tsx: 2
     web/src/app/review/[[...segments]]/ReviewPageClient.test.tsx: 2

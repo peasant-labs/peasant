@@ -101,8 +101,8 @@ const SURFACES = [
   {
     id: 'analytics',
     url: `${ORIGIN}/analytics/`,
-    mount: '.gan-root',
-    capture: '.gan-root',
+    mount: '.gan-m',
+    capture: '.gan-m',
     interact: null,
   },
 ]

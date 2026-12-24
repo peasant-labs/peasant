@@ -73,17 +73,22 @@ export function saveSessionJsonFile(file: SessionJsonFile): void {
   setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
+/** What a whole-session read needs; a download adds the revision and the saver. */
+export type WholeSessionRequest = Pick<SessionDownloadRequest, 'sessionId' | 'fetchImpl' | 'apiBaseUrl'>;
+
+export type WholeSessionRead =
+  | { status: 'read'; text: string; payload: object }
+  | { status: 'aborted' };
+
 /**
- * Fetches the lossless `GET /api/v1/sessions/{id}` payload strictly on user
- * click, verifies revision consistency against the mounted reader epoch, and
- * saves `<session-id>.json`. Never mutates or drops fields from the server
- * JSON (all turns, earlierHistory, retainedUnknown, and childSessions stay
- * verbatim).
+ * Reads the lossless `GET /api/v1/sessions/{id}` payload: every turn, the
+ * earlier history, and the retained raw records. Only a reader's own action
+ * starts it, because a long session is many megabytes.
  */
-export async function downloadSessionJson(
-  request: SessionDownloadRequest,
+export async function readWholeSession(
+  request: WholeSessionRequest,
   epoch: SessionDownloadEpoch,
-): Promise<SessionDownloadResult> {
+): Promise<WholeSessionRead> {
   if (epoch.signal.aborted || !epoch.isCurrent()) {
     return { status: 'aborted' };
   }
@@ -157,6 +162,23 @@ export async function downloadSessionJson(
       'the server returned an unexpected session json shape; reload the page and try again.',
     );
   }
+
+  return { status: 'read', text, payload: parsed };
+}
+
+/**
+ * Reads the whole session on the reader's click, verifies revision consistency
+ * against the mounted reader epoch, and saves `<session-id>.json`. Never
+ * mutates or drops fields from the server JSON (all turns, earlierHistory,
+ * retainedUnknown, and childSessions stay verbatim).
+ */
+export async function downloadSessionJson(
+  request: SessionDownloadRequest,
+  epoch: SessionDownloadEpoch,
+): Promise<SessionDownloadResult> {
+  const read = await readWholeSession(request, epoch);
+  if (read.status === 'aborted') return read;
+  const { text, payload: parsed } = read;
 
   const fetchedRevision = typeof (parsed as { revision?: unknown }).revision === 'string'
     ? (parsed as { revision: string }).revision

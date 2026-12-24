@@ -9,6 +9,7 @@ import { ProviderName, RailSection, Skeleton } from '@/lib/ft-ui';
 import { Skeleton as SkeletonBox } from '@/lib/skeleton';
 import type { DecodedMapNodeDetailPayload, DecodedTaskSummary } from '@/lib/api/map';
 import type { SessionSummary } from '@/types/messages';
+import { harnessName } from '@/lib/harnessName';
 import { displayProject } from '@/lib/quality/utils';
 import { OutcomeHeuristicHelp } from '@/components/OutcomeHeuristicHelp';
 import { RouteOrigin, transcriptHref, type ProjectHash, type ReturnLocation } from '@/lib/navigation/projectRoutes';
@@ -51,7 +52,7 @@ function commitRowSessionName(session: SessionSummary | undefined, sessionId: st
 }
 
 function commitRowAccessibleName(session: SessionSummary | undefined, name: string): string {
-  return session ? `${session.harness} ${name}` : name;
+  return session ? `${harnessName(session.harness)} ${name}` : name;
 }
 
 /**

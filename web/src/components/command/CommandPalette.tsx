@@ -24,7 +24,7 @@ import { ServerText } from '@/components/ServerText';
  *
  * The "go to" commands are the header's nav sections (lib/nav/sections.ts), so
  * the palette links to exactly what the header does: the route-only sections
- * (analytics, changes, code map) have no command, and there are no per-project
+ * (online, changes, code map) have no command, and there are no per-project
  * jumps into them.
  *
  * The server-side "messages" group debounces queries of at least two characters,

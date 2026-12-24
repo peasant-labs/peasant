@@ -107,10 +107,13 @@ describe('mounted Strike transcript', () => {
     // link; the provider identity stays on the header's meta chip, asserted above.
     expect(assistantTurn?.querySelector('.txn-roleico')).toBeInTheDocument();
 
-    const graphToggle = screen.getByRole('button', { name: /^graph$/i });
+    // unstring-allow: copy-query-literal — the button label is fairtrade's own and fairtrade exports no member for it
+    const graphToggle = screen.getByRole('button', { name: 'graphs' });
     expect(graphToggle).toHaveAttribute('aria-pressed', 'false');
     await user.click(graphToggle);
     expect(graphToggle).toHaveAttribute('aria-pressed', 'true');
+    // unstring-allow: copy-query-literal — the tab label is fairtrade's own and fairtrade exports no member for it
+    await user.click(screen.getByRole('tab', { name: 'flow' }));
 
     const graph = await waitFor(() => {
       const mounted = view.container.querySelector('.tb-graph');

@@ -1,8 +1,9 @@
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { PageSize } from '@peasant-labs/schema';
+import { Harness, PageSize } from '@peasant-labs/schema';
+import { harnessName } from '@/lib/harnessName';
 import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { HomeGroupBy, ALL_HOME_COLUMNS } from '@/components/home/homeColumns';
 import { RootSessionList } from '@/components/home/RootSessionList';
@@ -117,6 +118,11 @@ describe('home adapters mount the shared table', () => {
       }
     });
   }
+
+  it('says the harness of a session the way the row shows it', () => {
+    render(<AllSessions sessions={[{ id: 'flat-1', harness: 'claude-code', startTime: '2026-10-15T10:00:00Z', durationMins: 1, toolCallCount: 0, totalTokens: 10, turnCount: 2, project: 'fixture-project', projectHash: 'a'.repeat(64) } as never]} />);
+    expect(screen.getByRole('link', { name: new RegExp(`flat-1, ${harnessName(Harness.ClaudeCode)}, `) })).toBeInTheDocument();
+  });
 
   it('the adapter sources carry no retired local table marker', () => {
     const marks = new Set(cases.flatMap((testCase) => testCase.marks));

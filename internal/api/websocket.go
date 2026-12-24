@@ -538,6 +538,25 @@ func (h *Hub) sendSnapshots(ctx context.Context, conn *Conn, subs []ChannelSubsc
 						Annotations: anns,
 					},
 				}
+			case AxisType:
+				provider, ok := h.provider.(UserAnnotationProvider)
+				if !ok {
+					conn.Send(topicError(sub, "failed to load annotations", fmt.Errorf("provider %T lists annotations of one session only", h.provider)))
+					continue
+				}
+				anns, annErr := provider.UserAnnotationsByType(ctx, sub.ID)
+				if annErr != nil {
+					conn.Send(topicError(sub, "failed to load annotations", annErr))
+					continue
+				}
+				msg = ServerMessage{
+					Type: MsgAnnotations,
+					Data: &AnnotationsPayload{
+						Axis:        sub.Axis,
+						ID:          sub.ID,
+						Annotations: anns,
+					},
+				}
 			default:
 				conn.Send(topicError(sub, "failed to load annotations", fmt.Errorf("unsupported annotation axis %q", sub.Axis)))
 				continue

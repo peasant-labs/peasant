@@ -1,0 +1,37 @@
+# The reader's notes on this session (session "here") and on another one ("there"), through the
+# real API client. A note names the last turn it covers; an annotation's range ends one after it.
+# annotations: this session's rows. elsewhere: the note rows of every session.
+# act: what the reader does; calls: what goes to the server, in order, and nothing else.
+cases:
+  - name: a note covers its first to its last turn
+    annotations: [{id: n1, targetEntryIndex: 4, targetEntryEndIndex: 6, value: look here}]
+    items: [{id: n1, turnIndex: 4, endTurnIndex: 5, text: look here, reader: only-you, mine: true}]
+  - name: a note is saved on this computer over the turns it covers
+    act: {save: {turnIndex: 42, endTurnIndex: 43, text: why it failed}}
+    calls: ['POST here 42-44 why it failed', reload]
+  - name: a changed note is written before the old one goes
+    annotations: [{id: n1, targetEntryIndex: 4, value: old words}]
+    act: {save: {id: n1, turnIndex: 4, endTurnIndex: 4, text: new words}}
+    calls: ['POST here 4-5 new words', DELETE n1, reload]
+  - name: a change that cannot remove the old note takes the new one back
+    annotations: [{id: n1, targetEntryIndex: 4, value: old words}]
+    refuseDelete: n1
+    act: {save: {id: n1, turnIndex: 4, endTurnIndex: 4, text: new words}}
+    calls: ['POST here 4-5 new words', DELETE n1, DELETE new-1]
+    fails: true
+  - name: a deleted note is removed from the server
+    annotations: [{id: n1, targetEntryIndex: 4, value: old words}]
+    act: {remove: n1}
+    calls: [DELETE n1, reload]
+  - name: a note that links to a covered turn is listed under it
+    annotations: [{id: n1, targetEntryIndex: 4, targetEntryEndIndex: 6, value: root cause}]
+    elsewhere: [{id: n9, targetSessionId: there, targetEntryIndex: 2, value: 'as in [that](</projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/here?turn=5>)'}]
+    linkedFrom: {n1: ['/projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/there?turn=2']}
+  - name: a link to a turn past the note is not listed under it
+    annotations: [{id: n1, targetEntryIndex: 4, targetEntryEndIndex: 6, value: root cause}]
+    elsewhere: [{id: n9, targetSessionId: there, targetEntryIndex: 2, value: 'as in [that](</projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/here?turn=6>)'}]
+    linkedFrom: {}
+  - name: two brackets find a note in another session
+    elsewhere: [{id: n9, targetSessionId: there, targetEntryIndex: 2, value: Checklist for retries}]
+    act: {search: checklist}
+    found: ['/projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/there?turn=2']

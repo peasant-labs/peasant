@@ -19,15 +19,15 @@ expectedMutationCount: 3
 mutations:
   - name: the scorecard cannot lose the read payload medians
     target: /src/components/session-detail/v2/SessionDetailV2.tsx
-    find: "      medians,\n    });"
-    replace: "    });"
+    find: "    medians,\n  });"
+    replace: "  });"
     expectedTestFile: src/components/session-detail/v2/SessionDetailV2.qualityMedianBridge.test.tsx
     expectedFailedTestNames:
       - the read payload medians reach the scorecard unchanged
     expectedFailurePattern: 'expected undefined to deeply equal'
   - name: the hero heading cannot lose the stored read title
     target: /src/components/session-detail/v2/SessionDetailV2.tsx
-    find: "title: sessionTitle ?? UNTITLED_SESSION_TITLE"
+    find: "title: title ?? UNTITLED_SESSION_TITLE"
     replace: "title: UNTITLED_SESSION_TITLE"
     expectedTestFile: src/components/session-detail/v2/SessionDetailV2.qualityMedianBridge.test.tsx
     expectedFailedTestNames:
@@ -35,7 +35,7 @@ mutations:
     expectedFailurePattern: 'refactor the ingest pipeline'
   - name: the durable push payload cannot absorb read-only metadata
     target: /src/components/session-detail/v2/SessionDetailV2.tsx
-    find: "      title: _title,\n"
+    find: "    title: _title,\n"
     replace: ""
     expectedTestFile: src/components/session-detail/v2/SessionDetailV2.qualityMedianBridge.test.tsx
     expectedFailedTestNames:

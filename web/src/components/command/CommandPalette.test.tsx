@@ -14,6 +14,7 @@ import {
 import { projectViewerStateFixture } from '@/components/picker/projectViewerStateFixtures';
 import { loadShellChromeManifest, paletteFailures } from '../../../scripts/visual/shell-chrome-manifest.mjs';
 import { SHELL_CHROME_CASES } from '@/test/fixtures/shellChromeCases';
+import { NAV_SECTIONS } from '@/lib/nav/sections';
 
 const push = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
@@ -29,6 +30,7 @@ vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light', toggle }
 const CODE_MAP_ENABLED: ReadonlySet<string> = new Set(['code_map_navigation_v1']);
 let capabilities: ReadonlySet<string> = CODE_MAP_ENABLED;
 const shellManifest = loadShellChromeManifest();
+const METRICS = NAV_SECTIONS.find((section) => section.href === '/analytics')!;
 vi.mock('@/contexts/ServerCapabilitiesContext', () => ({
   useServerCapabilities: () => ({
     status: 'ready',
@@ -183,7 +185,8 @@ describe('CommandPalette', () => {
     });
     expect(paletteFailures(shellManifest)).toEqual([]);
     expect(screen.getByText('go to home')).toBeInTheDocument();
-    for (const label of ['go to analytics', 'go to changes', 'go to code map', 'alpha-project · changes', 'alpha-project · map']) {
+    expect(screen.getByText(`go to ${METRICS.label}`)).toBeInTheDocument();
+    for (const label of ['go to online', 'go to changes', 'go to code map', 'alpha-project · changes', 'alpha-project · map']) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
     // Project jumps are gone, so opening the palette no longer loads projects.
