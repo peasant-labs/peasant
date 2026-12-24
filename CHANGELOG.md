@@ -6,6 +6,12 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.38.0] - 2026-12-24
+
+- keep the mark that a tool call failed (#1459)
+- session overview, search, graphs, notes in the margin, and a metrics page (#1457)
+- say when the disk is full, and don't count what wasn't stored (#1461)
+
 ## [0.37.0] - 2026-12-24
 
 - ask who owns local sessions only when some have no owner (#1446)
