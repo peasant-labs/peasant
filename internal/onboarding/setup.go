@@ -1,6 +1,8 @@
 package onboarding
 
 import (
+	"time"
+
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/redact"
 )
@@ -21,7 +23,13 @@ const (
 	// SetupLeftOut stands under the list of first sessions. A save excludes what
 	// was listed and not chosen, and the settings open the same list again.
 	SetupLeftOut = "what you leave out stays out. choose it any time in settings."
+	// SetupLogInSlow is said once a login has waited for SetupLogInSlowAfter: a
+	// login that ends on a page of the browser is not always reported back.
+	SetupLogInSlow = "if your browser says the log in failed, stop waiting and try again."
 )
+
+// SetupLogInSlowAfter is how long a login waits before SetupLogInSlow is said.
+const SetupLogInSlowAfter = 30 * time.Second
 
 // SetupActionLocal and SetupActionOnline are the two answers of the first step.
 // They are the tokens the connection question has always had: skip and accept.

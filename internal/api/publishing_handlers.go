@@ -124,7 +124,7 @@ func (h *publishingHandler) handlePublications(w http.ResponseWriter, r *http.Re
 		if client == nil {
 			client = village.NewVillageClient(creds.VillageURL, creds.APIKey, nil)
 		}
-		audience, err := publicationAudience(r.Context(), client, *row.TranscriptID)
+		audience, public, err := publicationReaders(r.Context(), client, *row.TranscriptID)
 		var refusal *village.StatusError
 		if errors.As(err, &refusal) && refusal.StatusCode == http.StatusNotFound {
 			writeAPIError(w, http.StatusBadGateway, "Village no longer holds transcript "+row.TranscriptID.String()+" for session "+row.SessionID+". Nothing was returned. Run 'peasant village push --force' choosing only this session, or omit include=audience, then retry.", villageTranscriptMissingCode)
@@ -134,7 +134,7 @@ func (h *publishingHandler) handlePublications(w http.ResponseWriter, r *http.Re
 			writeAPIError(w, http.StatusBadGateway, "Publication audience could not be read from Village: "+err.Error()+". Nothing was returned. Check the connection or omit include=audience, then retry.", villageUnreachableCode)
 			return
 		}
-		row.Audience = &audience
+		row.Audience, row.Public = &audience, &public
 	}
 	response := schema.LocalPublicationsResponse{Publications: publications}
 	if err := response.Validate(); err != nil {
@@ -231,22 +231,23 @@ func (h *publishingHandler) autoPublicationChecker(ctx context.Context) func(str
 
 }
 
-// publicationAudience lists the collectives that can read the transcript, or
+// publicationReaders lists the collectives that can read the transcript, or
 // will once their owner approves it: the approved and pending shares. A
-// rejected or withdrawn share gives no access and is left out.
-func publicationAudience(ctx context.Context, client *village.VillageClient, transcriptID schema.TranscriptID) ([]schema.LocalPublicationAudienceMember, error) {
-	shares, err := client.TranscriptShares(ctx, transcriptID)
+// rejected or withdrawn share gives no access and is left out. It also says
+// whether the transcript is public, from the same Village answer.
+func publicationReaders(ctx context.Context, client *village.VillageClient, transcriptID schema.TranscriptID) ([]schema.LocalPublicationAudienceMember, bool, error) {
+	access, err := client.TranscriptAccess(ctx, transcriptID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	audience := make([]schema.LocalPublicationAudienceMember, 0, len(shares))
-	for _, share := range shares {
+	audience := make([]schema.LocalPublicationAudienceMember, 0, len(access.Shares))
+	for _, share := range access.Shares {
 		if share.Status != schema.VillageShareStatusApproved && share.Status != schema.VillageShareStatusPending {
 			continue
 		}
 		audience = append(audience, schema.LocalPublicationAudienceMember{CollectiveID: share.CollectiveID, Name: share.Name, Status: share.Status})
 	}
-	return audience, nil
+	return audience, access.Visibility == schema.VillageTranscriptVisibilityPublic, nil
 }
 
 // splitSessionIDs reads a comma-separated identifier list, dropping blanks and

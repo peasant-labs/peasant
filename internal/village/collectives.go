@@ -100,39 +100,52 @@ type TranscriptShare struct {
 	Status       schema.VillageShareStatus
 }
 
-// TranscriptShares returns every collective that holds a current share row of
-// one owned transcript, with the row's status. The transcript read
-// (GET /api/v1/transcripts/{id}) lists every current row in "shares" but
-// reports a status only for approved rows, in "enriched_shares". The status
-// of any other row, pending or rejected, is the latest event of that
-// collective's share history (see LatestShareStatus). A status outside the
-// closed set fails the read, so a caller never reports access it cannot name.
-func (c *VillageClient) TranscriptShares(ctx context.Context, id schema.TranscriptID) ([]TranscriptShare, error) {
+// TranscriptAccess is who can read one owned transcript on Village now, from
+// one read of it.
+type TranscriptAccess struct {
+	Visibility schema.VillageTranscriptVisibility
+	Shares     []TranscriptShare
+}
+
+// TranscriptAccess returns the visibility of one owned transcript and every
+// collective that holds a current share row of it, with the row's status. The
+// transcript read (GET /api/v1/transcripts/{id}) lists every current row in
+// "shares" but reports a status only for approved rows, in "enriched_shares".
+// The status of any other row, pending or rejected, is the latest event of that
+// collective's share history (see LatestShareStatus). A visibility or a status
+// outside its closed set fails the read, so a caller never reports access it
+// cannot name.
+func (c *VillageClient) TranscriptAccess(ctx context.Context, id schema.TranscriptID) (TranscriptAccess, error) {
 	var response struct {
+		transcriptVisibility
 		Shares         []schema.VillageTranscriptShare         `json:"shares"`
 		EnrichedShares []schema.VillageEnrichedTranscriptShare `json:"enriched_shares"`
 	}
-	operation := "read the collectives of transcript " + id.String()
+	operation := "read who can read transcript " + id.String()
 	if err := c.readCollectiveJSON(ctx, operation, transcriptPath(id), &response); err != nil {
-		return nil, err
+		return TranscriptAccess{}, err
+	}
+	visibility, err := response.known(operation)
+	if err != nil {
+		return TranscriptAccess{}, err
 	}
 	approved := make(map[schema.VillageUUID]bool, len(response.EnrichedShares))
 	for _, share := range response.EnrichedShares {
 		if share.Status != schema.VillageShareStatusApproved {
-			return nil, fmt.Errorf("%s: peasant online listed collective %q with status %q among the approved shares; the access cannot be reported; update Peasant or check the peasant online version", operation, share.GroupID, share.Status)
+			return TranscriptAccess{}, fmt.Errorf("%s: peasant online listed collective %q with status %q among the approved shares; the access cannot be reported; update Peasant or check the peasant online version", operation, share.GroupID, share.Status)
 		}
 		approved[share.GroupID] = true
 	}
 	shares := make([]TranscriptShare, 0, len(response.Shares))
 	for _, row := range response.Shares {
 		if row.GroupID == "" {
-			return nil, fmt.Errorf("%s: peasant online listed a share with no collective; the access cannot be reported; check the peasant online version", operation)
+			return TranscriptAccess{}, fmt.Errorf("%s: peasant online listed a share with no collective; the access cannot be reported; check the peasant online version", operation)
 		}
 		status := schema.VillageShareStatusApproved
 		if !approved[row.GroupID] {
 			latest, err := c.LatestShareStatus(ctx, id, row.GroupID)
 			if err != nil {
-				return nil, err
+				return TranscriptAccess{}, err
 			}
 			if latest == "" {
 				continue
@@ -141,7 +154,25 @@ func (c *VillageClient) TranscriptShares(ctx context.Context, id schema.Transcri
 		}
 		shares = append(shares, TranscriptShare{CollectiveID: row.GroupID, Name: row.GroupName, Status: status})
 	}
-	return shares, nil
+	return TranscriptAccess{Visibility: visibility, Shares: shares}, nil
+}
+
+// transcriptVisibility is the visibility of the transcript read.
+type transcriptVisibility struct {
+	Transcript struct {
+		Visibility schema.VillageTranscriptVisibility `json:"visibility"`
+	} `json:"transcript"`
+}
+
+// known refuses a visibility outside the closed set, so a caller never acts on
+// access it cannot name.
+func (v transcriptVisibility) known(operation string) (schema.VillageTranscriptVisibility, error) {
+	switch visibility := v.Transcript.Visibility; visibility {
+	case schema.VillageTranscriptVisibilityPrivate, schema.VillageTranscriptVisibilityShared, schema.VillageTranscriptVisibilityPublic:
+		return visibility, nil
+	default:
+		return "", fmt.Errorf("%s: peasant online returned visibility %q, which is outside the closed set, so the access cannot be reported; update Peasant or check the peasant online version", operation, visibility)
+	}
 }
 
 // LatestShareStatus returns the status of the latest event of one owned
@@ -177,21 +208,12 @@ func (c *VillageClient) LatestShareStatus(ctx context.Context, id schema.Transcr
 // outside the closed set is refused, so a caller never acts on access it
 // cannot name.
 func (c *VillageClient) TranscriptVisibility(ctx context.Context, id schema.TranscriptID) (schema.VillageTranscriptVisibility, error) {
-	var response struct {
-		Transcript struct {
-			Visibility schema.VillageTranscriptVisibility `json:"visibility"`
-		} `json:"transcript"`
-	}
+	var response transcriptVisibility
 	operation := "read who can read transcript " + id.String()
 	if err := c.readCollectiveJSON(ctx, operation, transcriptPath(id), &response); err != nil {
 		return "", err
 	}
-	switch visibility := response.Transcript.Visibility; visibility {
-	case schema.VillageTranscriptVisibilityPrivate, schema.VillageTranscriptVisibilityShared, schema.VillageTranscriptVisibilityPublic:
-		return visibility, nil
-	default:
-		return "", fmt.Errorf("%s: peasant online returned visibility %q, which is outside the closed set, so the access cannot be reported; update Peasant or check the peasant online version", operation, visibility)
-	}
+	return response.known(operation)
 }
 
 // ShareTranscript offers one owned transcript to one collective

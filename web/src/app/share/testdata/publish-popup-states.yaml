@@ -30,6 +30,7 @@ requiredNames:
   - update-adds-collective
   - update-removes-collective
   - manage-removes-collective
+  - manage-public
   - partial-publish-removes-reader
   - stopped-rescan-fails
   - skipped-collective
@@ -40,11 +41,14 @@ requiredNames:
   - audience-unknown
   - signed-out-on-push
   - login-start-failed
+  - login-refused
   - already-authenticated
   # the bar
   - not-published
   - publishing
   - up-to-date
+  - up-to-date-public
+  - up-to-date-private
   - new-turns
   - auto-publish-on
   - unpublished-outside-ingestion-selection
@@ -90,10 +94,12 @@ pullRequest: { owner: acme, name: ingest-api, number: 42 }
 
 # Each case:
 #   publication  the stored receipt; a signed-out read reports unpublished.
+#                public is the transcript's own visibility, false when left out.
 #                newTurns must stay below the timed turns of both sessions the
 #                cases are served on: the mounted test's (12) and the real
 #                binary's mock session (5), which publish-states-shoot.mjs reads.
-#   signIn       signed-in; signed-out (the sign-in completes); waits (it never does)
+#   signIn       signed-in; signed-out (the sign-in completes); waits (it never does);
+#                login-refused (github refused it after the browser opened)
 #   village      the collectives GET /api/v1/village/collectives answers
 #   scan         matches; failure (the server could not scan it); too-large
 #                (over the publication size limit); pending (never answers);
@@ -131,6 +137,28 @@ cases:
     steps: []
     expect:
       bar: { state: published, text: 'published to 2 collectives', action: publish }
+      popup: null
+
+  - name: up-to-date-public
+    publication: { state: published, newTurns: 0, audience: [], public: true }
+    signIn: signed-in
+    village: [Acme Platform, Acme Company, ML Reading Group]
+    scan: matches
+    push: published
+    steps: []
+    expect:
+      bar: { state: published, text: 'published, public', action: publish }
+      popup: null
+
+  - name: up-to-date-private
+    publication: { state: published, newTurns: 0, audience: [] }
+    signIn: signed-in
+    village: [Acme Platform, Acme Company, ML Reading Group]
+    scan: matches
+    push: published
+    steps: []
+    expect:
+      bar: { state: published, text: 'published, private', action: publish }
       popup: null
 
   - name: new-turns
@@ -398,6 +426,21 @@ cases:
         primary: { label: update, enabled: true }
       request: null
 
+  - name: manage-public
+    publication: { state: published, newTurns: 0, audience: [], public: true }
+    signIn: signed-in
+    village: [Acme Platform, Acme Company, ML Reading Group]
+    scan: matches
+    push: published
+    steps: [open]
+    expect:
+      bar: { state: published, text: 'published, public', action: publish }
+      popup:
+        heading: update “{title}”
+        texts: ['it is public, so anyone can read it.']
+        primary: { label: update, enabled: true }
+      request: null
+
   - name: manage-opens
     publication: { state: published, newTurns: 0, audience: [Acme Platform, Acme Company] }
     signIn: signed-in
@@ -608,6 +651,21 @@ cases:
         primary: { label: retry, enabled: true }
       request: null
 
+  - name: login-refused
+    publication: { state: unpublished }
+    signIn: login-refused
+    village: [Acme Platform, Acme Company, ML Reading Group]
+    scan: matches
+    push: published
+    steps: [open, connect]
+    expect:
+      bar: { state: not-published, text: not published, action: publish }
+      popup:
+        heading: publish “{title}”
+        texts: ['stopped while finishing the github sign-in: it was refused on github.']
+        primary: { label: retry, enabled: true }
+      request: null
+
   - name: already-authenticated
     publication: { state: unpublished }
     signIn: already-authenticated
@@ -661,7 +719,7 @@ cases:
     push: published
     steps: [open, remove Acme Platform, publish]
     expect:
-      bar: { state: published, text: published, action: publish }
+      bar: { state: published, text: 'published, private', action: publish }
       popup:
         heading: updated
         texts: ["it is in no collective. who else can read it isn't known here.", village.peasantlabs.org/transcripts/]
@@ -676,7 +734,7 @@ cases:
     push: approval
     steps: [open, remove Acme Platform, remove Acme Company, add ML Reading Group, publish]
     expect:
-      bar: { state: published, text: published, action: publish }
+      bar: { state: published, text: 'published, private', action: publish }
       popup:
         heading: published
         texts: [only you can read it., ML Reading Group shows it once its owner approves.]

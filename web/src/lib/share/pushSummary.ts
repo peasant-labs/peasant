@@ -76,6 +76,8 @@ export interface Reader {
 export interface Readers {
   /** How many of the sessions are online. */
   published: number;
+  /** How many of those are public: anyone can read them. */
+  open: number;
   collectives: Reader[];
 }
 
@@ -94,6 +96,7 @@ export function readersOf(publications: readonly LocalPublication[]): Readers {
   }
   return {
     published: publications.filter((publication) => publication.state === LocalPublicationState.Published).length,
+    open: publications.filter((publication) => publication.public === true).length,
     collectives: [...byId.values()].sort((a, b) => a.name.localeCompare(b.name)),
   };
 }
@@ -103,6 +106,20 @@ export function readerLine({ shared, waiting }: Reader, published: number): stri
   if (waiting === 0) return shared === published ? 'can read' : `can read ${shared} of ${published}`;
   if (shared === 0) return waiting === published ? 'waits for approval' : `${waiting} of ${published} ${waiting === 1 ? 'waits' : 'wait'} for approval`;
   return `can read ${shared}, ${waiting} ${waiting === 1 ? 'waits' : 'wait'} for approval`;
+}
+
+/**
+ * Who can read the sessions besides the collectives that are listed, or null
+ * when that is nobody. `total` is how many were sent, which the heading counts too.
+ */
+export function restLine({ published, open, collectives }: Readers, total: number): string | null {
+  const [are, them] = total === 1 ? ['it is', 'it'] : ['they are', 'them'];
+  if (open > 0 && open === published) return `${are} public, so anyone can read ${them}.`;
+  if (open > 0) {
+    const some = `${open} of ${published} ${open === 1 ? 'is public, so anyone can read it' : 'are public, so anyone can read those'}.`;
+    return collectives.length > 0 ? some : `${some} only you can read the rest.`;
+  }
+  return collectives.length > 0 ? null : `only you can read ${them} until you add a collective.`;
 }
 
 /** The headline of a finished push. */
