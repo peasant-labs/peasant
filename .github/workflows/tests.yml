@@ -1019,7 +1019,8 @@ jobs:
 
   # The transcript-position mutation gate refuses to run when a manifest anchor
   # no longer occurs exactly once in SessionDetailV2.tsx, so running it on every
-  # web change catches a stale anchor in the PR that moves the code.
+  # web change catches a stale anchor in the PR that moves the code. The
+  # contract-boundary mutations have the same refusal and run here too.
   web-transcript-position-mutations:
     name: web transcript-position mutations
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.inherit != 'true'
@@ -1052,6 +1053,9 @@ jobs:
 
       - name: Run every transcript-position mutation
         run: pnpm --dir web run test:transcript-position:mutations
+
+      - name: Run every contract-boundary mutation
+        run: pnpm --dir web run test:contract-boundary:mutations
 
   # Mounted Home on the exact binary the web job built. The official Playwright
   # image carries Chromium and its system libraries, so this job installs no

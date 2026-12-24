@@ -21,9 +21,11 @@ if (new Set(mutations.map((mutation) => mutation?.name)).size !== mutations.leng
 
 for (const [index, mutation] of mutations.entries()) {
   exactFields(mutation, mutationFields, `contract-boundary mutation ${index}`);
-  for (const field of ['name', 'target', 'find', 'replace', 'expectedTestFile', 'expectedFailurePattern']) {
+  for (const field of ['name', 'target', 'find', 'expectedTestFile', 'expectedFailurePattern']) {
     if (typeof mutation[field] !== 'string' || mutation[field].length === 0) throw new Error(`contract-boundary mutation ${index} has an invalid ${field}`);
   }
+  // An empty replace is a mutation that deletes what find names.
+  if (typeof mutation.replace !== 'string') throw new Error(`contract-boundary mutation ${index} has an invalid replace`);
   if (!Array.isArray(mutation.expectedFailedTestNames) || mutation.expectedFailedTestNames.length === 0 || mutation.expectedFailedTestNames.some((name) => typeof name !== 'string' || name.length === 0) || new Set(mutation.expectedFailedTestNames).size !== mutation.expectedFailedTestNames.length) {
     throw new Error(`contract-boundary mutation ${index} (${mutation.name}) requires a non-empty array of unique nonempty expectedFailedTestNames`);
   }
