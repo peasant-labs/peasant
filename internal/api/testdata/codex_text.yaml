@@ -1,0 +1,335 @@
+# What a reader sees of each Codex record, in the three ways Codex writes it.
+#
+# legacy          the response record alone, plus the events Codex writes there
+#                 (legacy_event: true)
+# same_id         the response and an item_completed event with the same id
+# other_id        the same two records, with an id of its own on the event
+#
+# records: `response` is a response_item payload, `event` the item inside an
+# item_completed event. An event keeps its id in every mode when it closes a
+# call (call: true), because that id is the call's.
+# want: one line per turn, "role type: text", then one "| name arguments =>
+# result" per tool call and "FAILED" when the call is marked. The first user
+# message ("start here") is in every session and is left out here. want_<mode>
+# replaces want for one mode. unknown lists the records kept as unknown, for
+# the modes a case names.
+# The shapes are those of Codex's public source, codex-rs/protocol/src/items.rs
+# and codex-rs/rollout/src/policy.rs at c38deaad (2026-12-24, after 0.180.0).
+required_names:
+  - user-message
+  - agent-reply
+  - reasoning-summary
+  - reasoning-content
+  - plan
+  - web-search
+  - shell-command
+  - file-patch
+  - refused-patch
+  - reasoning-with-only-encrypted-content
+  - empty-agent-message
+  - message-with-only-an-image
+  - event-emptier-than-response
+  - event-with-a-part-that-cannot-be-read
+  - event-without-a-response
+  - event-before-its-response
+  - response-without-an-id
+  - event-with-an-empty-id
+  - same-message-twice
+  - reply-that-repeats-inside-a-longer-one
+  - command-with-no-call-of-its-own
+  - command-whose-output-was-not-recorded
+  - mcp-call-with-no-call-of-its-own
+  - hook-prompt
+  - review-result
+  - plan-that-is-not-text
+  - reasoning-that-is-not-text
+  - call-that-cannot-be-read
+  - plan-inside-the-reply
+  - reply-with-a-hidden-citation
+  - message-with-text-and-an-image
+  - answered-call-reported-as-an-item
+  - output-that-starts-a-turn
+  - output-that-starts-a-turn-with-its-response
+  - event-of-a-type-with-nothing-to-read
+required_reimports:
+  - agent-reply
+  - reasoning-summary
+  - plan
+cases:
+  - name: user-message
+    records:
+      - response: {type: message, role: user, id: msg_1, content: [{type: input_text, text: check the ledger}]}
+      - event: {type: UserMessage, id: msg_1, content: [{type: text, text: check the ledger, text_elements: []}]}
+    want: ["user text: check the ledger"]
+
+  - name: agent-reply
+    reimport: true
+    records:
+      - response: {type: message, role: assistant, id: msg_1, content: [{type: output_text, text: the ledger adds up}]}
+      - event: {type: AgentMessage, id: msg_1, phase: final_answer, content: [{type: Text, text: the ledger adds up}]}
+    want: ["assistant text: the ledger adds up"]
+
+  - name: reasoning-summary
+    reimport: true
+    records:
+      - response: {type: reasoning, id: rs_1, summary: [{type: summary_text, text: weigh both totals}], encrypted_content: gAAAA}
+      - event: {type: Reasoning, id: rs_1, summary_text: [weigh both totals], raw_content: []}
+    want: ["assistant thinking: weigh both totals"]
+
+  - name: reasoning-content
+    records:
+      - response: {type: reasoning, id: rs_1, summary: [{type: summary_text, text: weigh both}], content: [{type: reasoning_text, text: total a then total b}]}
+      - event: {type: Reasoning, id: rs_1, summary_text: [weigh both], raw_content: [total a then total b]}
+    want: ["assistant thinking: weigh both", "assistant thinking: total a then total b"]
+
+  # Codex writes a plan only as an event, in every mode.
+  - name: plan
+    reimport: true
+    records:
+      - event: {type: Plan, id: plan_1, text: first add the rows}
+        legacy_event: true
+    want: ["assistant text: first add the rows"]
+
+  # The response of a search is a record this build keeps as unknown.
+  - name: web-search
+    records:
+      - response: {type: web_search_call, id: ws_1, status: completed, action: {type: search, query: ledger rounding}}
+      - event: {type: WebSearch, id: ws_1, query: ledger rounding, action: {type: search, query: ledger rounding}}
+    want: ['assistant tool_use: | web_search {"query":"ledger rounding"} => ']
+    want_legacy: []
+    unknown:
+      legacy: [response_item/web_search_call]
+      same_id: [response_item/web_search_call]
+
+  - name: shell-command
+    records:
+      - response: {type: function_call, id: fc_1, name: exec_command, call_id: call_1, arguments: '{"cmd":"make sum"}'}
+      - event: {type: CommandExecution, id: call_1, command: [bash, -lc, make sum], cwd: /synthetic/project, parsed_cmd: [], source: agent, status: completed, aggregated_output: sum is 12, exit_code: 0}
+        call: true
+      - response: {type: function_call_output, call_id: call_1, output: sum is 12}
+    want: ['assistant tool_use: | exec_command {"cmd":"make sum"} => sum is 12']
+
+  - name: file-patch
+    records:
+      - response: {type: custom_tool_call, id: ct_1, name: apply_patch, call_id: call_1, input: add a.txt}
+      - event: {type: FileChange, id: call_1, changes: {a.txt: {type: add, content: one}}, status: completed}
+        call: true
+      - response: {type: custom_tool_call_output, call_id: call_1, output: patch applied}
+    want: ["assistant tool_use: | apply_patch add a.txt => patch applied"]
+
+  - name: refused-patch
+    records:
+      - response: {type: custom_tool_call, id: ct_1, name: apply_patch, call_id: call_1, input: add a.txt}
+      - event: {type: FileChange, id: call_1, changes: {a.txt: {type: add, content: one}}, status: declined}
+        call: true
+      - response: {type: custom_tool_call_output, call_id: call_1, output: not applied}
+    want: ["assistant tool_use: | apply_patch add a.txt => not applied FAILED"]
+    want_legacy: ["assistant tool_use: | apply_patch add a.txt => not applied"]
+
+  - name: reasoning-with-only-encrypted-content
+    records:
+      - response: {type: reasoning, id: rs_1, summary: [], encrypted_content: gAAAA}
+      - event: {type: Reasoning, id: rs_1, summary_text: [], raw_content: []}
+      - response: {type: message, role: assistant, id: msg_1, content: [{type: output_text, text: done}]}
+      - event: {type: AgentMessage, id: msg_1, content: [{type: Text, text: done}]}
+    want: ["assistant text: done"]
+
+  - name: empty-agent-message
+    records:
+      - response: {type: message, role: assistant, id: msg_1, content: [{type: output_text, text: ""}]}
+      - event: {type: AgentMessage, id: msg_1, content: [{type: Text, text: ""}]}
+      - response: {type: message, role: assistant, id: msg_2, content: []}
+      - event: {type: AgentMessage, id: msg_2, content: []}
+    want: []
+
+  - name: message-with-only-an-image
+    records:
+      - response: {type: message, role: user, id: msg_1, content: [{type: input_image, image_url: "data:image/png;base64,iVBORw0KGgo="}]}
+      - event: {type: UserMessage, id: msg_1, content: [{type: image, image_url: "data:image/png;base64,iVBORw0KGgo="}]}
+    want: ["user text: "]
+
+  - name: event-emptier-than-response
+    records:
+      - response: {type: message, role: assistant, id: msg_1, content: [{type: output_text, text: the whole reply}]}
+      - event: {type: AgentMessage, id: msg_1, content: []}
+      - response: {type: reasoning, id: rs_1, summary: [{type: summary_text, text: the whole thought}]}
+      - event: {type: Reasoning, id: rs_1, summary_text: [], raw_content: []}
+    want: ["assistant text: the whole reply", "assistant thinking: the whole thought"]
+
+  # The part stays as an unknown record, and the response stays the turn.
+  - name: event-with-a-part-that-cannot-be-read
+    records:
+      - response: {type: message, role: user, id: msg_1, content: [{type: input_text, text: read this file}]}
+      - event: {type: UserMessage, id: msg_1, content: [{type: text, text: read this file}, {type: hologram, data: later}]}
+    want: ["user text: read this file"]
+    unknown:
+      same_id: [message_block/hologram]
+      other_id: [message_block/hologram]
+
+  - name: event-without-a-response
+    records:
+      - event: {type: UserMessage, id: msg_1, content: [{type: text, text: only the event}]}
+      - event: {type: AgentMessage, id: msg_2, content: [{type: Text, text: only this event too}]}
+      - event: {type: Reasoning, id: rs_1, summary_text: [and this thought], raw_content: []}
+    want: ["user text: only the event", "assistant text: only this event too", "assistant thinking: and this thought"]
+    want_legacy: []
+
+  - name: event-before-its-response
+    records:
+      - event: {type: AgentMessage, id: msg_1, content: [{type: Text, text: early event}]}
+      - response: {type: message, role: assistant, id: msg_1, content: [{type: output_text, text: early event}]}
+      - event: {type: AgentMessage, id: msg_2, content: []}
+      - response: {type: message, role: assistant, id: msg_2, content: [{type: output_text, text: late reply}]}
+    want: ["assistant text: early event", "assistant text: late reply"]
+
+  - name: response-without-an-id
+    records:
+      - response: {type: message, role: assistant, content: [{type: output_text, text: no id here}]}
+      - event: {type: AgentMessage, id: msg_1, content: [{type: Text, text: no id here}]}
+    want: ["assistant text: no id here"]
+
+  - name: event-with-an-empty-id
+    records:
+      - response: {type: message, role: assistant, content: [{type: output_text, text: first}]}
+      - event: {type: AgentMessage, id: "", content: [{type: Text, text: first}]}
+        call: true
+      - event: {type: AgentMessage, id: "", content: [{type: Text, text: second has no response}]}
+        call: true
+    want: ["assistant text: first", "assistant text: second has no response"]
+    want_legacy: ["assistant text: first"]
+
+  # Two messages that say the same are two messages.
+  - name: same-message-twice
+    records:
+      - response: {type: message, role: assistant, id: msg_1, content: [{type: output_text, text: still running}]}
+      - event: {type: AgentMessage, id: msg_1, content: [{type: Text, text: still running}]}
+      - response: {type: message, role: assistant, id: msg_2, content: [{type: output_text, text: still running}]}
+      - event: {type: AgentMessage, id: msg_2, content: [{type: Text, text: still running}]}
+    want: ["assistant text: still running", "assistant text: still running"]
+
+  # A short event is not the copy of a longer reply that contains its words.
+  - name: reply-that-repeats-inside-a-longer-one
+    records:
+      - response: {type: message, role: assistant, id: msg_1, content: [{type: output_text, text: done with the first half}]}
+      - event: {type: AgentMessage, id: msg_1, content: [{type: Text, text: done with the first half}]}
+      - event: {type: AgentMessage, id: msg_2, content: [{type: Text, text: done}]}
+    want: ["assistant text: done with the first half", "assistant text: done"]
+    want_legacy: ["assistant text: done with the first half"]
+
+  - name: command-with-no-call-of-its-own
+    records:
+      - event: {type: CommandExecution, id: call_9, command: [make, sum], cwd: /synthetic/project, parsed_cmd: [], source: agent, status: failed, aggregated_output: no rule, exit_code: 2}
+        call: true
+    want: ['assistant tool_use: | exec_command {"command":["make","sum"],"cwd":"/synthetic/project"} => no rule FAILED']
+    want_legacy: []
+
+  - name: command-whose-output-was-not-recorded
+    records:
+      - response: {type: function_call, id: fc_1, name: exec_command, call_id: call_1, arguments: '{"cmd":"make sum"}'}
+      - event: {type: CommandExecution, id: call_1, command: [bash, -lc, make sum], cwd: /synthetic/project, parsed_cmd: [], source: agent, status: completed, aggregated_output: sum is 12, exit_code: 0}
+        call: true
+    want: ['assistant tool_use: | exec_command {"cmd":"make sum"} => sum is 12']
+    want_legacy: ['assistant tool_use: | exec_command {"cmd":"make sum"} => ']
+
+  - name: mcp-call-with-no-call-of-its-own
+    records:
+      - event: {type: McpToolCall, id: call_9, server: docs, tool: find, arguments: {q: ledger}, status: completed, result: {content: [{type: text, text: page four}]}}
+        call: true
+    want: ['assistant tool_use: | mcp__docs__find {"q":"ledger"} => {"content":[{"text":"page four","type":"text"}]}']
+    want_legacy: []
+
+  # Codex sends a hook's text to the model as a user message in a tag.
+  - name: hook-prompt
+    records:
+      - response: {type: message, role: user, id: msg_1, content: [{type: input_text, text: '<hook_prompt hook_run_id="h1">sum &amp; check</hook_prompt>'}]}
+      - event: {type: HookPrompt, id: msg_1, fragments: [{text: sum & check, hookRunId: h1}]}
+    want: ['user text: <hook_prompt hook_run_id="h1">sum &amp; check</hook_prompt>']
+
+  - name: review-result
+    records:
+      - event: {type: ExitedReviewMode, id: rv_1, review_output: {findings: [{title: rounding, body: cents are dropped, confidence_score: 1, priority: 1, code_location: {}}], overall_correctness: wrong, overall_explanation: one bug, overall_confidence_score: 1}}
+    want: ["system text: one bug\nrounding\ncents are dropped"]
+    want_legacy: []
+
+  - name: plan-that-is-not-text
+    records:
+      - event: {type: Plan, id: plan_1, text: {steps: [add]}}
+        legacy_event: true
+    want: []
+    unknown:
+      legacy: [item_body/Plan]
+      same_id: [item_body/Plan]
+      other_id: [item_body/Plan]
+
+  - name: reasoning-that-is-not-text
+    records:
+      - response: {type: reasoning, id: rs_1, summary: [{type: summary_text, text: the summary}]}
+      - event: {type: Reasoning, id: rs_1, summary_text: {later: shape}, raw_content: []}
+    want: ["assistant thinking: the summary"]
+    unknown:
+      same_id: [item_body/Reasoning]
+      other_id: [item_body/Reasoning]
+
+  - name: call-that-cannot-be-read
+    records:
+      - event: {type: McpToolCall, id: call_9, server: docs, tool: {later: shape}, status: completed}
+        call: true
+    want: []
+    unknown:
+      same_id: [item_body/McpToolCall]
+
+  # In plan mode the reply holds the plan in a tag. Its event leaves the plan
+  # out, and the plan has an event of its own.
+  - name: plan-inside-the-reply
+    records:
+      - event: {type: Plan, id: turn-1-plan, text: "- add the rows\n"}
+        legacy_event: true
+      - response: {type: message, role: assistant, id: msg_1, content: [{type: output_text, text: "my plan\n<proposed_plan>\n- add the rows\n</proposed_plan>\nready"}]}
+      - event: {type: AgentMessage, id: msg_1, content: [{type: Text, text: "my plan\nready"}]}
+    want: ["assistant text: my plan\n<proposed_plan>\n- add the rows\n</proposed_plan>\nready"]
+
+  - name: reply-with-a-hidden-citation
+    records:
+      - response: {type: message, role: assistant, id: msg_1, content: [{type: output_text, text: "as before<oai-mem-citation>note 3</oai-mem-citation>"}]}
+      - event: {type: AgentMessage, id: msg_1, content: [{type: Text, text: as before}]}
+    want: ["assistant text: as before<oai-mem-citation>note 3</oai-mem-citation>"]
+
+  # The response puts a label on each side of a picture and its event does not.
+  - name: message-with-text-and-an-image
+    records:
+      - response: {type: message, role: user, id: msg_1, content: [{type: input_text, text: '<image name=[Image #1] path="/synthetic/a.png">'}, {type: input_image, image_url: "data:image/png;base64,iVBORw0KGgo="}, {type: input_text, text: </image>}, {type: input_text, text: what is this}]}
+      - event: {type: UserMessage, id: msg_1, content: [{type: local_image, path: /synthetic/a.png}, {type: text, text: what is this}]}
+    want: ['user text: <image name=[Image #1] path="/synthetic/a.png">', "user text: ", "user text: </image>", "user text: what is this"]
+
+  # The item has the id of the output record and no call id.
+  - name: answered-call-reported-as-an-item
+    records:
+      - response: {type: function_call, id: fc_1, name: ask, call_id: call_1, arguments: "{}"}
+      - response: {type: function_call_output, id: fco_1, call_id: call_1, output: twelve}
+      - event: {type: FunctionCallOutput, id: fco_1, name: ask, output: twelve}
+        call: true
+        legacy_event: true
+    want: ["assistant tool_use: | ask {} => twelve"]
+
+  - name: output-that-starts-a-turn
+    records:
+      - event: {type: FunctionCallOutput, id: item_1, name: schedule, namespace: agent, kind: automation, output: run the weekly sum}
+        legacy_event: true
+    want: ["assistant tool_use: | schedule  => run the weekly sum"]
+
+  # The same with its response, which has a call id that no call has.
+  - name: output-that-starts-a-turn-with-its-response
+    records:
+      - response: {type: function_call_output, id: fco_1, call_id: call_7, name: delegate, output: take over the sum}
+      - event: {type: FunctionCallOutput, id: fco_1, name: delegate, kind: delegation, output: take over the sum}
+        call: true
+        legacy_event: true
+    want: ["assistant tool_use: | delegate  => take over the sum"]
+
+  - name: event-of-a-type-with-nothing-to-read
+    records:
+      - event: {type: ContextCompaction, id: cc_1}
+      - event: {type: SubAgentActivity, id: sa_1, kind: started, agent_thread_id: thread-2, agent_path: /synthetic/agent}
+    want: []
+    unknown:
+      same_id: [item_body/SubAgentActivity]

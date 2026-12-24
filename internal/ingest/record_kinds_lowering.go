@@ -228,8 +228,8 @@ func isCodexClassifiedNativeItemKind(kind string) bool {
 	case "UserMessage", "AgentMessage", "Reasoning", "FunctionCallOutput":
 		return false
 	default:
-		_, ok := codexCanonicalNativeItemTypes[kind]
-		return ok
+		item, ok := codexCanonicalNativeItemTypes[kind]
+		return ok && !codexItemCallTypes[item.Type] && item.Type != codexItemCompaction
 	}
 }
 

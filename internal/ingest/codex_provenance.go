@@ -546,6 +546,7 @@ func ClassifyCodexBlocks(stableThreadID string, nodes []CodexCapturedNode, contr
 		thread:         thread,
 		registry:       registry,
 		correlated:     codexCorrelatedItems(correlations),
+		recorded:       codexRecordedCalls(nodes),
 	}
 	for _, node := range nodes {
 		classifier.thinkingLevel = thinkingLevelMapping{}
@@ -588,6 +589,7 @@ type codexBlockClassifier struct {
 	thread         CodexThreadEvidence
 	registry       map[string]codexKindAttribution
 	correlated     map[string]bool
+	recorded       map[string]codexRecordedCall
 	blocks         []ClassifiedBlock
 	// inherited holds the blocks the source proved came from inherited context:
 	// their bytes are preserved locally without becoming main or earlier
@@ -734,20 +736,11 @@ func (c *codexBlockClassifier) classifyNode(node CodexCapturedNode) error {
 		c.emit(block)
 		return nil
 	}
-	payload := decodeCodexItemPayload(node.Payload)
-	if node.EnvelopeType == codexTypeEventMsg {
-		// Replay retains the complete lifecycle payload for identity/history
-		// proof. Interpret its carried item, not the outer completion marker.
-		var event codexHistoryReplayPayload
-		if err := json.Unmarshal(node.Payload, &event); err != nil {
-			return err
-		}
-		if event.Type == "item_completed" && len(event.Item) > 0 {
-			payload = decodeCodexItemPayload(event.Item)
-			if !payload.Delivery.isCorrelated() && event.Delivery.isCorrelated() {
-				payload.Delivery = event.Delivery
-			}
-		}
+	// Replay retains the complete lifecycle payload for identity/history
+	// proof. Interpret its carried item, not the outer completion marker.
+	payload, err := codexCarriedPayload(node.EnvelopeType, node.Payload)
+	if err != nil {
+		return err
 	}
 	if node.NativeType == "message" && len(payload.Content) > 0 {
 		opaqueOnly := true
@@ -777,9 +770,13 @@ func (c *codexBlockClassifier) classifyNode(node CodexCapturedNode) error {
 	case "function_call", "custom_tool_call":
 		c.classifyToolUse(node, payload, metadata)
 	case "function_call_output", "custom_tool_call_output":
+		c.classifyNamedOutput(node, &payload, metadata)
 		c.classifyToolResult(node, payload, metadata)
 	case "compacted_summary":
 		c.classifyCompactedSummary(node, metadata)
+	case codexItemCommand, codexItemFileChange, codexItemMCPCall, codexItemDynamicCall,
+		codexItemCollabCall, codexItemWebSearch, codexItemImageGeneration, codexItemImageView:
+		c.classifyItemCall(node, payload, metadata)
 	default:
 		c.classifyUnlistedNative(node, payload, metadata)
 	}
@@ -835,6 +832,18 @@ func (c *codexBlockClassifier) observeCarrier(origin schema.ContentOrigin, nativ
 // classifyMessage splits one message item into one block per content element,
 // each with a stable native key so refresh reuses its allocated reference.
 func (c *codexBlockClassifier) classifyMessage(node CodexCapturedNode, payload codexItemPayload, metadata codexEnvelopeMetadata) {
+	if node.NativeRole == string(RoleAssistant) {
+		// A reply without text shows nothing. Its blocks keep their positions,
+		// which name them.
+		for i, block := range payload.Content {
+			if !codexMediaContentTypes()[block.ContentType] && codexIsBlank(block.Text) {
+				payload.Content[i].ContentType = codexOpaqueBlock
+			}
+		}
+		if len(payload.Content) == 0 {
+			return
+		}
+	}
 	ownership := ownershipOf(node, metadata)
 	if ownership == schema.ContentOwnershipUncertain {
 		for i := range payload.Content {
@@ -1307,11 +1316,9 @@ func (c *codexBlockClassifier) classifyAgentMessage(node CodexCapturedNode, payl
 func (c *codexBlockClassifier) classifyReasoning(node CodexCapturedNode, payload codexItemPayload, metadata codexEnvelopeMetadata) {
 	ownership := ownershipOf(node, metadata)
 	elements := append(append([]codexMessageBlock{}, payload.Summary...), payload.Content...)
-	if len(elements) == 0 {
-		elements = append(elements, codexMessageBlock{})
-	}
 	for i, element := range elements {
-		if element.ContentType == codexOpaqueBlock {
+		// Reasoning can hold encrypted content alone, which no reader sees.
+		if element.ContentType == codexOpaqueBlock || codexIsBlank(element.Text) {
 			continue
 		}
 		nativeKey := fmt.Sprintf("%s/b%d", node.NativeKey, i)
@@ -1428,6 +1435,54 @@ func (c *codexBlockClassifier) classifyToolUse(node CodexCapturedNode, payload c
 	}
 }
 
+// classifyItemCall shows a call that only its completed item reports. The call
+// and its output are normally records of their own, and the item then adds
+// nothing a reader would see; whichever of the two is missing is read from the
+// item.
+func (c *codexBlockClassifier) classifyItemCall(node CodexCapturedNode, call codexItemPayload, metadata codexEnvelopeMetadata) {
+	recorded := c.recorded[call.CallID]
+	if !recorded.call {
+		c.classifyToolUse(node, call, metadata)
+	}
+	if !recorded.output && (codexToolBytes(call.Output, nil) != "" || node.CallFailed) {
+		c.classifyToolResult(node, call, metadata)
+	}
+}
+
+// classifyNamedOutput gives an output a call to show it under when Codex names
+// what produced it and no call was made: a scheduled or delegated prompt reaches
+// the session this way.
+func (c *codexBlockClassifier) classifyNamedOutput(node CodexCapturedNode, output *codexItemPayload, metadata codexEnvelopeMetadata) {
+	if output.Name == "" || c.recorded[output.CallID].call {
+		return
+	}
+	if output.CallID == "" {
+		output.CallID = node.NativeKey
+	}
+	c.classifyToolUse(node, codexItemPayload{Type: output.Type, CallID: output.CallID, Name: output.Name}, metadata)
+}
+
+// codexRecordedCall says which records of its own a call has.
+type codexRecordedCall struct{ call, output bool }
+
+func codexRecordedCalls(nodes []CodexCapturedNode) map[string]codexRecordedCall {
+	recorded := map[string]codexRecordedCall{}
+	for _, node := range nodes {
+		if node.CallID == "" || !codexNodeIsShown(node) {
+			continue
+		}
+		call := recorded[node.CallID]
+		switch {
+		case isCodexToolOutput(node.NativeType):
+			call.output = true
+		case node.NativeType == codexResponseFunctionCall || node.NativeType == codexResponseCustomCall:
+			call.call = true
+		}
+		recorded[node.CallID] = call
+	}
+	return recorded
+}
+
 // classifyToolResult emits the depth-1 tool_result block under the carrier its
 // tool_use created, so the folded pair is one main record. A result whose call
 // never appears in this capture keeps its content and identity at depth 0 with
@@ -1537,6 +1592,9 @@ func (c *codexBlockClassifier) classifyUnlistedNative(node CodexCapturedNode, pa
 	if text == "" {
 		text = codexJoinBlockTexts(payload.Summary)
 	}
+	if codexIsBlank(text) {
+		return
+	}
 	role := codexPresentationRole(node.NativeRole)
 	nativeKey := fmt.Sprintf("%s/b0", node.NativeKey)
 	c.emit(ClassifiedBlock{
@@ -1631,6 +1689,8 @@ func codexJoinBlockTexts(blocks []codexMessageBlock) string {
 	}
 	return strings.Join(parts, "\n")
 }
+
+func codexIsBlank(text string) bool { return strings.TrimSpace(text) == "" }
 
 // codexToolBytes preserves the verbatim native tool bytes, preferring the
 // primary encoding and falling back to the alternate field. Empty and null

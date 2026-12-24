@@ -585,7 +585,7 @@ rules:
     internal/ingest/codex_history_replay.go: 3
     internal/ingest/codex_indexer.go: 1
     internal/ingest/codex_native_event_census_test.go: 1
-    internal/ingest/codex_provenance.go: 11
+    internal/ingest/codex_provenance.go: 10
     internal/ingest/codex_provenance_test.go: 1
     internal/ingest/codex_session_locator_test.go: 2
     internal/ingest/codex_unknown.go: 12

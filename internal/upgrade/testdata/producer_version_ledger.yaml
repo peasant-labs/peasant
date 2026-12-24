@@ -466,6 +466,18 @@
   fallback: reindex-stored
   reason: indexer_behind
   lane: stored-index
+- id: codex-indexer-26-managed
+  harness: codex
+  kind: transcript-indexer
+  from: 25
+  to: 26
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
 - id: codex-format-1
   harness: codex
   kind: index-format

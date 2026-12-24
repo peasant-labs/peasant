@@ -2151,10 +2151,12 @@ cases:
   - name: delivery-authoritative-mirror-replaces-timestamp
     delivery:
       records: |
-        {"timestamp":"2024-01-02T18:10:01Z","type":"response_item","payload":{"type":"message","role":"assistant","id":"a1","content":[{"type":"output_text","text":"mirror body"}]}}
+        {"timestamp":"2024-01-02T18:10:01Z","type":"response_item","payload":{"type":"message","role":"assistant","id":"a1","content":[{"type":"output_text","text":"mirror"}]}}
         {"timestamp":"2024-01-02T18:10:02Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"a1","content":[{"type":"output_text","text":"final body"}]}}}
       content: [final body]
       timestamps: [1704219002000]
+      # The texts differ, so the import says which record to compare.
+      diagnostics: [codex_item_text_differs]
       turns: 1
       submissions: 0
 

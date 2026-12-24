@@ -35,7 +35,7 @@ var HarvesterVersionRegistry = map[Harness]HarvesterVersions{
 // exist. When a harness is absent from the baseline it is also absent here.
 var GenerationRepairTargets = map[Harness]HarvesterVersions{
 	HarnessClaudeCode: {AdapterVersion: 6, IndexerVersion: 33, IndexVersion: 2},
-	HarnessCodex:      {AdapterVersion: 5, IndexerVersion: 25, IndexVersion: 2},
+	HarnessCodex:      {AdapterVersion: 5, IndexerVersion: 26, IndexVersion: 2},
 	HarnessOpenCode:   {AdapterVersion: 7, IndexerVersion: 23, IndexVersion: 2},
 }
 

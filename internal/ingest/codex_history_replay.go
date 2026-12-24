@@ -98,10 +98,8 @@ var codexCanonicalNativeItemTypes = map[string]codexNativeItem{
 	"FunctionCallOutput":  {Type: "function_call_output", Role: "tool"},
 	"CommandExecution":    {Type: "command_execution", Role: "assistant"},
 	"FileChange":          {Type: "file_change", Role: "assistant"},
-	"SubAgentActivity":    {Type: "sub_agent_activity", Role: "assistant"},
 	"CollabAgentToolCall": {Type: "collab_agent_tool_call", Role: "assistant"},
 	"ContextCompaction":   {Type: "context_compaction", Role: "system"},
-	"Extension":           {Type: "extension", Role: "assistant"},
 	"Plan":                {Type: "plan", Role: "assistant"},
 	"HookPrompt":          {Type: "hook_prompt", Role: "system"},
 	"WebSearch":           {Type: "web_search", Role: "assistant"},
@@ -553,6 +551,7 @@ func replayCodexHistory(ctx context.Context, source CodexReadOnlySource, authori
 			return CodexCapturedHistory{}, err
 		}
 	}
+	state.joinCopies()
 	state.callOutcomes.markNodes(state.nodes)
 
 	completeness := indexformat.GenerationCompletenessComplete
@@ -833,12 +832,14 @@ type codexReplayState struct {
 	responseByItem map[string]int
 	itemNodeByID   map[string]int
 	eventOrdinal   map[string]int64
-	seenKeys       map[string]bool
-	openTurns      map[string]int64
-	boundary       *codexLegacyBoundaryReducer
-	callOutcomes   codexCallOutcomes
-	turns          [][]int
-	checkpoints    []int
+	// paired holds the nodes whose response and event have both been read.
+	paired       map[int]bool
+	seenKeys     map[string]bool
+	openTurns    map[string]int64
+	boundary     *codexLegacyBoundaryReducer
+	callOutcomes codexCallOutcomes
+	turns        [][]int
+	checkpoints  []int
 	// incomplete records replay evidence that could not be aligned or proved;
 	// it forces incomplete_new without inventing a positional pair.
 	incomplete bool
@@ -853,6 +854,7 @@ func newCodexReplayState(registry *CodexRefRegistry) *codexReplayState {
 		responseByItem: map[string]int{},
 		itemNodeByID:   map[string]int{},
 		eventOrdinal:   map[string]int64{},
+		paired:         map[int]bool{},
 		seenKeys:       map[string]bool{},
 		openTurns:      map[string]int64{},
 		callOutcomes:   codexCallOutcomes{},
@@ -1117,7 +1119,16 @@ func (state *codexReplayState) replayResponseItem(threadID string, segment codex
 		// response is its correlated mirror, never a duplicate item. A
 		// mirror in a later segment is same-thread survival, not a new pair.
 		state.responseByItem[payload.ID] = index
-		if state.nodes[index].SegmentOrdinal != segment.ordinal {
+		sameSegment := state.nodes[index].SegmentOrdinal == segment.ordinal
+		if node := &state.nodes[index]; node.EnvelopeType == codexTypeEventMsg {
+			event, response := codexContentOf(node.EnvelopeType, node.Payload), codexContentOf(record.EnvelopeType, record.Payload)
+			state.reportDifferentTexts(threadID, record, event, response)
+			if !event.replaces(response, record.EnvelopeType) {
+				node.takeContent(codexNodeOf(segment, record, nativeType, payload.Role, payload.CallID, payload.TurnID))
+			}
+			state.paired[index] = true
+		}
+		if !sameSegment {
 			state.correlations = append(state.correlations, CodexCapturedCorrelation{
 				Kind:   CodexCorrelationSameThreadRollover,
 				ItemID: payload.ID,
@@ -1381,7 +1392,7 @@ func (state *codexReplayState) replayItemCompleted(threadID string, segment code
 	}
 	if hasBody && !bodyMalformed {
 		nativeType, role, recognized := codexItemNativeType(body)
-		if recognized && itemID != "" {
+		if recognized {
 			return state.applyItemBody(threadID, segment, record, payload, body, nativeType, role, ownership, mode)
 		}
 		if !recognized && codexItemBodyCarriesPayload(body) {
@@ -1435,6 +1446,10 @@ func (state *codexReplayState) applyItemBody(threadID string, segment codexDecod
 		itemID = body.ID
 	}
 	callID := body.CallID
+	if _, isCall := codexItemCall(nativeType, event.Item); isCall && callID == "" {
+		// The id of an item that reports a call is the call's own.
+		callID = itemID
+	}
 	turnID := body.TurnID
 	if turnID == "" {
 		turnID = event.TurnID
@@ -1446,21 +1461,17 @@ func (state *codexReplayState) applyItemBody(threadID string, segment codexDecod
 		// latest native record while preserving the native identity. A
 		// cross-segment repeat is additionally the same-thread rollover
 		// evidence; the later body is the surviving native item, never an
-		// assumed-unchanged duplicate.
-		node.SegmentOrdinal = segment.ordinal
-		node.Ordinal = record.Ordinal
-		node.LineIndex = record.LineIndex
-		node.ByteStart = record.ByteStart
-		node.ByteEndExclusive = record.ByteEndExclusive
-		node.EnvelopeType = record.EnvelopeType
-		node.NativeType = nativeType
-		node.NativeRole = role
-		node.CallID = callID
-		node.TurnID = turnID
-		node.Payload = record.Payload
-		node.TimestampMs = record.TimestampMs
-		if bodyChangedMetadata(record.Metadata) {
-			node.Metadata = record.Metadata
+		// assumed-unchanged duplicate. An event that says less than the record
+		// it completes, or that this build cannot read in full, replaces
+		// nothing.
+		if node.EnvelopeType != codexTypeEventMsg {
+			state.paired[index] = true
+			if nativeType == node.NativeType {
+				state.reportDifferentTexts(threadID, record, codexContentOf(record.EnvelopeType, record.Payload), codexContentOf(node.EnvelopeType, node.Payload))
+			}
+		}
+		if codexEventReplacesNode(record, nativeType, *node) {
+			node.takeContent(codexNodeOf(segment, record, nativeType, role, callID, turnID))
 		}
 		kind := CodexCorrelationRepeatedItemCompleted
 		if crossSegment {
@@ -1479,11 +1490,13 @@ func (state *codexReplayState) applyItemBody(threadID string, segment codexDecod
 	// A native admission opens before emission so the item lands in its own
 	// native instruction turn instead of the previous one. Output items do
 	// not open a turn on their own.
-	if mode == CodexHistoryModeLegacy && ownership == CodexOwnershipOwn && codexItemIsAdmission(event, body, nativeType) && state.boundary.admit(itemID) {
+	ownLegacy := mode == CodexHistoryModeLegacy && ownership == CodexOwnershipOwn
+	opensTurn := itemID != "" && codexItemIsAdmission(event, body, nativeType)
+	if ownLegacy && opensTurn && state.boundary.admit(itemID) {
 		state.turns = append(state.turns, nil)
 	}
 	index, _, err := state.emitNode(threadID, segment, record, ownership, nativeType, role, itemID, callID, turnID)
-	if err != nil {
+	if err != nil || itemID == "" {
 		return err
 	}
 	state.itemNodeByID[itemID] = index
@@ -1499,6 +1512,52 @@ func (state *codexReplayState) applyItemBody(threadID string, segment codexDecod
 		delete(state.eventOrdinal, itemID)
 	}
 	return nil
+}
+
+// reportDifferentTexts leaves a trace when a response and the event with its id
+// say different things: only one of the two is shown.
+func (state *codexReplayState) reportDifferentTexts(threadID string, record codexHistoryRecord, event, response codexNodeContent) {
+	if event.unread || event.text == "" || event.comparable() == response.comparable() {
+		return
+	}
+	state.diagnostics = append(state.diagnostics, DiagnosticEntry{
+		ErrorType:   "codex_item_text_differs",
+		Location:    codexRecordLocation(threadID, record),
+		Message:     "a response and the completed item with the same id hold different text; the longer one is shown",
+		Remediation: "Read the native record to compare the two; no action is required.",
+	})
+}
+
+// codexEventReplacesNode reports whether the item in an event may take the place
+// of the captured record with the same id.
+func codexEventReplacesNode(record codexHistoryRecord, nativeType string, node CodexCapturedNode) bool {
+	if nativeType != node.NativeType {
+		return false
+	}
+	if !codexCanBeCopied(nativeType) && !isCodexToolOutput(nativeType) {
+		return true
+	}
+	return codexContentOf(record.EnvelopeType, record.Payload).replaces(codexContentOf(node.EnvelopeType, node.Payload), node.EnvelopeType)
+}
+
+// codexNodeOf is the content of one record as a captured node, without the
+// identity a new node is given.
+func codexNodeOf(segment codexDecodedSegment, record codexHistoryRecord, nativeType, role, callID, turnID string) CodexCapturedNode {
+	return CodexCapturedNode{
+		SegmentOrdinal:   segment.ordinal,
+		Ordinal:          record.Ordinal,
+		LineIndex:        record.LineIndex,
+		ByteStart:        record.ByteStart,
+		ByteEndExclusive: record.ByteEndExclusive,
+		EnvelopeType:     record.EnvelopeType,
+		TimestampMs:      record.TimestampMs,
+		NativeType:       nativeType,
+		NativeRole:       role,
+		CallID:           callID,
+		TurnID:           turnID,
+		Payload:          record.Payload,
+		Metadata:         record.Metadata,
+	}
 }
 
 // codexDecodeItemBody decodes a carried canonical item. A missing body is

@@ -21,6 +21,7 @@ type codexDeliveryFixtureCase struct {
 	Turns       int      `yaml:"turns"`
 	Refusal     string   `yaml:"refusal"`
 	Timestamps  []*int64 `yaml:"timestamps"`
+	Diagnostics []string `yaml:"diagnostics"`
 }
 
 func TestCodexDeliveryCandidateFixtures(t *testing.T) {
@@ -108,6 +109,15 @@ func TestCodexDeliveryCandidateFixtures(t *testing.T) {
 					if actual != expected {
 						t.Fatalf("timestamp[%d] = %v, want %v", i, actual, expected)
 					}
+				}
+			}
+			if row.Diagnostics != nil {
+				var reported []string
+				for _, diagnostic := range candidate.Diagnostics {
+					reported = append(reported, diagnostic.ErrorType)
+				}
+				if !slices.Equal(reported, row.Diagnostics) {
+					t.Fatalf("diagnostics = %q, want %q", reported, row.Diagnostics)
 				}
 			}
 			if row.Redacted != nil && !slices.Equal(redacted, row.Redacted) {

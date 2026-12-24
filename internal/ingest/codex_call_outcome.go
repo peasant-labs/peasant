@@ -98,11 +98,12 @@ func (outcomes codexCallOutcomes) set(callID string, failed bool) {
 	}
 }
 
-// markNodes puts each recorded failure on the captured output of its call. It
-// runs after the replay because an outcome can precede or follow the output.
+// markNodes puts each recorded failure on the captured output of its call, and
+// on the item that reports the call. It runs after the replay because an outcome
+// can precede or follow the output.
 func (outcomes codexCallOutcomes) markNodes(nodes []CodexCapturedNode) {
 	for i := range nodes {
-		if isCodexToolOutput(nodes[i].NativeType) {
+		if isCodexToolOutput(nodes[i].NativeType) || codexItemCallTypes[nodes[i].NativeType] {
 			nodes[i].CallFailed = outcomes[nodes[i].CallID]
 		}
 	}

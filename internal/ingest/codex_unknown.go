@@ -170,7 +170,13 @@ func prepareCodexRecordParsed(raw []byte, position UnknownSourcePosition, native
 				return codexPreparedRecord{}, err
 			}
 			delete(payload, "item")
-		} else if nativeType, role, _ := codexItemNativeType(codexItemBody{Type: header.Type}); nativeType == "message" || nativeType == "reasoning" {
+		} else if nativeType, role, _ := codexItemNativeType(codexItemBody{Type: header.Type}); !codexItemIsReadable(nativeType, payload["item"]) {
+			// Text this build cannot read must not become a turn without it.
+			if err := retain("item_body", header.Type, "/payload/item", payload["item"]); err != nil {
+				return codexPreparedRecord{}, err
+			}
+			delete(payload, "item")
+		} else if nativeType == "message" || nativeType == "reasoning" {
 			var item map[string]json.RawMessage
 			if err := json.Unmarshal(payload["item"], &item); err != nil {
 				return codexPreparedRecord{}, err
@@ -191,6 +197,12 @@ func prepareCodexRecordParsed(raw []byte, position UnknownSourcePosition, native
 			item["type"], _ = json.Marshal(nativeType)
 			if len(originalRole) == 0 && role != "" {
 				item["role"], _ = json.Marshal(role)
+			}
+			if content, exists := item["content"]; exists {
+				item["content"], err = codexItemWithResponseBlocks(header.Type, content)
+				if err != nil {
+					return codexPreparedRecord{}, err
+				}
 			}
 			itemRaw, err := json.Marshal(item)
 			if err != nil {

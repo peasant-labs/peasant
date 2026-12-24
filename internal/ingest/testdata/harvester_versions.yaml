@@ -16,7 +16,7 @@ cases:
     indexerOverrides: {claude-code: 31, codex: 24, cursor: 19, strike: 18, opencode: 22, pi: 18, antigravity-cli: 1}
     nativeTargets:
       claude-code: {adapter_version: 6, indexer_version: 33, index_version: 2}
-      codex: {adapter_version: 5, indexer_version: 25, index_version: 2}
+      codex: {adapter_version: 5, indexer_version: 26, index_version: 2}
       opencode: {adapter_version: 7, indexer_version: 23, index_version: 2}
     index: 1
   - name: injected_subset_without_indexers
