@@ -118,7 +118,7 @@ rules:
     web/src/components/session-detail/v2/publish/publishModel.test.ts: 3
     web/src/components/session-detail/v2/publish/publishModel.ts: 1
     web/src/components/session-detail/v2/publish/segmentConsent.test.ts: 3
-    web/src/components/session-detail/v2/publish/useTranscriptPublish.tsx: 40
+    web/src/components/session-detail/v2/publish/useTranscriptPublish.tsx: 37
     web/src/components/sessions/GroupedSessionsSection.tsx: 3
     web/src/components/settings/AutoPublishRules.tsx: 1
     web/src/components/settings/CustomPatterns.tsx: 5
@@ -138,7 +138,6 @@ rules:
     web/src/lib/insights/phase-detection.ts: 5
     web/src/lib/kickstart/model.test.ts: 1
     web/src/lib/kickstart/model.ts: 1
-    web/src/lib/kickstart/useVillageSignIn.ts: 2
     web/src/lib/nav/sections.test.ts: 2
     web/src/lib/navigation/useProjectIdentity.test.ts: 10
     web/src/lib/quality/types.test.ts: 2
@@ -440,7 +439,6 @@ rules:
     web/src/lib/quality/types.ts: 1
     web/src/lib/share/checkingStage.ts: 1
     web/src/lib/share/types.ts: 1
-    web/src/lib/share/villageSignIn.ts: 1
   go-closed-set-literal:
     cmd/peasant/auto_publish_test.go: 14
     cmd/peasant/browsing_startup_test.go: 2

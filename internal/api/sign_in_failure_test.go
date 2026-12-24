@@ -20,6 +20,13 @@ import (
 //go:embed testdata/sign_in_failure.yaml
 var signInFailureYAML []byte
 
+// The words of the fixture that are no cause of the login log.
+const (
+	stepSignedIn = "signed-in"
+	stepNoCause  = "no-cause"
+	stepNoReason = "no-reason"
+)
+
 type signInFailureStep struct {
 	Start  string `yaml:"start"`
 	End    string `yaml:"end"`
@@ -112,9 +119,9 @@ func (l *endedLogins) run(step signInFailureStep) {
 		}
 		want := schema.SyncAuthResponse{LoginFailure: schema.SyncLoginFailure(step.Read)}
 		switch step.Read {
-		case "none":
+		case stepNoReason:
 			want.LoginFailure = ""
-		case "signed-in":
+		case stepSignedIn:
 			want = schema.SyncAuthResponse{Authenticated: true, Username: "wren", VillageURL: "https://online.example", VillageConfigured: true}
 		}
 		if got != want {
@@ -132,10 +139,10 @@ func (l *endedLogins) ask(handle http.HandlerFunc, method string, route defaults
 // ended is what a login returns when it ends with a cause of the fixture.
 func (l *endedLogins) ended(with string) (*auth.Credentials, error) {
 	switch with {
-	case "signed-in":
+	case stepSignedIn:
 		creds := &auth.Credentials{APIKey: "key", KeyID: "id", UserID: "user", Username: "wren", VillageURL: "https://online.example"}
 		return creds, auth.SaveCredentialsFrom(creds, l.hs.Config)
-	case "other", "":
+	case stepNoCause, "":
 		return nil, errors.New("an error with no cause")
 	}
 	return nil, &auth.LoginError{Failure: auth.LoginFailure(with)}
