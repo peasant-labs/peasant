@@ -191,7 +191,7 @@ rules:
     web/src/app/share/ShareWizardClient.redaction-flow.test.tsx: 26
     web/src/app/share/ShareWizardClient.test.tsx: 22
     web/src/app/share/ShareWizardClient.wire-decode.test.tsx: 3
-    web/src/app/share/publishPopupStates.mounted.test.tsx: 28
+    web/src/app/share/publishPopupStates.mounted.test.tsx: 27
     web/src/components/LayoutShell.capabilities.test.tsx: 7
     web/src/components/LocalOfflineNotice.test.tsx: 7
     web/src/components/LocalSidebar.test.tsx: 17
@@ -209,9 +209,9 @@ rules:
     web/src/components/session-detail/v2/SessionDetailV2.lineage.test.tsx: 3
     web/src/components/session-detail/v2/SessionDetailV2.notIndexed.test.tsx: 2
     web/src/components/session-detail/v2/SessionDetailV2.realViewer.test.tsx: 11
-    web/src/components/session-detail/v2/SessionDetailV2.sessionExtras.test.tsx: 8
+    web/src/components/session-detail/v2/SessionDetailV2.sessionExtras.test.tsx: 6
     web/src/components/session-detail/v2/SessionDetailV2.strike.test.tsx: 1
-    web/src/components/session-detail/v2/SessionDetailV2.test.tsx: 19
+    web/src/components/session-detail/v2/SessionDetailV2.test.tsx: 18
     web/src/components/session-detail/v2/canvas/TurnLabelPopover.test.tsx: 38
     web/src/components/session-detail/v2/panels/DetectedPullRequests.test.tsx: 4
     web/src/components/session-detail/v2/publish/manualPublishWithoutPreference.test.tsx: 4

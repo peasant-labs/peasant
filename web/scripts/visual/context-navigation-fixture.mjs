@@ -104,7 +104,7 @@ export function loadContextNavigationFixture() {
     if ([childSessionId, sourceId, parentId, unresolvedChildId].includes(absentTargetId)) throw new Error(`context navigation fixture.unresolved relationship target ${absentTargetId} names a stored session; the unavailable reference case requires an absent target`)
 
     const expected = record(root.expected, 'context navigation fixture.expected')
-    exactFields(expected, ['contextLabel', 'starterLabel', 'starterLinkAction', 'earlierSummary'], 'context navigation fixture.expected')
+    exactFields(expected, ['contextLabel', 'contextLinkAction', 'starterLabel', 'starterLinkAction', 'earlierSummary'], 'context navigation fixture.expected')
 
     return Object.freeze({
       projectHash,
@@ -121,6 +121,7 @@ export function loadContextNavigationFixture() {
       unresolvedOpening: openingTurn(unresolved, 'context navigation fixture.unresolved'),
       absentTargetId,
       contextLabel: requiredString(expected, 'contextLabel', 'context navigation fixture.expected'),
+      contextLinkAction: requiredString(expected, 'contextLinkAction', 'context navigation fixture.expected'),
       starterLabel: requiredString(expected, 'starterLabel', 'context navigation fixture.expected'),
       starterLinkAction: requiredString(expected, 'starterLinkAction', 'context navigation fixture.expected'),
       earlierSummary: requiredString(expected, 'earlierSummary', 'context navigation fixture.expected'),

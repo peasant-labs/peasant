@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import YAML from 'yaml';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
-import { SessionDetailV2 } from './SessionDetailV2';
+import { SESSION_DETAIL_ACTIONS, SessionDetailV2 } from './SessionDetailV2';
 
 // The session's commits ride into the shared viewer's own git shape, so this
 // suite mounts the REAL viewer and asserts what a reader sees: the header commit
@@ -155,12 +155,11 @@ describe('transcript utility actions', () => {
       await waitFor(() => expect(view.container.querySelector('.txn-app')).toBeInTheDocument());
       const bar = await screen.findByRole('group', { name: 'publish' });
       expect(within(bar).queryByRole('button', { name: 'more' })).not.toBeInTheDocument();
-      expect(within(bar).queryByRole('button', { name: 'copy transcript' })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'more' }));
       if (entry.action === 'transcript') {
-        fireEvent.click(screen.getByRole('button', { name: 'copy transcript' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: SESSION_DETAIL_ACTIONS.CopyMarkdown }));
         expect(writeText).toHaveBeenCalledWith(expect.stringContaining('add the canvas row'));
       } else {
-        fireEvent.click(screen.getByRole('button', { name: 'more' }));
         fireEvent.click(screen.getByRole('menuitem', { name: 'copy link' }));
         expect(writeText).toHaveBeenCalledWith(expect.stringContaining(SESSION_ID));
       }

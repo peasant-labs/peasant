@@ -69,7 +69,7 @@ const FIXTURE = loadContextNavigationFixture()
 
 /** Feature bytes only this change introduces, located in the binary + served chunk. */
 const FEATURE_BYTES = ['peasant:transcript-reading:']
-const LINK_ACTION = 'open current session'
+const LINK_ACTIONS = [FIXTURE.contextLinkAction, FIXTURE.starterLinkAction]
 const SEARCH_TEXT = 'durable'
 const FONTS = [
   '400 16px "Atkinson Hyperlegible"', '700 16px "Atkinson Hyperlegible"',
@@ -307,7 +307,7 @@ async function runTheme(browser, theme, chunkPath, gate, evidence) {
     if (rows[0].label !== FIXTURE.contextLabel || rows[1].label !== FIXTURE.starterLabel) {
       throw fail('rendering the child context rows', `labels ${JSON.stringify(rows.map((row) => row.label))} are not ${JSON.stringify([FIXTURE.contextLabel, FIXTURE.starterLabel])}`)
     }
-    if (rows.some((row) => row.link !== LINK_ACTION)) throw fail('rendering the child context rows', `link controls ${JSON.stringify(rows.map((row) => row.link))} are not ${JSON.stringify(LINK_ACTION)}`)
+    if (rows.some((row, at) => row.link !== LINK_ACTIONS[at])) throw fail('rendering the child context rows', `link controls ${JSON.stringify(rows.map((row) => row.link))} are not ${JSON.stringify(LINK_ACTIONS)}`)
 
     // The recorded teammate identity leads the prelude, and the parent link
     // beside it opens the exact stored parent. Both are local read evidence the

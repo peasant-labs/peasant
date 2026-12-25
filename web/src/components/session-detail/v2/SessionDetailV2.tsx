@@ -97,13 +97,13 @@ export const SessionDetailTestId = Object.freeze({
   AdapterVersion: closed('session-adapter-version', 'session-adapter-version'),
 } as const);
 
-/** What the page says when "copy transcript" copied nothing. */
+/** What the page says when "copy as markdown" copied nothing. */
 const COPY_UNREAD = 'could not read the whole session, so nothing was copied. try again.';
 const COPY_REFUSED = 'the browser did not allow the copy. try again.';
 
 /** Shared button/menu labels for the copy, progressive subagent paging and JSON download. */
 export const SESSION_DETAIL_ACTIONS = Object.freeze({
-  CopyTranscript: 'copy transcript',
+  CopyMarkdown: 'copy as markdown',
   DownloadJson: 'download json',
   LoadMoreSubagents: 'load more subagents',
 } as const);
@@ -283,7 +283,8 @@ interface SharedSessionState {
   copyLink: () => void;
   downloadJson: () => void;
   downloadingJson: boolean;
-  moreItems: MenuItem[];
+  /** The header menu's items. Each reader copies the turns it holds. */
+  moreItems: (copyMarkdown: () => void) => MenuItem[];
   dropPublishRequest: () => void;
   theme: ReturnType<typeof useTheme>['theme'];
   transcriptHostRef: (el: HTMLElement | null) => void;
@@ -423,8 +424,9 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
       });
   }, [sessionId, expectedRevision, toast]);
 
-  const moreItems = useMemo<MenuItem[]>(() => [
+  const moreItems = useCallback((copyMarkdown: () => void): MenuItem[] => [
     { label: 'copy link', icon: LinkIcon, onSelect: copyLink },
+    { label: SESSION_DETAIL_ACTIONS.CopyMarkdown, icon: Copy, onSelect: copyMarkdown },
     { label: SESSION_DETAIL_ACTIONS.DownloadJson, icon: Download, onSelect: downloadJson, disabled: downloadingJson },
   ], [copyLink, downloadJson, downloadingJson]);
 
@@ -776,7 +778,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     turnCount: detail?.turnCount,
     coverage: publishCoverage,
     loaded: detail != null,
-    moreItems,
+    moreItems: moreItems(copyMarkdown),
     openOnArrival: routeQuery.publish,
     onArrivalHandled: dropPublishRequest,
     onReindexed: readSessionAgain,
@@ -1017,7 +1019,6 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       targetPosition={initialPosition}
       streamPrelude={streamPrelude}
       publish={publish}
-      copyMarkdown={copyMarkdown}
       selectSource={selectSource}
       graphTurns={graphTurns}
       wholeDocument={wholeDocument}
@@ -1139,7 +1140,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
     turnCount: detail.turnCount,
     coverage: { loadedSegments: 1, totalSegments: 1 },
     loaded: true,
-    moreItems,
+    moreItems: moreItems(copyMarkdown),
     openOnArrival: routeQuery.publish,
     onArrivalHandled: dropPublishRequest,
     onReindexed: refreshDetail,
@@ -1223,7 +1224,6 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
       targetPosition={initialPosition}
       streamPrelude={streamPrelude}
       publish={publish}
-      copyMarkdown={copyMarkdown}
       selectSource={selectSource}
       graphTurns={displayTurns ?? turns}
       computeGraphData={() => ({ toolVMsByTurn, phases, annotations })}
@@ -1242,7 +1242,6 @@ interface SessionDetailViewerBodyProps extends SharedSessionState {
   targetPosition: TranscriptInitialPosition | null | undefined;
   streamPrelude: React.ReactNode;
   publish: ReturnType<typeof useTranscriptPublish>;
-  copyMarkdown: () => void;
   selectSource: (source: UnverifiedPullRequestSource) => void;
   graphTurns: TurnDetail[];
   /** The read of the whole session; absent when the page already holds all of it. */
@@ -1294,7 +1293,6 @@ function SessionDetailViewerBody({
   targetPosition: initialPosition,
   streamPrelude,
   publish,
-  copyMarkdown,
   selectSource,
   graphTurns,
   wholeDocument,
@@ -1313,14 +1311,6 @@ function SessionDetailViewerBody({
   };
 
   const headerActions = publish.bar;
-  const utilityActions = (
-    <>
-      <button type="button" className="btn btn-ghost btn-sm" onClick={copyMarkdown} aria-label={SESSION_DETAIL_ACTIONS.CopyTranscript}>
-        <Copy size={14} aria-hidden="true" />
-      </button>
-      {publish.utilities}
-    </>
-  );
 
   return (
     <>
@@ -1383,7 +1373,7 @@ function SessionDetailViewerBody({
             }}
             streamPrelude={streamPrelude}
             headerActions={headerActions}
-            utilityActions={utilityActions}
+            utilityActions={publish.utilities}
             pullRequests={
               unverifiedPullRequests !== undefined ? (
                 <UnverifiedPullRequests pullRequests={unverifiedPullRequests} onSourceSelect={selectSource} />
@@ -1441,6 +1431,7 @@ function SessionDetailViewerBody({
                   <TurnLabelPopover
                     sessionId={sessionId}
                     entryIndex={recorded}
+                    turnLabel={turn.numberAbsent ? undefined : turn.label}
                     types={entryTypes}
                     savedLabels={saved}
                     onSaved={addLabel}

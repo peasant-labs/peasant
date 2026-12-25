@@ -208,6 +208,7 @@ unresolved:
       evidence: native_typed
 expected:
   contextLabel: context inherited from
+  contextLinkAction: open the earlier session
   starterLabel: started by
-  starterLinkAction: open current session
+  starterLinkAction: open the parent session
   earlierSummary: uncertain ownership

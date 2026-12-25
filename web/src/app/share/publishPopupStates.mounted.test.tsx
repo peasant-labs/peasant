@@ -748,7 +748,6 @@ describe.each(fixture.cases)('publish state $name on /projects/[name]/[id]', (en
     await screen.findByRole('group', { name: 'publish' }, WAIT);
     expect(bar().closest('.txn-actions')).not.toBeNull();
     expect(within(bar()).queryByRole('button', { name: 'more' })).not.toBeInTheDocument();
-    expect(within(bar()).queryByRole('button', { name: 'copy transcript' })).not.toBeInTheDocument();
 
     if ('alert' in entry.expect.bar) await within(bar()).findByRole('alert', {}, WAIT);
     else await waitFor(() => expect(bar().querySelector('.pub-state')).not.toBeNull(), WAIT);
@@ -980,7 +979,9 @@ describe('a running publish, in the popup', () => {
     await waitFor(() => expect(within(dialog()).getByRole('button', { name: PopupControl.Cancelling })).toHaveAttribute('aria-disabled', 'true'), WAIT);
     server.jobs = [];
     server.answer({ status: 200, json: stoppedBeforeSent });
-    await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent(new RegExp(`^stopped while sending the content: ${UNSENT}\\.$`)), WAIT);
+    await waitFor(() => expect(within(dialog()).getByText(new RegExp(`^stopped while sending the content: ${UNSENT}\\.$`)).closest('[role="status"]')).not.toBeNull(), WAIT);
+    // the reader asked for this stop, so it is no alert
+    expect(within(dialog()).queryByRole('alert')).not.toBeInTheDocument();
     expect({ stops: server.stops, rules: server.ruleWrites }).toEqual({ stops: 1, rules: 0 });
   }, 15000);
 
@@ -995,7 +996,7 @@ describe('a running publish, in the popup', () => {
     await user.click(within(dialog()).getByRole('button', { name: PopupControl.Cancel }));
     await waitFor(() => expect(server.stops).toBe(2), WAIT);
     server.answer({ status: 200, json: stoppedBeforeSent });
-    await waitFor(() => expect(within(dialog()).getByRole('alert')).toHaveTextContent(UNSENT), WAIT);
+    await waitFor(() => expect(dialog()).toHaveTextContent(UNSENT), WAIT);
   }, 15000);
 
   it('says why a cancel did not work, and can cancel again', async () => {

@@ -11,3 +11,9 @@ copy:
   - every turn is loaded and the read fails, so nothing is copied
   - turns are missing and the read fails, so nothing is copied
   - the browser refuses the copy
+labels:
+  - a second press on the button closes the box
+  - escape closes the box
+  - cancel closes the box
+  - a click elsewhere closes the box and keeps the focus there
+  - a saved label goes to the turn's recorded index

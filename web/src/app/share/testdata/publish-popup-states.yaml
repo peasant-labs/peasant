@@ -136,7 +136,7 @@ cases:
     push: published
     steps: []
     expect:
-      bar: { state: published, text: 'published to 2 collectives', action: publish }
+      bar: { state: published, text: 'published to 2 collectives', action: update }
       popup: null
 
   - name: up-to-date-public
@@ -147,7 +147,7 @@ cases:
     push: published
     steps: []
     expect:
-      bar: { state: published, text: 'published, public', action: publish }
+      bar: { state: published, text: 'published, public', action: update }
       popup: null
 
   - name: up-to-date-private
@@ -158,7 +158,7 @@ cases:
     push: published
     steps: []
     expect:
-      bar: { state: published, text: 'published, private', action: publish }
+      bar: { state: published, text: 'published, private', action: update }
       popup: null
 
   - name: new-turns
@@ -169,7 +169,7 @@ cases:
     push: published
     steps: []
     expect:
-      bar: { state: new-turns, text: needs update, action: publish }
+      bar: { state: new-turns, text: needs update, action: update }
       popup: null
 
   - name: auto-publish-on
@@ -180,7 +180,7 @@ cases:
     push: published
     steps: []
     expect:
-      bar: { state: auto-publish, text: 'automatic publishing on, Acme Platform', action: publish }
+      bar: { state: auto-publish, text: 'automatic publishing on, Acme Platform', action: update }
       popup: null
 
   - name: unpublished-outside-ingestion-selection
@@ -329,7 +329,7 @@ cases:
     push: published
     steps: [open, publish]
     expect:
-      bar: { state: published, text: 'published to 2 collectives', action: publish }
+      bar: { state: published, text: 'published to 2 collectives', action: update }
       popup:
         heading: published
         texts: [village.peasantlabs.org/transcripts/, Acme Platform and Acme Company can read it., 'link it to pull request #42 in acme/ingest-api', /peasant attach]
@@ -344,7 +344,7 @@ cases:
     push: approval
     steps: [open, add ML Reading Group, publish]
     expect:
-      bar: { state: published, text: 'published to 2 collectives', action: publish }
+      bar: { state: published, text: 'published to 2 collectives', action: update }
       popup:
         heading: published
         texts: [Acme Platform and Acme Company can read it., ML Reading Group shows it once its owner approves.]
@@ -359,7 +359,7 @@ cases:
     push: stopped:Acme Company
     steps: [open, publish]
     expect:
-      bar: { state: published, text: 'published to 1 collective', action: publish }
+      bar: { state: published, text: 'published to 1 collective', action: update }
       popup:
         heading: publish “{title}”
         texts: ['stopped while sharing it with Acme Company: sharing with this collective failed, so it cannot read the transcript.']
@@ -374,7 +374,7 @@ cases:
     push: published
     steps: [open, add ML Reading Group]
     expect:
-      bar: { state: new-turns, text: needs update, action: publish }
+      bar: { state: new-turns, text: needs update, action: update }
       popup:
         heading: update “{title}”
         texts: [what changed, 3 new turns since you published, ML Reading Group, an owner approves first, removing a collective takes the transcript back from it., adds ML Reading Group · removes nothing, nothing leaves your machine until you update.]
@@ -389,7 +389,7 @@ cases:
     push: published
     steps: [open, publish]
     expect:
-      bar: { state: published, text: 'published to 1 collective', action: publish }
+      bar: { state: published, text: 'published to 1 collective', action: update }
       popup:
         heading: updated
         texts: [Acme Platform can read it., village.peasantlabs.org/transcripts/]
@@ -419,7 +419,7 @@ cases:
     push: published
     steps: [open, connect]
     expect:
-      bar: { state: new-turns, text: needs update, action: publish }
+      bar: { state: new-turns, text: needs update, action: update }
       popup:
         heading: update “{title}”
         texts: [3 new turns since you published, Acme Platform]
@@ -434,7 +434,7 @@ cases:
     push: published
     steps: [open]
     expect:
-      bar: { state: published, text: 'published, public', action: publish }
+      bar: { state: published, text: 'published, public', action: update }
       popup:
         heading: update “{title}”
         texts: ['it is public, so anyone can read it.']
@@ -449,7 +449,7 @@ cases:
     push: published
     steps: [open]
     expect:
-      bar: { state: published, text: 'published to 2 collectives', action: publish }
+      bar: { state: published, text: 'published to 2 collectives', action: update }
       popup:
         heading: update “{title}”
         texts: [no new turns since you published, Acme Platform, Acme Company]
@@ -464,7 +464,7 @@ cases:
     push: published
     steps: [open, add Acme Company, publish]
     expect:
-      bar: { state: published, text: 'published to 2 collectives', action: publish }
+      bar: { state: published, text: 'published to 2 collectives', action: update }
       popup:
         heading: updated
         texts: [Acme Platform and Acme Company can read it., village.peasantlabs.org/transcripts/]
@@ -479,7 +479,7 @@ cases:
     push: published
     steps: [open, remove Acme Platform, publish]
     expect:
-      bar: { state: published, text: 'published to 1 collective', action: publish }
+      bar: { state: published, text: 'published to 1 collective', action: update }
       popup:
         heading: updated
         texts: [Acme Company can read it., village.peasantlabs.org/transcripts/]
@@ -494,7 +494,7 @@ cases:
     push: published
     steps: [open, remove Acme Platform, publish]
     expect:
-      bar: { state: published, text: 'published to 1 collective', action: publish }
+      bar: { state: published, text: 'published to 1 collective', action: update }
       popup:
         heading: updated
         texts: [Acme Company can read it., village.peasantlabs.org/transcripts/]
@@ -509,7 +509,7 @@ cases:
     push: stopped-once:Acme Company
     steps: [open, publish, remove Acme Platform, retry]
     expect:
-      bar: { state: published, text: 'published to 1 collective', action: publish }
+      bar: { state: published, text: 'published to 1 collective', action: update }
       popup:
         heading: published
         texts: [Acme Company can read it., village.peasantlabs.org/transcripts/]
@@ -524,7 +524,7 @@ cases:
     push: stopped:Acme Company
     steps: [open, publish, rescan]
     expect:
-      bar: { state: published, text: 'published to 1 collective', action: publish }
+      bar: { state: published, text: 'published to 1 collective', action: update }
       popup:
         heading: publish “{title}”
         texts: ['the scan failed. the local scan could not read this session: open the Peasant log for the cause.']
@@ -539,7 +539,7 @@ cases:
     push: skipped:Acme Company
     steps: [open, publish]
     expect:
-      bar: { state: published, text: 'published to 1 collective', action: publish }
+      bar: { state: published, text: 'published to 1 collective', action: update }
       popup:
         heading: publish “{title}”
         texts: ['stopped while sharing it with']
@@ -614,7 +614,7 @@ cases:
     push: published
     steps: [open]
     expect:
-      bar: { state: new-turns, text: needs update, action: publish }
+      bar: { state: new-turns, text: needs update, action: update }
       popup:
         heading: update “{title}”
         texts: [reading who can read it online]
@@ -719,7 +719,7 @@ cases:
     push: published
     steps: [open, remove Acme Platform, publish]
     expect:
-      bar: { state: published, text: 'published, private', action: publish }
+      bar: { state: published, text: 'published, private', action: update }
       popup:
         heading: updated
         texts: ["only you can read it.", village.peasantlabs.org/transcripts/]
@@ -734,7 +734,7 @@ cases:
     push: approval
     steps: [open, remove Acme Platform, remove Acme Company, add ML Reading Group, publish]
     expect:
-      bar: { state: published, text: 'published, private', action: publish }
+      bar: { state: published, text: 'published, private', action: update }
       popup:
         heading: published
         texts: [only you can read it., ML Reading Group shows it once its owner approves.]

@@ -304,7 +304,7 @@ export function oneLine(text: string, limit = 220): string {
 
 export type PublishOutcome =
   /** `detail` is the server's whole reason, for details only. */
-  | { kind: 'stopped'; stoppedAt: string; detail?: string }
+  | { kind: 'stopped'; stoppedAt: string; detail?: string; /** The person asked for this stop. */ cancelled?: boolean }
   | {
     kind: 'done' | 'waits-approval';
     done: {
@@ -357,25 +357,28 @@ export function publishOutcome(options: {
   /** The collectives the push asked to add. */
   requestedAdds: readonly string[];
   fallbackUrl?: string;
+  /** The person stopped this push. */
+  cancelled?: boolean;
 }): PublishOutcome {
-  const { response, sessionId, names, audienceBefore, audienceAfter, requestedAdds, fallbackUrl } = options;
+  const { response, sessionId, names, audienceBefore, audienceAfter, requestedAdds, fallbackUrl, cancelled } = options;
+  const stopped = (at: { stoppedAt: string; detail?: string }): PublishOutcome => ({ kind: 'stopped', ...at, cancelled });
   const result = response.sessions.find((session) => session.sessionId === sessionId);
-  if (!result) return { kind: 'stopped', stoppedAt: 'reading the answer from peasant online' };
+  if (!result) return stopped({ stoppedAt: 'reading the answer from peasant online' });
   const steps = result.steps ?? [];
   if (result.status === SchemaSyncPushSessionStatus.Held) {
     const reason = steps.find((step) => step.step === SchemaSyncPushStep.Content)?.reason;
-    return { kind: 'stopped', stoppedAt: stepWithReason('waiting for this session’s ingest to finish', reason), detail: reason || undefined };
+    return stopped({ stoppedAt: stepWithReason('waiting for this session’s ingest to finish', reason), detail: reason || undefined });
   }
   if (result.status === SchemaSyncPushSessionStatus.Error) {
     const failed = steps.find((step) => step.outcome === SchemaSyncPushStepOutcome.Failed);
-    if (failed) return { kind: 'stopped', ...stepLine(failed, names) };
+    if (failed) return stopped(stepLine(failed, names));
     // Nothing failed and steps are left: the person stopped it after its content was online.
     const left = steps.filter((step) => step.outcome === SchemaSyncPushStepOutcome.NotAttempted);
-    if (left.length > 0) return { kind: 'stopped', stoppedAt: `publishing: it is online. not done: ${left.map((step) => stepSubject(step, names)).join(', ')}`, detail: result.error || undefined };
-    return { kind: 'stopped', stoppedAt: stepWithReason('publishing', result.error), detail: result.error || undefined };
+    if (left.length > 0) return stopped({ stoppedAt: `publishing: it is online. not done: ${left.map((step) => stepSubject(step, names)).join(', ')}`, detail: result.error || undefined });
+    return stopped({ stoppedAt: stepWithReason('publishing', result.error), detail: result.error || undefined });
   }
   const url = result.transcriptUrl ?? fallbackUrl;
-  if (!url) return { kind: 'stopped', stoppedAt: 'reading the transcript’s link' };
+  if (!url) return stopped({ stoppedAt: 'reading the transcript’s link' });
 
   let readers: LocalPublicationAudienceMember[];
   let pending: LocalPublicationAudienceMember[];

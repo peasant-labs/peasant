@@ -36,6 +36,8 @@ interface TurnLabelPopoverProps {
   sessionId: string;
   /** The turn's entry index (turn.index) — used as targetEntryIndex. */
   entryIndex: number;
+  /** The number the transcript prints on the turn, "1a". Absent for a turn without one. */
+  turnLabel?: string;
   /** All annotation types fetched from the backend (unfiltered). */
   types: AnnotationType[];
   /** This turn's already-saved labels (any type), used to prefill the outcome
@@ -72,6 +74,9 @@ function flagStoredToUi(storedFlag: string): string {
   return FLAG_STORED_TO_UI[storedFlag] ?? storedFlag;
 }
 
+/** The name of the button that opens the label box. */
+export const LABEL_THIS_TURN = 'Label this turn';
+
 /**
  * Per-turn labeling affordance: the restored outcome+flag modal composing the design
  * system's canonical `TranscriptLabelPopover`, plus a secondary "more labels"
@@ -84,6 +89,7 @@ function flagStoredToUi(storedFlag: string): string {
 export function TurnLabelPopover({
   sessionId,
   entryIndex,
+  turnLabel,
   types,
   savedLabels,
   onSaved,
@@ -94,6 +100,7 @@ export function TurnLabelPopover({
       <OutcomeFlagPopover
         sessionId={sessionId}
         entryIndex={entryIndex}
+        turnLabel={turnLabel}
         savedLabels={savedLabels}
         onSaved={onSaved}
         className={className}
@@ -116,6 +123,7 @@ export function TurnLabelPopover({
 interface OutcomeFlagPopoverProps {
   sessionId: string;
   entryIndex: number;
+  turnLabel?: string;
   savedLabels?: SavedTurnLabel[];
   onSaved: (label: SavedTurnLabel) => void;
   className?: string;
@@ -124,6 +132,7 @@ interface OutcomeFlagPopoverProps {
 function OutcomeFlagPopover({
   sessionId,
   entryIndex,
+  turnLabel,
   savedLabels,
   onSaved,
   className,
@@ -170,7 +179,6 @@ function OutcomeFlagPopover({
       });
       // Close on success, matching the DS mockup's save-then-dismiss flow.
       setOpen(false);
-      triggerRef.current?.focus();
     } catch (e) {
       // `TranscriptLabelPopover` has no error slot of its own (it is a dumb,
       // host-agnostic component); keep the trigger's own popover CLOSED but
@@ -182,7 +190,6 @@ function OutcomeFlagPopover({
           : `Saving the turn ${entryIndex} outcome/flag label failed with a non-Error rejection from saveTurnLabels in TurnLabelPopover.handleSave.`,
       );
       setOpen(false);
-      triggerRef.current?.focus();
     } finally {
       setSaving(false);
     }
@@ -193,7 +200,7 @@ function OutcomeFlagPopover({
       <button
         ref={triggerRef}
         type="button"
-        aria-label="Label this turn"
+        aria-label={LABEL_THIS_TURN}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => {
@@ -208,25 +215,20 @@ function OutcomeFlagPopover({
         <Tag aria-hidden="true" />
         label
       </button>
-      {/* `TranscriptLabelPopover`'s `.txn-label-scrim` is `position:absolute;
-          inset:0` — the design system's own canonical usage mounts it as a
-          direct child of the composite's full-viewport root, NOT inside a
-          small `position:relative` trigger anchor (which would clip/misplace
-          the scrim to the trigger's own tiny box). Portal to `document.body`
-          so it resolves against the viewport here too, matching the oracle's
-          centered-dialog fidelity. */}
+      {/* The box opens beside the button, in the browser's top layer, and follows it. It gives focus
+          back to the button by itself, except after a click outside, which keeps the reader's place.
+          The portal keeps its block markup out of this inline row. */}
       {open && typeof document !== 'undefined' && createPortal(
         <TranscriptLabelPopover
           turnId={entryIndex}
+          turnLabel={turnLabel}
+          anchorRef={triggerRef}
           current={current}
           onSave={(outcome, flag) => {
             if (saving) return;
             void handleSave(outcome, flag);
           }}
-          onClose={() => {
-            setOpen(false);
-            triggerRef.current?.focus();
-          }}
+          onClose={() => setOpen(false)}
         />,
         document.body,
       )}

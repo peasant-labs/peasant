@@ -93,9 +93,9 @@ export const GLOSSARY = {
       'The slice of the conversation in view — the whole thing, one request, or only what touched a given file or change. Clear it to see everything.',
   },
   coverage: {
-    term: 'AI-built files',
+    term: 'files from sessions',
     short:
-      'How much of this code was last edited during a recorded AI conversation. The rest predates recording, or was edited outside this tool.',
+      'How much of this code was last edited in an indexed session. The rest is older than your indexed sessions, or was edited outside peasant.',
   },
 
   // --- the map / structure layer -------------------------------------------
@@ -146,7 +146,7 @@ export const GLOSSARY = {
   },
   unrecorded: {
     term: 'updates without a saved conversation',
-    short: 'Saved updates with no AI conversation captured — likely written by hand, or recorded outside this tool.',
+    short: 'Saved updates with no indexed session, likely written by hand or made outside peasant.',
   },
 
   // --- metrics -------------------------------------------------------------
