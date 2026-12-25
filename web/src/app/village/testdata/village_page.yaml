@@ -26,10 +26,10 @@ cases:
       - expectControl: {role: button, name: log in with github, disabled: false}
   - name: a-log-in-that-fails-says-why
     server:
-      "POST /api/v1/sync/login": {status: 500, body: {error: could not open the browser to sign in}}
+      "POST /api/v1/sync/login": {status: 500, body: {error: could not open the browser to log in}}
     steps:
       - click: log in with github
-      - expectText: ["login didn't finish:", could not open the browser to sign in]
+      - expectText: ["login didn't finish:", could not open the browser to log in]
       - expectControl: {role: button, name: try again, disabled: false}
   - name: a-login-that-cannot-be-read-shows-the-saved-observations
     server:

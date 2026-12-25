@@ -33,7 +33,7 @@ export function SignInState({ signIn }: { signIn: VillageSignIn }) {
     <>
       {signIn.waiting && (
         <p className="ks-help" role="status">
-          finish signing in on the page that opened in your browser.{signIn.slow && ` ${SETUP_COPY.logInSlow}`}
+          finish logging in on the page that opened in your browser.{signIn.slow && ` ${SETUP_COPY.logInSlow}`}
         </p>
       )}
       {signIn.failure !== null && (

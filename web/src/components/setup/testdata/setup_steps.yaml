@@ -78,12 +78,12 @@ cases:
 
   - name: a-log-in-that-fails-goes-back-to-local-and-says-why
     server:
-      "POST /api/v1/sync/login": {status: 500, body: {error: could not open the browser to sign in}}
+      "POST /api/v1/sync/login": {status: 500, body: {error: could not open the browser to log in}}
     steps:
       - click: start setup
       - choose: online
       - click: log in with github
-      - expectText: ["login didn't finish:", could not open the browser to sign in]
+      - expectText: ["login didn't finish:", could not open the browser to log in]
       - expectControl: {role: radio, name: local, checked: true}
       - expectControl: {role: button, name: try again}
       - expectControl: {role: button, name: next, disabled: false}

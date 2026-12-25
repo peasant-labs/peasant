@@ -26,7 +26,7 @@ func BuildUserCommand() *cobra.Command {
 		Long: `Inspect this data directory's permanent local owner and its append-only
 claim log.
 
-A claim assigns local sessions and annotations to the signed-in peasant online
+A claim assigns local sessions and annotations to the logged-in peasant online
 account. Claims append a new entry; they never rewrite earlier entries. Pulled
 transcripts and pulled annotations are foreign and are never claimed.
 
@@ -155,7 +155,7 @@ func buildUserShowCommand() *cobra.Command {
 log, and how many local sessions and annotations carry an owner.
 
 This reads local state only. It needs no peasant online login and makes no
-network request, so a signed-out report is still a successful report. Pass
+network request, so a logged-out report is still a successful report. Pass
 --before with a previous nextBefore value to read an older page.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -171,9 +171,9 @@ func buildUserClaimCommand() *cobra.Command {
 	var all, yes, jsonOutput bool
 	cmd := &cobra.Command{
 		Use:          "claim",
-		Short:        "Claim local sessions and annotations for the signed-in account",
+		Short:        "Claim local sessions and annotations for the logged-in account",
 		SilenceUsage: true,
-		Long: `Claim this data directory's local sessions and annotations for the signed-in
+		Long: `Claim this data directory's local sessions and annotations for the logged-in
 peasant online account.
 
 By default only unclaimed artifacts are claimed. --all is an explicit

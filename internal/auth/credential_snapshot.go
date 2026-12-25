@@ -17,7 +17,7 @@ const credentialLockTimeout = 30 * time.Second
 
 // ErrSignedOut means no valid selected credentials exist. Callers must not
 // fall back to another account's private cache or initiate login implicitly.
-var ErrSignedOut = errors.New("selected peasant online account is signed out; sign in to inspect private collective observations, or use unfiltered local transcript inventory without credentials")
+var ErrSignedOut = errors.New("selected peasant online account is logged out; log in to inspect private collective observations, or use unfiltered local transcript inventory without credentials")
 
 // ErrCredentialsChanged refuses installation of a response obtained with an
 // earlier credential generation, even after switching back to the same user.
@@ -55,7 +55,7 @@ func CaptureCredentials(ctx context.Context, configHome string) (CredentialSnaps
 		}
 		var credentials Credentials
 		if err := json.Unmarshal(raw, &credentials); err != nil {
-			return fmt.Errorf("capture credentials: decode selected profile: %w; no observations were read; sign in again to repair the credential file", err)
+			return fmt.Errorf("capture credentials: decode selected profile: %w; no observations were read; log in again to repair the credential file", err)
 		}
 		if !credentials.IsValid() {
 			return ErrSignedOut

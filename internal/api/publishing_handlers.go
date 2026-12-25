@@ -282,7 +282,7 @@ func (h *publishingHandler) handleVillageCollectives(w http.ResponseWriter, r *h
 	creds := h.signedIn()
 	if creds == nil {
 		writeAPIError(w, http.StatusUnauthorized,
-			"The Village collectives could not be listed because this computer is not signed in to Village. Nothing was read. Sign in with 'peasant village login' or from the publish popup, then retry.",
+			"The Village collectives could not be listed because this computer is not logged in to Village. Nothing was read. Log in with 'peasant village login' or from the publish popup, then retry.",
 			villageSignedOutCode)
 		return
 	}
@@ -390,7 +390,7 @@ func writeVillageReadError(w http.ResponseWriter, what string, err error) {
 	var refusal *village.StatusError
 	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusUnauthorized {
 		writeAPIError(w, http.StatusUnauthorized,
-			what+" because Village refused this computer's credential: "+refusal.Message+". Nothing was read. Sign in to Village again, then retry.",
+			what+" because Village refused this computer's credential: "+refusal.Message+". Nothing was read. Log in to Village again, then retry.",
 			villageSignedOutCode)
 		return
 	}

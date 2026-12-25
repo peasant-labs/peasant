@@ -49,7 +49,7 @@ cases:
       - click: continue
       - expectText: [log in now to choose a default sharing visibility?]
       - expectFoot: {end: ["no", "yes"], primary: "yes"}
-      - expectInBody: {text: [log in now to choose a default sharing visibility?, connecting signs this computer in], noButtons: ["yes", "no"]}
+      - expectInBody: {text: [log in now to choose a default sharing visibility?, connecting logs this computer in], noButtons: ["yes", "no"]}
       - expectControl: {role: button, name: continue, present: false}
 
   - name: choice-stop-keeps-continue
@@ -80,7 +80,7 @@ cases:
     steps:
       - focusButton: "yes"
       - click: "yes"
-      - expectInBody: {text: [finish signing in on the page that opened in your browser]}
+      - expectInBody: {text: [finish logging in on the page that opened in your browser]}
       # `stop waiting` comes first; both answers are disabled and `yes` is busy.
       - expectFoot: {end: [stop waiting, "no", "yes"], primary: "yes", tabOrder: [stop waiting]}
       - expectControl: {role: button, name: "yes", disabled: true}
@@ -92,17 +92,17 @@ cases:
       - expectControl: {role: button, name: "yes", disabled: false}
       # `stop waiting` went away under the focus: it returned to `yes`.
       - expectFocus: "yes"
-      - expectNoText: [finish signing in on the page that opened in your browser]
+      - expectNoText: [finish logging in on the page that opened in your browser]
       # Nothing was recorded.
       - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 0}
 
   - name: failed-sign-in-keeps-the-alert-in-the-body
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
-      "POST /api/v1/sync/login": {status: 500, body: {error: could not open the browser to sign in}}
+      "POST /api/v1/sync/login": {status: 500, body: {error: could not open the browser to log in}}
     steps:
       - click: "yes"
-      - expectInBody: {alert: could not open the browser to sign in, noButtons: ["yes", "no"]}
+      - expectInBody: {alert: could not open the browser to log in, noButtons: ["yes", "no"]}
       - expectFoot: {end: ["no", "yes"], primary: "yes"}
       - expectControl: {role: button, name: "yes", disabled: false}
       - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 0}

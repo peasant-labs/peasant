@@ -1078,7 +1078,7 @@ func (st *kickstartSessions) connectPlanLocked(sess *kickstartSession, answer sc
 	case schema.LocalKickstartConnectAccept:
 		if !facts.villageConnected {
 			return onboarding.ConnectUnanswered, newKickstartError(schema.LocalKickstartErrorConnectNotConnected,
-				"The connect offer cannot be accepted because this computer is not connected to peasant online yet, in internal/api.kickstartSessions.patch. Nothing was changed. Sign in with POST /api/v1/sync/login, wait until GET /api/v1/sync/auth reports authenticated, then accept.")
+				"The connect offer cannot be accepted because this computer is not connected to peasant online yet, in internal/api.kickstartSessions.patch. Nothing was changed. Log in with POST /api/v1/sync/login, wait until GET /api/v1/sync/auth reports authenticated, then accept.")
 		}
 		return onboarding.ConnectConnected, nil
 	default:

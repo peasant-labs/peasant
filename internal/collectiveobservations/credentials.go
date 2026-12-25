@@ -88,7 +88,7 @@ func (s *Service) SelectedCredentials(ctx context.Context) (auth.CredentialSnaps
 	creds := snapshot.Credentials()
 	id, err := uuid.Parse(creds.UserID)
 	if err != nil || id.String() != creds.UserID {
-		return auth.CredentialSnapshot{}, fmt.Errorf("select private collective scope: saved user identity is not a canonical peasant online UUID; no private observations selected; sign in again (unfiltered local inventory remains available): %w", auth.ErrSignedOut)
+		return auth.CredentialSnapshot{}, fmt.Errorf("select private collective scope: saved user identity is not a canonical peasant online UUID; no private observations selected; log in again (unfiltered local inventory remains available): %w", auth.ErrSignedOut)
 	}
 	if _, err := auth.NormalizeVillageURL(creds.VillageURL); err != nil {
 		return auth.CredentialSnapshot{}, err
@@ -133,7 +133,7 @@ func (s *Service) authenticatedSnapshot(ctx context.Context, snapshot auth.Crede
 		return auth.CredentialSnapshot{}, nil, fmt.Errorf("verify collective observation scope before fetching: %w; no new metadata was installed; verify the selected login and retry explicitly", err)
 	}
 	if user.ID.String() != creds.UserID {
-		return auth.CredentialSnapshot{}, nil, fmt.Errorf("verify collective observation scope: auth/me disagrees with the saved stable user UUID; no private metadata was selected or installed; sign in again to select the correct account: %w", auth.ErrSignedOut)
+		return auth.CredentialSnapshot{}, nil, fmt.Errorf("verify collective observation scope: auth/me disagrees with the saved stable user UUID; no private metadata was selected or installed; log in again to select the correct account: %w", auth.ErrSignedOut)
 	}
 	if err := snapshot.WithCurrent(ctx, func() error { return nil }); err != nil {
 		return auth.CredentialSnapshot{}, nil, err

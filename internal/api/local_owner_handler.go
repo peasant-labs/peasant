@@ -236,7 +236,7 @@ func (h *localOwnerHandler) handleClaimLocalOwner(w http.ResponseWriter, r *http
 	}
 	snapshot, err := auth.CaptureCredentials(r.Context(), h.configHome)
 	if errors.Is(err, auth.ErrSignedOut) {
-		writeAPIError(w, http.StatusUnauthorized, "claim local artifacts: this computer is signed out of peasant online; sign in first, then claim; nothing was claimed", "local_owner_signed_out")
+		writeAPIError(w, http.StatusUnauthorized, "claim local artifacts: this computer is logged out of peasant online; log in first, then claim; nothing was claimed", "local_owner_signed_out")
 		return
 	}
 	if err != nil {
@@ -291,7 +291,7 @@ func (h *localOwnerHandler) handleDeclineLocalOwnerPrompt(w http.ResponseWriter,
 	}
 	snapshot, err := auth.CaptureCredentials(r.Context(), h.configHome)
 	if errors.Is(err, auth.ErrSignedOut) {
-		writeAPIError(w, http.StatusUnauthorized, "decline the local ownership prompt: this computer is signed out of peasant online; there is no account scope to decline for", "local_owner_signed_out")
+		writeAPIError(w, http.StatusUnauthorized, "decline the local ownership prompt: this computer is logged out of peasant online; there is no account scope to decline for", "local_owner_signed_out")
 		return
 	}
 	if err != nil {
