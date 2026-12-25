@@ -600,7 +600,7 @@ func (m *PushWizardModel) setSize(width, height int) {
 		body = 1
 	}
 	m.split.SetSize(inner, body)
-	m.confirm.SetSize(inner, kit.ConfirmMinSize.Height)
+	m.confirm.SetSize(min(inner, readingWidth), kit.ConfirmMinSize.Height)
 }
 
 // handleKey resolves one key press against the current page.

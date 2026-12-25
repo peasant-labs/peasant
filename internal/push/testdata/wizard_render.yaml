@@ -123,6 +123,8 @@ assertions:
       - "yes"
       - "no"
     wantMissing:
+      # A page of text wraps. The mark of a cut line means a block is too wide.
+      - "…"
       - "Push to Village"
   - state: selection
     wantContains:
@@ -157,6 +159,7 @@ assertions:
       - "enter continue"
       - "d details"
     wantMissing:
+      - "…"
       - "No raw data will leave your machine"
       - "stored copy"
       - "older rule set"
@@ -167,6 +170,7 @@ assertions:
       - "before it publishes to peasant online"
       - "go back with esc to review one"
     wantMissing:
+      - "…"
       - "No raw data will leave your machine"
       - "stored copy"
       - "older rule set"
@@ -178,12 +182,14 @@ assertions:
       - "publish under CC BY 4.0"
       - "read the privacy notice: https://village.peasantlabs.org/privacy"
     wantMissing:
+      - "…"
       - "No raw data will leave your machine"
   - state: receipt
     wantContains:
       - "publish 3 sessions now?"
       - "nothing is removed from this computer."
     wantMissing:
+      - "…"
       - "Proceed?"
       - "leave this machine"
       - "stay on it"
@@ -191,6 +197,7 @@ assertions:
     wantContains:
       - "left out 6 parts peasant can't read."
     wantMissing:
+      - "…"
       - "counting the parts"
   - state: receipt-unread
     wantContains:
@@ -198,6 +205,7 @@ assertions:
       - "6 parts peasant can't read are left out of what you publish."
       - "nothing is removed from this computer."
     wantMissing:
+      - "…"
       - "counting the parts"
   - state: help
     wantContains:
