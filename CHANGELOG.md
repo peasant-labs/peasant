@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.41.0] - 2026-12-25
+
+- say when sessions were last active in setup, and guide the empty, loading and logged-out pages (#1497)
+- a page per project, a session next to your usual one, and a publish check measured from its start (#1489)
+
 ## [0.40.0] - 2026-12-25
 
 - leave out the parts peasant can't read, and redact exports by default (#1484)
