@@ -26,10 +26,11 @@
 .stg-description { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .stg-load-error { margin: 0 0 var(--sp-3); max-width: var(--measure-prose); color: var(--ink); }
 
+/* Notes, buttons and boxes start where fairtrade's rows and descriptions do. */
 .stg-note,
 .stg-empty {
   margin: 0;
-  padding: var(--sp-3) var(--sp-4);
+  padding: var(--sp-3) var(--card-pad);
   font-family: var(--font-body);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
@@ -51,9 +52,9 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4) 0;
+  padding: var(--sp-3) var(--card-pad) 0;
 }
-.stg-status-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-4); }
+.stg-status-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding: 0 var(--card-pad); }
 .stg-status-line[data-status='idle'] { display: none; }
 .stg-status-line .srow-status { min-width: 0; }
 
@@ -64,7 +65,7 @@
   align-items: center;
   gap: var(--sp-3);
   min-height: var(--row-h-standard);
-  padding: var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--card-pad);
   border-top: var(--bd);
 }
 .stg-pattern-id { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--ink); overflow-wrap: anywhere; }
@@ -77,7 +78,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  margin: var(--sp-3) var(--sp-4);
+  margin: var(--sp-3) var(--card-pad);
   padding: var(--sp-4);
   border: var(--bd);
   background: var(--surface-2);
@@ -102,7 +103,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding: 0 var(--sp-4) var(--sp-3);
+  padding: 0 var(--card-pad) var(--sp-3);
 }
 .stg-rule-repos { flex: 1 1 auto; min-width: 0; }
 .stg-rule-repos > summary,
@@ -188,7 +189,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  margin: var(--sp-3) var(--sp-4);
+  margin: var(--sp-3) var(--card-pad);
   padding: var(--sp-4);
   border: var(--bd-strong);
 }
@@ -226,7 +227,7 @@
   color: var(--ink-2);
 }
 
-.stg-add { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
+.stg-add { padding: var(--sp-3) var(--card-pad) var(--sp-4); }
 
 /* "run setup again" sits under the page title and keeps its own width */
 .stg-page .iu-page-head > .stg-rerun { align-self: flex-start; }
@@ -248,14 +249,8 @@
   .stg-pattern { grid-template-columns: minmax(0, 1fr) auto; }
   .stg-pattern-rule { grid-column: 1 / -1; }
   .stg-readonly-value { text-align: left; }
-  .stg-form { margin-inline: var(--sp-3); padding: var(--sp-3); }
-  .stg-install { margin-inline: var(--sp-3); padding: var(--sp-3); }
-  .stg-rule-foot,
-  .stg-block-head,
-  .stg-status-line,
-  .stg-note,
-  .stg-empty,
-  .stg-add { padding-inline: var(--sp-3); }
+  .stg-form,
+  .stg-install { padding: var(--sp-3); }
 }
 
 

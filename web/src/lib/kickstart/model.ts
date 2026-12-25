@@ -293,7 +293,7 @@ export interface SyncIngestStatus {
    */
   readonly progress: SyncIngestProgress | null;
   /**
-   * The same count for each project, in the list's order; the rows add up to
+   * The same count for each project, in the server's order; the rows add up to
    * `progress`. Empty unless the import was started from a session list, and for
    * one that failed.
    */

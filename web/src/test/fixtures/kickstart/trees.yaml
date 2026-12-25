@@ -11,6 +11,7 @@ requiredNames:
   - folders-gone
   - many-sessions
   - aged
+  - served-oldest-first
 cases:
   - name: forest
     tree:
@@ -95,6 +96,14 @@ cases:
         - {id: orchard-7, parentId: g-orchard, kind: session, state: none, label: orchard session 7, harness: codex, sessionId: orchard-7}
         - {id: orchard-8, parentId: g-orchard, kind: session, state: none, label: orchard session 8, harness: codex, sessionId: orchard-8}
         - {id: orchard-9, parentId: g-orchard, kind: session, state: none, label: orchard session 9, harness: codex, sessionId: orchard-9}
+  - name: served-oldest-first
+    tree:
+      nodes:
+        - {id: p-ledger, kind: project, state: none, label: ledger, childCount: 1}
+        - {id: s-one, parentId: p-ledger, kind: session, state: none, label: fix the ledger rounding, harness: claude-code, sessionId: s-one, lastActiveAt: "2026-01-09T12:00:00Z"}
+        - {id: p-orchard, kind: project, state: none, label: orchard, childCount: 2}
+        - {id: s-two, parentId: p-orchard, kind: session, state: none, label: add a CSV export, harness: codex, sessionId: s-two, lastActiveAt: "2025-12-20T12:00:00Z"}
+        - {id: s-three, parentId: p-orchard, kind: session, state: none, label: prune the old rows, harness: codex, sessionId: s-three, lastActiveAt: "2026-02-20T12:00:00Z"}
   # Sessions whose last activity is known, and one whose is not.
   - name: aged
     tree:
