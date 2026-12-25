@@ -18,11 +18,65 @@ import (
 var unassembledResponsesYAML []byte
 
 // unassembledProvider reads the real store and answers a quality page that
-// breaks the contract.
-type unassembledProvider struct{ *StoreDataProvider }
+// breaks the contract. Its row carries text.
+type unassembledProvider struct {
+	*StoreDataProvider
+	text string
+}
 
-func (unassembledProvider) QualityPage(context.Context, int, schema.PageSize) (*schema.QualityPage, error) {
-	return &schema.QualityPage{}, nil
+func (p unassembledProvider) QualityPage(context.Context, int, schema.PageSize) (*schema.QualityPage, error) {
+	page := &schema.QualityPage{}
+	page.Items = []schema.QualitySession{{Title: p.text}}
+	return page, nil
+}
+
+// unassembledServer is a server whose grouped lists and quality page cannot be
+// put together, with one helper group and the scope that opens its members.
+type unassembledServer struct{ base, group, scope string }
+
+// url fills the group and the scope in path.
+func (s unassembledServer) url(path string) string {
+	return s.base + strings.NewReplacer("{groupId}", s.group, "{scope}", s.scope).Replace(path)
+}
+
+// startUnassembledServer serves rows that cannot be put together. Every row
+// carries text as its transcript preview. The settings live at configPath.
+func startUnassembledServer(t *testing.T, text, configPath string) unassembledServer {
+	t.Helper()
+	db := storetest.Open(t)
+	seedGroupedRouteBoundarySessions(t, db)
+	selection := config.SelectionConfig{Mode: config.SelectionModeAll}
+	provider := NewStoreDataProvider(db, sessionvisibility.New(selection))
+	server, base := startHelperGroupServerHandle(t, ServerConfig{
+		Port: 0, Store: db, Config: &config.Config{Selection: selection}, ConfigPath: configPath,
+		Provider: unassembledProvider{StoreDataProvider: provider, text: text},
+	})
+	sessions := GroupedFilters{Variant: GroupedRouteSessions}
+	candidates, err := provider.GroupedCandidates(context.Background(), sessions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := buildGroupedView(candidates).groups[0].groupID
+	scope, err := server.memberScopes.issue(memberScopeRecord{GroupID: group, Filters: sessions, BrowsingRevision: server.groupedRevision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, variant := range AllGroupedRouteVariants {
+		err := server.RegisterGroupedRouteVariant(GroupedVariantSource{
+			Variant: variant,
+			Gather: func(context.Context, GroupedFilters) ([]GroupedCandidate, error) {
+				rows := append([]GroupedCandidate(nil), candidates...)
+				for i := range rows {
+					rows[i].Summary.ID, rows[i].Summary.Preview = "", text
+				}
+				return rows, nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return unassembledServer{base: base, group: group, scope: scope}
 }
 
 // TestUnassembledResponsesLogTheirCause covers the answers that only say to
@@ -42,41 +96,10 @@ func TestUnassembledResponsesLogTheirCause(t *testing.T) {
 	}
 	for _, tc := range fixture.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			db := storetest.Open(t)
-			seedGroupedRouteBoundarySessions(t, db)
-			selection := config.SelectionConfig{Mode: config.SelectionModeAll}
-			provider := NewStoreDataProvider(db, sessionvisibility.New(selection))
-			server, base := startHelperGroupServerHandle(t, ServerConfig{
-				Port: 0, Store: db, Config: &config.Config{Selection: selection}, Provider: unassembledProvider{provider},
-			})
-			sessions := GroupedFilters{Variant: GroupedRouteSessions}
-			candidates, err := provider.GroupedCandidates(context.Background(), sessions)
-			if err != nil {
-				t.Fatal(err)
-			}
-			group := buildGroupedView(candidates).groups[0].groupID
-			scope, err := server.memberScopes.issue(memberScopeRecord{GroupID: group, Filters: sessions, BrowsingRevision: server.groupedRevision})
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, variant := range AllGroupedRouteVariants {
-				err := server.RegisterGroupedRouteVariant(GroupedVariantSource{
-					Variant: variant,
-					Gather: func(context.Context, GroupedFilters) ([]GroupedCandidate, error) {
-						rows := append([]GroupedCandidate(nil), candidates...)
-						for i := range rows {
-							rows[i].Summary.ID = ""
-						}
-						return rows, nil
-					},
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
+			server := startUnassembledServer(t, "", "")
 			logs := CaptureErrorLog(t)
 
-			body, status := helperGroupGET(t, base+strings.NewReplacer("{groupId}", group, "{scope}", scope).Replace(tc.Path))
+			body, status := helperGroupGET(t, server.url(tc.Path))
 
 			if code := helperGroupErrorCode(body); status != http.StatusInternalServerError || code != tc.Code {
 				t.Fatalf("GET %s = %d %q, want 500 %q (body %s)", tc.Path, status, code, tc.Code, body)
