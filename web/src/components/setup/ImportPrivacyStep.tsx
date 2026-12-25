@@ -67,7 +67,7 @@ export function ImportPrivacyStep({ stop, answer }: { stop: KickstartStop; answe
           <div key={field.key} className="setup-row" data-field={field.key}>
             <div className="setup-row-text">
               <div className="setup-name">
-                {field.key === RETENTION_FIELD && <ProviderIcon harness={Harness.ClaudeCode} />}
+                {field.key === RETENTION_FIELD && <ProviderIcon harness={Harness.ClaudeCode} accent />}
                 {labelled ? <label htmlFor={id}>{field.label}</label> : <span>{field.label}</span>}
               </div>
               {field.description !== null && <p className="setup-sub">{field.description}</p>}

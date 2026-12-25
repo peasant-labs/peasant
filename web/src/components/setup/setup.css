@@ -27,9 +27,9 @@
   padding-block: var(--sp-6) var(--sp-5);
 }
 .setup-mark {
-  font-family: var(--font-display);
-  font-size: var(--fs-body);
-  font-weight: 700;
+  flex: none;
+  width: calc(var(--ic-lg) * 22 / 18);
+  height: calc(var(--ic-lg) * 22 / 18);
   color: var(--amber);
 }
 .setup-exit {
@@ -507,6 +507,43 @@
 .setup-nothing {
   padding-block: var(--sp-5);
 }
+/* The harness of a row in its own colour. The colours come from fairtrade, by name. */
+.setup-tree .brand[data-brand='claude'] { color: var(--setup-mark-claude, currentColor); }
+.setup-tree .brand[data-brand='openai'] { color: var(--setup-mark-openai, currentColor); }
+.setup-tree .brand[data-brand='gemini'] { color: var(--setup-mark-gemini, currentColor); }
+.setup-tree .brand[data-brand='cursor'] { color: var(--setup-mark-cursor, currentColor); }
+.setup-tree .brand[data-brand='opencode'] { color: var(--setup-mark-opencode, currentColor); }
+.setup-tree .brand[data-brand='strike'] { color: var(--setup-mark-strike, currentColor); }
+.setup-tree .brand[data-brand='antigravity'] { color: var(--setup-mark-antigravity, currentColor); }
+.setup-tree .brand[data-brand='pi'] { color: var(--setup-mark-pi, currentColor); }
+.setup-tree .brand[data-brand='grok'] { color: var(--setup-mark-grok, currentColor); }
+.setup-tree .brand[data-brand='devin'] { color: var(--setup-mark-devin, currentColor); }
+.setup-tree .brand[data-brand='cline'] { color: var(--setup-mark-cline, currentColor); }
+.setup-tree .brand[data-brand='kiro'] { color: var(--setup-mark-kiro, currentColor); }
+/* A session's title is its preview button, named so for a screen reader. The box at
+   the end of it says so on screen. */
+.setup-tree .st-node[data-kind='session'] > .st-row .st-title {
+  justify-self: stretch;
+  gap: var(--sp-3);
+}
+.setup-tree .st-node[data-kind='session'] > .st-row .st-title::after {
+  content: 'preview';
+  flex: none;
+  margin-inline-start: auto;
+  padding: 0 var(--sp-3);
+  border: var(--bd-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  line-height: calc(var(--target-min) - 2px);
+  color: var(--ink);
+}
+.setup-tree .st-node[data-kind='session'] > .st-row .st-title:hover::after {
+  background: var(--surface-2);
+}
+.setup-tree .st-title[aria-pressed='true']::after {
+  border-color: var(--amber);
+  color: var(--amber);
+}
 .setup-preview {
   position: relative;
   isolation: isolate;
@@ -582,6 +619,9 @@
   height: 100%;
   background: var(--amber-fill);
   transform-origin: left;
+}
+.setup-bar[data-done] > span {
+  background: var(--success);
 }
 @media (prefers-reduced-motion: no-preference) {
   .setup-bar > span {

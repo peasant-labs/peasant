@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from 'react';
 import { ArrowLeft, X } from 'lucide-react';
-import { Button, StepIndicator, type WizardStep } from '@/lib/ft-ui';
+import { Button, StepIndicator, WHEAT_LOGO, type WizardStep } from '@/lib/ft-ui';
 import { useEnterAction } from '@/lib/setup/useSetupKeys';
 import '@/components/kickstart/kickstart.css';
 import './setup.css';
@@ -73,7 +73,11 @@ export function SetupShell({ title, rail, onExit, onBack, primary, footLine, foo
   return (
     <div className="setup" data-setup-page={title}>
       <header className="setup-head">
-        <span className="setup-mark">peasant</span>
+        <svg className="setup-mark" role="img" aria-label="peasant" viewBox={WHEAT_LOGO.viewBox} fill="none" stroke="currentColor" strokeWidth={WHEAT_LOGO.strokeWidth} strokeLinecap={WHEAT_LOGO.strokeLinecap}>
+          {WHEAT_LOGO.paths.map((path) => (
+            <path key={path} d={path} />
+          ))}
+        </svg>
         <button type="button" className="setup-exit" onClick={onExit}>
           exit setup <X aria-hidden="true" />
         </button>

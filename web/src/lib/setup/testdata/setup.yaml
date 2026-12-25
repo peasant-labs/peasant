@@ -7,6 +7,8 @@ forest:
     - a-harness-restates-the-groups-above-it
     - a-harness-named-on-the-project-covers-its-sessions
     - a-search-with-no-match-draws-nothing
+    - last-active-draws-what-is-recent-enough
+    - last-active-leaves-out-a-session-with-no-time
   cases:
     - name: untouched-is-the-same-array
       tree: two-harnesses
@@ -29,6 +31,39 @@ forest:
       tree: forest
       view: {query: zebra, harness: null, byBranch: true}
       rows: []
+    # Every row is read at 2026-03-10, midday.
+    - name: last-active-draws-what-is-recent-enough
+      tree: aged
+      view: {query: "", harness: null, lastActive: "7", byBranch: true}
+      rows: ["p-ledger:none", "g-main<p-ledger:none", "s-one<g-main:none"]
+    - name: last-active-leaves-out-a-session-with-no-time
+      tree: aged
+      view: {query: "", harness: null, lastActive: "90", byBranch: true}
+      rows: ["p-ledger:none", "g-main<p-ledger:none", "s-one<g-main:none", "s-two<g-main:none"]
+# What a row says at its end, read at 2026-03-10, midday. A row that is not here says nothing of its own.
+facts:
+  p-ledger: 1 Git branch, 2 sessions, yesterday
+  g-main: 2 sessions, yesterday
+  s-one: yesterday
+  s-two: 2 weeks ago
+  p-orchard: 1 session
+# Local days between two moments, as an age.
+ages:
+  - {then: "2026-03-10T00:01:00", now: "2026-03-10T23:59:00", says: today}
+  - {then: "2026-03-09T23:59:00", now: "2026-03-10T00:01:00", says: yesterday}
+  - {then: "2026-03-04T12:00:00", now: "2026-03-10T12:00:00", says: 6 days ago}
+  - {then: "2026-03-03T12:00:00", now: "2026-03-10T12:00:00", says: 1 week ago}
+  - {then: "2026-02-08T12:00:00", now: "2026-03-10T12:00:00", says: 1 month ago}
+  - {then: "2025-12-10T12:00:00", now: "2026-03-10T12:00:00", says: 3 months ago}
+  - {then: "2024-03-01T12:00:00", now: "2026-03-10T12:00:00", says: 2 years ago}
+  # A clock that was ahead when the session was written.
+  - {then: "2026-03-12T12:00:00", now: "2026-03-10T12:00:00", says: today}
+# Which rows are closed before the reader touches any, by the sessions each project holds.
+folding:
+  - {projects: [10, 10], folded: []}
+  - {projects: [11, 10], folded: [p-0, p-1]}
+  # One project alone stays open: its branches are the list.
+  - {projects: [21], folded: []}
 elapsed:
   - {seconds: 0, says: 0 s}
   - {seconds: 59, says: 59 s}
