@@ -194,7 +194,7 @@ if go run ./cmd/peasant \
   --data-dir "$WORK/data-home" \
   --config-dir "$WORK/config-home" \
   --state-dir "$WORK/state-home" \
-  harvest index --all --profile-index >"$LOG" 2>&1; then
+  harvest index --all --profile-index --verbose >"$LOG" 2>&1; then
   STATUS=0
 else
   STATUS=$?
