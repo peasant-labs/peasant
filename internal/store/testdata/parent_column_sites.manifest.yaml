@@ -104,4 +104,5 @@ requiredForeign:
   - ingest-testfixture-session
   - ingest-testfixture-session-attribution
   - ingest-testfixture-session-extended
+  - harnesshome-opencode-schema
   - skip-budget-opencode-corpus-schema
