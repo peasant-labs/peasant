@@ -45,6 +45,8 @@ export function useWholeSession({ sessionId, representation, totalTurns, cook }:
   whole: WholeSession | null;
   /** Starts the read, or joins the one under way or done. Rejects when the session can't be read whole. */
   readWhole: () => Promise<WholeSession>;
+  /** The read under way or done, or null: it never starts one. */
+  heldWhole: () => Promise<WholeSession> | null;
 } {
   const key = `${sessionId}\u0000${representation}`;
   const [reading, setReading] = useState<Reading | null>(null);
@@ -87,6 +89,8 @@ export function useWholeSession({ sessionId, representation, totalTurns, cook }:
     return answer;
   }, [key, sessionId]);
 
+  const heldWhole = useCallback(() => only.current?.answer ?? null, []);
+
   const load = useCallback(() => {
     readWhole().catch(() => undefined); // the status says it failed
   }, [readWhole]);
@@ -98,5 +102,5 @@ export function useWholeSession({ sessionId, representation, totalTurns, cook }:
     () => ({ status, viewModel: whole?.viewModel ?? null, load }),
     [status, whole, load],
   );
-  return { wholeDocument, whole, readWhole };
+  return { wholeDocument, whole, readWhole, heldWhole };
 }

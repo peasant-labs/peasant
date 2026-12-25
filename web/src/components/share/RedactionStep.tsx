@@ -98,6 +98,7 @@ export function RedactionStep({
     failureCount,
     sessionRedactions,
     sessionUnreadParts,
+    counting,
     scanError,
     runScan,
     isReviewReady,
@@ -156,7 +157,7 @@ export function RedactionStep({
   const sessionCount = selectedSessions.length;
   const hasScanFailure = failureCount > 0 || reviewError !== null;
   const hasOnlyFailedEmptyResults = isReady && hasScanFailure && matches.length === 0;
-  const continueDisabled = !isReady || selectedSessions.length === 0 || hasScanFailure;
+  const continueDisabled = !isReady || counting || selectedSessions.length === 0 || hasScanFailure;
   const actionRef = useRef({ continueDisabled, isReviewReady, onNext });
   actionRef.current = { continueDisabled, isReviewReady, onNext };
   const continueReview = useCallback(() => {
@@ -175,14 +176,14 @@ export function RedactionStep({
           ? 'Scanning in progress…'
           : hasScanFailure
             ? canRescan ? 'Re-scan the failed sessions before continuing' : 'Go back and leave out the session that cannot be published'
-            : undefined,
+            : counting ? 'Counting the parts peasant can’t read…' : undefined,
       },
       secondary: isReady && canRescan
         ? { label: 'Re-scan', onClick: () => runScan(true), title: 'Re-run the scan at this level' }
         : undefined,
     });
     return () => onFooterActionsChange(null);
-  }, [canRescan, continueDisabled, continueReview, hasScanFailure, isReady, isScanning, onFooterActionsChange, runScan]);
+  }, [canRescan, continueDisabled, continueReview, counting, hasScanFailure, isReady, isScanning, onFooterActionsChange, runScan]);
 
   return (
     <div className="flex flex-col gap-5">

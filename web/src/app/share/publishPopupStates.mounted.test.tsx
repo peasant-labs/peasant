@@ -209,6 +209,27 @@ describe('parts peasant can’t read', () => {
     await runStep('publish', user);
     await waitFor(() => expect(world.pushRequests).toHaveLength(1), WAIT);
   }, 15000);
+
+  it('shows the review at once, and publishes only after the count', async () => {
+    const ready = fixture.cases.find((row) => row.name === 'ready-to-publish')!;
+    const world = createPublishWorld(fixture, ready, { sessionId: SESSION_ID, turns: detail.turns ?? [] });
+    let release!: () => void;
+    const counted = new Promise<void>((done) => { release = done; });
+    installWorld(world, { unread: [{}], hold: (url) => (url.endsWith(LocalRoute.GetSession.path({ id: SESSION_ID })) ? counted : undefined) });
+    render(<Page><ProjectsRouter /></Page>);
+    const user = userEvent.setup();
+    await runStep('open', user);
+    await waitFor(() => expect(dialog()).toHaveTextContent('counting the parts peasant can’t read…'), WAIT);
+    expect(dialog()).toHaveTextContent(/\d+ match(es)? hidden/);
+    expect(primaryButton()).toBeDisabled();
+    await user.click(primaryButton()!);
+    expect(world.pushRequests).toEqual([]);
+    release();
+    await waitFor(() => expect(primaryButton()).toBeEnabled(), WAIT);
+    expect(dialog()).toHaveTextContent('1 part peasant can’t read is left out of what you publish.');
+    await runStep('publish', user);
+    await waitFor(() => expect(world.pushRequests).toHaveLength(1), WAIT);
+  }, 15000);
 });
 
 describe('stale local index', () => {

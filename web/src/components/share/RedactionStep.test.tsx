@@ -4,6 +4,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   RedactionStep,
+  RedactionStepLabels,
   type RedactionCache,
 } from '@/components/share/RedactionStep';
 import {
@@ -28,7 +29,7 @@ import { clientFailures, SCAN_REFUSAL_CASES, serverRefusals } from '@/test/fixtu
 import * as reviewAdapter from '@/lib/share/reviewMatches';
 import * as mockData from '@/lib/share/mock-data';
 import type { ShareFooterActions } from './footer-actions';
-import { unreadPartsLine } from '@/lib/share/unreadParts';
+import { unreadPartsLine, UnreadPartsCounting } from '@/lib/share/unreadParts';
 
 vi.mock('@/lib/share/redactions', async (importOriginal) => {
   const actual = await importOriginal<typeof redactionsApi>();
@@ -224,6 +225,20 @@ describe('RedactionStep → RedactionReview', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ retainedUnknown: [{}, {}] })));
     render(<Harness multiple />);
     expect(await screen.findByText(unreadPartsLine([2, 2])!)).toBeInTheDocument();
+  });
+
+  it('shows the review while the parts are counted, and waits with next', async () => {
+    fetchPreview.mockResolvedValue([REDACTION_STEP_MATCH]);
+    let settle: (response: Response) => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((done) => { settle = done; })));
+    render(<Harness />);
+    expect(await screen.findByText(REDACTION_STEP_MATCH.originalText)).toBeInTheDocument();
+    expect(screen.getByText(unreadPartsLine([UnreadPartsCounting])!)).toBeInTheDocument();
+    const next = screen.getByRole('button', { name: RedactionStepLabels.Next });
+    expect(next).toBeDisabled();
+    settle(new Response('no', { status: 500 }));
+    expect(await screen.findByText(unreadPartsLine([null])!)).toBeInTheDocument();
+    expect(next).toBeEnabled();
   });
 
   it('reuses a completed scan after leaving and returning to the step', async () => {
