@@ -6,6 +6,18 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.42.0] - 2026-12-25
+
+- ask in plain words, keep a log of each store upgrade, and bring setup and the home tip in line with the canvas (#1500)
+- open the current session without its id (#1499)
+- show how far each project's import is (#1502)
+- end every question at ctrl+c and at a terminate signal (#1506)
+- list the newest sessions first in setup, and even out phone and settings spacing (#1507)
+- say "log in" in every message, page and help text (#1511)
+- say the store needs an upgrade instead of waiting unseen (#1512)
+- open the label box beside its turn, and count files from sessions (#1515)
+- find Cursor sessions in folders with a dot or a leading underscore (#1516)
+
 ## [0.41.0] - 2026-12-25
 
 - say when sessions were last active in setup, and guide the empty, loading and logged-out pages (#1497)
