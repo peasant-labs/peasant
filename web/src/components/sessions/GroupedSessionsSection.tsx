@@ -28,7 +28,7 @@ import {
 } from '@/lib/api/grouped';
 import { GroupedItemCell, itemKey, itemProjectKeys, type GroupedSelection } from './GroupedSessionRows';
 import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
-import { hasTokenCount } from '@/lib/sessions/columns';
+import { hasTokenCount, NotRecorded } from '@/lib/sessions/columns';
 import { ServerText } from '@/components/ServerText';
 
 export interface GroupedSessionsSectionProps {
@@ -218,7 +218,7 @@ export function GroupedSessionsSection({
       align: ColumnAlign.Start,
       render: (row) => row.item.transcript
         ? <span className="whitespace-nowrap"><ProviderName harness={row.item.transcript.session.harness} /></span>
-        : '—',
+        : <NotRecorded />,
     },
     {
       id: GroupedColumn.Tokens,
@@ -227,7 +227,7 @@ export function GroupedSessionsSection({
       numeric: true,
       render: (row) => {
         const tokens = row.item.transcript?.session.totalTokens ?? 0;
-        return hasTokenCount(tokens) ? tokens.toLocaleString('en-US') : '—';
+        return hasTokenCount(tokens) ? tokens.toLocaleString('en-US') : <NotRecorded />;
       },
     },
   ], [listGeneration, selection, refresh, rowDetail]);

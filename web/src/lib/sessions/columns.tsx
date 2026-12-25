@@ -12,3 +12,8 @@ export function formatTokens(n: number): string {
 export function hasTokenCount(totalTokens: number): boolean {
   return totalTokens > 0;
 }
+
+/** A table cell for a figure or name nobody recorded: a dash to see, "not recorded" to hear. */
+export function NotRecorded() {
+  return <><span aria-hidden="true">—</span><span className="sr-only">not recorded</span></>;
+}

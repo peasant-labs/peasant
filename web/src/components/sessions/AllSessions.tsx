@@ -12,7 +12,7 @@ import {
   type TranscriptLibraryColumn,
 } from '@/lib/ft-ui';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
-import { formatTokens, hasTokenCount } from '@/lib/sessions/columns';
+import { formatTokens, hasTokenCount, NotRecorded } from '@/lib/sessions/columns';
 import { harnessName } from '@/lib/harnessName';
 import { displayProject } from '@/lib/quality/utils';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
@@ -196,7 +196,7 @@ export function AllSessions({
           title={session.project ?? undefined}
           {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.project))}
         >
-          {session.project ? displayProject(session.project) : '—'}
+          {session.project ? displayProject(session.project) : <NotRecorded />}
         </span>
       ),
     },
@@ -222,7 +222,7 @@ export function AllSessions({
       label: 'tokens',
       align: ColumnAlign.End,
       numeric: true,
-      render: (session) => (hasTokenCount(session.totalTokens) ? formatTokens(session.totalTokens) : '—'),
+      render: (session) => (hasTokenCount(session.totalTokens) ? formatTokens(session.totalTokens) : <NotRecorded />),
     },
   ], []);
 
