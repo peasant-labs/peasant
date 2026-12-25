@@ -2,24 +2,29 @@
 # configured default, and the exact line the consent screens restate it with.
 # run_license/change_license are the PipelineConfig a --license flag produces;
 # configured is cfg.Push.License. Guarded by a required-NAME manifest, never a
-# count. "" is no license.
+# count. "" is no license. short is the same decision on the consent page; line
+# is in its full text.
 cases:
   - name: default-cc-by
     configured: "CC-BY-4.0"
     want_license: "CC-BY-4.0"
     line: "a session published for the first time will publish under CC BY 4.0, unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+    short: "CC BY 4.0 for a session published for the first time. none if an auto-publish rule shares it with collectives. an update keeps the license it has on peasant online."
   - name: default-cc-by-sa
     configured: "CC-BY-SA-4.0"
     want_license: "CC-BY-SA-4.0"
     line: "a session published for the first time will publish under CC BY-SA 4.0, unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+    short: "CC BY-SA 4.0 for a session published for the first time. none if an auto-publish rule shares it with collectives. an update keeps the license it has on peasant online."
   - name: default-cc0
     configured: "CC0-1.0"
     want_license: "CC0-1.0"
     line: "a session published for the first time will publish under CC0 1.0, unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+    short: "CC0 1.0 for a session published for the first time. none if an auto-publish rule shares it with collectives. an update keeps the license it has on peasant online."
   - name: default-none
     configured: ""
     want_license: ""
     line: "a session published for the first time will publish without a license, unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+    short: "none for a session published for the first time. none if an auto-publish rule shares it with collectives. an update keeps the license it has on peasant online."
   - name: flag-overrides-default
     run_license: "CC0-1.0"
     change_license: true
@@ -27,6 +32,7 @@ cases:
     want_license: "CC0-1.0"
     want_explicit: true
     line: "this will publish under CC0 1.0, including the published sessions it updates."
+    short: "CC0 1.0, also for the published sessions this updates."
   - name: flag-without-default
     run_license: "CC-BY-SA-4.0"
     change_license: true
@@ -34,6 +40,7 @@ cases:
     want_license: "CC-BY-SA-4.0"
     want_explicit: true
     line: "this will publish under CC BY-SA 4.0, including the published sessions it updates."
+    short: "CC BY-SA 4.0, also for the published sessions this updates."
   - name: flag-cc-by
     run_license: "CC-BY-4.0"
     change_license: true
@@ -41,3 +48,4 @@ cases:
     want_license: "CC-BY-4.0"
     want_explicit: true
     line: "this will publish under CC BY 4.0, including the published sessions it updates."
+    short: "CC BY 4.0, also for the published sessions this updates."

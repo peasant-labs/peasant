@@ -663,6 +663,9 @@ func renderPushCapture(fixture pushFixture, capture pushCaptureFixture) (string,
 		current = sendPushMessage(current, tea.KeyPressMsg{Code: tea.KeyDown})
 	case pushStateConsent:
 		current = sendPushMessage(acceptPushStart(current), tea.KeyPressMsg{Code: tea.KeyEnter})
+	case pushStateConsentDetails:
+		current = sendPushMessage(acceptPushStart(current), tea.KeyPressMsg{Code: tea.KeyEnter})
+		current = sendPushMessage(current, tea.KeyPressMsg{Code: 'd', Text: "d"})
 	case pushStateReceipt:
 		current = sendPushMessage(acceptPushStart(current), tea.KeyPressMsg{Code: tea.KeyEnter})
 		current = sendPushMessage(current, tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -675,10 +678,8 @@ func renderPushCapture(fixture pushFixture, capture pushCaptureFixture) (string,
 }
 
 // acceptPushStart answers the opening prompt with yes, which opens the
-// selection tree. The prompt opens on "no", so the left key moves onto "yes"
-// before the answer.
+// selection tree. The prompt opens on "yes".
 func acceptPushStart(model push.PushWizardModel) push.PushWizardModel {
-	model = sendPushMessage(model, tea.KeyPressMsg{Code: tea.KeyLeft})
 	return sendPushMessage(model, tea.KeyPressMsg{Code: tea.KeyEnter})
 }
 

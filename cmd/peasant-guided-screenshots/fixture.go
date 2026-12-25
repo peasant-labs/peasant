@@ -215,6 +215,7 @@ const (
 	// which is the only state that draws the published transcript.
 	pushStateSessionPreview pushState = "session-preview"
 	pushStateConsent        pushState = "consent"
+	pushStateConsentDetails pushState = "consent-details"
 	pushStateReceipt        pushState = "receipt"
 	pushStateNeedsIngest    pushState = "needs-ingest"
 	// pushStateHelp is the keyboard help card opened with ? from the selection
@@ -224,7 +225,7 @@ const (
 
 func (s pushState) valid() bool {
 	switch s {
-	case pushStateStart, pushStateSelection, pushStateSessionPreview, pushStateConsent, pushStateReceipt, pushStateNeedsIngest,
+	case pushStateStart, pushStateSelection, pushStateSessionPreview, pushStateConsent, pushStateConsentDetails, pushStateReceipt, pushStateNeedsIngest,
 		pushStateHelp:
 		return true
 	default:
@@ -822,7 +823,7 @@ func validatePushMatrix(states []pushStateFixture, captures []pushCaptureFixture
 		stateRows[state.Key] = state
 	}
 	for _, key := range []pushState{
-		pushStateStart, pushStateSelection, pushStateSessionPreview, pushStateConsent, pushStateReceipt, pushStateNeedsIngest,
+		pushStateStart, pushStateSelection, pushStateSessionPreview, pushStateConsent, pushStateConsentDetails, pushStateReceipt, pushStateNeedsIngest,
 		pushStateHelp,
 	} {
 		if stateRows[key].Key == "" {
@@ -930,7 +931,7 @@ func validateSheets(sheets []sheetFixture) error {
 		sheetGuidedDark:      {kind: sheetKindGuided, theme: captureThemeDark, width: 1800, height: 3980},
 		sheetGuidedLight:     {kind: sheetKindGuided, theme: captureThemeLight, width: 1800, height: 3980},
 		sheetSelection:       {kind: sheetKindSelection, theme: captureThemeDark, width: 1800, height: 11170},
-		sheetPush:            {kind: sheetKindPush, theme: captureThemeDark, width: 1800, height: 7900},
+		sheetPush:            {kind: sheetKindPush, theme: captureThemeDark, width: 1800, height: 9030},
 		sheetIngest:          {kind: sheetKindIngest, theme: captureThemeDark, width: 1800, height: 7000},
 		sheetCompletion:      {kind: sheetKindCompletion, theme: captureThemeDark, width: 1800, height: 7000},
 		sheetDiscovery:       {kind: sheetKindDiscovery, theme: captureThemeDark, width: 1800, height: 3600},

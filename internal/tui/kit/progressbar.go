@@ -120,26 +120,30 @@ func renderProgressBar(label string, done, total int, ended, hasErr bool, elapse
 // ProgressTrack returns a bar's filled and empty parts, for a caller that
 // paints them apart. The cells are the ones ProgressBar draws.
 func ProgressTrack(done, total int, ended bool) (filled, empty string) {
-	cells := currentProgressFilledCells(done, total, ended)
-	return strings.Repeat(string(progressBarFill), cells), strings.Repeat(string(progressBarEmpty), progressBarWidth-cells)
+	return ProgressTrackWidth(progressBarWidth, done, total, ended)
+}
+
+// ProgressTrackWidth is ProgressTrack for a bar of width cells.
+func ProgressTrackWidth(width, done, total int, ended bool) (filled, empty string) {
+	width = max(width, 0)
+	cells := progressFilledCells(width, done, total, ended)
+	return strings.Repeat(string(progressBarFill), cells), strings.Repeat(string(progressBarEmpty), width-cells)
 }
 
 func currentProgressFilledCells(done, total int, ended bool) int {
+	return progressFilledCells(progressBarWidth, done, total, ended)
+}
+
+func progressFilledCells(width, done, total int, ended bool) int {
 	if total <= 0 {
 		if ended {
-			return progressBarWidth
+			return width
 		}
 		return 0
 	}
-	filled := done * progressBarWidth / total
+	filled := done * width / total
 	if done > 0 && filled == 0 {
 		filled = 1
 	}
-	if filled < 0 {
-		return 0
-	}
-	if filled > progressBarWidth {
-		return progressBarWidth
-	}
-	return filled
+	return min(max(filled, 0), width)
 }

@@ -678,7 +678,7 @@ func TestHarvestAndKickstartProgressParity(t *testing.T) {
 			wizard, _, _ := newProgressProgram(t, progress, clock, func(context.Context) (*ftue.IngestResult, error) {
 				return &ftue.IngestResult{New: 1}, nil
 			}, nil, &tick)
-			inline := harvestprogress.New(harvestprogress.Options{Progress: progress, Animation: animation.IngestAnimation(), Theme: theme.New(theme.ModeDark), StartedAt: clock.Now()})
+			inline := harvestprogress.New(harvestprogress.Options{Progress: progress, Animation: animation.IngestAnimation(), Theme: theme.New(theme.ModeDark), StartedAt: clock.Now(), Detailed: true})
 			for _, observation := range row.Observations {
 				clock.Advance(observation.AdvanceSeconds)
 				progress.Set(observation.Stages)

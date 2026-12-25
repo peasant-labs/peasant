@@ -29,6 +29,7 @@ func TestWizardSaysWhatIsLeftOut(t *testing.T) {
 			Name    string `yaml:"name"`
 			Parts   int    `yaml:"parts"`
 			Fails   bool   `yaml:"fails"`
+			Short   string `yaml:"short"`
 			Want    string `yaml:"want"`
 			Missing string `yaml:"missing"`
 		} `yaml:"cases"`
@@ -53,7 +54,10 @@ func TestWizardSaysWhatIsLeftOut(t *testing.T) {
 			if !slices.Equal(counted, m.SelectedSessionIDs()) {
 				t.Errorf("counted %v, want the selected sessions %v", counted, m.SelectedSessionIDs())
 			}
-			screen := wizardScreen(m)
+			if short := wizardScreen(m); !strings.Contains(short, c.Short) || c.Missing != "" && strings.Contains(short, c.Missing) {
+				t.Errorf("the consent page must say %q and not %q; got:\n%s", c.Short, c.Missing, short)
+			}
+			screen := wizardScreen(pressKey(m, keyRune('d')))
 			if c.Want != "" && !strings.Contains(screen, c.Want) {
 				t.Errorf("the consent page must say %q; got:\n%s", c.Want, screen)
 			}
@@ -90,7 +94,7 @@ func TestWizardWaitsForTheCount(t *testing.T) {
 		t.Fatal("an answer for the earlier selection was taken for the current one")
 	}
 	m = drainWizard(m, second)
-	if screen := wizardScreen(m); !strings.Contains(screen, "2 parts peasant can't read are left out") {
+	if screen := wizardScreen(m); !strings.Contains(screen, "left out 2 parts peasant can't read.") {
 		t.Fatalf("the consent page must count the current selection; got:\n%s", screen)
 	}
 }

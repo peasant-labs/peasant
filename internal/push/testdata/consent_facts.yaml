@@ -1,0 +1,60 @@
+# What a person must be able to read before they publish. The consent page shows
+# the short text, and d shows every fact in full. short is empty for a fact that
+# only the full text has.
+requiredNames:
+  - how-many-sessions-and-where
+  - nothing-is-sent-yet
+  - what-is-redacted
+  - the-level
+  - best-effort
+  - the-repository-label-and-remote-are-sent-as-they-are
+  - the-path-without-a-label
+  - unread-parts-are-left-out
+  - source-code-can-differ
+  - see-each-transcript-first
+  - how-to-leave-a-session-out
+  - the-license
+  - the-auto-publish-exception
+  - an-update-keeps-its-license
+  - the-privacy-notice
+cases:
+  - name: how-many-sessions-and-where
+    short: a redacted copy of 3 sessions to peasant online
+    full: peasant redacts 3 sessions before it publishes to peasant online
+  - name: nothing-is-sent-yet
+    short: nothing is sent before you confirm on the next page
+  - name: what-is-redacted
+    short: secrets, personal data and identifying paths
+    full: conversation content, including tool arguments and tool results
+  - name: the-level
+    full: at your configured level, never below standard
+  - name: best-effort
+    short: this is best effort, not a guarantee
+    full: not a guarantee
+  - name: the-repository-label-and-remote-are-sent-as-they-are
+    short: "your repository label (host:owner/repo) and your git remote url. they are not redacted"
+    full: your repository label (host:owner/repo) and your git remote url as it is
+  - name: the-path-without-a-label
+    short: your project path is sent, with the folders above the project hidden
+    full: your project path with everything before the project folder replaced by <PATH>
+  - name: unread-parts-are-left-out
+    short: left out 6 parts peasant can't read
+    full: 6 parts peasant can't read are left out of what you publish
+  - name: source-code-can-differ
+    short: read what you share
+    full: a published transcript can differ from what you see locally
+  - name: see-each-transcript-first
+    full: the preview on the selection page shows each transcript as it will be published
+  - name: how-to-leave-a-session-out
+    full: "deselect it: press esc to go back, then space to toggle it off"
+  - name: the-license
+    short: license CC BY 4.0 for a session published for the first time
+    full: a session published for the first time will publish under CC BY 4.0
+  - name: the-auto-publish-exception
+    short: none if an auto-publish rule shares it with collectives
+    full: unless an auto-publish rule shares it with collectives
+  - name: an-update-keeps-its-license
+    short: an update keeps the license it has on peasant online
+    full: an update keeps the license it has on peasant online
+  - name: the-privacy-notice
+    full: "read the privacy notice: https://village.peasantlabs.org/privacy"

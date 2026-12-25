@@ -1,19 +1,20 @@
 package kit
 
 import (
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/peasant-labs/peasant/internal/tui/keymap"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 )
 
-// ConfirmMinSize is the smallest region a Confirm renders its prompt and the
-// two choices into; below it Confirm falls back to a single clipped line. The
-// width is the true span of the choices row - the highlighted button
-// "[ yes ]" (7) + a two-cell gap (2) + the muted "  no  " (6) = 15 cells -
-// so the declared minimum equals what the component actually needs to draw
-// both buttons readably rather than truncating them.
-var ConfirmMinSize = Size{Width: 15, Height: 2}
+// ConfirmMinSize is the smallest region a Confirm renders its question and the
+// two answers into; below it Confirm falls back to a single clipped line. Each
+// answer has a row of its own, and the width is that of the widest one with
+// the key that gives it: "› yes   enter".
+var ConfirmMinSize = Size{Width: 13, Height: 4}
 
 // ConfirmResultMsg is the typed result a Confirm emits when the user answers.
 // It is the sole way a Confirm communicates outward: the parent program (or
@@ -27,8 +28,8 @@ type ConfirmResultMsg struct {
 
 // Confirm is a modal yes/no prompt. It emits [ConfirmResultMsg] from Update
 // and holds no pointer to whatever presented it (see [OverlayLayer]); the
-// parent navigates on the result. The highlighted choice moves with
-// ActionLeft/ActionRight and is submitted with ActionConfirm; ActionBack
+// parent navigates on the result. The highlighted answer moves with the arrow
+// keys and is submitted with ActionConfirm; ActionBack
 // answers cancel outright.
 type Confirm struct {
 	theme   theme.Theme
@@ -59,6 +60,13 @@ func NewConfirm(t theme.Theme, prompt string) Confirm {
 	}
 }
 
+// WithYesFirst returns a copy of c with yes highlighted. Use it only where yes
+// changes nothing by itself.
+func (c Confirm) WithYesFirst() Confirm {
+	c.okFocused = true
+	return c
+}
+
 // Focus gives the Confirm keyboard focus. It returns no command.
 func (c *Confirm) Focus() tea.Cmd { c.focused = true; return nil }
 
@@ -84,12 +92,20 @@ func (c *Confirm) SetSize(width, height int) {
 
 var _ Sizeable = (*Confirm)(nil)
 
+// SizeWithin gives the Confirm the region its question needs, no wider than
+// width, for a question shown over a page.
+func (c *Confirm) SizeWithin(width int) {
+	c.SetSize(min(max(lipgloss.Width(c.prompt), ConfirmMinSize.Width), width), ConfirmMinSize.Height)
+}
+
 // AvailableActions reports the actions a Confirm dispatches, in priority
 // order, so a footer/help mount renders exactly what Confirm can do.
 func (c Confirm) AvailableActions() []keymap.ActionID {
 	return []keymap.ActionID{
 		keymap.ActionConfirm,
 		keymap.ActionBack,
+		keymap.ActionUp,
+		keymap.ActionDown,
 		keymap.ActionLeft,
 		keymap.ActionRight,
 	}
@@ -111,9 +127,9 @@ func (c Confirm) Update(msg tea.Msg) (Confirm, tea.Cmd) {
 		return c, nil
 	}
 	switch action {
-	case keymap.ActionLeft:
+	case keymap.ActionUp, keymap.ActionLeft:
 		c.okFocused = true
-	case keymap.ActionRight:
+	case keymap.ActionDown, keymap.ActionRight:
 		c.okFocused = false
 	case keymap.ActionConfirm:
 		result := c.okFocused
@@ -124,25 +140,25 @@ func (c Confirm) Update(msg tea.Msg) (Confirm, tea.Cmd) {
 	return c, nil
 }
 
-// View renders the prompt and the two choices, highlighting the focused one.
-// Below ConfirmMinSize it returns a single clipped line.
+// View renders the question over its two answers. The highlighted one says
+// which key gives it. Below ConfirmMinSize it returns a single clipped line.
 func (c Confirm) View() string {
 	styles := c.theme.Styles()
 	if !ConfirmMinSize.fitsWithin(c.width, c.height) {
 		return styles.Muted.Render(truncateLine(c.prompt, c.width))
 	}
-
-	ok := styles.Base.Render("  " + c.okLabel + "  ")
-	no := styles.Base.Render("  " + c.noLabel + "  ")
-	if c.okFocused {
-		ok = styles.Selected.Render("[ " + c.okLabel + " ]")
-		no = styles.Muted.Render("  " + c.noLabel + "  ")
-	} else {
-		no = styles.Selected.Render("[ " + c.noLabel + " ]")
-		ok = styles.Muted.Render("  " + c.okLabel + "  ")
+	answer := func(label string, at bool) string {
+		if !at {
+			return fitLine(styles.Base, "  "+label, c.width)
+		}
+		key := lipgloss.NewStyle().Foreground(c.theme.Color(c.theme.Palette.Ink4))
+		row := styles.Accent.Render("› "+label) + Indent(3) + key.Render(c.keymap[keymap.ActionConfirm].Help().Key)
+		return fitRenderedLine(styles.Base, row, c.width)
 	}
-
-	prompt := fitLine(styles.Base, c.prompt, c.width)
-	choices := ok + styles.Base.Render("  ") + no
-	return prompt + "\n" + choices
+	return strings.Join([]string{
+		fitRenderedLine(styles.Base, styles.Header.Render(truncateLine(c.prompt, c.width)), c.width),
+		fitLine(styles.Base, "", c.width),
+		answer(c.okLabel, c.okFocused),
+		answer(c.noLabel, !c.okFocused),
+	}, "\n")
 }

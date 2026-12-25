@@ -87,6 +87,17 @@ func (u unreadCount) line() string {
 	return unreadPartsNote(u.parts)
 }
 
+// left is line without the part a "left out" heading already says.
+func (u unreadCount) left() string {
+	switch {
+	case u.failed:
+		return "parts peasant can't read. it couldn't count them."
+	case u.counting || u.parts == 0:
+		return u.line()
+	}
+	return UnreadPartsText(u.parts) + "."
+}
+
 // unreadPartsNote is the review's sentence about parts that are left out.
 func unreadPartsNote(parts int) string {
 	if parts == 1 {

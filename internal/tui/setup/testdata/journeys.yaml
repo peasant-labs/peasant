@@ -82,7 +82,6 @@ requiredNames:
   - nothing-chosen-imports-nothing
   - importing
   - importing-has-its-picture-in-an-ordinary-window
-  - importing-in-a-tall-window
   - stopping-an-import
   - an-interrupted-read-is-a-stopped-import
   - an-import-that-was-done-when-the-stop-landed-is-done
@@ -560,30 +559,14 @@ cases:
     import: waits
     press: [down, enter, enter, down, down, enter, enter, enter]
     wantImports: 1
-    wantShown:
-      - importing 12 sessions
-      - "✓ discover"
-      - 12/12
-      - extract+write
-      - 7/12
-      - 12s
-      - ctrl+c stop
-    wantHidden: [q quit, recover, reconcile]
-  # The time moves beside the title so the picture fits above every phase.
+    wantShown: [importing your sessions, "read 7 of 12 sessions, 12s so far", ctrl+c stop]
+    wantHidden: [q quit, recover, reconcile, discover, extract, estimate, 7/12]
   - name: importing-has-its-picture-in-an-ordinary-window
-    sizes: [80x24, 100x30]
+    sizes: [80x24, 100x30, 120x40]
     import: waits
     press: [down, enter, enter, down, down, enter, enter, enter]
     wantImports: 1
-    wantShown: ["_|||_", "[=][=][=]", importing 12 sessions · 12s so far, "✓ discover", 7/12, report, ctrl+c stop]
-    wantHidden: [total elapsed, estimate]
-  - name: importing-in-a-tall-window
-    sizes: [100x34, 120x40]
-    import: waits
-    press: [down, enter, enter, down, down, enter, enter, enter]
-    wantImports: 1
-    wantShown: ["_|||_", report, total elapsed 12s, estimate, working it out]
-    wantHidden: [so far]
+    wantShown: ["_|||_", "[=][=][=]", "read 7 of 12 sessions, 12s so far", ctrl+c stop]
   - name: stopping-an-import
     import: waits
     press: [down, enter, enter, down, down, enter, enter, enter, ctrl+c]

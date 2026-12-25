@@ -1,4 +1,4 @@
-expectedRows: 9
+expectedRows: 10
 cases:
   - name: visible transient edit marks the field section and screen
     operation: visible-transient-dirty
@@ -15,12 +15,17 @@ cases:
     connected: true
     initialRetention: 90
     selectedRetention: 365
+  - name: leaving without a change asks nothing
+    operation: leave-unchanged
+    connected: true
+    initialRetention: 90
+    selectedRetention: 90
   - name: explicit save commits and emits the committed draft
     operation: save
     connected: false
     initialRetention: 30
     selectedRetention: 30
-    saveInstruction: "ctrl+s saves visible settings"
+    saveInstruction: "save with ctrl+s"
   - name: section navigation jumps without changing the draft
     operation: jump-navigation
     connected: true

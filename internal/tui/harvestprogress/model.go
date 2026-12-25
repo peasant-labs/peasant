@@ -43,6 +43,7 @@ type Model struct {
 	width, height int
 	progress      ingestprogress.Model
 	theme         theme.Theme
+	detailed      bool
 }
 
 // operationErr optionally probes the owning operation's context independently
@@ -54,10 +55,12 @@ type Options struct {
 	StartedAt  time.Time
 	Cancel     context.CancelFunc
 	ContextErr func() error
+	// Detailed draws every stage in place of the one bar.
+	Detailed bool
 }
 
 func New(options Options) Model {
-	m := Model{state: options.Progress, anim: options.Animation, cancel: options.Cancel, operationErr: options.ContextErr, now: options.StartedAt, theme: options.Theme, progress: ingestprogress.New(ingestprogress.Options{Theme: options.Theme, StartedAt: options.StartedAt})}
+	m := Model{state: options.Progress, anim: options.Animation, cancel: options.Cancel, operationErr: options.ContextErr, now: options.StartedAt, theme: options.Theme, detailed: options.Detailed, progress: ingestprogress.New(ingestprogress.Options{Theme: options.Theme, StartedAt: options.StartedAt})}
 	m.observe(options.StartedAt)
 	return m
 }
@@ -124,51 +127,61 @@ func (m Model) View() tea.View {
 	}
 	return tea.NewView(m.render())
 }
+
+// stopHint is the one key a harvest names. q stops it too.
+type stopHint struct{}
+
+func (stopHint) AvailableActions() []keymap.ActionID { return []keymap.ActionID{keymap.ActionStop} }
+
 func (m Model) render() string {
 	styles := m.theme.Styles()
-	lines := []string{}
-	// In a short terminal, reclaim decoration before sacrificing the active
-	// stage, timing roll-up or interrupt hint.
-	if m.anim != nil && len(m.anim.Frames) > 0 && (m.height <= 0 || m.height >= len(m.anim.Frames[m.frame])+7) {
-		for _, line := range m.anim.Frames[m.frame] {
-			lines = append(lines, styles.Muted.Render(line))
+	var footer []string
+	switch {
+	case !m.canceling:
+		footer = []string{"", keymap.FooterView(m.theme, keymap.Default(), stopHint{})}
+	case m.detailed && m.stopped:
+		footer = []string{"", styles.Muted.Render("stopped")}
+	case m.detailed:
+		footer = []string{"", styles.Muted.Render("stopping, once the current work is done")}
+	}
+	var body []string
+	if m.detailed {
+		body = append(body, styles.Header.Render("harvest progress"))
+		available := -1
+		if m.height > 0 {
+			available = max(m.height-len(body)-len(footer), 0)
 		}
-		lines = append(lines, "")
-	}
-	if m.height <= 0 || m.height > 3 {
-		lines = append(lines, styles.Header.Render("local import progress"))
-	}
-	footer := []string{"", styles.Muted.Render("ctrl+c to cancel")}
-	if m.canceling {
-		status := "canceling harvest; waiting for current work to stop"
-		if m.stopped {
-			status = "harvest canceled"
+		m.progress.SetSize(m.width, available)
+		if child := m.progress.View(); child != "" {
+			body = append(body, strings.Split(child, "\n")...)
 		}
-		footer[1] = styles.Muted.Render(status)
+	} else {
+		bar, sentence := m.progress.Summary(max(m.width, 1))
+		body = append(body, bar, sentence)
 	}
-	if m.height == 1 {
+	// A short window gives up the picture first, then the empty row and the
+	// bar. The sentence and the key to stop stay.
+	if m.anim != nil && len(m.anim.Frames) > 0 {
+		frame := m.anim.Frames[m.frame]
+		if m.height <= 0 || m.height >= len(frame)+1+len(body)+len(footer) {
+			var picture []string
+			for _, line := range frame {
+				picture = append(picture, styles.Muted.Render(line))
+			}
+			body = append(append(picture, ""), body...)
+		}
+	}
+	if m.height > 0 && len(body)+len(footer) > m.height && len(footer) > 1 {
 		footer = footer[1:]
 	}
-	available := -1
-	if m.height > 0 {
-		available = max(m.height-len(lines)-len(footer), 0)
-	}
-	m.progress.SetSize(m.width, available)
-	if child := m.progress.View(); child != "" {
-		lines = append(lines, strings.Split(child, "\n")...)
-	}
-	if m.height > 0 && len(lines)+len(footer) > m.height {
-		lines = lines[:max(m.height-len(footer), 0)]
-	}
-	lines = append(lines, footer...)
-	if m.height > 0 && len(lines) > m.height {
-		lines = lines[:m.height]
+	if over := len(body) + len(footer) - m.height; m.height > 0 && over > 0 {
+		body = body[min(over, len(body)):]
 	}
 	panel := kit.NewPanel(m.theme)
-	// Inline output consumes only its content rows, unlike the full-screen
-	// kickstart panel; leave the user's scrollback above it intact.
+	// Inline output consumes only its content rows, unlike a full-screen page;
+	// leave the user's scrollback above it intact.
 	panel.SetSize(m.width, 0)
-	for _, line := range lines {
+	for _, line := range append(body, footer...) {
 		panel.Rendered(line)
 	}
 	return panel.View()

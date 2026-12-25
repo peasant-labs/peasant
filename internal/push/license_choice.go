@@ -1,6 +1,8 @@
 package push
 
 import (
+	"strings"
+
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/schema"
 )
@@ -27,6 +29,26 @@ func NewLicenseChoice(runCfg PipelineConfig, cfg *config.Config) LicenseChoice {
 		return LicenseChoice{License: runCfg.License, Explicit: runCfg.ChangeLicense}
 	}
 	return LicenseChoice{License: cfg.Push.License}
+}
+
+// summary is ConsentLine in short lines, for a page that names the license
+// beside them. It says the same, rule for rule.
+func (c LicenseChoice) summary() []string {
+	name, named := strings.CutPrefix(config.PublishConsentPhrase(c.License), "publish under ")
+	switch {
+	case c.License == "":
+		name = "none"
+	case !named:
+		return []string{c.ConsentLine()}
+	}
+	if c.Explicit {
+		return []string{name + ", also for the published sessions this updates."}
+	}
+	return []string{
+		name + " for a session published for the first time.",
+		"none if an auto-publish rule shares it with collectives.",
+		"an update keeps the license it has on peasant online.",
+	}
 }
 
 // ConsentLine restates the decision for a consent screen, in lowercase chrome.

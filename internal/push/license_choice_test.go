@@ -27,6 +27,7 @@ type licenseConsentCase struct {
 	WantLicense   string `yaml:"want_license"`
 	WantExplicit  bool   `yaml:"want_explicit"`
 	Line          string `yaml:"line"`
+	Short         string `yaml:"short"`
 }
 
 // requiredLicenseConsentCases is the deletion guard: every license default and
@@ -99,12 +100,15 @@ func TestPushWizard_NoticeNamesLicenseAndNotice(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			runCfg, cfg := c.inputs()
 			m := NewPushWizard(testTheme(), testSessions(), testPublishedTurns(), NewLicenseChoice(runCfg, cfg))
-			// Wide enough that neither line wraps.
-			updated, _ := m.Update(windowSize(400, 60))
+			updated, _ := m.Update(windowSize(120, 60))
 			m = updated.(PushWizardModel)
-			// Onto the consent page, then to its bottom where the lines sit.
-			m = pressKey(pressKey(acceptStart(m), keyEnter()), keyRune('G'))
-			view := m.viewString()
+			m = pressKey(acceptStart(m), keyEnter())
+			if short := wizardScreen(m); !strings.Contains(short, "license "+c.Short) {
+				t.Errorf("the consent page does not say the license decision %q:\n%s", c.Short, short)
+			}
+			// Into the full text, then to its bottom where the lines sit.
+			m = pressKey(pressKey(m, keyRune('d')), keyRune('G'))
+			view := wizardScreen(m)
 			if !strings.Contains(view, c.Line) {
 				t.Errorf("consent notice does not restate the license decision.\nwant substring: %q\ngot:\n%s", c.Line, view)
 			}

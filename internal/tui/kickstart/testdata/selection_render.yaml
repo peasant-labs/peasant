@@ -61,7 +61,7 @@ renderAssertions:
       wantContains: [claude code, Git branch main, please refactor the ingest]
       wantMissing: [child sessions, already imported]
     - case: search-editing-dark
-      wantContains: ["search: a▏", "backspace: delete", "enter: keep filter", "esc: clear filter"]
+      wantContains: ["search: a▏", "backspace delete", "enter keep filter", "esc clear filter"]
       wantMissing: [type to filter, "scope:"]
     - case: kept-filter-dark
       wantContains: ["search: cursor", cursor session]
@@ -257,19 +257,19 @@ cases:
     state: overflow-middle
     theme: dark
     width: 120
-    height: 9
+    height: 8
   - name: overflow-middle-light
     state: overflow-middle
     theme: light
     width: 120
-    height: 9
+    height: 8
   - name: overflow-bottom-dark
     state: overflow-bottom
     theme: dark
     width: 120
-    height: 9
+    height: 8
   - name: overflow-bottom-light
     state: overflow-bottom
     theme: light
     width: 120
-    height: 9
+    height: 8

@@ -1,0 +1,72 @@
+# The whole run as one bar and one sentence. stages is what the run has told so
+# far. filled is how many of the 40 cells are full.
+requiredNames:
+  - before-anything-is-known
+  - before-anything-is-known-for-a-while
+  - sessions-are-read-before-the-index-begins
+  - a-run-that-only-copies-files
+  - some-are-indexed
+  - the-first-one-shows-in-the-bar
+  - all-are-indexed
+  - nothing-to-index
+  - one-session
+  - another-harvest-is-running
+  - it-was-told-to-stop
+  - it-stopped
+  - a-narrow-window
+cases:
+  - name: before-anything-is-known
+    want: looking for sessions
+  - name: before-anything-is-known-for-a-while
+    after: 12s
+    stages: {discover: {}}
+    want: looking for sessions, 12s so far
+  - name: sessions-are-read-before-the-index-begins
+    stages: {extract+write: {done: 5, total: 50}}
+    filled: 4
+    want: read 5 of 50 sessions
+  - name: a-run-that-only-copies-files
+    after: 4s
+    stages: {extract+write: {done: 25, total: 50}}
+    filled: 20
+    want: read 25 of 50 sessions, 4s so far
+  - name: some-are-indexed
+    after: 8s
+    stages: {extract+write: {done: 40, total: 50}, index: {done: 10, total: 50}}
+    filled: 8
+    want: indexed 10 of 50 sessions, 8s so far
+  - name: the-first-one-shows-in-the-bar
+    stages: {index: {done: 1, total: 5000}}
+    filled: 1
+    want: indexed 1 of 5000 sessions
+  - name: all-are-indexed
+    stages: {index: {done: 50, total: 50, ended: true}, cleanup: {}}
+    filled: 40
+    want: finishing up
+  - name: nothing-to-index
+    stages: {discover: {ended: true}, report: {}}
+    filled: 40
+    want: finishing up
+  - name: one-session
+    stages: {index: {done: 0, total: 1}}
+    want: indexed 0 of 1 session
+  - name: another-harvest-is-running
+    waiting: true
+    want: another harvest is running
+  - name: it-was-told-to-stop
+    after: 8s
+    stopping: true
+    stages: {index: {done: 10, total: 50}}
+    filled: 8
+    want: stopping, indexed 10 of 50 sessions
+  - name: it-stopped
+    after: 8s
+    stopped: true
+    stages: {index: {done: 10, total: 50}}
+    filled: 8
+    want: indexed 10 of 50 sessions
+  - name: a-narrow-window
+    width: 12
+    stages: {index: {done: 25, total: 50}}
+    filled: 6
+    want: indexed 25 …

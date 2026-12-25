@@ -152,6 +152,8 @@ const (
 	ActionGroupBranches
 	// ActionCopy copies the address on the screen to the clipboard.
 	ActionCopy
+	// ActionDetails shows the full text behind a short page, and hides it again.
+	ActionDetails
 )
 
 // AllActions returns the full closed set of real (non-ActionUnknown)
@@ -197,6 +199,7 @@ func AllActions() []ActionID {
 		ActionStop,
 		ActionGroupBranches,
 		ActionCopy,
+		ActionDetails,
 	}
 }
 
@@ -212,7 +215,7 @@ func (a ActionID) IsValid() bool {
 		ActionExpand, ActionCollapse, ActionExpandLevel, ActionCollapseLevel, ActionExpandAll, ActionCollapseAll,
 		ActionSave, ActionHelp, ActionFilter,
 		ActionDeleteFilter, ActionKeepFilter, ActionClearFilter,
-		ActionStop, ActionGroupBranches, ActionCopy:
+		ActionStop, ActionGroupBranches, ActionCopy, ActionDetails:
 		return true
 	default:
 		return false
@@ -316,6 +319,8 @@ func (a ActionID) String() string {
 		return "group-branches"
 	case ActionCopy:
 		return "copy"
+	case ActionDetails:
+		return "details"
 	default:
 		return "unknown"
 	}
@@ -507,6 +512,10 @@ func Default() Keymap {
 		ActionGroupBranches: key.NewBinding(
 			key.WithKeys("shift+b", "B"),
 			key.WithHelp("shift+b", "group by Git branch"),
+		),
+		ActionDetails: key.NewBinding(
+			key.WithKeys("d"),
+			key.WithHelp("d", "details"),
 		),
 		ActionCopy: key.NewBinding(
 			key.WithKeys("c"),

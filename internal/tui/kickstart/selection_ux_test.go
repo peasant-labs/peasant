@@ -132,14 +132,15 @@ func selectionUXRune(t *testing.T, key string) rune {
 	}
 }
 
-// footerLine is the rendered hint bar: the last content line inside the frame,
-// immediately above the bottom border.
+// footerLine is the rendered row of key hints: the last one with text.
 func footerLine(view string) string {
 	lines := strings.Split(strings.TrimRight(view, "\n"), "\n")
-	if len(lines) < 2 {
-		return ""
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			return lines[i]
+		}
 	}
-	return lines[len(lines)-2]
+	return ""
 }
 
 func TestSelectionStep_FirstRunUX(t *testing.T) {

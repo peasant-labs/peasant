@@ -7,6 +7,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -147,7 +149,7 @@ func (p wizardPage) String() string {
 	case pageSessionReview:
 		return "select sessions"
 	case pageRedactionPreview:
-		return "what leaves your machine"
+		return "what leaves this computer"
 	case pageFinalConfirm:
 		return "confirm"
 	default:
@@ -158,12 +160,11 @@ func (p wizardPage) String() string {
 // Page chrome the frame title carries. The wizard keeps all chrome
 // lower-case, like every other kit surface.
 const (
-	wizardTitle          = "publish to peasant online"
-	wizardCancelledText  = "publishing cancelled."
-	unknownProjectLabel  = "(unknown project)"
-	projectNodePrefix    = "project:"
-	wizardSummaryRows    = 1
-	wizardReceiptDetails = "sessions to publish"
+	wizardTitle         = "publish to peasant online"
+	wizardCancelledText = "publishing cancelled."
+	unknownProjectLabel = "(unknown project)"
+	projectNodePrefix   = "project:"
+	wizardSummaryRows   = 1
 )
 
 // PushWizardModel is the top-level BubbleTea model for the push wizard. Every
@@ -191,6 +192,8 @@ type PushWizardModel struct {
 	overlay kit.Overlay
 	helping bool
 
+	// details is the consent page's full text, in place of its summary.
+	details      bool
 	noticeScroll int
 
 	unread unreadCount
@@ -217,7 +220,7 @@ func NewPushWizard(th theme.Theme, sessions []PushWizardSession, turns Published
 		license:  license,
 		tree:     tree,
 		leaves:   leaves,
-		confirm:  kit.NewConfirm(th, startPrompt(publishableSessionCount(sessions))),
+		confirm:  startConfirm(th, sessions),
 		overlay:  kit.NewOverlay(th),
 	}
 	m.split = kit.NewPreviewSplitWithBodies(th, kit.NewTreeLeftPane(m.tree),
@@ -235,13 +238,24 @@ func (m PushWizardModel) WithUnreadParts(count UnreadPartsFunc) PushWizardModel 
 	return m
 }
 
-// startPrompt is the first page's question. It names the number of sessions so
-// the user reads the size of the action before answering it.
+// startConfirm asks the first page's question. Yes sends nothing, so it is the
+// answer enter gives.
+func startConfirm(th theme.Theme, sessions []PushWizardSession) kit.Confirm {
+	return kit.NewConfirm(th, startPrompt(publishableSessionCount(sessions))).WithYesFirst()
+}
+
+// startPrompt is the first page's question. Nothing is chosen yet, so it does
+// not ask to publish.
 func startPrompt(count int) string {
+	return fmt.Sprintf("choose from the %s that can be published?", sessionCount(count))
+}
+
+// sessionCount is a number of sessions in words a person would use.
+func sessionCount(count int) string {
 	if count == 1 {
-		return "publish 1 session to peasant online?"
+		return "1 session"
 	}
-	return fmt.Sprintf("publish %d sessions to peasant online?", count)
+	return fmt.Sprintf("%d sessions", count)
 }
 
 func publishableSessionCount(sessions []PushWizardSession) int {
@@ -347,14 +361,14 @@ func leafState(s PushWizardSession) kit.TriState {
 	}
 }
 
-// sessionRowLabel is one selection row: the session, the harness that recorded
-// it, and when it started.
+// sessionRowLabel is one selection row: when the session started, its harness,
+// and the start of its id.
 func sessionRowLabel(s PushWizardSession) string {
 	if s.NeedsIngest {
 		return fmt.Sprintf("needs ingest  %s", shortSessionID(s.Row.SessionID))
 	}
 	return fmt.Sprintf("%s  %s  %s",
-		shortSessionID(s.Row.SessionID), s.Row.ModelHarness, sessionStartText(s.Row))
+		sessionStartText(s.Row), s.Row.ModelHarness, shortSessionID(s.Row.SessionID))
 }
 
 // shortSessionID clips a session ID to a readable prefix.
@@ -412,6 +426,12 @@ func projectLabelOf(s PushWizardSession) string {
 // into the search box must get the letter; the interrupt must still quit.
 func (m PushWizardModel) actionKeymap() keymap.Keymap {
 	km := keymap.Default()
+	if m.page == pageSessionReview || m.page == pageRedactionPreview {
+		// Nothing is confirmed on these two: enter goes on to the next page.
+		binding := km[keymap.ActionConfirm]
+		binding.SetHelp(binding.Help().Key, "continue")
+		km[keymap.ActionConfirm] = binding
+	}
 	if !m.filterEditing() {
 		return km
 	}
@@ -436,9 +456,35 @@ func (m PushWizardModel) filterEditing() bool {
 // order. The component's own actions come FIRST so a component key (the search
 // box's enter, for example) is never shadowed by page chrome. Dispatch, the
 // footer, and the help overlay all read this one list.
-func (m PushWizardModel) availability() keymap.Availability {
-	return staticAvailability(m.availableActions())
+func (m PushWizardModel) availability() keymap.Availability { return wizardAvailability{m} }
+
+type wizardAvailability struct{ m PushWizardModel }
+
+func (a wizardAvailability) AvailableActions() []keymap.ActionID { return a.m.availableActions() }
+
+// FooterActions puts the keys a person needs first, so a narrow window drops
+// the others. The help overlay lists them all.
+func (a wizardAvailability) FooterActions() []keymap.ActionID {
+	switch a.m.page {
+	case pageSessionReview:
+		if a.m.filterEditing() {
+			return a.m.availableActions()
+		}
+		return []keymap.ActionID{keymap.ActionConfirm, keymap.ActionToggle, keymap.ActionBack, keymap.ActionSearch, keymap.ActionHelp, keymap.ActionQuit}
+	case pageRedactionPreview:
+		actions := []keymap.ActionID{keymap.ActionConfirm, keymap.ActionBack, keymap.ActionDetails}
+		if a.m.noticeLineCount() > a.m.noticeHeight() {
+			actions = append(actions, keymap.ActionDown)
+		}
+		return append(actions, keymap.ActionHelp, keymap.ActionQuit)
+	}
+	return []keymap.ActionID{keymap.ActionConfirm, keymap.ActionBack, keymap.ActionHelp, keymap.ActionQuit}
 }
+
+var (
+	_ keymap.Availability          = wizardAvailability{}
+	_ keymap.FooterActionsProvider = wizardAvailability{}
+)
 
 func (m PushWizardModel) availableActions() []keymap.ActionID {
 	var actions []keymap.ActionID
@@ -450,6 +496,7 @@ func (m PushWizardModel) availableActions() []keymap.ActionID {
 		actions = append(actions, keymap.ActionConfirm, keymap.ActionBack)
 	case pageRedactionPreview:
 		actions = append(actions,
+			keymap.ActionDetails,
 			keymap.ActionUp, keymap.ActionDown,
 			keymap.ActionPageUp, keymap.ActionPageDown,
 			keymap.ActionTop, keymap.ActionBottom,
@@ -593,11 +640,11 @@ func (m PushWizardModel) updateSelection(action keymap.ActionID, msg tea.KeyPres
 	switch action {
 	case keymap.ActionConfirm:
 		m.page = pageRedactionPreview
-		m.noticeScroll = 0
+		m.details, m.noticeScroll = false, 0
 		return m, m.unread.start(m.SelectedSessionIDs())
 	case keymap.ActionBack:
 		m.page = pageInitialConfirm
-		m.confirm = kit.NewConfirm(m.th, startPrompt(publishableSessionCount(m.sessions)))
+		m.confirm = startConfirm(m.th, m.sessions)
 		m.confirm.Focus()
 		m.setSize(m.width, m.height)
 		return m, nil
@@ -628,7 +675,14 @@ func (m PushWizardModel) updateNotice(action keymap.ActionID) (tea.Model, tea.Cm
 		m.setSize(m.width, m.height)
 		return m, nil
 	case keymap.ActionBack:
+		if m.details {
+			m.details, m.noticeScroll = false, 0
+			return m, nil
+		}
 		m.page = pageSessionReview
+		return m, nil
+	case keymap.ActionDetails:
+		m.details, m.noticeScroll = !m.details, 0
 		return m, nil
 	case keymap.ActionUp:
 		m.noticeScroll--
@@ -673,12 +727,7 @@ func (m PushWizardModel) applyConfirmResult(msg kit.ConfirmResultMsg) (tea.Model
 }
 
 // finalPrompt is the last question the user answers before anything uploads.
-func finalPrompt(count int) string {
-	if count == 1 {
-		return "publish 1 session now?"
-	}
-	return fmt.Sprintf("publish %d sessions now?", count)
-}
+func finalPrompt(count int) string { return "publish " + sessionCount(count) + " now?" }
 
 // ---------------------------------------------------------------------------
 // View
@@ -690,14 +739,26 @@ func (m PushWizardModel) View() tea.View {
 	return v
 }
 
-// frame builds the bordered container for the current page. It is the ONE place
-// the wizard's chrome height and width accounting lives.
+// frame builds the page around the current step. It is the ONE place the
+// wizard's chrome height and width accounting lives.
 func (m PushWizardModel) frame() kit.Frame {
-	frame := kit.NewFrame(m.th).
-		WithTitle(wizardTitle + " - " + m.page.String()).
-		WithFooter(keymap.FooterView(m.th, m.actionKeymap(), m.availability()))
+	frame := kit.NewFrame(m.th).WithTitle(m.title())
 	frame.SetSize(m.width, m.height)
 	return frame
+}
+
+// title names the page. The last one is named by its question.
+func (m PushWizardModel) title() string {
+	switch m.page {
+	case pageInitialConfirm, pageFinalConfirm:
+		return wizardTitle
+	case pageSessionReview:
+		return "choose sessions to publish"
+	}
+	if m.details {
+		return m.page.String() + ", in detail"
+	}
+	return m.page.String()
 }
 
 func (m PushWizardModel) viewString() string {
@@ -707,7 +768,7 @@ func (m PushWizardModel) viewString() string {
 		panel.Line(m.th.Styles().Muted, wizardCancelledText)
 		return panel.View()
 	}
-	frame := m.frame()
+	frame := m.frame().WithHints(keymap.FooterHints(m.th, m.actionKeymap(), m.availability()))
 	frame.SetContent(m.body(frame.InnerWidth(), frame.InnerHeight()))
 	base := frame.View()
 	if m.helping {
@@ -717,16 +778,21 @@ func (m PushWizardModel) viewString() string {
 	return base
 }
 
+// readingWidth is the widest a page of sentences gets.
+const readingWidth = 100
+
 // body renders the current page into the frame's inner region.
 func (m PushWizardModel) body(width, height int) string {
 	if width <= 0 || height <= 0 {
 		return ""
 	}
+	if m.page == pageSessionReview {
+		return m.selectionBody(width, height)
+	}
+	width = min(width, readingWidth)
 	switch m.page {
 	case pageInitialConfirm:
 		return m.startBody(width, height)
-	case pageSessionReview:
-		return m.selectionBody(width, height)
 	case pageRedactionPreview:
 		return m.noticeBody(width, height)
 	case pageFinalConfirm:
@@ -740,9 +806,7 @@ func (m PushWizardModel) startBody(width, height int) string {
 	styles := m.th.Styles()
 	panel := kit.NewPanel(m.th)
 	panel.SetSize(width, height)
-	panel.Wrapped(styles.Base, fmt.Sprintf("%d session(s) are ready to publish.", publishableSessionCount(m.sessions)))
-	panel.Blank()
-	panel.Wrapped(styles.Muted, "peasant online keeps what you publish. you choose the sessions on the next page.")
+	panel.Wrapped(styles.Base, "peasant online keeps what you publish. first you choose the sessions, then you see what leaves this computer, then you confirm.")
 	panel.Blank()
 	panel.Rendered(m.confirm.View())
 	return panel.View()
@@ -794,7 +858,7 @@ func (m PushWizardModel) noticeHeight() int {
 // noticeLineCount is how many lines the consent copy occupies at the current
 // width.
 func (m PushWizardModel) noticeLineCount() int {
-	return len(strings.Split(m.noticePanel(m.frame().InnerWidth()).View(), "\n"))
+	return len(strings.Split(m.noticeView(min(m.frame().InnerWidth(), readingWidth)), "\n"))
 }
 
 // clampNoticeScroll keeps the scroll offset inside the content.
@@ -813,7 +877,7 @@ func (m *PushWizardModel) clampNoticeScroll() {
 
 // noticeBody renders the consent copy, windowed to the current scroll offset.
 func (m PushWizardModel) noticeBody(width, height int) string {
-	lines := strings.Split(m.noticePanel(width).View(), "\n")
+	lines := strings.Split(m.noticeView(width), "\n")
 	start := m.noticeScroll
 	if start > len(lines)-1 {
 		start = len(lines) - 1
@@ -828,9 +892,62 @@ func (m PushWizardModel) noticeBody(width, height int) string {
 	return strings.Join(lines[start:end], "\n")
 }
 
-// noticePanel builds the whole consent copy at width cells. It is what the user
-// reads immediately before the push, so every claim on it is measured rather
-// than asserted.
+// noticeView is what the consent page shows now: its summary, or the details.
+func (m PushWizardModel) noticeView(width int) string {
+	if m.details {
+		return m.noticePanel(width).View()
+	}
+	return m.summaryPanel(width).View()
+}
+
+// summaryColumn is where the summary's facts start.
+const summaryColumn = 13
+
+// summaryPanel says in a few lines what a person has to know before they
+// publish: that redaction can miss something, what is sent as it is, what is
+// left out, and the license. It fits an 80x24 window whole. The details behind
+// it say the same at length, so a fact here must be there too.
+func (m PushWizardModel) summaryPanel(width int) kit.Panel {
+	selected := m.selectedSessions()
+	if len(selected) == 0 {
+		return m.noticePanel(width)
+	}
+	styles := m.th.Styles()
+	panel := kit.NewPanel(m.th)
+	panel.SetSize(width, 0)
+	fact := func(style lipgloss.Style, name, text string) {
+		for i, line := range strings.Split(ansi.Wrap(text, max(width-summaryColumn, 1), ""), "\n") {
+			if i > 0 {
+				name = ""
+			}
+			panel.Rendered(styles.Muted.Render(kit.FitCell(name, summaryColumn)) + style.Render(line))
+		}
+	}
+	panel.Wrapped(styles.Base, "peasant sends a redacted copy of "+sessionCount(len(selected))+
+		" to peasant online. nothing is sent before you confirm on the next page.")
+	panel.Blank()
+	fact(styles.Base, "redacted", "secrets, personal data and identifying paths, where they match a known pattern.")
+	fact(styles.Warning, "", "this is best effort, not a guarantee. read what you share.")
+	panel.Blank()
+	fact(styles.Base, "sent as is", "your repository label (host:owner/repo) and your git remote url. they are not redacted. "+
+		"without a label, your project path is sent, with the folders above the project hidden.")
+	panel.Blank()
+	if line := m.unread.left(); line != "" {
+		fact(styles.Base, "left out", line)
+		panel.Blank()
+	}
+	for i, line := range m.license.summary() {
+		name := ""
+		if i == 0 {
+			name = "license"
+		}
+		fact(styles.Base, name, line)
+	}
+	return panel
+}
+
+// noticePanel is the consent page's details: the whole consent copy at width
+// cells. Every claim on it is measured rather than asserted.
 func (m PushWizardModel) noticePanel(width int) kit.Panel {
 	styles := m.th.Styles()
 	panel := kit.NewPanel(m.th)
@@ -858,8 +975,8 @@ func (m PushWizardModel) noticePanel(width int) kit.Panel {
 	// The reassurance below is what the push actually does, and the pointer after
 	// it is the one action that answers the question the counts provoked: look at
 	// the transcript the push will send.
-	panel.Wrapped(styles.Base, fmt.Sprintf(
-		"peasant redacts these %d session(s) before it publishes them to peasant online.", len(selected)))
+	panel.Wrapped(styles.Base, "peasant redacts "+sessionCount(len(selected))+
+		" before it publishes to peasant online.")
 	panel.Blank()
 	if line := m.unread.line(); line != "" {
 		panel.Wrapped(styles.Base, line)
@@ -939,8 +1056,8 @@ func (m PushWizardModel) noticePanel(width int) kit.Panel {
 	return panel
 }
 
-// receiptBody renders the last page: a short summary, then the details it
-// summarises, then the question.
+// receiptBody renders the last page: the sessions, what happens to the rest,
+// then the question.
 func (m PushWizardModel) receiptBody(width, height int) string {
 	styles := m.th.Styles()
 	selected := m.selectedSessions()
@@ -949,45 +1066,40 @@ func (m PushWizardModel) receiptBody(width, height int) string {
 	// already used before it decides how many details fit. The frame pads the
 	// body to the page height.
 	panel.SetSize(width, 0)
-	// The receipt counts the push, and it counts nothing else.
-	//
-	// It used to open "N session(s) leave this machine." and follow with "M of N
-	// candidate sessions stay on it." A push copies; it moves nothing and it
-	// deletes nothing. Read at the moment of confirmation, that pair says the
-	// selected sessions go away and the rest are what remain - which is what a
-	// maintainer read on a real store. The lines below name the action, name the
-	// sessions the action skips, and say outright that the machine keeps
-	// everything.
-	panel.Wrapped(styles.Header, fmt.Sprintf("publish %d session(s) to peasant online.", len(selected)))
+	// The receipt counts the push, and it counts nothing else. A push copies: it
+	// moves nothing and it deletes nothing, so no line may read as if the
+	// selected sessions went away.
+	var after []string
 	if skipped := len(m.sessions) - len(selected); skipped > 0 {
-		panel.Wrapped(styles.Muted, fmt.Sprintf("%d session(s) are not selected and are not published.", skipped))
+		after = append(after, sessionCount(skipped)+" not selected. nothing of them is published.")
 	}
 	if line := m.unread.line(); line != "" {
-		panel.Wrapped(styles.Base, line)
+		after = append(after, line)
 	}
-	panel.Wrapped(styles.Muted, "nothing is removed from this machine.")
-	panel.Blank()
-	panel.Line(styles.Header, wizardReceiptDetails)
+	after = append(after, "nothing is removed from this computer.")
 
-	// The receipt lists what it can and says how much it left out, rather than
-	// running past the bottom of the box where the reader cannot see it.
-	rows := height - panel.LineCount() - kit.ConfirmMinSize.Height - 1
-	if rows < 0 {
-		rows = 0
-	}
+	// It lists what it can and says how much it left out, rather than running
+	// past the bottom of the page where the reader cannot see it.
+	rows := max(height-len(after)-kit.ConfirmMinSize.Height-2, 0)
 	shown := len(selected)
 	if shown > rows {
-		shown = rows
-		if shown > 0 {
-			shown--
-		}
+		shown = max(rows-1, 0)
+	}
+	project, harness := 0, 0
+	for _, s := range selected[:shown] {
+		project = min(max(project, ansi.StringWidth(projectLabelOf(s))), 30)
+		harness = max(harness, ansi.StringWidth(s.Row.ModelHarness))
 	}
 	for _, s := range selected[:shown] {
-		panel.Line(styles.Base, fmt.Sprintf("  %s  %s  %s  %s",
-			shortSessionID(s.Row.SessionID), s.Row.ModelHarness, projectLabelOf(s), sessionStartText(s.Row)))
+		panel.Line(styles.Base, fmt.Sprintf("%s  %s  %s  %s", kit.FitCell(projectLabelOf(s), project),
+			kit.FitCell(s.Row.ModelHarness, harness), sessionStartText(s.Row), shortSessionID(s.Row.SessionID)))
 	}
 	if remaining := len(selected) - shown; remaining > 0 {
-		panel.Line(styles.Muted, fmt.Sprintf("  and %d more.", remaining))
+		panel.Line(styles.Muted, fmt.Sprintf("and %d more.", remaining))
+	}
+	panel.Blank()
+	for _, line := range after {
+		panel.Wrapped(styles.Muted, line)
 	}
 	panel.Blank()
 	panel.Rendered(m.confirm.View())

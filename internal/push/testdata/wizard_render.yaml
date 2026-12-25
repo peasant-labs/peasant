@@ -5,8 +5,8 @@
 # uses: a small 80x24 window and a large 120x40 one. Each state also names what
 # its screen must and must not show, so a golden that changes says WHAT changed
 # rather than only THAT it changed.
-expectedCaseCount: 19
-expectedAssertionCount: 10
+expectedCaseCount: 21
+expectedAssertionCount: 11
 
 cases:
   - name: start-dark-120x40
@@ -56,6 +56,16 @@ cases:
     height: 40
   - name: consent-light-80x24
     state: consent
+    theme: light
+    width: 80
+    height: 24
+  - name: consent-details-dark-120x40
+    state: consent-details
+    theme: dark
+    width: 120
+    height: 40
+  - name: consent-details-light-80x24
+    state: consent-details
     theme: light
     width: 80
     height: 24
@@ -109,7 +119,7 @@ assertions:
   - state: start
     wantContains:
       - "publish to peasant online"
-      - "3 session(s) are ready to publish"
+      - "choose from the 3 sessions that can be published?"
       - "yes"
       - "no"
     wantMissing:
@@ -118,7 +128,7 @@ assertions:
     wantContains:
       - "selected 3 of 3 sessions"
       - "my-project"
-      - "tab"
+      - "space"
     wantMissing:
       - "Session ID"
       - "Provider"
@@ -140,10 +150,21 @@ assertions:
       - "never been redacted"
   - state: consent
     wantContains:
+      - "a redacted copy of 3 sessions"
+      - "this is best effort, not a guarantee"
+      - "they are not redacted"
+      - "CC BY 4.0 for a session published for the first time"
+      - "enter continue"
+      - "d details"
+    wantMissing:
+      - "No raw data will leave your machine"
+      - "stored copy"
+      - "older rule set"
+  - state: consent-details
+    wantContains:
       - "metadata"
       - "known patterns"
-      - "repository label"
-      - "before it publishes them to peasant online"
+      - "before it publishes to peasant online"
       - "go back with esc to review one"
     wantMissing:
       - "No raw data will leave your machine"
@@ -151,40 +172,31 @@ assertions:
       - "older rule set"
   - state: consent-scrolled
     wantContains:
-      # The consent copy (config.ProjectIdentitySentence plus the existing
-      # redaction hedge) no longer fits an 80x24 viewport in one screen
-      # alongside this closing guidance, so it is verified reachable via
-      # scroll (shift+g / G, "go to bottom") here rather than required of
-      # the top-of-page capture above.
+      # The full text is longer than an 80x24 window. Its end must be reachable
+      # with G.
       - "deselect it"
-      # The license decision and the notice that states the grant, named at
-      # the last screen before the confirm. This case renders with the CC BY
-      # default; the full line is pinned in license_consent.yaml.
       - "publish under CC BY 4.0"
       - "read the privacy notice: https://village.peasantlabs.org/privacy"
     wantMissing:
       - "No raw data will leave your machine"
   - state: receipt
     wantContains:
-      - "publish 3 session(s) to peasant online."
-      - "nothing is removed from this machine."
-      - "sessions to publish"
+      - "publish 3 sessions now?"
+      - "nothing is removed from this computer."
     wantMissing:
       - "Proceed?"
       - "leave this machine"
       - "stay on it"
   - state: consent-unread
     wantContains:
-      - "6 parts peasant can't read are left out of what you publish."
-      - "known patterns"
+      - "left out 6 parts peasant can't read."
     wantMissing:
       - "counting the parts"
   - state: receipt-unread
     wantContains:
-      - "publish 3 session(s) to peasant online."
+      - "publish 3 sessions now?"
       - "6 parts peasant can't read are left out of what you publish."
-      - "nothing is removed from this machine."
-      - "sessions to publish"
+      - "nothing is removed from this computer."
     wantMissing:
       - "counting the parts"
   - state: help

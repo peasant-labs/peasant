@@ -42,7 +42,7 @@ cases:
     expectedSearchCursors: 1
     keys: ["/"]
     wantContains:
-      ["search: ▏", "backspace: delete", "enter: keep filter", "esc: clear filter"]
+      ["search: ▏", "backspace delete", "enter keep filter", "esc clear filter"]
     wantMissing: ["type to filter", "search scope"]
 
   - name: help-is-derived-from-global-tree-availability
@@ -69,12 +69,12 @@ cases:
     drainAfterKeys: true
     keys: [f]
     wantBeforeDrainContains: [scanning projects, "search:"]
-    wantBeforeDrainMissing: ["f: filter", "scope:"]
+    wantBeforeDrainMissing: ["f filter", "scope:"]
     wantContains: [cursor session, "> all 3", "search:"]
 
   - name: preview-focus-suppresses-tree-search-dispatch
     surface: selection
     expectedSearchCursors: 0
     keys: [ctrl+l, "/"]
-    wantContains: [">", "PgDn: page down", "search:"]
-    wantMissing: ["/: search", "space: select", "search scope", "▏"]
+    wantContains: [">", "PgDn page down", "search:"]
+    wantMissing: ["/ search", "space select", "search scope", "▏"]
