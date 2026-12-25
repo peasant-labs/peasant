@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -68,6 +70,21 @@ func (l *storeUpgradeLog) Write(p []byte) (int, error) {
 		_, _ = l.file.Write(p)
 	}
 	return len(p), nil
+}
+
+// captureRecords sends the process's log records to this log until the returned
+// function is called. The progress view owns the terminal meanwhile, and a
+// record written there lands in the middle of it.
+func (l *storeUpgradeLog) captureRecords() (restore func()) {
+	records, out, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(l, nil)))
+	return func() {
+		slog.SetDefault(records)
+		// slog.SetDefault also points the log package at the new handler, and
+		// setting the first one back doesn't undo that.
+		log.SetOutput(out)
+		log.SetFlags(flags)
+	}
 }
 
 // finish records how the upgrade ended and closes the log.

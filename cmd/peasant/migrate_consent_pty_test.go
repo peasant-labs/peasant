@@ -77,6 +77,7 @@ func TestMigrateMounted(t *testing.T) {
 			Questions  []string            `yaml:"questions"`
 			WantShown  []string            `yaml:"wantShown"`
 			WantAbsent []string            `yaml:"wantAbsent"`
+			WantLogged []string            `yaml:"wantLogged"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(migrateMountedYAML, &fixture); err != nil {
@@ -145,6 +146,26 @@ func TestMigrateMounted(t *testing.T) {
 					t.Errorf("shown: %q\n%s", unwanted, text)
 				}
 			}
+			logged := readUpgradeLog(t, dir)
+			for _, want := range c.WantLogged {
+				if !strings.Contains(logged, want) {
+					t.Errorf("not logged: %q\n%s", want, logged)
+				}
+			}
 		})
 	}
+}
+
+// readUpgradeLog returns the one upgrade log under the state directory dir.
+func readUpgradeLog(t *testing.T, dir string) string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dir, string(defaults.AppName), "logs", storeUpgradeLogPrefix+"*.log"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("upgrade logs = %v, %v, want one", paths, err)
+	}
+	body, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
 }

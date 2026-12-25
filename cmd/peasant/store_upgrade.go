@@ -619,6 +619,7 @@ func runUpgradeProgressProgram(ctx context.Context, out io.Writer, plan store.Up
 		log.event(event)
 		program.Send(upgradeprogress.EventMsg{Event: event})
 	}
+	defer log.captureRecords()()
 	done := make(chan error, 1)
 	go func() {
 		_, err := program.Run()
