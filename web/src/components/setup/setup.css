@@ -412,6 +412,7 @@
 /* First sessions. */
 .setup-tools {
   display: flex;
+  align-items: flex-start;
   gap: var(--sp-3);
 }
 .setup-search {
@@ -519,10 +520,16 @@
   line-height: calc(var(--target-min) - 2px);
   color: var(--ink);
 }
+/* Where a row is one line, what follows the button is as wide in every row, so the buttons line up. */
+@container st (width >= 36rem) {
+  .setup-tree .st-node[data-kind='session'] > .st-row .st-facts {
+    min-width: 17rem;
+  }
+}
 .setup-tree .st-node[data-kind='session'] > .st-row .st-title:hover::after {
   background: var(--surface-2);
 }
-.setup-tree .st-title[aria-pressed='true']::after {
+.setup-tree .st-node[data-kind='session'] > .st-row .st-title[aria-pressed='true']::after {
   border-color: var(--amber);
   color: var(--amber);
 }
@@ -721,5 +728,6 @@
   }
   .setup-tools {
     flex-direction: column;
+    align-items: stretch;
   }
 }

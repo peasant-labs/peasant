@@ -804,7 +804,8 @@ textarea::placeholder {
 .share-empty p { font-size: var(--fs-body); color: var(--ink-2); }
 .share-ways { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
 .share-ways > .btn { min-height: var(--control-h); }
-.share-loading { display: grid; gap: var(--sp-4); padding-block: var(--sp-3); }
+.share-loading { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); padding-block: var(--sp-3); }
+.share-loading > * { overflow: hidden; }
 .share-load-failed { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-4); padding-block: var(--sp-5); }
 .share-load-failed p { margin: 0; font-size: var(--fs-body); color: var(--ink-2); overflow-wrap: anywhere; }
 .share-load-failed-title { display: flex; align-items: center; gap: var(--sp-3); margin: 0; }
