@@ -168,6 +168,7 @@ import { ExampleLines } from '@/components/kickstart/PrivacyStep';
 import PreviewSlot, { PreviewSlotContent } from '@/components/kickstart/PreviewSlot';
 import { ImportPrivacyStep } from '@/components/setup/ImportPrivacyStep';
 import { FirstSessionsList } from '@/components/setup/FirstSessionsList';
+import { Importing } from '@/components/setup/Importing';
 import { ReviewSaveStep } from '@/components/setup/ReviewSaveStep';
 import { SelectionStep } from '@/components/kickstart/SelectionStep';
 import SessionPreview from '@/components/kickstart/SessionPreview';
@@ -707,6 +708,27 @@ const RENDERERS: Record<string, MountRenderer> = {
   'setup-session-search': async (c) => {
     renderPicker('any session');
     return screen.getByRole('searchbox', { name: c.expectedText });
+  },
+
+  'setup-import-projects': async (c) => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      status: 'running',
+      progress: { 'EXTRACT+WRITE': { total: 2, done: 1 } },
+      projects: [{ label: c.expectedText, total: 2, done: 1 }],
+    })));
+    render(
+      <Importing
+        rail={{ steps: [], current: null, completed: new Set(), reachable: new Set(), onJump: vi.fn() }}
+        ingest={{ state: KickstartIngestState.Running, note: null, error: null, new: 0, updated: 0 }}
+        notes={[]}
+        error={null}
+        importAgain={vi.fn()}
+        onStatus={vi.fn()}
+        onExit={vi.fn()}
+        onFinish={vi.fn()}
+      />,
+    );
+    return screen.findByText(c.expectedText);
   },
 
   'setup-session-tree': async (c) => {

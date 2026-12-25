@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { fetchSyncIngestStatus } from '@/lib/kickstart/client';
-import type { SyncIngestProgress, SyncIngestStatus } from '@/lib/kickstart/model';
+import type { SyncIngestProgress, SyncIngestProject, SyncIngestStatus } from '@/lib/kickstart/model';
+import { SyncIngestStatusState } from '@/lib/kickstart/values';
 
 /** How often a running import is asked how far it is. */
 export const IMPORT_PROGRESS_MS = 1000;
@@ -10,6 +11,8 @@ export const IMPORT_PROGRESS_MS = 1000;
 export interface ImportProgress extends SyncIngestProgress {
   /** Sessions read since the first count, and the seconds they took. Finding the sessions is not in it. */
   readonly pace: { readonly read: number; readonly seconds: number };
+  /** The same count for each project; empty for an import that no list started. */
+  readonly projects: readonly SyncIngestProject[];
 }
 
 /**
@@ -34,7 +37,10 @@ export function useImportProgress(running: boolean, onStatus: (status: SyncInges
         if (current && status.progress !== null) {
           const { done, total } = status.progress;
           first ??= { done, at: Date.now() };
-          setProgress({ done, total, pace: { read: done - first.done, seconds: (Date.now() - first.at) / 1000 } });
+          setProgress({ done, total, pace: { read: done - first.done, seconds: (Date.now() - first.at) / 1000 }, projects: status.projects });
+        } else if (current && status.state === SyncIngestStatusState.Running) {
+          // A new run that is still looking: what the last one counted is not about it.
+          setProgress(null);
         }
       } catch {
         // Asked again on the next tick.

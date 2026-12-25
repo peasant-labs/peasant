@@ -2,16 +2,21 @@
 
 import { Check } from 'lucide-react';
 import { Button } from '@/lib/ft-ui';
-import type { KickstartIngest, SyncIngestStatus } from '@/lib/kickstart/model';
+import type { KickstartIngest, SyncIngestProject, SyncIngestStatus } from '@/lib/kickstart/model';
 import { KickstartIngestState } from '@/lib/kickstart/values';
 import { SETUP_COPY } from '@/lib/setup/copy';
 import { formatCount, formatElapsed, formatTimeLeft } from '@/lib/setup/format';
 import { useElapsedSeconds, useImportProgress } from '@/lib/setup/useImportProgress';
 import { SetupShell, type SetupRail } from './SetupShell';
 import { ServerText } from '@/components/ServerText';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
+import { MaskCategory } from '@/lib/feedback/types';
+
+const NO_PROJECTS: readonly SyncIngestProject[] = [];
 
 /**
- * The import, with its total under the title. Every number is the
+ * The import: a row for each project it was started with, then the total. An
+ * import that no session list started has the total alone. Every number is the
  * server's: how many sessions the run will read is known only once it has found
  * them, so until then the page says it is looking and shows no count.
  */
@@ -54,6 +59,8 @@ export function Importing({
   // Every session was read and the import still failed. A full bar would say that
   // they all came in.
   const readAll = !running && !done && progress !== null && progress.done >= progress.total;
+  // An import that stopped lists no project: one that was read would look finished.
+  const projects = running || (done && imported > 0) ? (progress?.projects ?? NO_PROJECTS) : NO_PROJECTS;
   const left = running && progress !== null ? formatTimeLeft({ ...progress.pace, left: progress.total - progress.done }) : null;
 
   return (
@@ -95,6 +102,7 @@ export function Importing({
             </Button>
           )}
         </div>
+        {projects.length > 0 && <Projects projects={projects} done={done} />}
         {!readAll && (
           <div className="setup-total">
             <div className="setup-total-line">
@@ -119,5 +127,35 @@ export function Importing({
         )}
       </div>
     </SetupShell>
+  );
+}
+
+/**
+ * How far each project is. A long list scrolls inside itself, so the total stays
+ * in view, and can be focused, so the keyboard scrolls it too.
+ */
+function Projects({ projects, done }: {
+  projects: readonly SyncIngestProject[];
+  /** The import finished, so every project did, whatever the last count said. */
+  done: boolean;
+}) {
+  return (
+    <ul className="setup-projects" aria-label="projects" tabIndex={0} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+      {projects.map(({ label, total, done: read }, index) => {
+        const count = done ? total : read;
+        const complete = count >= total;
+        return (
+          <li key={index} className="setup-project" data-done={complete || undefined}>
+            <span className="setup-project-name">{label}</span>
+            <span className="setup-project-bar" aria-hidden="true">
+              <span style={{ transform: `scaleX(${count / total})` }} />
+            </span>
+            <span className="setup-project-n">
+              {complete && <Check aria-hidden="true" />} {formatCount(count)} of {formatCount(total)}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

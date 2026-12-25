@@ -1068,7 +1068,7 @@ function Footnotes({ payload }: { payload: DecodedChangeDetailPayload }) {
         <>
           {dot}
           <span className="text-xs tabular-nums text-ink-2">
-            <Term k="cost">estimated AI spend</Term>{' '}
+            <Term k="cost">estimated cost</Term>{' '}
             <span className="font-mono">${payload.costUsd.toFixed(2)}</span>
           </span>
         </>

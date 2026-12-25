@@ -188,6 +188,8 @@ type kickstartStep struct {
 	// The steps below belong to the commit fixtures (kickstart_commit_test.go).
 	// ReleaseIngest lets one held import run.
 	ReleaseIngest bool `yaml:"releaseIngest"`
+	// FailIngest ends the last import with this error.
+	FailIngest string `yaml:"failIngest"`
 	// Ingest checks the imports the server ran.
 	Ingest *kickstartIngestCheck `yaml:"ingest"`
 	// Retention checks the Claude retention writes.
@@ -626,6 +628,8 @@ func (w *kickstartWorld) run(index int, step kickstartStep) {
 		w.blockConfigDir(index)
 	case step.ReleaseIngest:
 		w.releaseIngest()
+	case step.FailIngest != "":
+		w.saving.sync.setIngestError(errors.New(step.FailIngest))
 	case step.Ingest != nil:
 		w.ingestCheck(index, *step.Ingest)
 	case step.Retention != nil:

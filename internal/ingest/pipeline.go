@@ -1409,7 +1409,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 		byteSizes[entry.Session.SessionID] = size
 		extractBytes += size
 	}
-	emitProgress(prog, ProgressEvent{Kind: KindStart, Stage: StageExtract, Total: toProcess, BytesTotal: extractBytes})
+	emitProgress(prog, ProgressEvent{Kind: KindStart, Stage: StageExtract, Total: toProcess, BytesTotal: extractBytes, reads: prog.planReads(toProcessEntries, allSessions)})
 	var extractDoneAtomic atomic.Int64
 	workers := parallelWorkers(p.config)
 
@@ -1475,7 +1475,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 			wr.schedulingParentID = OperationalParentID(entry.Session)
 			wr.schedulingResolved = true
 			extractDoneAtomic.Add(1)
-			emitProgress(prog, ProgressEvent{Kind: KindAdvance, Stage: StageExtract, Delta: 1, Total: toProcess, BytesDelta: byteSizes[entry.Session.SessionID]})
+			emitProgress(prog, ProgressEvent{Kind: KindAdvance, Stage: StageExtract, Delta: 1, Total: toProcess, BytesDelta: byteSizes[entry.Session.SessionID], Session: entry.Session.SessionID})
 			staging.Add(ctx, wr)
 			// The root's heap payload must not outlive transfer to the arena,
 			// including while this worker walks a large descendant subtree.
@@ -1491,7 +1491,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 				cwr.schedulingParentID = OperationalParentID(childEntry.Session)
 				cwr.schedulingResolved = true
 				extractDoneAtomic.Add(1)
-				emitProgress(prog, ProgressEvent{Kind: KindAdvance, Stage: StageExtract, Delta: 1, Total: toProcess, BytesDelta: byteSizes[childEntry.Session.SessionID]})
+				emitProgress(prog, ProgressEvent{Kind: KindAdvance, Stage: StageExtract, Delta: 1, Total: toProcess, BytesDelta: byteSizes[childEntry.Session.SessionID], Session: childEntry.Session.SessionID})
 				staging.Add(ctx, cwr)
 				// Enqueue grandchildren (if any).
 				queue = append(queue, childrenOf[childID]...)

@@ -155,7 +155,7 @@ export const GLOSSARY = {
     short: 'Roughly how much text the agents produced doing this work. A token is about ¾ of a word.',
   },
   cost: {
-    term: 'estimated AI spend',
+    term: 'estimated cost',
     short: 'A rough estimate of what this work cost in AI usage, from token counts and model prices.',
   },
 

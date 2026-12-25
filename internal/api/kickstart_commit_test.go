@@ -98,6 +98,7 @@ type kickstartCommitWorld struct {
 	// event stops waiting for one an import that was refused will never publish.
 	broken    chan struct{}
 	nextSteps []onboarding.NextStep
+	sync      *syncHandler
 }
 
 func (c *kickstartCommitWorld) prepare(t *testing.T, dir string, homes testXDGHomes, spec kickstartSpec) {
@@ -192,6 +193,7 @@ func (c *kickstartCommitWorld) changed() {
 // no case reads the developer's own sessions. Both record what the import saw
 // and wait on the hold.
 func (c *kickstartCommitWorld) tuneSync(sh *syncHandler) {
+	c.sync = sh
 	real := sh.runIngestPipeline
 	sh.ingestRun = func(progress *ingest.ProgressState) {
 		cfg := sh.currentConfig()

@@ -94,7 +94,7 @@ func TestServerImportsNeverUpgradeABehindStore(t *testing.T) {
 				}
 				err = buildErr
 			case "kickstart":
-				start, launch, claimErr := h.reserveIngest(true)
+				start, launch, claimErr := h.reserveIngest(true, nil)
 				if launch != nil || start.AlreadyRunning {
 					t.Fatalf("the kickstart claimed an import over a behind store: start=%+v", start)
 				}

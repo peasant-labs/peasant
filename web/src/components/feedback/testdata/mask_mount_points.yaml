@@ -126,6 +126,7 @@ requiredNames:
   - dev-changes-harness
   - session-detail-publish-dialog-panel
   - setup-review-username
+  - setup-import-projects
   - server-text
   - review-treemap-dormant
   - settings-load-error
@@ -678,6 +679,11 @@ cases:
     file: src/components/setup/ReviewSaveStep.tsx
     category: sensitive-inputs
     expectedText: secret-login-name
+  - name: setup-import-projects
+    component: Importing (.setup-projects)
+    file: src/components/setup/Importing.tsx
+    category: transcript-content
+    expectedText: secret-org/secret-project
   - name: server-text
     component: ServerText
     file: src/components/ServerText.tsx

@@ -7,7 +7,8 @@
 # holdIngest holds each import until a releaseIngest step. A world with
 # recordings runs the real import over them; any other world finishes an import
 # at once and never reads the machine's own sessions. {sources} in a world's
-# configuration names those recordings as the only source.
+# configuration names those recordings as the only source. failIngest ends the
+# last import with an error, as a run that stopped would.
 requiredNames:
   - saved-true-with-running
   - saved-true-with-busy
@@ -19,6 +20,7 @@ requiredNames:
   - second-commit-refused
   - closed-committed-before-ingest-events
   - ingest-imports-exactly-the-selected-set
+  - an-import-from-the-list-counts-each-project
   - ingest-survives-a-closed-page
   - live-snapshot-published-before-ingest
   - next-steps-web-has-five
@@ -438,6 +440,57 @@ cases:
           sessions: [11111111-1111-4111-8111-111111111111]
           present: [11111111-1111-4111-8111-111111111111]
           absent: [22222222-2222-4222-8222-222222222222]
+
+  # The import status counts what was read by the projects the list shows, and
+  # only for an import that was started from the list.
+  - name: an-import-from-the-list-counts-each-project
+    world:
+      model: sections
+      listings: partly-chosen
+      gate: true
+      recordings: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 33333333-3333-4333-8333-333333333333, 44444444-4444-4444-8444-444444444444]
+      config: |
+        version: 1
+        {sources}
+        push:
+          license: ""
+    steps:
+      - call: GET /api/v1/sync/ingest/status
+        keys: [status]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: full}
+        save: {full: id}
+      - release: true
+      - await: {kind: session, session: "{full}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{full}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{full}
+        body: {revision: "{rev}", selectedIds: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444]}
+      - await: {kind: answers, session: "{full}"}
+      - call: POST /api/v1/kickstart/sessions/{full}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest: {runs: 1, finished: 1}
+      # each row is exactly these three, and the rows add up to the total
+      - call: GET /api/v1/sync/ingest/status
+        keys: [status, progress, projects, result]
+        json:
+          status: done
+          progress.EXTRACT+WRITE.total: 3
+          progress.EXTRACT+WRITE.done: 3
+          projects:
+            - {label: acme/site, done: 1, total: 1}
+            - {label: acme/tool, done: 2, total: 2}
+      # a run that ended in an error lists no project as read
+      - failIngest: the disk is full.
+      - call: GET /api/v1/sync/ingest/status
+        keys: [status, progress, result, error]
+        json: {status: error, error: the disk is full.}
+      # an import that no list started has a total and no projects
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 2, finished: 2}
+      - call: GET /api/v1/sync/ingest/status
+        keys: [status, progress, result]
+        json: {status: done}
 
   - name: ingest-survives-a-closed-page
     world:
