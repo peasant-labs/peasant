@@ -90,6 +90,12 @@ func slug(folder string) string {
 	}, folder)
 }
 
+// cursorSlug encodes a folder the way Cursor names a workspace: each run of other
+// characters is one dash, and none leads. See docs/harness-layouts/cursor.md.
+func cursorSlug(folder string) string {
+	return strings.Join(strings.FieldsFunc(slug(folder), func(r rune) bool { return r == '-' }), "-")
+}
+
 // layoutFiles matches the record templates, one per kind of file.
 const layoutFiles = "testdata/*.tmpl"
 
@@ -238,7 +244,7 @@ func writePi(root string, session Session) error {
 }
 
 func writeCursor(root string, session Session) error {
-	transcripts := filepath.Join(root, strings.TrimPrefix(slug(session.Folder), "-"), "agent-transcripts")
+	transcripts := filepath.Join(root, cursorSlug(session.Folder), "agent-transcripts")
 	path := filepath.Join(transcripts, session.ID, session.ID+defaults.ExtJSONL.String())
 	if session.Parent != "" {
 		path = filepath.Join(transcripts, session.Parent, defaults.DirSubagents.String(), session.ID+defaults.ExtJSONL.String())

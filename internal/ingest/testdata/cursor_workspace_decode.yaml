@@ -1,6 +1,7 @@
-# How a Cursor workspace folder name (an absolute path with every separator,
-# underscore and space written as "-", and no leading "-") resolves to the
-# session's project directory and name. dirs lists the directories that exist
+# How a Cursor workspace folder name (an absolute path with every run of
+# characters other than letters and digits written as one "-", and no leading
+# "-") resolves to the session's project directory and name. unreadable lists
+# folders that can be entered but not listed; only the in-package test uses it. dirs lists the directories that exist
 # ("/a/b" form; a ".git" entry marks a git work tree). A component that itself
 # starts with "-" shows up as "--" in the folder name. A decode that stops
 # short names a project only inside a git work tree (the tail is a branch or
@@ -18,6 +19,17 @@ requiredNames:
   - dash-led-component-gone-is-not-a-parent-folder
   - dash-led-component-inside-repo
   - shorter-sibling-does-not-hide-the-path
+  - dot-in-a-name
+  - space-and-dot-in-a-name
+  - leading-underscore
+  - leading-underscore-as-its-own-dash
+  - double-underscore
+  - leading-dot
+  - dash-led-component-as-one-dash
+  - other-spelling-that-leads-nowhere
+  - two-folders-with-one-name
+  - worktree-in-a-hidden-folder
+  - parent-that-cannot-be-listed
 cases:
   - name: full-match
     workspace: Users-foo-Desktop-myrepo
@@ -64,3 +76,59 @@ cases:
     dirs: [/private, /private/tmp, /private/tmp/claude-501, /private/tmp/claude-501/-Users-alice, /private/tmp/claude-501/-Users-alice-polyrepo, /private/tmp/claude-501/-Users-alice-polyrepo/scratchpad]
     projectDir: /private/tmp/claude-501/-Users-alice-polyrepo/scratchpad
     projectName: scratchpad
+  - name: dot-in-a-name
+    workspace: home-ana-my-site
+    dirs: [/home, /home/ana, /home/ana/my.site]
+    projectDir: /home/ana/my.site
+    projectName: my.site
+  - name: space-and-dot-in-a-name
+    workspace: home-ana-My-Site-v1-2
+    dirs: [/home, /home/ana, /home/ana/My Site v1.2]
+    projectDir: /home/ana/My Site v1.2
+    projectName: My Site v1.2
+  - name: leading-underscore
+    workspace: home-ana-work-app
+    dirs: [/home, /home/ana, /home/ana/_work, /home/ana/_work/app]
+    projectDir: /home/ana/_work/app
+    projectName: app
+  - name: leading-underscore-as-its-own-dash
+    workspace: home-ana--work-app
+    dirs: [/home, /home/ana, /home/ana/_work, /home/ana/_work/app]
+    projectDir: /home/ana/_work/app
+    projectName: app
+  - name: double-underscore
+    workspace: home-ana-a-b
+    dirs: [/home, /home/ana, /home/ana/a__b]
+    projectDir: /home/ana/a__b
+    projectName: a__b
+  - name: leading-dot
+    workspace: home-ana-config-app
+    dirs: [/home, /home/ana, /home/ana/.config, /home/ana/.config/app]
+    projectDir: /home/ana/.config/app
+    projectName: app
+  - name: dash-led-component-as-one-dash
+    workspace: private-tmp-claude-501-Users-alice-polyrepo-scratchpad
+    dirs: [/private, /private/tmp, /private/tmp/claude-501, /private/tmp/claude-501/-Users-alice-polyrepo, /private/tmp/claude-501/-Users-alice-polyrepo/scratchpad]
+    projectDir: /private/tmp/claude-501/-Users-alice-polyrepo/scratchpad
+    projectName: scratchpad
+  - name: other-spelling-that-leads-nowhere
+    workspace: home-ana-config-app
+    dirs: [/home, /home/ana, /home/ana/config, /home/ana/.config, /home/ana/.config/app]
+    projectDir: /home/ana/.config/app
+    projectName: app
+  - name: two-folders-with-one-name
+    workspace: home-ana-my-site
+    dirs: [/home, /home/ana, /home/ana/my.site, /home/ana/my@site]
+    projectDir: <root>/home-ana-my-site
+    projectName: home-ana-my-site
+  - name: worktree-in-a-hidden-folder
+    workspace: home-ana-repo-trees-fix
+    dirs: [/home, /home/ana, /home/ana/repo, /home/ana/repo/.git, /home/ana/repo/.trees, /home/ana/repo/.trees/fix]
+    projectDir: /home/ana/repo/.trees/fix
+    projectName: fix
+  - name: parent-that-cannot-be-listed
+    workspace: home-ana-my-site
+    dirs: [/home, /home/ana, /home/ana/my.site]
+    unreadable: [/home]
+    projectDir: /home/ana/my.site
+    projectName: my.site

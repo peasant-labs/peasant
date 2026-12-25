@@ -908,11 +908,13 @@ func (a *CursorAdapter) enrichCursorProject(ctx context.Context, meta *UnifiedMe
 }
 
 // decodeCursorWorkspace resolves a Cursor workspace name to the real project directory
-// and a best-effort project name hint. Cursor encodes path separators, underscores,
-// and spaces all as dashes (e.g. "/Users/foo/My_Proj" → "Users-foo-My-Proj").
+// and a best-effort project name hint. Cursor writes every run of characters other
+// than ASCII letters and digits as one dash (e.g. "/Users/foo/My_Proj" →
+// "Users-foo-My-Proj"; see docs/harness-layouts/cursor.md).
 //
 // Cursor workspace folder names omit the leading "-" that Claude slugs include, so
-// this prepends "-" before calling DecodeCursorSlug.
+// this prepends "-" before calling DecodeCursorSlug. A name that does not resolve
+// in full that way is compared with the folders on disk.
 //
 // Returns (projectDir, projectName):
 //   - projectDir: the matched filesystem path (or the raw workspace path as fallback)
@@ -929,6 +931,12 @@ func (a *CursorAdapter) enrichCursorProject(ctx context.Context, meta *UnifiedMe
 func (a *CursorAdapter) decodeCursorWorkspace(root, workspace string) (projectDir, projectName string) {
 	encoded := "-" + workspace
 	matched, unmatched := DecodeCursorSlug(encoded, a.dirExists)
+	if matched == "" || unmatched != "" {
+		// Two folders can share one name. Neither is chosen then.
+		if folders := a.cursorFoldersNamed(string(filepath.Separator), cursorSlug(workspace)); len(folders) == 1 {
+			return folders[0], filepath.Base(folders[0])
+		}
+	}
 	if matched == "" {
 		return filepath.Join(root, workspace), workspace
 	}
@@ -939,6 +947,53 @@ func (a *CursorAdapter) decodeCursorWorkspace(root, workspace string) (projectDi
 		return matched, filepath.Base(matched)
 	}
 	return matched, filepath.Base(matched)
+}
+
+// cursorSlug writes a path or a folder name the way Cursor names a workspace.
+func cursorSlug(path string) string {
+	return strings.Join(strings.FieldsFunc(path, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	}), "-")
+}
+
+// cursorFoldersNamed returns the folders below parent whose path from there
+// Cursor writes as slug. It finds what the dashes alone cannot tell: a dot, or a
+// character that the dash beside it took in, as in "/.config" or "/_work". Only
+// folders whose own name starts what is left of slug are entered.
+func (a *CursorAdapter) cursorFoldersNamed(parent, slug string) []string {
+	var names []string
+	if entries, err := a.fs.ReadDir(parent); err == nil {
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+	} else {
+		// A folder may be entered without being readable, like /home on a shared
+		// computer. The names it can hold are then tried as written.
+		for end := range slug {
+			if slug[end] == '-' {
+				names = append(names, slug[:end])
+			}
+		}
+		names = append(names, slug)
+	}
+	var folders []string
+	for _, name := range names {
+		own := cursorSlug(name)
+		rest, ok := strings.CutPrefix(slug, own)
+		if own == "" || !ok || rest != "" && rest[0] != '-' {
+			continue
+		}
+		folder := filepath.Join(parent, name)
+		if !a.dirExists(folder) {
+			continue
+		}
+		if rest == "" {
+			folders = append(folders, folder)
+			continue
+		}
+		folders = append(folders, a.cursorFoldersNamed(folder, rest[1:])...)
+	}
+	return folders
 }
 
 // insideGitWorkTree reports whether dir or one of its ancestors holds a .git
@@ -957,9 +1012,9 @@ func (a *CursorAdapter) insideGitWorkTree(dir string) bool {
 }
 
 // cursorSegmentVariants returns the candidate directory names to try for a given
-// dash-encoded segment. Cursor encodes underscores and spaces as dashes, so each
-// segment is tried as-is, with dashes replaced by underscores, and with dashes
-// replaced by spaces (deduped when replacements produce no change).
+// dash-encoded segment: as-is, with dashes replaced by underscores, and with
+// dashes replaced by spaces (deduped when replacements produce no change). These
+// are the common names; cursorFoldersNamed finds the others.
 func cursorSegmentVariants(segment string) []string {
 	seen := make(map[string]bool, 3)
 	variants := make([]string, 0, 3)

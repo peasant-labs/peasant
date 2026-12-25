@@ -27,6 +27,11 @@ The CLI writes these transcripts too: its `cli-transcript-writer` writes
 non-alphanumeric run replaced by `-`. So CLI chats are already ingested when the transcript
 exists.
 
+A slug can stand for more than one path: `/home/ana/_work` and `/home/ana/work` are both
+`home-ana-work`. Peasant looks for the folder on disk. It first reads each dash as a separator, a
+dash, an underscore, or a space. If that does not resolve the whole slug, it takes the one folder
+whose path gives the slug, and none when there are several.
+
 What the transcripts lack: a user-given title, a reliable model (the adapter warns
 `missing_model` when `message.model` is absent), the composer mode, and often timestamps. The
 two stores below carry those.
