@@ -580,7 +580,7 @@
   gap: var(--sp-4);
 }
 .setup-projects {
-  max-height: 24rem;
+  max-height: max(10rem, 40vh);
   margin: 0;
   padding: 0;
   overflow-y: auto;
