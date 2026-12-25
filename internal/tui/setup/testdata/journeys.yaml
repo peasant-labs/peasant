@@ -191,14 +191,14 @@ cases:
     press: [down, enter, down, enter]
     later: 30s
     wantShown:
-      - if your browser says the log in failed, stop waiting and try again.
+      - if your browser says the login failed, stop waiting and try again.
       - stops waiting after 5 minutes.
       - esc stop waiting
   - name: a-login-that-is-refused
     login: refused
     press: [down, enter, down, enter]
     wantShown:
-      - "log in didn't finish: the login was refused on github."
+      - "login didn't finish: the login was refused on github."
       - details are in /state/peasant/logs/login--error--2026-12-23T14-00-00.log
       - choose online to try again.
     wantHidden: [stops waiting]

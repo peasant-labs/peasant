@@ -41,7 +41,7 @@ rule for its origin remote, or for exactly its folder when it has none. Then it
 installs the rule's hooks, the managed pre-push hook at first, in this
 repository. In a linked worktree, the rule and the hook are its main
 repository's, which covers every worktree. Peasant installs a hook only in a
-repository it has recorded sessions in, so run it in a repository you have
+repository it has indexed sessions in, so run it in a repository you have
 opened a session of.
 
 From then on, every git push runs the upload for this repository. Its

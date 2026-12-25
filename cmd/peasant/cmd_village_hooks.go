@@ -19,7 +19,7 @@ import (
 
 // hooksLongDescription is shared by the group and its subcommands so the timing
 // and safety promises are stated identically wherever a user meets them.
-var hooksLongDescription = `Manage the opt-in Git hooks that upload a repository's recorded sessions to peasant online.
+var hooksLongDescription = `Manage the opt-in Git hooks that upload a repository's indexed sessions to peasant online.
 
 A managed hook runs '` + githooks.CommandLine(githooks.Binding{}) + ` --repository <resolved-repository>'
 for the repository git is acting on, and nothing else. Explicit path overrides

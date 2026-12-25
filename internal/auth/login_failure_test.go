@@ -164,7 +164,7 @@ func runLoginFailure(t *testing.T, tc loginFailureCase) {
 	if failure.Failure.String() != tc.Want.Failure || failure.Cause() != tc.Want.Cause {
 		t.Errorf("failure = %q %q, want %q %q", failure.Failure, failure.Cause(), tc.Want.Failure, tc.Want.Cause)
 	}
-	if want := "log in didn't finish: " + tc.Want.Cause + "\ndetails are in " + failure.LogPath; err.Error() != want {
+	if want := "login didn't finish: " + tc.Want.Cause + "\ndetails are in " + failure.LogPath; err.Error() != want {
 		t.Errorf("error = %q, want %q", err, want)
 	}
 

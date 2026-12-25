@@ -272,7 +272,7 @@ func (p *Program) loginFailed(b *body, g geometry) {
 	if known {
 		cause = failure.Cause()
 	}
-	b.text(p.look.danger, indent, "log in didn't finish: "+cause+".")
+	b.text(p.look.danger, indent, "login didn't finish: "+cause+".")
 	if known && failure.LogPath != "" {
 		b.gap()
 		p.logPath(b, g, discovery.ShortenPath(failure.LogPath))

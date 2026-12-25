@@ -25,7 +25,7 @@ const (
 	SetupLeftOut = "what you leave out stays out. choose it any time in settings."
 	// SetupLogInSlow is said once a login has waited for SetupLogInSlowAfter: a
 	// login that ends on a page of the browser is not always reported back.
-	SetupLogInSlow = "if your browser says the log in failed, stop waiting and try again."
+	SetupLogInSlow = "if your browser says the login failed, stop waiting and try again."
 )
 
 // SetupLogInSlowAfter is how long a login waits before SetupLogInSlow is said.

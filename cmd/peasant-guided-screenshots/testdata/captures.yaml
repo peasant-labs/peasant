@@ -105,11 +105,11 @@ setup:
       login: waits
       press: [down, enter, down, enter]
       later: 40s
-      wantContains: ["› online", "if your browser says the log in failed", "esc stop waiting"]
+      wantContains: ["› online", "if your browser says the login failed", "esc stop waiting"]
     - key: login-refused
       login: fails
       press: [down, enter, down, enter]
-      wantContains: ["log in didn't finish", "choose online to try again."]
+      wantContains: ["login didn't finish", "choose online to try again."]
     - key: import-and-privacy
       press: [down, enter, enter]
       wantContains: ["› new Git branches", "don't delete", "redaction", "your own patterns", "continue"]
