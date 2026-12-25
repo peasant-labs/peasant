@@ -23,7 +23,7 @@ The state reads "published" when the store holds a publication receipt for the s
 
 A failed step prints one line on stderr and exits 1:
 
-  peasant: <what happened>: <reason>. <what to do>
+  peasant: <what happened>. <what to do>
 
 open never opens the dashboard root in place of the session.
 

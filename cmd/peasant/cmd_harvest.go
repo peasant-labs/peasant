@@ -527,7 +527,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 			// holds an earlier harvest the report says unchanged or updated, and
 			// a notice that promised "new" would contradict the report printed
 			// under it.
-			fmt.Fprintln(cmd.ErrOrStderr(), "there is no local store yet. a session counts as new when there is no saved copy of it on disk.")
+			fmt.Fprintln(cmd.ErrOrStderr(), "nothing is stored yet. a session with no saved copy on disk counts as new.")
 		}
 	}
 

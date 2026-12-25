@@ -472,7 +472,11 @@ func (a wizardAvailability) FooterActions() []keymap.ActionID {
 		}
 		return []keymap.ActionID{keymap.ActionConfirm, keymap.ActionToggle, keymap.ActionBack, keymap.ActionSearch, keymap.ActionHelp, keymap.ActionQuit}
 	case pageRedactionPreview:
-		actions := []keymap.ActionID{keymap.ActionConfirm, keymap.ActionBack, keymap.ActionDetails}
+		actions := []keymap.ActionID{keymap.ActionConfirm, keymap.ActionBack}
+		if !a.m.details {
+			// On the details, back returns to the short page.
+			actions = append(actions, keymap.ActionDetails)
+		}
 		if a.m.noticeLineCount() > a.m.noticeHeight() {
 			actions = append(actions, keymap.ActionDown)
 		}

@@ -14,7 +14,7 @@ cases:
     want_err: "your settings can't be used: broken"
   - name: not-set-up
     path: config.yaml
-    notice: "peasant isn't set up yet, so it uses the defaults. `peasant kickstart` sets it up."
+    notice: "peasant isn't set up yet, so it uses the defaults. run `peasant kickstart`."
   - name: a-path-the-person-chose
     path: config.yaml
     flag: config

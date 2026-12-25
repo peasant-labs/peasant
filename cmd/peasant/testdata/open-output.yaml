@@ -377,7 +377,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: the session couldn''t be opened: session 6b2e... was not found, so nothing was indexed. check the id with `{peasant} sessions list`, or run `{peasant} harvest` once without --session, then retry'
+        - 'peasant: session 6b2e... was not found, so nothing was indexed. check the id with `{peasant} sessions list`, or run `{peasant} harvest` once without --session, then retry'
 
   - name: missing-session
     session: missing
@@ -390,7 +390,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: there is no session to open: no session id was given. pass the session to open as `{peasant} open --session <id>`'
+        - 'peasant: no session id was given. pass the session to open as `{peasant} open --session <id>`'
 
   - name: malformed-session
     session: malformed
@@ -403,7 +403,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: there is no session to open: "not/a-session" is not a session id: contains path separator or traversal. pass the session to open as `{peasant} open --session <id>`'
+        - 'peasant: "not/a-session" is not a session id: contains path separator or traversal. pass the session to open as `{peasant} open --session <id>`'
 
   - name: hook-mode
     session: known

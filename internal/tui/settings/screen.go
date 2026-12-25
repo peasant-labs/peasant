@@ -498,6 +498,24 @@ func (a screenAvailability) AvailableActions() []keymap.ActionID {
 	return effectiveAvailability(dedupeActions(out), s.focusedFieldCapturesPrintableInput())
 }
 
+// FooterActions puts the keys a person needs first, so a narrow window drops
+// the others. The help overlay lists them all.
+func (a screenAvailability) FooterActions() []keymap.ActionID {
+	s := a.screen
+	if s.confirming || s.focusedFieldCapturesPrintableInput() {
+		return a.AvailableActions()
+	}
+	return []keymap.ActionID{
+		keymap.ActionConfirm, keymap.ActionToggle, keymap.ActionSearch, keymap.ActionNextField,
+		keymap.ActionSave, keymap.ActionHelp, keymap.ActionQuit,
+	}
+}
+
+var (
+	_ keymap.Availability          = screenAvailability{}
+	_ keymap.FooterActionsProvider = screenAvailability{}
+)
+
 // View renders the section jump list and selected section on one kit Frame.
 func (s Screen) View() string {
 	if s.err != nil && !s.th.Mode.IsValid() {
@@ -519,12 +537,20 @@ func (s Screen) View() string {
 	return base
 }
 
+// roomyBodyHeight is the page height from which an empty row sets the summary
+// line apart from the sections.
+const roomyBodyHeight = 12
+
 func (s Screen) body(width, height int) string {
 	if width <= 0 || height <= 0 {
 		return ""
 	}
 	summary := s.renderSaveSummary(width)
-	contentHeight := height - 1
+	head := []string{summary}
+	if height >= roomyBodyHeight {
+		head = append(head, "")
+	}
+	contentHeight := height - len(head)
 	if contentHeight <= 0 {
 		return summary
 	}
@@ -554,7 +580,7 @@ func (s Screen) body(width, height int) string {
 			Render(s.renderSection(bodyWidth, contentHeight))
 		content = lipgloss.JoinHorizontal(lipgloss.Top, nav, s.th.Styles().Muted.Render(divider), body)
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, summary, content)
+	return lipgloss.JoinVertical(lipgloss.Left, append(head, content)...)
 }
 
 // renderSaveSummary is Screen-owned chrome, not a canonical registry field.

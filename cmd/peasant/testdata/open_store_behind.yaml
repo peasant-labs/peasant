@@ -34,11 +34,11 @@ cases:
   - name: quick-at-a-terminal
     store: real-quick
     terminal: true
-    wantStart: "peasant: the session couldn't be opened: session "
+    wantStart: "peasant: session "
     wantExit: 1
     wantUpgraded: true
   - name: quick-without-a-terminal
     store: real-quick
-    wantStart: "peasant: the session couldn't be opened: session "
+    wantStart: "peasant: session "
     wantExit: 1
     wantUpgraded: true

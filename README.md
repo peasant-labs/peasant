@@ -310,7 +310,7 @@ command opens the browser itself, so a caller must not open the address again.
 When a step fails, the command prints one line on stderr and exits 1:
 
 ```
-peasant: <what happened>: <reason>. <what to do>
+peasant: <what happened>. <what to do>
 ```
 
 A command in the line carries whichever of `--config`, `--config-dir`,

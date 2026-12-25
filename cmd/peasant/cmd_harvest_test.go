@@ -766,7 +766,7 @@ func TestHarvestCmd_DryRunWithRetainedArtifactsAndNoDatabase(t *testing.T) {
 		t.Fatalf("the forecast refused where it must report: %v\noutput: %s", err, output)
 	}
 
-	if !strings.Contains(output, "there is no local store yet") {
+	if !strings.Contains(output, "nothing is stored yet") {
 		t.Fatalf("the forecast does not say the database is missing, so this case is not in the state it tests; got: %s", output)
 	}
 	// What the forecast actually reports here: the classification comes from the
@@ -791,7 +791,7 @@ func TestHarvestCmd_DryRunWithRetainedArtifactsAndNoDatabase(t *testing.T) {
 	// What it must say instead: how the forecast decides, without predicting the
 	// answer.
 	for _, want := range []string{
-		"a session counts as new when there is no saved copy of it on disk",
+		"a session with no saved copy on disk counts as new",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("the notice does not say %q; got: %s", want, output)
@@ -861,7 +861,7 @@ func TestHarvestCmd_DryRun_DoesNotCreateDB(t *testing.T) {
 
 	// The notice: without it, a reader cannot tell a first harvest apart from a
 	// harvest that has already recorded everything and found nothing new.
-	if !strings.Contains(output, "there is no local store yet") {
+	if !strings.Contains(output, "nothing is stored yet") {
 		t.Errorf("the forecast must say no database exists yet, so 'new' is understood as a first harvest; got: %s", output)
 	}
 	// House style for anything printed to a user: plain punctuation only. An

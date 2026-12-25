@@ -69,7 +69,7 @@ func runKickstartSetup(cmd *cobra.Command, configPath string, port int) error {
 func runKickstartSetupWith(cmd *cobra.Command, configPath string, port int, deps kickstartSetupDeps) error {
 	loaded, err := loadConfig(configPath)
 	if err != nil {
-		return fmt.Errorf("setup can't start: %w", err)
+		return settingsError(configPath, err)
 	}
 	// The setup has the whole window. Anything else written to the terminal
 	// would tear the page, so it is kept until setup closes.

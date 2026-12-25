@@ -27,7 +27,8 @@ import (
 )
 
 // openStep says what a failed step of `peasant open` means for the person, so
-// the one failure line opens with what happened.
+// the one failure line opens with what happened. A session that was not found
+// says it all in its reason.
 type openStep string
 
 // openCommandName is the command name `peasant open` registers. Internal
@@ -35,7 +36,7 @@ type openStep string
 const openCommandName = "open"
 
 const (
-	openStepSession        openStep = "there is no session to open"
+	openStepSession        openStep = ""
 	openStepHarvest        openStep = "the session couldn't be indexed"
 	openStepLookup         openStep = "the session couldn't be opened"
 	openStepDashboardStart openStep = "the dashboard didn't start"
@@ -60,7 +61,11 @@ type openFailure struct {
 }
 
 func (f *openFailure) line() string {
-	return oneLine(fmt.Sprintf("peasant: %s: %s. %s", f.step, strings.TrimRight(f.reason, ". "), f.fix))
+	what := strings.TrimRight(f.reason, ". ")
+	if f.step != openStepSession {
+		what = string(f.step) + ": " + what
+	}
+	return oneLine(fmt.Sprintf("peasant: %s. %s", what, f.fix))
 }
 
 // openFailedError carries a failure to main as a non-zero exit. The command has
@@ -139,7 +144,7 @@ func buildOpenCommand(deps openDependencies) *cobra.Command {
 			"The state reads \"published\" when the store holds a publication receipt for the session. " +
 			"open opens the browser itself, so a caller must not open the address again.\n\n" +
 			"A failed step prints one line on stderr and exits 1:\n\n" +
-			"  peasant: <what happened>: <reason>. <what to do>\n\n" +
+			"  peasant: <what happened>. <what to do>\n\n" +
 			"open never opens the dashboard root in place of the session.\n\n" +
 			"open never asks a question. When the local store needs an upgrade that peasant asks about first, " +
 			"open stops and names `peasant migrate --schema-only`, and nothing is changed.\n\n" +
@@ -283,7 +288,7 @@ func runOpen(cmd *cobra.Command, deps openDependencies, named *string, port int,
 		// open passes both through instead of quoting only the first line.
 		var scopeErr *ingest.SessionScopeError
 		if errors.As(err, &scopeErr) {
-			return nil, warning, &openFailure{step: openStepLookup, reason: scopeErr.Reason(), fix: scopeErr.FixLine()}
+			return nil, warning, &openFailure{step: openStepSession, reason: scopeErr.Reason(), fix: scopeErr.FixLine()}
 		}
 		return nil, warning, &openFailure{
 			step:   openStepHarvest,

@@ -43,5 +43,5 @@ func noSettingsNotice(cmd *cobra.Command, path string) string {
 	if cmd.Flags().Changed("config") || cmd.Flags().Changed("config-dir") {
 		return fmt.Sprintf("there is no settings file at %s, so peasant uses the defaults.", discovery.DisplayFolder(path))
 	}
-	return "peasant isn't set up yet, so it uses the defaults. `peasant kickstart` sets it up."
+	return "peasant isn't set up yet, so it uses the defaults. run `peasant kickstart`."
 }
