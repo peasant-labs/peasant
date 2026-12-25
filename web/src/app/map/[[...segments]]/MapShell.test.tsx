@@ -438,7 +438,7 @@ describe('MapShell — one map without lenses', () => {
     expect((await screen.findAllByText('Could not load recent work.'))[0]).toBeInTheDocument();
   });
 
-  it('mounted Map outcome rows expose the complete ingest-time heuristic help', async () => {
+  it('the mounted map shows no outcome for a task that carries one', async () => {
     ws.data = {
       sessions: localReviewClarityFixture.outcomeCases.map((testCase) => makeSession({
         id: testCase.sessionId,
@@ -465,19 +465,10 @@ describe('MapShell — one map without lenses', () => {
       const row = (await screen.findAllByRole('link', {
         name: `Open task at turn ${testCase.entryIndex} of session ${testCase.sessionId}`,
       }))[0];
-      expect(row).toHaveTextContent(testCase.mapLabel);
+      expect(row).toHaveTextContent(testCase.taskTitle);
+      expect(row).not.toHaveTextContent(testCase.hiddenLabel);
     }
-
-    const help = (await screen.findAllByRole('button', {
-      name: localReviewClarityFixture.copy.outcomeHelpName,
-    }))[0];
-    fireEvent.focus(help);
-    const tooltip = await screen.findByRole('tooltip');
-    expect(tooltip).toHaveTextContent(localReviewClarityFixture.copy.outcomeSource);
-    for (const testCase of localReviewClarityFixture.outcomeCases) {
-      expect(tooltip).toHaveTextContent(testCase.definition);
-    }
-    expect(help).toHaveAttribute('aria-describedby', tooltip.id);
+    expect(screen.queryByRole('button', { name: /outcome/ })).not.toBeInTheDocument();
   });
 
   // -- Rail to canvas highlight relay -------------------------------------------

@@ -224,7 +224,7 @@ describe('NodeRail commit-row session list', () => {
     });
   });
 
-  it('exposes complete ingest-time outcome help beside the production task list', () => {
+  it('shows no outcome beside a task that carries one', () => {
     const tasks = localReviewClarityFixture.outcomeCases.map((testCase) => makeTask({
       sessionId: testCase.sessionId,
       entryIndex: testCase.entryIndex,
@@ -252,42 +252,10 @@ describe('NodeRail commit-row session list', () => {
       const row = screen.getByRole('link', {
         name: `Open task at turn ${testCase.entryIndex} of session ${testCase.sessionId}`,
       });
-      expect(row).toHaveTextContent(testCase.mapLabel);
+      expect(row).toHaveTextContent(testCase.taskTitle);
+      expect(row).not.toHaveTextContent(testCase.hiddenLabel);
     }
-
-    const help = screen.getByRole('button', {
-      name: localReviewClarityFixture.copy.outcomeHelpName,
-    });
-    fireEvent.focus(help);
-    const tooltip = screen.getByRole('tooltip');
-    expect(tooltip).toHaveTextContent(localReviewClarityFixture.copy.outcomeSource);
-    for (const testCase of localReviewClarityFixture.outcomeCases) {
-      expect(tooltip).toHaveTextContent(testCase.definition);
-    }
-    expect(help).toHaveAttribute('aria-describedby', tooltip.id);
-  });
-
-  it('omits outcome help when fixture tasks have no outcome', () => {
-    const testCase = localReviewClarityFixture.noOutcomeCase;
-    render(
-      <ProjectRail
-        projectHash={PROJECT_HASH}
-        projectName="alpha-project"
-        sessions={[makeSession({ id: testCase.sessionId, preview: testCase.taskTitle })]}
-        coverage={null}
-        recentTasks={[makeTask({
-          sessionId: testCase.sessionId,
-          entryIndex: testCase.entryIndex,
-          title: testCase.taskTitle,
-          outcome: undefined,
-          retryLoop: false,
-          labels: [],
-        })]}
-        recentTasksError={null}
-        nowMs={NODE_DETAIL.lastTouchMs ?? Date.now()}
-      />,
-    );
-    expect(screen.queryByRole('button', { name: localReviewClarityFixture.copy.outcomeHelpName })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /outcome/ })).not.toBeInTheDocument();
   });
 
   it('renders canonical Strike identity and navigation in a mounted Map commit row', () => {

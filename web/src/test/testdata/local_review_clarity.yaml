@@ -4,8 +4,6 @@ copy:
   coverageVisibleLabel: files from sessions
   coverageHelpName: files from sessions, out of all files in the project
   coverageHelpText: how many of a project's files were edited in an indexed session.
-  outcomeHelpName: how session outcomes are estimated
-  outcomeSource: an estimate from errors on messages. failed tool calls count only for cursor.
 pickerCases:
   - name: shared Home picker explains coverage and search
     surface: home
@@ -31,30 +29,8 @@ pickerCases:
     expectedCoverageLabel: 34 of 37 files from sessions
     expectedLinkName: Open the map of alpha-project
     expectedHref: /map/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+# An outcome stays on the wire. The code map shows none of them.
 outcomeCases:
-  - name: mounted resolved outcome exposes heuristic help
-    outcome: resolved
-    sessionId: clarity-resolved
-    mapLabel: resolved
-    taskTitle: resolved fixture task
-    entryIndex: 1
-    definition: "resolved: almost none."
-  - name: mounted partial outcome exposes heuristic help
-    outcome: partial
-    sessionId: clarity-partial
-    mapLabel: partial
-    taskTitle: partial fixture task
-    entryIndex: 2
-    definition: "partial: some, or the last message."
-  - name: mounted failed outcome exposes heuristic help
-    outcome: failed
-    sessionId: clarity-failed
-    mapLabel: not resolved
-    taskTitle: failed fixture task
-    entryIndex: 3
-    definition: "failed: many, or most of the last ones."
-noOutcomeCase:
-  name: mounted task list without outcomes omits heuristic help
-  sessionId: clarity-no-outcome
-  taskTitle: task without outcome
-  entryIndex: 4
+  - {name: a resolved task shows no outcome, outcome: resolved, hiddenLabel: resolved, sessionId: clarity-one, taskTitle: tighten the queue worker, entryIndex: 1}
+  - {name: a partial task shows no outcome, outcome: partial, hiddenLabel: partial, sessionId: clarity-two, taskTitle: split the retry loop, entryIndex: 2}
+  - {name: a failed task shows no outcome, outcome: failed, hiddenLabel: not resolved, sessionId: clarity-three, taskTitle: rename the cache key, entryIndex: 3}
