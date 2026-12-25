@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"fmt"
 	"testing"
 )
 
@@ -116,4 +117,26 @@ func RecognizeManagedOpenCodeProjectionForTest(data []byte, sessionID SessionID)
 // SessionVersionTargetForTest exposes sessionVersionTarget to external package tests.
 func SessionVersionTargetForTest(p *Pipeline, session DiscoveredSession) HarvesterVersions {
 	return p.sessionVersionTarget(session)
+}
+
+// NewGroupedProgressForTest starts the reading stage of n sessions, in fifty
+// groups when grouped, and returns one of them to advance.
+func NewGroupedProgressForTest(tb testing.TB, grouped bool, n int) (*ProgressState, SessionID) {
+	tb.Helper()
+	progress := NewProgressState()
+	entries := make([]DiffEntry, n)
+	groups := ReadGroups{Of: make(map[SessionID]int, n), Labels: make([]string, 50)}
+	for i := range entries {
+		id, err := NewSessionID(fmt.Sprintf("%08x-0000-4000-8000-000000000000", i))
+		if err != nil {
+			tb.Fatal(err)
+		}
+		entries[i].Session.SessionID = id
+		groups.Of[id] = i % len(groups.Labels)
+	}
+	if grouped {
+		progress.GroupReads(groups)
+	}
+	progress.Update(ProgressEvent{Kind: KindStart, Stage: StageExtract, Total: n, reads: progress.planReads(entries, nil)})
+	return progress, entries[n/2].Session.SessionID
 }

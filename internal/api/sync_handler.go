@@ -1251,7 +1251,7 @@ func writeSignInRefusal(w http.ResponseWriter, err error) {
 func (h *syncHandler) handleSyncIngest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
 
-	start, launch, err := h.reserveIngest(false)
+	start, launch, err := h.reserveIngest(false, nil)
 	switch {
 	case errors.Is(err, errIngestNoConfig):
 		writeJSONError(w, http.StatusServiceUnavailable, "config not available")
@@ -1293,7 +1293,10 @@ type ingestStart struct {
 // server never runs. preflight false keeps the route's
 // long-standing behavior: such a configuration is reported by the run, in the
 // status route, not by the request that started it.
-func (h *syncHandler) reserveIngest(preflight bool) (ingestStart, func(observe func(schema.LocalKickstartIngest)), error) {
+//
+// groups is the list the import was started from, by project, so the status route
+// can say how far each one is; nil when it was not started from a list.
+func (h *syncHandler) reserveIngest(preflight bool, groups *ingest.ReadGroups) (ingestStart, func(observe func(schema.LocalKickstartIngest)), error) {
 	cfg := h.currentConfig()
 	if cfg == nil {
 		return ingestStart{}, nil, errIngestNoConfig
@@ -1311,6 +1314,9 @@ func (h *syncHandler) reserveIngest(preflight bool) (ingestStart, func(observe f
 	}
 
 	progState := ingest.NewProgressState()
+	if groups != nil {
+		progState.GroupReads(*groups)
+	}
 	h.ingestStatus = "running"
 	h.ingestProgress = progState
 	h.ingestResult = nil
@@ -1862,6 +1868,18 @@ func buildWebSourceConfigs(cfg *config.Config) map[defaults.Harness]ingest.Sourc
 	return sources
 }
 
+// ingestProject is how many of one project's sessions a running or finished
+// import has read. The rows are there only for an import that was started from a
+// session list, once it has found what to read, and they add up to the reading
+// stage's counts. The page can't work them out: it knows which sessions were
+// chosen, not which of them the run reads or has read.
+type ingestProject struct {
+	// Label is the project's name as the list shows it.
+	Label string `json:"label"`
+	Done  int    `json:"done"`
+	Total int    `json:"total"`
+}
+
 // --------------------------------------------------------------------------
 // GET /api/v1/sync/ingest/status — poll ingest pipeline state
 // --------------------------------------------------------------------------
@@ -1884,7 +1902,16 @@ func (h *syncHandler) handleSyncIngestStatus(w http.ResponseWriter, _ *http.Requ
 	resp := map[string]any{"status": status}
 
 	if prog != nil {
-		snap := prog.Snapshot()
+		snap, groups := prog.SnapshotReads()
+		// An import that failed says why and lists no project: a project it had
+		// read would look finished.
+		if len(groups) > 0 && ingestErr == nil {
+			projects := make([]ingestProject, len(groups))
+			for i, group := range groups {
+				projects[i] = ingestProject{Label: group.Label, Done: group.Done, Total: group.Total}
+			}
+			resp["projects"] = projects
+		}
 		progress := make(map[string]any, len(snap))
 		for stage, sp := range snap {
 			progress[stage.String()] = map[string]any{

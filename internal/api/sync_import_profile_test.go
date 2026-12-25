@@ -59,7 +59,7 @@ func TestWebImportsStoreAProfile(t *testing.T) {
 			}
 			dataHome := webImportProfileHome(t)
 			h := syncResidueHandler(t, dataHome.data, dataHome.cfg)
-			start, launch, err := h.reserveIngest(preflight)
+			start, launch, err := h.reserveIngest(preflight, nil)
 			if err != nil || start.AlreadyRunning || launch == nil {
 				t.Fatalf("claim the %s import: start=%+v err=%v", c.Entry, start, err)
 			}

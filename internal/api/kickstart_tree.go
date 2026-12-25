@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/schema"
 )
@@ -35,10 +36,6 @@ func kickstartTreeWire(forest onboarding.Forest) (schema.LocalKickstartTree, err
 		if err != nil {
 			return schema.LocalKickstartTree{}, fmt.Errorf("project forest row %q onto the wire: %w", node.ID, err)
 		}
-		label := node.Label
-		if label == "" {
-			label = node.ID
-		}
 		// Group rows and sessions the scan has no time for carry none.
 		var lastActive *time.Time
 		if node.Kind == onboarding.NodeKindSession && !node.Date.IsZero() {
@@ -50,7 +47,7 @@ func kickstartTreeWire(forest onboarding.Forest) (schema.LocalKickstartTree, err
 			ParentID:     node.ParentID,
 			Kind:         kind,
 			State:        state,
-			Label:        label,
+			Label:        nodeLabel(node),
 			SessionID:    node.SessionID,
 			Harness:      string(node.Harness),
 			ChildCount:   node.ChildCount,
@@ -59,4 +56,47 @@ func kickstartTreeWire(forest onboarding.Forest) (schema.LocalKickstartTree, err
 		})
 	}
 	return tree, nil
+}
+
+// nodeLabel is the name the page shows for a row.
+func nodeLabel(node onboarding.Node) string {
+	if node.Label == "" {
+		return node.ID
+	}
+	return node.Label
+}
+
+// importOtherSessions names the row for sessions an import reads that the list
+// it was started from does not show, such as stored ones it reads again.
+const importOtherSessions = "other sessions"
+
+// importGroups sorts the sessions of a list under its top rows, by the names the
+// list shows, so an import started from it can say how far each project is.
+func importGroups(forest onboarding.Forest) ingest.ReadGroups {
+	groups := ingest.ReadGroups{Of: make(map[ingest.SessionID]int), Rest: importOtherSessions}
+	parents := make(map[string]string, len(forest.Nodes))
+	tops := make(map[string]int)
+	for _, node := range forest.Nodes {
+		parents[node.ID] = node.ParentID
+		if node.ParentID == "" && node.Kind != onboarding.NodeKindSession {
+			tops[node.ID] = len(groups.Labels)
+			groups.Labels = append(groups.Labels, nodeLabel(node))
+		}
+	}
+	for _, node := range forest.Nodes {
+		if node.Kind != onboarding.NodeKindSession {
+			continue
+		}
+		top := node.ID
+		for range forest.Nodes {
+			if parents[top] == "" {
+				break
+			}
+			top = parents[top]
+		}
+		if group, ok := tops[top]; ok {
+			groups.Of[ingest.SessionID(node.SessionID)] = group
+		}
+	}
+	return groups
 }

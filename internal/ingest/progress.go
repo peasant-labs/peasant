@@ -112,6 +112,10 @@ type ProgressEvent struct {
 	BytesDelta int64
 	// Err is non-nil only on KindEnd when the stage encountered a fatal error.
 	Err error
+	// Session is the session an advance of the reading stage finished.
+	Session SessionID
+	// reads is the grouped work list the reading stage starts with, if any.
+	reads *readPlan
 }
 
 // StageProgress holds the mutable state for a single pipeline stage.
@@ -145,6 +149,10 @@ type ProgressState struct {
 	// another harvest's lock; empty when the run is not waiting.
 	waiting string
 	lane    *writeLaneRecorder
+	// groups is how the caller wants reads grouped; reads is the current run's
+	// sessions in those groups, once it has found them.
+	groups *ReadGroups
+	reads  *readPlan
 }
 
 func (ps *ProgressState) setWriteLane(lane *writeLaneRecorder) {
@@ -204,6 +212,9 @@ func (ps *ProgressState) Update(ev ProgressEvent) {
 			sp.CandidatesKnown = true
 		}
 	case KindStart:
+		if ev.Stage == StageExtract {
+			ps.reads = ev.reads
+		}
 		sp.Total = ev.Total
 		sp.Done = 0
 		sp.BytesTotal = ev.BytesTotal
@@ -220,6 +231,9 @@ func (ps *ProgressState) Update(ev ProgressEvent) {
 		// finished, so completion order cannot move Done backwards.
 		if ev.Delta > 0 {
 			sp.Done += ev.Delta
+		}
+		if ev.Stage == StageExtract {
+			ps.reads.advance(ev.Session, ev.Delta)
 		}
 		if sp.BytesTotal > 0 && ev.BytesDelta > 0 {
 			sp.BytesDone += min(ev.BytesDelta, sp.BytesTotal-sp.BytesDone)
@@ -250,12 +264,17 @@ func (ps *ProgressState) Reset() {
 	}
 	ps.waiting = ""
 	ps.lane = nil
+	ps.reads = nil
 }
 
 // Snapshot returns a point-in-time copy of all stage progress. Safe for concurrent callers.
 func (ps *ProgressState) Snapshot() map[Stage]StageProgress {
 	ps.mu.RLock()
 	defer ps.mu.RUnlock()
+	return ps.snapshotLocked()
+}
+
+func (ps *ProgressState) snapshotLocked() map[Stage]StageProgress {
 	snap := make(map[Stage]StageProgress, len(ps.stages))
 	for k, v := range ps.stages {
 		snap[k] = *v

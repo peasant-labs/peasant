@@ -1234,6 +1234,8 @@ type kickstartDraft struct {
 	// Write is the write context for the answers as they stand: Config is a
 	// working copy with every configuration answer applied.
 	Write onboarding.WriteContext
+	// Listed is the session list the person chose from.
+	Listed onboarding.Forest
 }
 
 // beginCommit freezes a session for one commit and returns what the commit
@@ -1267,8 +1269,9 @@ func (st *kickstartSessions) beginCommit(id string) (kickstartDraft, error) {
 	}
 	return kickstartDraft{
 		Model: sess.model, ConfigAnswers: configAnswers, Resolutions: resolutions,
-		Draft: draft,
-		Write: sess.writeContext(applied, configAnswers, facts),
+		Draft:  draft,
+		Write:  sess.writeContext(applied, configAnswers, facts),
+		Listed: sess.forest,
 	}, nil
 }
 

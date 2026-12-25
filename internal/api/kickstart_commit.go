@@ -111,7 +111,7 @@ func (c *kickstartCommitter) serve(w http.ResponseWriter, r *http.Request, id st
 		c.refuse(w, id, result.Conflicts)
 		return
 	}
-	c.finish(w, id, result, steps, draft.Model.ImportsOnSave())
+	c.finish(w, id, result, steps, draft)
 }
 
 // refuse answers 409 with the rows and publishes them to every tab, then lets the
@@ -130,7 +130,7 @@ func (c *kickstartCommitter) refuse(w http.ResponseWriter, id string, rows []sch
 }
 
 // finish runs the steps that follow a swap. None of them can undo the save.
-func (c *kickstartCommitter) finish(w http.ResponseWriter, id string, result onboarding.CommitResult, steps []schema.LocalKickstartNextStep, imports bool) {
+func (c *kickstartCommitter) finish(w http.ResponseWriter, id string, result onboarding.CommitResult, steps []schema.LocalKickstartNextStep, draft kickstartDraft) {
 	if result.ReleaseErr != nil {
 		// The save stands. The next writer waits for the lock until this process
 		// exits, so the operator needs to know.
@@ -143,8 +143,9 @@ func (c *kickstartCommitter) finish(w http.ResponseWriter, id string, result onb
 	// none: the person chooses sessions next, and that save starts it.
 	ingestState := schema.LocalKickstartIngest{State: schema.LocalKickstartIngestIdle}
 	var launch func(observe func(schema.LocalKickstartIngest))
-	if imports {
-		start, claimed, startErr := c.ingest.reserveIngest(true)
+	if draft.Model.ImportsOnSave() {
+		groups := importGroups(draft.Listed)
+		start, claimed, startErr := c.ingest.reserveIngest(true, &groups)
 		ingestState, launch = ingestResponse(start, startErr), claimed
 	}
 

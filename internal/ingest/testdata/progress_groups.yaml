@@ -1,0 +1,45 @@
+# How a run's reads are counted by the groups its caller names. sessions are
+# read; parent is the session that started one. groups say which sessions each
+# label holds. want is every group with something to read, all of it read.
+requiredNames:
+  - a-session-counts-in-its-own-group
+  - a-helper-counts-under-the-session-that-started-it
+  - a-helper-of-a-helper-counts-under-the-first
+  - a-helper-whose-starter-is-not-read-again-still-counts-under-it
+  - a-session-in-no-group-is-in-the-rest
+  - sessions-that-start-each-other-are-in-the-rest
+  - two-groups-may-share-a-label
+  - no-groups-asked-for
+rest: other sessions
+cases:
+  - name: a-session-counts-in-its-own-group
+    sessions: [{id: a1}, {id: b1}, {id: a2}]
+    groups: [{label: orchard, of: [a1, a2]}, {label: empty, of: [c1]}, {label: mill, of: [b1]}]
+    want: [{label: orchard, total: 2}, {label: mill, total: 1}]
+  - name: a-helper-counts-under-the-session-that-started-it
+    sessions: [{id: a1}, {id: a2, parent: a1}, {id: b1}]
+    groups: [{label: orchard, of: [a1]}, {label: mill, of: [b1]}]
+    want: [{label: orchard, total: 2}, {label: mill, total: 1}]
+  - name: a-helper-of-a-helper-counts-under-the-first
+    sessions: [{id: a1}, {id: a2, parent: a1}, {id: a3, parent: a2}]
+    groups: [{label: orchard, of: [a1]}]
+    want: [{label: orchard, total: 3}]
+  - name: a-helper-whose-starter-is-not-read-again-still-counts-under-it
+    sessions: [{id: a2, parent: a1}]
+    groups: [{label: orchard, of: [a1]}]
+    want: [{label: orchard, total: 1}]
+  - name: a-session-in-no-group-is-in-the-rest
+    sessions: [{id: a1}, {id: c1}]
+    groups: [{label: orchard, of: [a1]}]
+    want: [{label: orchard, total: 1}, {label: other sessions, total: 1}]
+  - name: sessions-that-start-each-other-are-in-the-rest
+    sessions: [{id: a1, parent: a2}, {id: a2, parent: a1}]
+    groups: [{label: orchard, of: [b1]}]
+    want: [{label: other sessions, total: 2}]
+  - name: two-groups-may-share-a-label
+    sessions: [{id: a1}, {id: b1}]
+    groups: [{label: orchard, of: [a1]}, {label: orchard, of: [b1]}]
+    want: [{label: orchard, total: 1}, {label: orchard, total: 1}]
+  - name: no-groups-asked-for
+    sessions: [{id: a1}]
+    want: []
