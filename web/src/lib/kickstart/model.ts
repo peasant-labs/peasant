@@ -292,11 +292,22 @@ export interface SyncIngestStatus {
    * session's own helper sessions are in it.
    */
   readonly progress: SyncIngestProgress | null;
+  /**
+   * The same count for each project, in the list's order; the rows add up to
+   * `progress`. Empty unless the import was started from a session list, and for
+   * one that failed.
+   */
+  readonly projects: readonly SyncIngestProject[];
 }
 
 export interface SyncIngestProgress {
   readonly done: number;
   readonly total: number;
+}
+
+export interface SyncIngestProject extends SyncIngestProgress {
+  /** The project as the session list names it. Two projects may share a name. */
+  readonly label: string;
 }
 
 /** The stage of an import that reads and stores sessions, as the status route names it. */
@@ -307,16 +318,36 @@ function readingProgress(raw: unknown): SyncIngestProgress | null {
   if (raw === null || typeof raw !== 'object') return null;
   const stage = (raw as Record<string, unknown>)[READING_STAGE];
   if (stage === null || typeof stage !== 'object') return null;
-  const { done, total } = stage as { done?: unknown; total?: unknown };
+  return countOf(stage);
+}
+
+/** A count that makes sense, or null. */
+function countOf(raw: object): SyncIngestProgress | null {
+  const { done, total } = raw as { done?: unknown; total?: unknown };
   if (typeof done !== 'number' || typeof total !== 'number' || total <= 0 || done < 0) return null;
   return { done: Math.min(done, total), total };
+}
+
+/** The projects' counts. One that makes no sense drops them all: the rest would not add up to the total. */
+function projectCounts(raw: unknown): readonly SyncIngestProject[] {
+  if (!Array.isArray(raw)) return [];
+  const projects: SyncIngestProject[] = [];
+  for (const row of raw as unknown[]) {
+    if (row === null || typeof row !== 'object') return [];
+    const { label } = row as { label?: unknown };
+    const count = countOf(row);
+    if (typeof label !== 'string' || label === '' || count === null) return [];
+    projects.push({ label, ...count });
+  }
+  return projects;
 }
 
 /** Read the import status route's body, or refuse it. */
 export function parseSyncIngestStatus(raw: unknown, where: string): SyncIngestStatus {
   if (raw === null || typeof raw !== 'object') throw new KickstartContractError(where, 'the status is not an object');
-  const body = raw as { status?: unknown; result?: unknown; error?: unknown; progress?: unknown };
+  const body = raw as { status?: unknown; result?: unknown; error?: unknown; progress?: unknown; projects?: unknown };
   const progress = readingProgress(body.progress);
+  const projects = projectCounts(body.projects);
   const state = parseSyncIngestStatusState(body.status, where);
   switch (state) {
     case SyncIngestStatusState.Done: {
@@ -325,12 +356,12 @@ export function parseSyncIngestStatus(raw: unknown, where: string): SyncIngestSt
       if (!counts.every((count) => typeof count === 'number' && Number.isInteger(count) && count >= 0)) {
         throw new KickstartContractError(where, 'a finished import reports no counts of the sessions it wrote');
       }
-      return { state, new: result.new as number, updated: result.updated as number, error: null, progress };
+      return { state, new: result.new as number, updated: result.updated as number, error: null, progress, projects };
     }
     case SyncIngestStatusState.Error:
-      return { state, new: 0, updated: 0, error: typeof body.error === 'string' && body.error !== '' ? body.error : 'the import ended without a reason', progress };
+      return { state, new: 0, updated: 0, error: typeof body.error === 'string' && body.error !== '' ? body.error : 'the import ended without a reason', progress, projects: [] };
     default:
-      return { state, new: 0, updated: 0, error: null, progress };
+      return { state, new: 0, updated: 0, error: null, progress, projects };
   }
 }
 

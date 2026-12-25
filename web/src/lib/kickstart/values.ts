@@ -250,7 +250,7 @@ export const KickstartNextStep = Object.freeze({
     href: '/',
   }),
   VillageLogin: closed('village-login', 'connect to peasant online later', {
-    detail: 'sign in from your account settings. connecting publishes nothing.',
+    detail: 'log in from your account settings. connecting publishes nothing.',
     href: settingsSectionHref('account'),
   }),
   VillagePush: closed('village-push', 'publish later, explicitly', {

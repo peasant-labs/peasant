@@ -211,6 +211,9 @@ statuses:
     - a-negative-count-is-refused
     - an-unknown-status-is-refused
     - a-running-import-says-how-far-it-is
+    - a-running-import-says-how-far-each-project-is
+    - one-project-count-that-makes-no-sense-drops-them-all
+    - a-failed-import-lists-no-project
     - a-stage-with-no-total-yet-has-no-progress
     - progress-never-passes-its-total
     - a-body-that-is-not-an-object-is-refused
@@ -219,6 +222,19 @@ statuses:
       body: {status: running, progress: {DISCOVER: {total: 9, done: 9, ended: true}, EXTRACT+WRITE: {total: 40, done: 12, ended: false}}}
       end: null
       progress: {done: 12, total: 40}
+    - name: a-running-import-says-how-far-each-project-is
+      body: {status: running, progress: {EXTRACT+WRITE: {total: 20, done: 13, ended: false}}, projects: [{label: acme/ledger, done: 2, total: 2}, {label: acme/site, done: 11, total: 18}]}
+      end: null
+      progress: {done: 13, total: 20}
+      projects: [{label: acme/ledger, done: 2, total: 2}, {label: acme/site, done: 11, total: 18}]
+    - name: one-project-count-that-makes-no-sense-drops-them-all
+      body: {status: running, progress: {EXTRACT+WRITE: {total: 20, done: 13, ended: false}}, projects: [{label: acme/ledger, done: 2, total: 2}, {label: acme/site, total: 18}]}
+      end: null
+      progress: {done: 13, total: 20}
+    - name: a-failed-import-lists-no-project
+      body: {status: error, error: the disk is full., progress: {EXTRACT+WRITE: {total: 2, done: 2, ended: true}}, projects: [{label: acme/ledger, done: 2, total: 2}]}
+      end: {state: failed, new: 0, updated: 0, error: the disk is full.}
+      progress: {done: 2, total: 2}
     - name: a-stage-with-no-total-yet-has-no-progress
       body: {status: running, progress: {EXTRACT+WRITE: {total: 0, done: 0, ended: false}}}
       end: null

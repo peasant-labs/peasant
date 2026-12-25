@@ -567,7 +567,7 @@
   }
 }
 
-/* Importing: the total under the title. */
+/* Importing: the projects, then the total. */
 .setup-import {
   display: flex;
   flex-direction: column;
@@ -578,6 +578,66 @@
   flex-direction: column;
   align-items: flex-start;
   gap: var(--sp-4);
+}
+.setup-projects {
+  max-height: 24rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border-top: var(--bd);
+  list-style: none;
+}
+.setup-project {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 4fr) minmax(8rem, 1fr);
+  gap: var(--sp-2) var(--sp-5);
+  align-items: center;
+  padding-block: var(--sp-4);
+  border-bottom: var(--bd);
+}
+.setup-project-name {
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.setup-project-bar {
+  height: 0.25rem;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.setup-project-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--amber-fill);
+  transform-origin: left;
+}
+.setup-project-n {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+  justify-content: flex-end;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.setup-project-n svg {
+  width: var(--ic-sm);
+  height: var(--ic-sm);
+}
+.setup-project[data-done] .setup-project-bar > span {
+  background: var(--success);
+}
+.setup-project[data-done] .setup-project-n {
+  color: var(--success);
+}
+@media (max-width: 40rem) {
+  .setup-project {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .setup-project-bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 .setup-total-line {
   display: flex;
@@ -613,7 +673,8 @@
   background: var(--success);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .setup-bar > span {
+  .setup-bar > span,
+  .setup-project-bar > span {
     transition: transform var(--dur-3) var(--ease-out);
   }
 }

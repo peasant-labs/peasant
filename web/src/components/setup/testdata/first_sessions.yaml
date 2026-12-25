@@ -24,6 +24,8 @@ requiredNames:
   - a-preview-has-a-close-only-while-it-is-open
   - import-shows-the-servers-count-and-ends-on-the-finish
   - no-count-until-the-server-has-one
+  - an-import-shows-how-far-each-project-is
+  - an-import-that-fails-lists-no-project
   - an-import-says-about-how-long-is-left
   - an-import-with-nothing-new-says-so
   - an-import-that-fails-can-be-tried-again
@@ -235,6 +237,36 @@ cases:
       - click: import 2
       - expectText: [finding your sessions]
       - expectNoText: [" of "]
+
+  - name: an-import-shows-how-far-each-project-is
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
+    steps:
+      - expectText: [2 chosen]
+      - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: running, progress: {EXTRACT+WRITE: {total: 20, done: 13, ended: false}}, projects: [{label: Acme/ledger, done: 2, total: 2}, {label: acme/site, done: 11, total: 18}]}}}
+      - click: import 2
+      - expectText: [Acme/ledger, 2 of 2, acme/site, 11 of 18, 13 of 20 sessions]
+      # The last count was from before the end; a finished import finished every project.
+      - push: {kind: ingest, sessionId: ses-selection, revision: 5, ingest: {state: idle, new: 20, updated: 0}}
+      - expectText: [20 sessions imported, 2 of 2, 18 of 18]
+      - expectNoText: [11 of 18]
+
+  # Every session of one project was read, and the import still stopped.
+  - name: an-import-that-fails-lists-no-project
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-two-selected}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest-two-selected}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: running, new: 0, updated: 0}, nextSteps: [config]}}
+    steps:
+      - expectText: [2 chosen]
+      - script: {route: "GET /api/v1/sync/ingest/status", answers: {body: {status: running, progress: {EXTRACT+WRITE: {total: 20, done: 13, ended: false}}, projects: [{label: Acme/ledger, done: 2, total: 2}, {label: acme/site, done: 11, total: 18}]}}}
+      - click: import 2
+      - expectText: [Acme/ledger, 2 of 2]
+      - push: {kind: ingest, sessionId: ses-selection, revision: 5, ingest: {state: failed, new: 0, updated: 0, error: the disk is full.}}
+      - expectText: [import stopped, 13 of 20 sessions]
+      - expectNoText: [Acme/ledger, 2 of 2]
 
   - name: an-import-says-about-how-long-is-left
     fakeTimers: clock
