@@ -316,7 +316,12 @@ cases:
       "POST /api/v1/sync/ingest": {body: {status: started}}
     steps:
       - click: import 2
-      - expectText: [the store is locked]
+      # One word for one state, and the way on is the main button.
+      - expectText: [import stopped, the store is locked]
+      - expectNoText: [import failed]
+      - expectControl: {role: progressbar, name: sessions imported, present: false}
+      - expectControl: {role: button, name: finish}
+      - expectText: [try again enter]
       - click: try again
       - expectCalls: {route: "POST /api/v1/sync/ingest", count: 1}
 

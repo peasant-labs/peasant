@@ -42,6 +42,7 @@ export function Importing({
 }) {
   const running = ingest.state === KickstartIngestState.Running;
   const done = ingest.state === KickstartIngestState.Idle;
+  const failed = ingest.state === KickstartIngestState.Failed;
   const progress = useImportProgress(running, onStatus);
   const seconds = useElapsedSeconds(running);
   const imported = ingest.new + ingest.updated;
@@ -51,14 +52,16 @@ export function Importing({
   if (done && imported === 0) count = SETUP_COPY.nothingNew;
   else if (done) count = `${formatCount(imported)} ${imported === 1 ? 'session' : 'sessions'} imported`;
   else if (progress !== null) count = `${formatCount(progress.done)} of ${formatCount(progress.total)} ${progress.total === 1 ? 'session' : 'sessions'}`;
-  else if (!running) count = ingest.state.label;
+  else if (ingest.state === KickstartIngestState.Busy) count = ingest.state.label;
 
   let title: string = SETUP_COPY.importing;
   if (done) title = imported === 0 ? SETUP_COPY.importedNothing : SETUP_COPY.imported;
-  else if (ingest.state === KickstartIngestState.Failed) title = SETUP_COPY.importStopped;
+  else if (failed) title = SETUP_COPY.importStopped;
   // Every session was read and the import still failed. A full bar would say that
   // they all came in.
   const readAll = !running && !done && progress !== null && progress.done >= progress.total;
+  // The title says that a failed import stopped. With no count there is nothing to add.
+  const showTotal = !readAll && !(failed && progress === null);
   // An import that stopped lists no project: one that was read would look finished.
   const projects = running || (done && imported > 0) ? (progress?.projects ?? NO_PROJECTS) : NO_PROJECTS;
   const left = running && progress !== null ? formatTimeLeft({ ...progress.pace, left: progress.total - progress.done }) : null;
@@ -73,7 +76,12 @@ export function Importing({
           <Check className="setup-ok" aria-hidden="true" /> setup saved
         </span>
       }
-      primary={{ label: 'finish', run: onFinish, disabled: running }}
+      footEnd={!running && !done && (
+        <Button variant="secondary" className="setup-btn" onClick={onFinish}>
+          finish
+        </Button>
+      )}
+      primary={running || done ? { label: 'finish', run: onFinish, disabled: running } : { label: 'try again', run: importAgain }}
     >
       <div className="setup-import">
         <div className="setup-import-top">
@@ -96,14 +104,9 @@ export function Importing({
               <ServerText>{error.message}</ServerText>
             </p>
           )}
-          {!running && !done && (
-            <Button variant="secondary" className="setup-btn" onClick={importAgain}>
-              try again
-            </Button>
-          )}
         </div>
         {projects.length > 0 && <Projects projects={projects} done={done} />}
-        {!readAll && (
+        {showTotal && (
           <div className="setup-total">
             <div className="setup-total-line">
               <span className="setup-total-n" role="status">
