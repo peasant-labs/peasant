@@ -233,12 +233,14 @@ func (filesystem *swapAfterTranscriptReadFS) fired() bool {
 	return filesystem.hookFired
 }
 
-// stubStatFS implements FileSystem with only Stat wired (used by
-// CursorAdapter.dirExists).
+// stubStatFS implements FileSystem with only Stat and ReadDir wired (used by
+// CursorAdapter to resolve a workspace name). A folder in unreadable cannot be
+// listed.
 var _ FileSystem = (*stubStatFS)(nil)
 
 type stubStatFS struct {
-	dirs map[string]bool
+	dirs       map[string]bool
+	unreadable map[string]bool
 }
 
 func (s *stubStatFS) ReadFile(string) ([]byte, error) { panic("stubStatFS: ReadFile") }
@@ -251,9 +253,20 @@ func (s *stubStatFS) Stat(path string) (os.FileInfo, error) {
 	}
 	return nil, os.ErrNotExist
 }
-func (s *stubStatFS) Lstat(path string) (os.FileInfo, error)     { return s.Stat(path) }
-func (s *stubStatFS) MkdirAll(string, os.FileMode) error         { panic("stubStatFS: MkdirAll") }
-func (s *stubStatFS) ReadDir(string) ([]os.DirEntry, error)      { panic("stubStatFS: ReadDir") }
+func (s *stubStatFS) Lstat(path string) (os.FileInfo, error) { return s.Stat(path) }
+func (s *stubStatFS) MkdirAll(string, os.FileMode) error     { panic("stubStatFS: MkdirAll") }
+func (s *stubStatFS) ReadDir(parent string) ([]os.DirEntry, error) {
+	if s.unreadable[parent] {
+		return nil, os.ErrPermission
+	}
+	var entries []os.DirEntry
+	for dir := range s.dirs {
+		if filepath.Dir(dir) == parent {
+			entries = append(entries, fs.FileInfoToDirEntry(stubDirInfo{name: filepath.Base(dir)}))
+		}
+	}
+	return entries, nil
+}
 func (s *stubStatFS) Rename(string, string) error                { panic("stubStatFS: Rename") }
 func (s *stubStatFS) Remove(string) error                        { panic("stubStatFS: Remove") }
 func (s *stubStatFS) RemoveAll(string) error                     { panic("stubStatFS: RemoveAll") }
@@ -261,9 +274,9 @@ func (s *stubStatFS) WalkDir(string, fs.WalkDirFunc) error       { panic("stubSt
 func (s *stubStatFS) CopyFile(string, string, os.FileMode) error { panic("stubStatFS: CopyFile") }
 
 // stubDirInfo is a minimal os.FileInfo that reports IsDir() == true.
-type stubDirInfo struct{}
+type stubDirInfo struct{ name string }
 
-func (stubDirInfo) Name() string       { return "" }
+func (s stubDirInfo) Name() string     { return s.name }
 func (stubDirInfo) Size() int64        { return 0 }
 func (stubDirInfo) Mode() os.FileMode  { return os.ModeDir | 0755 }
 func (stubDirInfo) ModTime() time.Time { return time.Time{} }

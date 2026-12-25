@@ -176,6 +176,7 @@ func TestDecodeCursorWorkspace(t *testing.T) {
 			Name        string   `yaml:"name"`
 			Workspace   string   `yaml:"workspace"`
 			Dirs        []string `yaml:"dirs"`
+			Unreadable  []string `yaml:"unreadable"`
 			ProjectDir  string   `yaml:"projectDir"`
 			ProjectName string   `yaml:"projectName"`
 		} `yaml:"cases"`
@@ -205,7 +206,11 @@ func TestDecodeCursorWorkspace(t *testing.T) {
 			for _, dir := range c.Dirs {
 				dirs[path(dir)] = true
 			}
-			adapter := &CursorAdapter{fs: &stubStatFS{dirs: dirs}}
+			unreadable := make(map[string]bool, len(c.Unreadable))
+			for _, dir := range c.Unreadable {
+				unreadable[path(dir)] = true
+			}
+			adapter := &CursorAdapter{fs: &stubStatFS{dirs: dirs, unreadable: unreadable}}
 			gotDir, gotName := adapter.decodeCursorWorkspace(root, c.Workspace)
 			if gotDir != path(c.ProjectDir) || gotName != c.ProjectName {
 				t.Fatalf("decodeCursorWorkspace(%q) = (%q, %q), want (%q, %q)", c.Workspace, gotDir, gotName, path(c.ProjectDir), c.ProjectName)

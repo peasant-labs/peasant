@@ -399,7 +399,7 @@ func (m *MemFS) ReadDir(path string) ([]os.DirEntry, error) {
 	seen := make(map[string]bool)
 	var entries []os.DirEntry
 
-	prefix := path + "/"
+	prefix := strings.TrimSuffix(path, "/") + "/"
 
 	// direct child dirs
 	for p := range m.Dirs {

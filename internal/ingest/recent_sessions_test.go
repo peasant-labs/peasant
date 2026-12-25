@@ -71,8 +71,10 @@ func recentSessionFolders(t *testing.T) map[string]string {
 		"worktree": filepath.Join(root, "worktree"), "gone": filepath.Join(root, "gone"),
 		"inner": filepath.Join(root, "repo", "vendor", "inner"), "plain": filepath.Join(root, "plain"),
 		"elsewhere": filepath.Join(root, "elsewhere"), "link": filepath.Join(root, "link"),
+		"dotted": filepath.Join(root, "my.site"), "spaced": filepath.Join(root, "my notes"), "underscored": filepath.Join(root, "_work"),
+		"hidden": filepath.Join(root, ".config", "app"), "double-underscored": filepath.Join(root, "a__b"),
 	}
-	for _, name := range []string{"repo-sub", "inner", "plain", "elsewhere"} {
+	for _, name := range []string{"repo-sub", "inner", "plain", "elsewhere", "dotted", "spaced", "underscored", "hidden", "double-underscored"} {
 		if err := os.MkdirAll(folders[name], 0o700); err != nil {
 			t.Fatal(err)
 		}

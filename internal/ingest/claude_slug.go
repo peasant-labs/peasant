@@ -46,8 +46,8 @@ func DecodeClaudeSlug(encoded string, dirExists func(string) bool) string {
 }
 
 // DecodeCursorSlug decodes a Cursor workspace folder name to a real filesystem path.
-// Cursor encodes path separators, underscores, and spaces as dashes and does NOT
-// prepend a leading "-" (unlike Claude slugs). Callers that hold a raw workspace
+// It reads a dash as a path separator, a dash, an underscore, or a space. Cursor
+// does NOT prepend a leading "-" (unlike Claude slugs). Callers that hold a raw workspace
 // name should prefix "-" before calling, as decodeCursorWorkspace does.
 //
 // Returns (matchedPath, unmatched) where unmatched holds remaining dash-joined

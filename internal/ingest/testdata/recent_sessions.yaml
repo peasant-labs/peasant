@@ -12,6 +12,8 @@
 #   plain         a folder outside every repository
 #   elsewhere     another folder outside every repository
 #   link          a symlink to plain
+#   dotted, spaced, underscored, hidden, double-underscored
+#                 folders outside every repository, with such a name in the path
 #
 # Case fields:
 #   sessions  name, harness, folder, minutes_ago since the last write, and
@@ -41,6 +43,11 @@ requiredNames:
   - pi-named
   - cursor-in-folder
   - cursor-subagent-activity-counts
+  - cursor-folder-with-a-dot
+  - cursor-folder-with-a-space
+  - cursor-folder-with-a-leading-underscore
+  - cursor-folder-with-a-leading-dot
+  - cursor-folder-with-a-double-underscore
   - strike-in-folder
   - strike-subagent-opens-main
   - antigravity-cli-in-folder
@@ -186,6 +193,36 @@ cases:
       - {name: idle, harness: cursor, folder: plain, minutes_ago: 3}
     in: plain
     want: waiting
+  - name: cursor-folder-with-a-dot
+    sessions:
+      - {name: here, harness: cursor, folder: dotted, minutes_ago: 9}
+      - {name: other, harness: cursor, folder: elsewhere, minutes_ago: 1}
+    in: dotted
+    want: here
+  - name: cursor-folder-with-a-space
+    sessions:
+      - {name: here, harness: cursor, folder: spaced, minutes_ago: 9}
+      - {name: other, harness: cursor, folder: elsewhere, minutes_ago: 1}
+    in: spaced
+    want: here
+  - name: cursor-folder-with-a-leading-underscore
+    sessions:
+      - {name: here, harness: cursor, folder: underscored, minutes_ago: 9}
+      - {name: other, harness: cursor, folder: elsewhere, minutes_ago: 1}
+    in: underscored
+    want: here
+  - name: cursor-folder-with-a-leading-dot
+    sessions:
+      - {name: here, harness: cursor, folder: hidden, minutes_ago: 9}
+      - {name: other, harness: cursor, folder: elsewhere, minutes_ago: 1}
+    in: hidden
+    want: here
+  - name: cursor-folder-with-a-double-underscore
+    sessions:
+      - {name: here, harness: cursor, folder: double-underscored, minutes_ago: 9}
+      - {name: other, harness: cursor, folder: elsewhere, minutes_ago: 1}
+    in: double-underscored
+    want: here
   - name: strike-in-folder
     sessions:
       - {name: older, harness: strike, folder: plain, minutes_ago: 9}
