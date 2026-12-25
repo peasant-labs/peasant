@@ -571,7 +571,7 @@ describe('MapShell — one map without lenses', () => {
     expect(screen.getAllByText('no indexed session')[0]).toBeInTheDocument();
 
     // Footnotes: retry loops /"files re-edited"/ files / cost-when-known.
-    expect(screen.getAllByText("times the AI retried")[0]).toBeInTheDocument();
+    expect(screen.getAllByText("retries")[0]).toBeInTheDocument();
     expect(screen.getAllByText("files re-edited")[0]).toBeInTheDocument();
     expect(screen.getAllByText('$4.10')[0]).toBeInTheDocument();
 
@@ -583,7 +583,7 @@ describe('MapShell — one map without lenses', () => {
     // Clearing the selection returns to the project panel.
     await user.click(screen.getAllByRole('button', { name: 'Clear node selection' })[0]);
     expect(screen.getAllByText("Files from sessions").length).toBeGreaterThan(0);
-    expect(screen.queryByText("times the AI retried")).not.toBeInTheDocument();
+    expect(screen.queryByText("retries")).not.toBeInTheDocument();
   });
 
   it('node panel: "Usually changed alongside" rows from the graph payload; clicking one selects that node', async () => {
@@ -618,7 +618,7 @@ describe('MapShell — one map without lenses', () => {
     await screen.findByTestId('map-canvas');
 
     await user.click(screen.getByTestId('canvas-select-node')); // internal/ingest
-    await screen.findAllByText("times the AI retried");
+    await screen.findAllByText("retries");
     expect(screen.queryByText("Usually changed alongside")).not.toBeInTheDocument();
   });
 
@@ -667,7 +667,7 @@ describe('MapShell — one map without lenses', () => {
     await screen.findByTestId('map-canvas');
 
     await user.click(screen.getByTestId('canvas-select-node'));
-    await screen.findAllByText('times the AI retried'); // detail loaded
+    await screen.findAllByText('retries'); // detail loaded
     expect(screen.queryByText('What this area connects to')).not.toBeInTheDocument();
   });
 
@@ -695,7 +695,7 @@ describe('MapShell — one map without lenses', () => {
     await user.click(await screen.findByRole('button', { name: 'spatial map' }));
     const node = await screen.findByTestId('map-canvas');
     await waitFor(() => expect(node).toHaveAttribute('data-selected', 'internal/ingest'));
-    expect((await screen.findAllByText("times the AI retried"))[0]).toBeInTheDocument();
+    expect((await screen.findAllByText("retries"))[0]).toBeInTheDocument();
   });
 
   // -- Time strip --------------------------------------------------------------

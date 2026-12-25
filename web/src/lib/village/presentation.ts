@@ -97,6 +97,6 @@ export function presentObservations(state: ObservationState, handle?: string | n
     fetching: state.fetching, fetchDisabled: !catalog || state.loading,
     status: state.loading ? 'reading saved local observations' : state.status ?? (
       catalog?.fetch.catalog.lastCompletedAt && catalog.collectives.length === 0 ? 'catalog was fetched; no saved relevant collectives' : undefined),
-    issue: state.issue ? { message: state.issue, retry: 'retry the local read, or check the sign-in in settings. already saved effects are kept.' } : undefined,
+    issue: state.issue ? { message: state.issue, retry: 'retry the local read, or check the login in settings. already saved effects are kept.' } : undefined,
   };
 }
