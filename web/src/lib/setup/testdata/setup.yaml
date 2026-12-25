@@ -40,6 +40,36 @@ forest:
       tree: aged
       view: {query: "", harness: null, lastActive: "90", byBranch: true}
       rows: ["p-ledger:none", "g-main<p-ledger:none", "s-one<g-main:none", "s-two<g-main:none"]
+# The order the list is drawn in: rows are "id" or "id<parent", as served, and
+# times are when a session was last active.
+order:
+  requiredNames:
+    - sessions-are-newest-first
+    - a-group-stands-where-its-newest-session-puts-it
+    - rows-with-no-time-go-last
+    - rows-that-tie-keep-the-servers-order
+    - a-row-whose-parent-is-not-drawn-is-kept
+  cases:
+    - name: sessions-are-newest-first
+      rows: [p, old<p, new<p, middle<p]
+      times: {old: "2026-01-01T09:00:00Z", new: "2026-03-09T09:00:00Z", middle: "2026-02-01T09:00:00Z"}
+      drawn: [p, new<p, middle<p, old<p]
+    - name: a-group-stands-where-its-newest-session-puts-it
+      rows: [p, main<p, a<main, b<main, fix<p, c<fix, q, d<q]
+      times: {a: "2026-01-01T09:00:00Z", b: "2026-02-01T09:00:00Z", c: "2026-02-02T09:00:00Z", d: "2026-03-01T09:00:00Z"}
+      drawn: [q, d<q, p, fix<p, c<fix, main<p, b<main, a<main]
+    - name: rows-with-no-time-go-last
+      rows: [p, unknown<p, q, x<q, known<q]
+      times: {known: "2026-01-01T09:00:00Z"}
+      drawn: [q, known<q, x<q, p, unknown<p]
+    - name: rows-that-tie-keep-the-servers-order
+      rows: [p, b<p, a<p, c<p]
+      times: {b: "2026-01-01T09:00:00Z", a: "2026-01-01T10:00:00+01:00"}
+      drawn: [p, b<p, a<p, c<p]
+    - name: a-row-whose-parent-is-not-drawn-is-kept
+      rows: [a<gone, b]
+      times: {b: "2026-01-01T09:00:00Z"}
+      drawn: [b, a<gone]
 # What a row says at its end, read at 2026-03-10, midday. A row that is not here says nothing of its own.
 facts:
   p-ledger: 1 Git branch, 2 sessions, yesterday

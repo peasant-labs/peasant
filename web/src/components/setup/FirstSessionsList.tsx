@@ -6,7 +6,7 @@ import { Checkbox, Select, SelectionNodeKind, SelectionTree, Skeleton, Switch } 
 import PreviewSlot, { PreviewSlotContent } from '@/components/kickstart/PreviewSlot';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
-import { describeRows, foldableIds, foldedAtFirst, harnessesOf, selectableIds, sessionRows, viewForest, type ForestNode } from '@/lib/setup/forest';
+import { describeRows, foldableIds, foldedAtFirst, harnessesOf, newestFirst, selectableIds, sessionRows, viewForest, type ForestNode } from '@/lib/setup/forest';
 import { formatCount } from '@/lib/setup/format';
 import { harnessMarkColors } from '@/lib/setup/harnessMarks';
 import { LastActive } from '@/lib/setup/lastActive';
@@ -21,7 +21,7 @@ const ALL_HARNESSES_OPTION = '';
 /**
  * The sessions of the served forest with the ways to narrow them: search, one
  * harness, how recently they were active, and grouping by Git branch. Narrowing changes the rows that are drawn
- * and never the choice: a chosen session that is not drawn stays chosen, and
+ * and never the choice, and the newest come first: a chosen session that is not drawn stays chosen, and
  * "select all" acts on the drawn rows only.
  */
 export function FirstSessionsList({
@@ -51,7 +51,7 @@ export function FirstSessionsList({
   const search = useRef<HTMLInputElement>(null);
   useSlashFocus(() => search.current?.focus());
 
-  const rows = useMemo(() => viewForest(nodes, { query, harness, lastActive, byBranch }, now), [nodes, query, harness, lastActive, byBranch, now]);
+  const rows = useMemo(() => newestFirst(viewForest(nodes, { query, harness, lastActive, byBranch }, now)), [nodes, query, harness, lastActive, byBranch, now]);
   const harnesses = useMemo(() => harnessesOf(nodes), [nodes]);
   const timed = useMemo(() => nodes.some((node) => node.lastActiveAt !== undefined), [nodes]);
   const markColors = useMemo(() => harnessMarkColors(harnesses), [harnesses]);

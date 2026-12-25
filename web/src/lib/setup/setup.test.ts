@@ -6,7 +6,7 @@ import type { KickstartTree } from '@/lib/kickstart/model';
 import { loadCases, loadModels, loadTrees } from '@/test/fixtures/kickstart';
 import { SETUP_COPY } from './copy';
 import { PROVIDER_ACCENT, resolveBrand } from '@/lib/ft-ui';
-import { describeRows, foldedAtFirst, viewForest, type ForestNode } from './forest';
+import { describeRows, foldedAtFirst, newestFirst, viewForest, type ForestNode } from './forest';
 import { formatAge, formatElapsed, formatTimeLeft } from './format';
 import { markProperty } from './harnessMarks';
 import { LastActive } from './lastActive';
@@ -41,6 +41,21 @@ describe('the rows the first-sessions step draws', () => {
         return;
       }
       expect(drawn.map((node) => `${node.id}${node.parentId ? `<${node.parentId}` : ''}:${node.state}`)).toEqual(entry.rows);
+    });
+  }
+});
+
+describe('the order the list is drawn in', () => {
+  for (const entry of loadCases(PATH, 'order')) {
+    it(entry.name, () => {
+      const times = entry.times as Record<string, string>;
+      const rows = (entry.rows as string[]).map((row) => {
+        const [id, parentId] = row.split('<');
+        return { id, ...(parentId && { parentId }), ...(times[id] && { lastActiveAt: times[id] }) };
+      }) as unknown as ForestNode[];
+      const served = [...rows];
+      expect(newestFirst(rows).map((node) => `${node.id}${node.parentId ? `<${node.parentId}` : ''}`)).toEqual(entry.drawn);
+      expect(rows).toEqual(served);
     });
   }
 });

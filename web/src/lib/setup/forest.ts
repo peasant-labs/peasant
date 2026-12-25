@@ -119,6 +119,38 @@ function restateGroups(rows: readonly ForestNode[]): readonly ForestNode[] {
   });
 }
 
+/**
+ * These rows with the most recently active first at every level. A group stands
+ * where its newest drawn session puts it, so the order agrees with the ages
+ * {@link describeRows} says. Rows with no served time go last, and rows that tie
+ * keep the server's order. Other screens read the forest in that order, so only
+ * this list is sorted.
+ */
+export function newestFirst(rows: readonly ForestNode[]): readonly ForestNode[] {
+  const byId = new Map(rows.map((node) => [node.id, node]));
+  const latest = new Map<string, number>();
+  const under = new Map<string | undefined, ForestNode[]>();
+  for (const node of rows) {
+    const parent = node.parentId && byId.has(node.parentId) ? node.parentId : undefined;
+    const siblings = under.get(parent);
+    if (siblings === undefined) under.set(parent, [node]);
+    else siblings.push(node);
+    if (node.lastActiveAt === undefined) continue;
+    const at = Date.parse(node.lastActiveAt);
+    for (const row of [node, ...ancestorsOf(node, byId)]) latest.set(row.id, Math.max(latest.get(row.id) ?? at, at));
+  }
+  const sorted: ForestNode[] = [];
+  const add = (parent: string | undefined) => {
+    const siblings = under.get(parent) ?? [];
+    for (const node of siblings.sort((a, b) => (latest.get(b.id) ?? 0) - (latest.get(a.id) ?? 0))) {
+      sorted.push(node);
+      add(node.id);
+    }
+  };
+  add(undefined);
+  return sorted;
+}
+
 /** Above this many sessions the list opens as projects only: about what one screen holds. */
 export const FOLD_ABOVE = 20;
 

@@ -452,6 +452,10 @@
 .setup-search > input::-webkit-search-cancel-button {
   display: none;
 }
+/* The gap spaces the controls; a field brings a margin of its own. */
+.setup-tools > * {
+  margin: 0;
+}
 .setup-tools .select {
   height: calc(var(--target-comfortable) + 2px);
   min-width: 11rem;

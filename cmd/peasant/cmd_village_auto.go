@@ -95,7 +95,7 @@ func runVillageAuto(cmd *cobra.Command, dir string) error {
 	}
 	creds, err := auth.LoadCredentialsFrom(configDirOverride(cmd))
 	if err != nil || creds == nil || !creds.IsValid() || creds.VillageURL == "" {
-		return fmt.Errorf("village auto: this computer is not signed in to peasant online, so the collectives you published to last cannot be read; nothing was changed; run 'peasant village login', then retry")
+		return fmt.Errorf("village auto: this computer is not logged in to peasant online, so the collectives you published to last cannot be read; nothing was changed; run 'peasant village login', then retry")
 	}
 	git := &ingest.ExecGitResolver{}
 	repo, err := autopublish.Resolve(ctx, git, dir, true)
@@ -229,7 +229,7 @@ func lastPublishedCollectives(ctx context.Context, db *store.Store, client *vill
 	}
 	access, err := client.TranscriptAccess(ctx, latest.Receipt.TranscriptID)
 	if err != nil {
-		return nil, fmt.Errorf("village auto: the collectives of the transcript you published last could not be read from peasant online: %v; nothing was changed; check the connection and your sign-in, then retry", err)
+		return nil, fmt.Errorf("village auto: the collectives of the transcript you published last could not be read from peasant online: %v; nothing was changed; check the connection and your login, then retry", err)
 	}
 	var collectives []village.TranscriptShare
 	for _, share := range access.Shares {

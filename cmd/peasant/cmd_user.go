@@ -343,7 +343,7 @@ func runUserClaim(cmd *cobra.Command, all, yes, jsonOutput bool) error {
 	}
 	snapshot, err := auth.CaptureCredentials(ctx, configDirOverride(cmd))
 	if errors.Is(err, auth.ErrSignedOut) {
-		return fmt.Errorf("claim local artifacts: no valid saved peasant online credential; sign in with `peasant village login` and retry; nothing was claimed")
+		return fmt.Errorf("claim local artifacts: no valid saved peasant online credential; log in with `peasant village login` and retry; nothing was claimed")
 	}
 	if err != nil {
 		return fmt.Errorf("claim local artifacts: read the saved credential: %w; nothing was claimed", err)

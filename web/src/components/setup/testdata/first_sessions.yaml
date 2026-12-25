@@ -16,6 +16,7 @@ requiredNames:
   - select-all-adds-only-what-is-drawn
   - a-long-list-opens-as-projects-only
   - last-active-narrows-the-list
+  - the-newest-sessions-come-first
   - every-group-can-be-folded-and-a-search-opens-them
   - a-group-row-says-what-it-holds
   - the-list-waits-for-the-scan
@@ -148,6 +149,12 @@ cases:
       - expectText: [no session matches., 0 sessions]
       - select: {name: last active, value: any}
       - expectText: [21 sessions]
+
+  - name: the-newest-sessions-come-first
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: served-oldest-first}}
+    steps:
+      - expectRows: [p-orchard, s-three, s-two, p-ledger, s-one]
 
   - name: a-group-row-says-what-it-holds
     steps:
