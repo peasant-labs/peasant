@@ -135,6 +135,18 @@ func decideStoreUpgrade(mode storeEntryMode, plan store.UpgradePlan, confirmed b
 	}
 }
 
+// storeUpgradeWouldAsk reports whether the store at dbPath needs an upgrade
+// that a person at a terminal is asked about first. A command that shows
+// nothing while it works stops then, so it never waits at a question that is
+// not on screen.
+func storeUpgradeWouldAsk(dbPath string) (bool, error) {
+	plan, err := planStoreUpgrade(dbPath)
+	if err != nil {
+		return false, err
+	}
+	return decideStoreUpgrade(storeEntryTerminal, plan, false) == storeUpgradeAsk, nil
+}
+
 // storeUpgradeRefusal is the actionable error of an entry point that did
 // not upgrade a behind store. Nothing was changed when it is returned.
 type storeUpgradeRefusal struct {

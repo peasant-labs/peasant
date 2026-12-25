@@ -142,6 +142,8 @@ func buildOpenCommand(deps openDependencies) *cobra.Command {
 			"  peasant: <step> failed: <reason>; fix: <action>\n\n" +
 			"The steps are \"session check\", \"harvest\", \"session lookup\", \"dashboard start\" and \"dashboard check\". " +
 			"open never opens the dashboard root in place of the session.\n\n" +
+			"open never asks a question. When the local store needs an upgrade that peasant asks about first, " +
+			"the harvest step fails and names `peasant migrate --schema-only`, and nothing is changed.\n\n" +
 			"Ctrl-C (SIGINT) or SIGTERM cancels open: the step it interrupts, including the wait for a dashboard open started, " +
 			"fails with a reason that says it was canceled, not timed out. A dashboard open started keeps running in the background " +
 			"with its PID file, so `peasant web stop` can stop it.\n\n" +
@@ -267,6 +269,14 @@ func runOpen(cmd *cobra.Command, deps openDependencies, named *string, port int,
 		return nil, "", failure
 	}
 	id := target.id
+	// A plan that cannot be read is left to the harvest, which reports it.
+	if asks, err := storeUpgradeWouldAsk(string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd)))); err == nil && asks {
+		return nil, "", &openFailure{
+			step:   openStepHarvest,
+			reason: "your local store has to be upgraded first",
+			fix:    fmt.Sprintf("run `%s` in a terminal, and run open again", peasantCommand(cmd, "migrate", "--schema-only")),
+		}
+	}
 	warning, err := recordOpenSession(cmd, target, noRelated)
 	if err != nil {
 		// A scope miss already renders as a full, actionable sentence pair: the
