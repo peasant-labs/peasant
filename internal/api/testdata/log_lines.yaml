@@ -1,0 +1,39 @@
+# Requests that fail, and the line the server logs for each. A line names what
+# failed and why. It never holds transcript text, a token or a request body.
+#
+# {text} is transcript text, {scope} the token that opens a helper group's
+# members, and {body} a value only the request body holds. Every request also
+# carries a token in its Authorization and Cookie headers.
+requiredNames:
+  - grouped-sessions
+  - grouped-search
+  - grouped-sync-sessions
+  - helper-group-members
+  - quality-page
+  - settings-update
+cases:
+  - name: grouped-sessions
+    method: GET
+    path: /api/v1/sessions?view=grouped
+    logged: "grouped sessions: a request failed"
+  - name: grouped-search
+    method: GET
+    path: /api/v1/search?q={text}&view=grouped
+    logged: "grouped search: a request failed"
+  - name: grouped-sync-sessions
+    method: GET
+    path: /api/v1/sync/sessions?view=grouped
+    logged: "grouped sync sessions: a request failed"
+  - name: helper-group-members
+    method: GET
+    path: /api/v1/session-groups/{groupId}/members?scope={scope}
+    logged: "helper group members: a request failed"
+  - name: quality-page
+    method: GET
+    path: /api/v1/quality
+    logged: "quality page: a request failed"
+  - name: settings-update
+    method: PATCH
+    path: /api/v1/settings
+    body: '{"key": "redaction.custom_patterns", "value": [{"id": "ticket", "category": "project", "pattern": "{body}", "replacement": "[TICKET]"}]}'
+    logged: "settings: read the configuration file before an update"
