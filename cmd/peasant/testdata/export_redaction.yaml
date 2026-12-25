@@ -20,6 +20,7 @@ texts:
 requiredNames:
   - sessions-to-a-file
   - sessions-to-stdout
+  - sessions-json
   - annotations
   - schema-text
   - schema-json
@@ -36,6 +37,11 @@ cases:
     full: [ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789, dana@example.com, /Users/dana, ticket-4821]
   - name: sessions-to-stdout
     args: [sessions, --session, "{session}", --stdout]
+    keeps: the readable reply
+    full: [ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789, dana@example.com, /Users/dana, ticket-4821]
+  # The files, beside the JSON document stdout holds.
+  - name: sessions-json
+    args: [sessions, --session, "{session}", --output-dir, "{outdir}", --json]
     keeps: the readable reply
     full: [ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789, dana@example.com, /Users/dana, ticket-4821]
   - name: annotations
