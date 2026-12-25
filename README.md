@@ -408,6 +408,11 @@ The export additionally overlays full (untruncated) content from the source tran
 DB stores truncated `content_preview`. The exported JSON uses the same camelCase field names as
 the WebSocket payload.
 
+Every `peasant export` command hides keys and passwords, emails and phone numbers, and your username
+in file paths, the way publishing does. `--unredacted` writes the full text instead and says so on
+stderr. Use it when you move your own annotations to another machine with
+`peasant annotate import`, because hidden text can't be restored.
+
 ### Session-to-commit association architecture
 
 `session_commits` is the mutable current projection of commits observed for a

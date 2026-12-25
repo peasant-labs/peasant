@@ -69,6 +69,9 @@ type PublishedTurnsFunc func(sessionID string) (PublishedTranscript, error)
 type PublishedTranscript struct {
 	Turns         []ingest.Turn
 	PartialNotice bool
+	// UnreadParts is how many parts of the session peasant can't read. The
+	// turns above do not hold them, and the push leaves them out.
+	UnreadParts int
 }
 
 // NewPublishedTurns builds the preview read over a stored-entry reader and the
@@ -100,7 +103,11 @@ func NewPublishedTurns(entries StoredEntriesFunc, redactor redact.JSONRedactor) 
 		if len(stored.Entries) == 0 {
 			return PublishedTranscript{PartialNotice: stored.PartialNotice}, nil
 		}
-		redacted, err := RedactEntries(redactor, stored.Entries)
+		readable, unread, err := ingest.LeaveOutUnreadParts(stored.Entries)
+		if err != nil {
+			return PublishedTranscript{}, err
+		}
+		redacted, err := RedactEntries(redactor, readable)
 		if err != nil {
 			return PublishedTranscript{}, err
 		}
@@ -108,7 +115,7 @@ func NewPublishedTurns(entries StoredEntriesFunc, redactor redact.JSONRedactor) 
 		if err != nil {
 			return PublishedTranscript{}, err
 		}
-		return PublishedTranscript{Turns: turns, PartialNotice: stored.PartialNotice}, nil
+		return PublishedTranscript{Turns: turns, PartialNotice: stored.PartialNotice, UnreadParts: unread}, nil
 	}
 }
 
@@ -190,6 +197,9 @@ func (p wizardPreview) Body(id string) (kit.PreviewBody, error) {
 			// this session still needs before it can be pushed - and a reader
 			// needs both when both are true.
 			body.note = joinNotes(body.note, transcriptview.PartialPreviewNote)
+		}
+		if recorded.UnreadParts > 0 {
+			body.note = joinNotes(body.note, unreadPartsNote(recorded.UnreadParts))
 		}
 		if len(recorded.Turns) == 0 {
 			if body.note == "" {

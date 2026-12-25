@@ -1,16 +1,12 @@
 package export
 
-// Export egress redaction (PROPOSAL-3 section 5.5): stored retained evidence
-// stays raw at rest; this package redacts at export time with the standard
-// baseline engine and refuses fail-closed on any redaction or cap failure.
+// Export redaction: what the store holds stays as recorded. Everything
+// `peasant export` writes is redacted on the way out with the engine and the
+// level publishing uses, unless the caller asks for the full text. A redaction
+// that fails refuses the export; it never writes the unredacted form.
 //
-// Local-owner detail exits stay raw by design and are intentionally untouched:
-// api.DetailPayloadWithReader / snapshot_detail.go, store_adapter.go,
-// detail_navigation.go, websocket.go, and server.go serve the owner's own
-// local data (display-to-owner on the owner-local API, consistent with
-// raw-local source artifacts). Diagnostics and errors on those paths carry
-// safe field paths only, never raw bytes or labels. Only this export egress
-// (and the push upload path with configured rules) emits the redacted form.
+// The local viewer shows the owner their own data and does not come through
+// here.
 
 import (
 	"encoding/json"
@@ -20,13 +16,15 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
 )
 
-// NewBaselineRedactor builds the standard baseline engine export uses.
-// It carries no custom patterns: export redacts with the same ruleset as the
-// removed capture baseline, while push applies the configured rules.
+// NewBaselineRedactor builds the engine at the standard level without custom
+// patterns. An export that is given no redactor uses it. The export command
+// gives the configured one, so custom patterns apply there as they do in a
+// publication.
 func NewBaselineRedactor() (redact.JSONRedactor, error) {
 	engine, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
 	if err != nil {
@@ -118,28 +116,47 @@ func ValidateExportPayload(payload *schema.SessionDetailPayload) error {
 	return nil
 }
 
-// applyExportRedaction redacts the payload's retained evidence with the
-// baseline engine and validates the redacted egress form. The stored bytes are
-// never mutated; failure refuses the export with the existing target untouched
-// and stdout silent (the caller writes only on nil error).
+// applyExportRedaction returns the redacted, validated form of the payload.
+// Failure refuses the export with the existing target untouched and stdout
+// silent (the caller writes only on nil error).
 func applyExportRedaction(payload *schema.SessionDetailPayload, redactor redact.JSONRedactor) (*schema.SessionDetailPayload, error) {
 	if payload == nil {
 		return nil, fmt.Errorf("export session: no detail payload was built; nothing exported; re-index the source and retry")
 	}
-	if len(payload.RetainedUnknown) == 0 {
-		if err := ValidateExportPayload(payload); err != nil {
-			return nil, err
-		}
-		return payload, nil
-	}
-	redacted, err := RedactExportRetained(payload.RetainedUnknown, redactor)
+	out, err := redactPayload(payload, redactor)
 	if err != nil {
 		return nil, err
 	}
-	out := *payload
-	out.RetainedUnknown = redacted
-	if err := ValidateExportPayload(&out); err != nil {
+	if err := ValidateExportPayload(out); err != nil {
 		return nil, err
 	}
+	return out, nil
+}
+
+// redactPayload redacts every text of the detail, and the retained evidence as
+// the JSON it is. The payload it is given is not changed.
+func redactPayload(payload *schema.SessionDetailPayload, redactor redact.JSONRedactor) (*schema.SessionDetailPayload, error) {
+	retained, err := RedactExportRetained(payload.RetainedUnknown, redactor)
+	if err != nil {
+		return nil, err
+	}
+	readable := *payload
+	readable.RetainedUnknown = nil
+	out, err := push.RedactSessionDetail(readable, redactor, defaults.SessionDetailDocumentCapBytes)
+	if err != nil {
+		return nil, fmt.Errorf("export session: %w; nothing exported", err)
+	}
+	out.RetainedUnknown = retained
 	return &out, nil
+}
+
+// RedactExported returns any other exported value with every text in it
+// redacted, for the formats that are not a session detail. what names the
+// value in a refusal.
+func RedactExported[T any](value T, redactor redact.JSONRedactor, what string) (T, error) {
+	redacted, err := push.RedactDocument(value, redactor, what, defaults.SessionDetailDocumentCapBytes)
+	if err != nil {
+		return redacted, fmt.Errorf("export: %w; nothing exported", err)
+	}
+	return redacted, nil
 }

@@ -215,7 +215,7 @@ func TestFullContentConsumersDatabaseAuthority(t *testing.T) {
 			denied := &deniedTranscriptFS{MemFS: testutil.NewMemFS()}
 			provider := NewStoreDataProviderWithFS(db, sessionvisibility.Browsing(), denied)
 			session, detailErr := provider.SessionByID(t.Context(), id)
-			detail, exportErr := export.ExportSession(t.Context(), db, denied, id)
+			detail, exportErr := export.ExportSessionWithOptions(t.Context(), db, denied, id, export.Options{FullText: true})
 			cfg := config.BaseConfig()
 			cfg.Output.BasePath = basePath
 			handler := hs.handler(db, cfg)

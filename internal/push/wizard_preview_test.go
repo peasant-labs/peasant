@@ -38,6 +38,9 @@ type previewEntryFixture struct {
 	// the real reader-facing note, both built by the production code, so the
 	// pane is handed what a harvest actually stores.
 	OmittedRecord bool `yaml:"omittedRecord"`
+	// UnreadPart makes this entry the row a harvest stores for a source part
+	// peasant can't read, built by the production code.
+	UnreadPart bool `yaml:"unreadPart"`
 }
 
 // previewCaptureFixture is the database's capture state for one session. The
@@ -133,7 +136,7 @@ func decodeWizardPreview(data []byte) (previewDoc, error) {
 		}
 		known[session.SessionID] = true
 		for _, entry := range session.Entries {
-			if entry.OmittedRecord {
+			if entry.OmittedRecord || entry.UnreadPart {
 				// The placeholder's role, type and text are not the fixture's to
 				// state: they come from the production constructors, so the pane
 				// is handed exactly what a harvest stores.
@@ -206,6 +209,10 @@ func previewFixtureEntries() StoredEntriesFunc {
 				entries = append(entries, previewOmissionPlaceholder(session.SessionID, index))
 				continue
 			}
+			if entry.UnreadPart {
+				entries = append(entries, previewUnreadPart(session.SessionID, index))
+				continue
+			}
 			content := entry.Content
 			entries = append(entries, schema.SessionEntry{
 				SessionID:      schema.SessionID(session.SessionID),
@@ -256,6 +263,23 @@ func previewOmissionPlaceholder(sessionID string, index int) schema.SessionEntry
 		ContentPreview: &note,
 		Extra:          &extra,
 	}
+}
+
+// previewUnreadPart builds the row a harvest stores for a source part peasant
+// can't read.
+func previewUnreadPart(sessionID string, index int) schema.SessionEntry {
+	record, err := ingest.NewRetainedUnknown(ingest.HarnessClaudeCode, "record", "future-event", ingest.UnknownSourcePosition{
+		Line:   index + 1,
+		Public: &ingest.UnknownPublicPosition{SourceRef: "source-0", RecordIndex: int64(index), Position: int64(index)},
+	}, []byte(`{"type":"future-event","text":"unread-part-text"}`))
+	if err != nil {
+		panic(fmt.Sprintf("wizard preview fixture: the unread part for session %q could not be built: %v", sessionID, err))
+	}
+	entry, err := ingest.RetainedUnknownEntry(schema.SessionID(sessionID), index, record)
+	if err != nil {
+		panic(fmt.Sprintf("wizard preview fixture: the unread part for session %q could not be stored: %v", sessionID, err))
+	}
+	return entry
 }
 
 // testRedactor is the redactor the preview tests publish through: the real one,

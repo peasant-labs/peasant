@@ -18,7 +18,7 @@
 #
 # Deletion protection is by NAME, not by count: a count says only that something
 # was removed, and it churns on every addition.
-requiredSessionIds: [sess-aaa-111, sess-bbb-222, sess-ccc-333, sess-ddd-444, sess-eee-555]
+requiredSessionIds: [sess-aaa-111, sess-bbb-222, sess-ccc-333, sess-ddd-444, sess-eee-555, sess-fff-666]
 requiredCaseNames:
   - secrets-are-replaced-before-the-pane-draws-them
   - personal-data-is-replaced-before-the-pane-draws-it
@@ -27,6 +27,7 @@ requiredCaseNames:
   - an-incomplete-capture-says-the-preview-is-partial
   - an-omitted-records-capture-does-not-say-the-session-is-partial
   - an-omitted-records-capture-shows-the-note-on-the-tool-output
+  - unread-parts-are-counted-and-not-shown
 
 sessions:
   - sessionId: sess-aaa-111
@@ -54,6 +55,14 @@ sessions:
       - {role: user, entryType: text, content: "read the whole log"}
       - {omittedRecord: true}
       - {role: assistant, entryType: text, content: "the tool finished"}
+  # Two parts peasant can't read: the pane counts them and shows neither.
+  - sessionId: sess-fff-666
+    capture: {status: incomplete, failureCode: unknown_data_retained, format: full}
+    entries:
+      - {role: user, entryType: text, content: "start the watcher"}
+      - {unreadPart: true}
+      - {unreadPart: true}
+      - {role: assistant, entryType: text, content: "the watcher is running"}
 
 cases:
   - name: secrets-are-replaced-before-the-pane-draws-them
@@ -99,3 +108,7 @@ cases:
     # piece is contiguous in the rendered screen.
     wantContains: ["only showing preview of tool output", "8 KiB limit"]
     wantMissing: ["tool output omitted", "the rest of the session was kept"]
+  - name: unread-parts-are-counted-and-not-shown
+    sessionId: sess-fff-666
+    wantContains: ["2 parts peasant can't read are left out of what you publish.", "start the watcher", "the watcher is running"]
+    wantMissing: ["unread-part-text", "showing a partial preview of the session"]

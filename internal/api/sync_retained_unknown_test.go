@@ -26,6 +26,8 @@ import (
 //go:embed testdata/sync_retained_unknown.yaml
 var syncUnknownYAML []byte
 
+// TestSyncRetainedUnknownConsent pins that the share scan leaves out the parts
+// peasant can't read, as the upload does, and still says the session is partial.
 func TestSyncRetainedUnknownConsent(t *testing.T) {
 	var fixture struct {
 		RequiredNames []string `yaml:"requiredNames"`
@@ -91,9 +93,8 @@ func TestSyncRetainedUnknownConsent(t *testing.T) {
 			cfg.Output.BasePath = filepath.Join(hs.Data, "peasant-sync")
 			cfg.Redaction.CustomPatterns = []config.CustomPattern{{ID: "unknown-review", Category: config.CategoryProject, Pattern: "custom-secret", Replacement: "[CUSTOM]"}}
 			handler := hs.handler(db, cfg)
-			// Consent scans raw pre-push evidence while uploads carry the
-			// redacted form: the review validates the upload path with the
-			// configured redactor yet exposes unredacted text to the scanner.
+			// The scan reads what the upload is built from, so a part peasant
+			// can't read is in neither.
 			patterns, err := syncUserPatterns(cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -120,8 +121,8 @@ func TestSyncRetainedUnknownConsent(t *testing.T) {
 			if metadata.Diagnostics.Partial == nil || !*metadata.Diagnostics.Partial || !envelope.SessionDetail.Diagnostics.Partial {
 				t.Fatal("review partial mirror lost")
 			}
-			if envelope.SessionDetail.RetainedUnknown[0].Payload != c.Payload {
-				t.Fatal("review mutated retained payload")
+			if len(envelope.SessionDetail.RetainedUnknown) != 0 || strings.Contains(raw, "secret") || strings.Contains(raw, "9007199254740993") {
+				t.Fatalf("the review text holds a part peasant can't read: %s", raw)
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			server := NewServer(hs.config(ServerConfig{Port: 0, Store: db, Config: cfg}))
@@ -153,18 +154,15 @@ func TestSyncRetainedUnknownConsent(t *testing.T) {
 			if err := json.Unmarshal(body, &scan); err != nil {
 				t.Fatal(err)
 			}
-			found := false
 			for _, category := range scan.Categories {
 				for _, rule := range category.Rules {
 					if rule.RuleID == "unknown-review" {
-						for _, item := range rule.Items {
-							found = found || item.OriginalText == "custom-secret"
-						}
+						t.Fatalf("the scan reports a match in a part that is left out: %s", body)
 					}
 				}
 			}
-			if !found {
-				t.Fatalf("mounted consent scanner missed escaped secret: %s", body)
+			if strings.Contains(string(body), "secret") {
+				t.Fatalf("the scan answer holds a part that is left out: %s", body)
 			}
 		})
 	}

@@ -19,12 +19,13 @@ import {
   startVillageSignIn,
 } from '@/lib/share/publishing';
 import { SIGN_IN_FAILURE_WORDS, watchVillageSignIn } from '@/lib/share/villageSignIn';
-import { useRedactionPipeline, type RedactionScanTarget } from '@/lib/share/redactionScan';
+import { useRedactionPipeline, type HeldSession, type RedactionScanTarget } from '@/lib/share/redactionScan';
 import { DEFAULT_REDACTION_LEVEL } from '@/lib/share/redactions';
 import { guardReviewMatches } from '@/lib/share/reviewMatches';
 import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, ReindexFailureCode, reindexFailureLine, reindexRetryable, ScanFailureCode } from '@/lib/share/scanFailure';
 import { checkingStage, timeLeft, type CheckingStep } from '@/lib/share/checkingStage';
 import { stepWithReason, unreadableNote } from '@/lib/share/publishFailure';
+import { scanNoteWithUnreadParts } from '@/lib/share/unreadParts';
 import { reindexSession, SessionReindexError, unreadableAfterReindex, type UnreadableLine } from '@/lib/api/ingest';
 import { fetchSettings } from '@/lib/api/settings';
 import { usePublishJobs } from '@/contexts/PublishJobsContext';
@@ -109,6 +110,8 @@ export interface TranscriptPublishOptions {
   openOnArrival: boolean;
   /** Called when the popup closes, so the route can drop its open request. */
   onArrivalHandled: () => void;
+  /** The page's own whole read of the version it shows, so the popup need not read it again. */
+  heldSession?: HeldSession;
   /** Called when a re-index from the popup finished, so the page reads the session again. */
   onReindexed?: () => void;
 }
@@ -149,7 +152,7 @@ function useTimeLeft(job: SyncJob | undefined): string | undefined {
  */
 export function useTranscriptPublish(options: TranscriptPublishOptions): TranscriptPublish {
   const router = useRouter();
-  const { sessionId, title, turns, revision, turnCount, coverage, loaded, moreItems, openOnArrival, onArrivalHandled, onReindexed } = options;
+  const { sessionId, title, turns, revision, turnCount, coverage, loaded, moreItems, openOnArrival, onArrivalHandled, heldSession, onReindexed } = options;
   const { redactionCache, updateRedactionCache, publishing, answered, settled, publish } = usePublishState();
   const { jobs, running, cancel, wasCancelled, dismiss, follow } = usePublishJobs();
 
@@ -392,7 +395,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     () => (open && loaded && version !== null ? [{ id: sessionId, version }] : []),
     [loaded, open, version, sessionId],
   );
-  const scan = useRedactionPipeline(scanTargets, DEFAULT_REDACTION_LEVEL, false, redactionCache, updateRedactionCache);
+  const scan = useRedactionPipeline(scanTargets, DEFAULT_REDACTION_LEVEL, false, redactionCache, updateRedactionCache, heldSession);
   const scanResult = scan.sessionRedactions.get(sessionId);
   const adaptation = guardReviewMatches(() => scanResult ? reviewMatches(sessionId, scanResult) : []);
   const failure = scan.scanError ?? adaptation.failure;
@@ -488,7 +491,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     : failureShown != null
     ? { failure: failureShown.line, failureDetail: failureShown.detail, failureAction: failureShown.action }
     : scanResult
-      ? { matches: adaptation.matches, total: scanResult.length, matchCount: scan.sessionMatchCounts.get(sessionId), note: unreadable }
+      ? { matches: adaptation.matches, total: scanResult.length, matchCount: scan.sessionMatchCounts.get(sessionId), note: scanNoteWithUnreadParts(unreadable, [...scan.sessionUnreadParts.values()]) }
       : undefined;
 
   // ── who can read it ──────────────────────────────────────────────────────
@@ -546,7 +549,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   // manual publish.
   // An update can be sent before the collectives list arrives: its draft is
   // "no change" until the reader makes one.
-  const canPublish = scanClean && signIn === 'signed-in' && blocked === null && read.status === 'ready' && accessFailure === undefined
+  const canPublish = scanClean && !scan.counting && signIn === 'signed-in' && blocked === null && read.status === 'ready' && accessFailure === undefined
     && (draft !== null || publishedNow === 'update');
   const publishGuard = useRef({ ready: false, check: scan.isReviewReady });
   publishGuard.current = { ready: open && canPublish && publishingTo === undefined && !submitting, check: scan.isReviewReady };
@@ -649,6 +652,10 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     if (publishedNow === 'publish' && draft === null && accessFailure === undefined) return 'checking';
     return 'ready';
   })();
+  // The review shows while the parts peasant can't read are counted, and publish
+  // or its retry waits. The popup turns that button off when it gets both of
+  // these handlers, and then calls neither.
+  const publishWaits = blocked === null && scan.counting;
   // While the check runs, the popup names the step and, after a while, what
   // is slow: the check runs on this computer and publish waits for it.
   const checkingStep: CheckingStep | null = dialogState !== 'checking'
@@ -781,8 +788,8 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       stoppedAt={stopped?.stoppedAt}
       stoppedDetail={stopped?.detail}
       accessFailure={accessFailure}
-      onRecover={blocked?.retry ? recover : undefined}
-      onRetry={blocked === null ? stopped?.retry : undefined}
+      onRecover={publishWaits || blocked?.retry ? recover : undefined}
+      onRetry={publishWaits ? recover : blocked === null ? stopped?.retry : undefined}
       done={outcome && outcome.kind !== 'stopped' ? outcome.done : undefined}
       panelProps={feedbackMaskProps(MaskCategory.SensitiveInputs)}
     />
