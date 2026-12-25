@@ -1,11 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, act, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, act, within } from '@testing-library/react';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord } from '@/test/strictYaml';
 import {
   CommandPalette,
-  directLookupLabel,
   filterCommands,
   isDirectLookupResult,
   OPEN_COMMAND_PALETTE_EVENT,
@@ -40,38 +39,43 @@ vi.mock('@/contexts/ServerCapabilitiesContext', () => ({
 
 const projectLibraryFixture = projectViewerStateFixture('restrictive-saved-selection-keeps-recorded-projects');
 const PROJECT_HASH = projectLibraryFixture.summary.projects[0].projectHash;
-const fixturePath = resolve(process.cwd(), 'src/components/command/testdata/search_discovery.yaml');
-const fixture = requireRecord(parseStrictYAML(readFileSync(fixturePath, 'utf8'), 'search discovery fixture'), 'search discovery fixture');
-requireExactRequiredFields(fixture, ['valid', 'invalid'], 'search discovery fixture');
-const validFixture = requireRecord(fixture.valid, 'search discovery fixture.valid');
-requireExactRequiredFields(validFixture, ['search', 'discovery'], 'search discovery fixture.valid');
-const invalidFixtures = fixture.invalid as Array<Record<string, unknown>>;
-if (invalidFixtures.length !== 4) throw new Error(`search discovery fixture must contain exactly 4 invalid rows, got ${invalidFixtures.length}`);
-
-const directLookupFixturePath = resolve(process.cwd(), 'src/components/command/testdata/search_direct_lookup.yaml');
-const directLookupFixture = requireRecord(parseStrictYAML(readFileSync(directLookupFixturePath, 'utf8'), 'search direct lookup fixture'), 'search direct lookup fixture');
-requireExactRequiredFields(directLookupFixture, ['valid', 'project_hash'], 'search direct lookup fixture');
-const directLookupValid = requireRecord(directLookupFixture.valid, 'search direct lookup fixture.valid');
-requireExactRequiredFields(directLookupValid, ['search', 'discovery'], 'search direct lookup fixture.valid');
-const directLookupProjectHash = requireRecord(directLookupFixture.project_hash, 'search direct lookup fixture.project_hash');
-requireExactRequiredFields(directLookupProjectHash, ['search', 'discovery'], 'search direct lookup fixture.project_hash');
+type SearchCase = {
+  name: string;
+  query: string;
+  results: Array<{ match: Record<string, unknown> & { sessionId: string }; preview?: string; startTime: string }>;
+  shows: Array<{ title: string; detail: string; about: string }>;
+  open: { row: number; href: string };
+};
+const REQUIRED_SEARCH_CASES = [
+  'a text match is named by its session',
+  'a typed session id finds that session',
+  'a typed project hash finds its newest session',
+  'a session with no title is named by its short id',
+] as const;
+const searchFixture = requireRecord(
+  parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/components/command/testdata/search_results.yaml'), 'utf8'), 'search results fixture'),
+  'search results fixture',
+);
+requireExactRequiredFields(searchFixture, ['cases'], 'search results fixture');
+const searchCases = searchFixture.cases as SearchCase[];
+expect(searchCases.map((entry) => entry.name)).toEqual([...REQUIRED_SEARCH_CASES]);
+const TEXT_CASE = searchCases[0];
 
 /**
- * Wrap the fixture's flat search results in the opt-in grouped envelope the
- * production palette reads (`view=grouped`). Each flat hit becomes the owner
- * transcript's own match, which is exactly how the grouped route carries an
- * ordinary result. Discovery validation is what the invalid cases exercise.
+ * Wrap the fixture's results in the grouped envelope the palette reads
+ * (`view=grouped`): each hit is its own session's match, which is how the route
+ * carries an ordinary result.
  */
-function groupedEnvelope(search: Record<string, unknown>) {
-  const results = Array.isArray(search.results) ? (search.results as Array<Record<string, unknown>>) : [];
+function groupedEnvelope(results: SearchCase['results']) {
   return {
-    items: results.map((result) => ({
+    items: results.map(({ match: result, preview, startTime }) => ({
       kind: 'transcript',
       transcript: {
         session: {
           id: result.sessionId,
           harness: 'codex',
-          startTime: '2026-06-01T09:00:00Z',
+          startTime,
+          preview,
           durationMins: 1,
           turnCount: 1,
           totalTokens: 1,
@@ -103,8 +107,7 @@ beforeEach(() => {
   fetchMock.mockReset();
   fetchMock.mockImplementation(async (input: string | URL) => {
     const url = new URL(String(input), 'http://localhost');
-    if (url.pathname === '/api/v1/search') return Response.json(groupedEnvelope({ results: [] }));
-    if (url.pathname === '/api/v1/web/discovery') return Response.json({ items: [] });
+    if (url.pathname === '/api/v1/search') return Response.json(groupedEnvelope([]));
     throw new Error(`unexpected test request ${url.pathname}`);
   });
 });
@@ -133,18 +136,6 @@ describe('direct lookup rows', () => {
     expect(isDirectLookupResult({ snippet: '' })).toBe(true);
     expect(isDirectLookupResult({ snippet: '   ' })).toBe(true);
     expect(isDirectLookupResult({ snippet: 'fix the [pipeline] retry' })).toBe(false);
-  });
-
-  it('labels a direct hit with its session and project identity', () => {
-    expect(directLookupLabel({ sessionId: 'sess-abc', project: '/work/alpha-project' }, PROJECT_HASH)).toBe(
-      'session sess-abc in alpha-project',
-    );
-  });
-
-  it('falls back to the validated project hash when the wire project is empty', () => {
-    expect(directLookupLabel({ sessionId: 'sess-abc', project: '' }, PROJECT_HASH)).toBe(
-      `session sess-abc in ${PROJECT_HASH}`,
-    );
   });
 });
 
@@ -193,24 +184,19 @@ describe('CommandPalette', () => {
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/api/v1/projects/summary'));
   });
 
-  it('retries failed search discovery on the same surface and shows the results', async () => {
-    const valid = validFixture.search as Record<string, unknown>;
-    let discoveryCalls = 0;
-    fetchMock.mockImplementation(async (input: string | URL) => {
-      const url = new URL(String(input), 'http://localhost');
-      if (url.pathname === '/api/v1/search') return Response.json(groupedEnvelope(valid));
-      if (url.pathname === '/api/v1/web/discovery') {
-        discoveryCalls += 1;
-        if (discoveryCalls === 1) throw new Error('discovery unavailable');
-        return Response.json(validFixture.discovery);
-      }
-      throw new Error(`unexpected test request ${url.pathname}`);
+  it('says when a search failed, and searches again on the same surface', async () => {
+    let searches = 0;
+    fetchMock.mockImplementation(async () => {
+      searches += 1;
+      if (searches === 1) throw new Error('the search could not be read');
+      return Response.json(groupedEnvelope(TEXT_CASE.results));
     });
     open();
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'pipeline' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'retry search discovery' }));
-    expect(await screen.findByText('fix the [pipeline] retry')).toBeInTheDocument();
-    expect(discoveryCalls).toBe(2);
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: TEXT_CASE.query } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('the search could not be read');
+    fireEvent.click(screen.getByRole('button', { name: 'try again' }));
+    expect(await screen.findByText(TEXT_CASE.shows[0].title)).toBeInTheDocument();
+    expect(searches).toBe(2);
   });
 
   it('does not search for queries shorter than 2 characters', async () => {
@@ -226,120 +212,29 @@ describe('CommandPalette', () => {
     expect(screen.queryByText('messages')).not.toBeInTheDocument();
   });
 
-  it('searches transcripts and deep-links a Messages hit to its task turn', async () => {
-    const valid = validFixture.search as Record<string, unknown>;
-    const discovery = validFixture.discovery;
+  it.each(searchCases.map((entry) => [entry.name, entry] as const))('%s', async (_name, entry) => {
     fetchMock.mockImplementation(async (input: string | URL) => {
       const url = new URL(String(input), 'http://localhost');
-      if (url.pathname === '/api/v1/search') return Response.json(groupedEnvelope(valid));
-      if (url.pathname === '/api/v1/web/discovery') return Response.json(discovery);
+      if (url.pathname === '/api/v1/search') return Response.json(groupedEnvelope(entry.results));
       throw new Error(`unexpected test request ${url.pathname}`);
     });
     open();
-    const input = screen.getByRole('combobox');
-    fireEvent.change(input, { target: { value: 'pipeline' } });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: entry.query } });
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/search?q=pipeline&view=grouped&limit=20')));
-    const hit = await screen.findByText('fix the [pipeline] retry');
-    expect(screen.getAllByText('messages')).toHaveLength(2);
-    expect(screen.getAllByTestId('search-annotation')).toHaveLength(2);
-    expect(screen.getAllByTestId('search-annotation')[0]).toHaveTextContent('alpha-main·main·selected');
-    expect(screen.getAllByTestId('search-annotation')[1]).toHaveTextContent('alpha-feature·main·unselected');
-    expect(screen.getByText("<script>alert('unsafe')</script> pipeline")).toBeInTheDocument();
-    expect(screen.queryByText(/opaque-location/)).not.toBeInTheDocument();
-    const unselectedHit = screen.getByText("<script>alert('unsafe')</script> pipeline");
-    fireEvent.mouseDown(unselectedHit);
-    expect(push).toHaveBeenCalledWith(`/projects/${PROJECT_HASH}/sess-unselected?turn=7`);
-  });
-
-  it('keeps discovery metadata visible and fully described for each result', async () => {
-    const valid = validFixture.search as Record<string, unknown>;
-    fetchMock.mockImplementation(async (input: string | URL) => {
-      const url = new URL(String(input), 'http://localhost');
-      if (url.pathname === '/api/v1/search') return Response.json(groupedEnvelope(valid));
-      if (url.pathname === '/api/v1/web/discovery') return Response.json(validFixture.discovery);
-      throw new Error(`unexpected test request ${url.pathname}`);
+    const hits = await screen.findAllByTestId('search-annotation');
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(`/api/v1/search?q=${entry.query}&view=grouped&limit=20`));
+    expect(hits).toHaveLength(entry.shows.length);
+    entry.shows.forEach((shown, index) => {
+      const button = hits[index].closest('button') as HTMLButtonElement;
+      const label = within(button).getByTestId('command-label');
+      expect(label.firstElementChild).toHaveTextContent(shown.title);
+      expect(within(button).getByTestId('search-detail').textContent).toBe(shown.detail);
+      expect(hits[index]).toHaveTextContent(shown.about);
+      // The project and date also describe the row to a screen reader.
+      expect(button).toHaveAccessibleDescription(shown.about.replace('·', ' '));
     });
-    open();
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'pipeline' } });
-
-    const annotation = (await screen.findAllByTestId('search-annotation'))[1];
-    expect(annotation).toBeVisible();
-    const resultButton = annotation.closest('button');
-    expect(resultButton).not.toBeNull();
-    const descriptionId = resultButton?.getAttribute('aria-describedby');
-    expect(descriptionId).toBeTruthy();
-    expect(document.getElementById(descriptionId ?? '')).toHaveTextContent('alpha-feature·main·unselected');
-  });
-
-  it.each(invalidFixtures.map((row) => [String(row.name), row] as const))('fails closed for %s', async (_name, row) => {
-    const search = row.search as Record<string, unknown>;
-    const discovery = row.discovery;
-    fetchMock.mockImplementation(async (input: string | URL) => {
-      const url = new URL(String(input), 'http://localhost');
-      if (url.pathname === '/api/v1/search') return Response.json(groupedEnvelope(search));
-      if (url.pathname === '/api/v1/web/discovery') return Response.json(discovery);
-      throw new Error(`unexpected test request ${url.pathname}`);
-    });
-    open();
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'pipeline' } });
-    expect(await screen.findByRole('alert')).toHaveTextContent(/discovery/i);
-    expect(screen.queryByText(/pipeline/)).not.toBeInTheDocument();
-  });
-
-  it('renders an id-match row beside a content-match row and opens its transcript', async () => {
-    const search = directLookupValid.search as Record<string, unknown>;
-    const query = String((search as { query: unknown }).query);
-    fetchMock.mockImplementation(async (input: string | URL) => {
-      const url = new URL(String(input), 'http://localhost');
-      if (url.pathname === '/api/v1/search') return Response.json(groupedEnvelope(search));
-      if (url.pathname === '/api/v1/web/discovery') return Response.json(directLookupValid.discovery);
-      throw new Error(`unexpected test request ${url.pathname}`);
-    });
-    open();
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: query } });
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/search?q=')));
-    // The existing FTS5 row renders its snippet unchanged.
-    expect(await screen.findByText('fix the [pipeline] retry')).toBeInTheDocument();
-    // The direct-lookup row identifies the session in its project, not a snippet.
-    const directRow = await screen.findByText(`session ${query} in alpha-project`);
-    expect(directRow).toBeInTheDocument();
-    // A whitespace-only snippet also takes the identity branch with a label.
-    expect(await screen.findByText('session sess-whitespace in alpha-project')).toBeInTheDocument();
-    // No blank or snippet-less row renders alongside the three identified rows.
-    expect(screen.getAllByTestId('search-annotation')).toHaveLength(3);
-    const labels = screen.getAllByTestId('command-label');
-    expect(labels).toHaveLength(3);
-    for (const label of labels) {
-      expect(label.textContent?.trim().length).toBeGreaterThan(0);
-    }
-    fireEvent.mouseDown(directRow);
-    expect(push).toHaveBeenCalledWith(`/projects/${PROJECT_HASH}/${query}?turn=0`);
-  });
-
-  it('renders a project-hash match whose session differs from the query and opens its transcript', async () => {
-    const search = directLookupProjectHash.search as Record<string, unknown>;
-    const query = String((search as { query: unknown }).query);
-    const result = (search.results as Array<Record<string, unknown>>)[0];
-    const resultSessionId = String(result.sessionId);
-    const entryIndex = Number(result.entryIndex);
-    expect(resultSessionId).not.toBe(query);
-    fetchMock.mockImplementation(async (input: string | URL) => {
-      const url = new URL(String(input), 'http://localhost');
-      if (url.pathname === '/api/v1/search') return Response.json(groupedEnvelope(search));
-      if (url.pathname === '/api/v1/web/discovery') return Response.json(directLookupProjectHash.discovery);
-      throw new Error(`unexpected test request ${url.pathname}`);
-    });
-    open();
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: query } });
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/search?q=')));
-    // The empty wire project falls back to the validated hash in the label.
-    const hashRow = await screen.findByText(`session ${resultSessionId} in ${query}`);
-    expect(hashRow).toBeInTheDocument();
-    fireEvent.mouseDown(hashRow);
-    expect(push).toHaveBeenCalledWith(`/projects/${query}/${resultSessionId}?turn=${entryIndex}`);
+    fireEvent.mouseDown(hits[entry.open.row].closest('button') as HTMLButtonElement);
+    expect(push).toHaveBeenCalledWith(entry.open.href);
   });
 
   it('runs the theme action and closes on Escape', () => {

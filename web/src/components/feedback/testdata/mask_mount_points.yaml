@@ -40,7 +40,6 @@ requiredNames:
   - share-publish-jobs-dock
   - share-helper-group-tree
   - grouped-sessions-helper-row
-  - grouped-sessions-project-cell
   - grouped-sessions-group-header
   - all-sessions-row-title
   - all-sessions-row-project
@@ -56,8 +55,7 @@ requiredNames:
   - home-choice-menu-name
   - home-choice-menu-path
   - command-palette-search-hit
-  - command-palette-location
-  - command-palette-branch
+  - command-palette-project
   - breadcrumbs-project-crumb
   - map-rail-project-name
   - map-rail-task-title
@@ -249,11 +247,6 @@ cases:
     file: src/components/sessions/GroupedSessionRows.tsx
     category: transcript-content
     expectedText: Grouped owner session prompt
-  - name: grouped-sessions-project-cell
-    component: GroupedSessionsSection (project cell)
-    file: src/components/sessions/GroupedSessionsSection.tsx
-    category: transcript-content
-    expectedText: secret-grouped-project
   - name: grouped-sessions-group-header
     component: GroupedSessionsSection (project group header)
     file: src/components/sessions/GroupedSessionsSection.tsx
@@ -329,16 +322,11 @@ cases:
     file: src/components/command/CommandPalette.tsx
     category: transcript-content
     expectedText: Palette matched prompt snippet
-  - name: command-palette-location
-    component: CommandPalette (search annotation locationLabel)
+  - name: command-palette-project
+    component: CommandPalette (search hit project)
     file: src/components/command/CommandPalette.tsx
     category: transcript-content
-    expectedText: alpha-workspace
-  - name: command-palette-branch
-    component: CommandPalette (search annotation branch)
-    file: src/components/command/CommandPalette.tsx
-    category: transcript-content
-    expectedText: feat/palette-secret-branch
+    expectedText: palette-secret-project
   - name: breadcrumbs-project-crumb
     component: Breadcrumbs (masked crumb)
     file: src/components/Breadcrumbs.tsx

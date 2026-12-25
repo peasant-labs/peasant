@@ -7,9 +7,8 @@ import { SearchIcon } from 'lucide-react';
 import { useTheme } from '@/hooks/useTheme';
 import { visibleNavSections } from '@/lib/nav/sections';
 import { useServerCapabilities } from '@/contexts/ServerCapabilitiesContext';
-import { fetchGroupedSearchMatches } from '@/lib/api/grouped';
-import { fetchDiscovery, requireDiscoveryItem, type DiscoveryItem } from '@/lib/api/discovery';
-import { discoveryErrorMessage } from '@/lib/selectionGuidance';
+import { fetchGroupedSearchMatches, type SearchHit } from '@/lib/api/grouped';
+import { groupedRowTitle } from '@/components/sessions/GroupedSessionRows';
 import { displayProject } from '@/lib/quality/utils';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
@@ -45,20 +44,14 @@ export interface Command {
   run: () => void;
 }
 
+/** What a transcript hit says under its session title. */
 export interface SearchAnnotation {
-  discovery: DiscoveryItem;
-}
-
-export interface AnnotatedSearchResult extends SearchResult, SearchAnnotation {}
-
-export function annotateSearchResults(
-  results: SearchResult[],
-  discovery: ReadonlyMap<string, DiscoveryItem>,
-): AnnotatedSearchResult[] {
-  return results.map((result) => ({
-    ...result,
-    discovery: requireDiscoveryItem(discovery, result.sessionId, 'command palette search'),
-  }));
+  /** The matched text, or the session the typed id or hash names. */
+  detail: string;
+  /** The session's project, or the start of its hash when no folder was recorded. */
+  project: string;
+  /** The day the session started. */
+  date: string;
 }
 
 /** Case-insensitive subsequence-free substring filter over label + keywords. */
@@ -78,7 +71,7 @@ const SEARCH_DEBOUNCE_MS = 180;
 /** Minimum query length before searching (mirrors the server's 2-char floor). */
 const SEARCH_MIN_CHARS = 2;
 
-/** Collapse a FTS5 snippet to a single trimmed line for the command label. */
+/** Collapse a FTS5 snippet to a single trimmed line. */
 export function messageLabel(snippet: string): string {
   return snippet.replace(/\s+/g, ' ').trim();
 }
@@ -93,22 +86,13 @@ export function isDirectLookupResult(result: Pick<SearchResult, 'snippet'>): boo
   return result.snippet.trim() === '';
 }
 
-/**
- * Identity label for a direct-lookup hit: the matched session in its project
- * (`session <id> in <project>`). Chrome stays lowercase; the session id and
- * the project display name keep their own casing. A project-hash query
- * resolves to that project's newest session, so the same label identifies the
- * project as well as the session.
- *
- * The wire `project` is empty when the store has no recorded working
- * directory, so fall back to the validated project hash rather than render a
- * dangling preposition.
- */
-export function directLookupLabel(
-  result: Pick<SearchResult, 'sessionId' | 'project'>,
-  projectHash: string,
-): string {
-  return `session ${result.sessionId} in ${displayProject(result.project) || projectHash}`;
+/** The two lines under a transcript hit's title. A direct lookup has no text to quote, so it names its session. */
+export function searchAnnotation(hit: SearchHit, projectHash: string): SearchAnnotation {
+  return {
+    detail: isDirectLookupResult(hit) ? `session ${hit.sessionId}` : messageLabel(hit.snippet),
+    project: displayProject(hit.project) || projectHash.slice(0, 8),
+    date: new Date(hit.row.session.startTime).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }),
+  };
 }
 
 /** Event name a visible affordance (e.g. the nav ⌘K pill) dispatches to open
@@ -148,7 +132,7 @@ export function CommandPalette() {
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
-  const [messages, setMessages] = useState<AnnotatedSearchResult[]>([]);
+  const [messages, setMessages] = useState<SearchHit[]>([]);
   const [searchError, setSearchError] = useState<unknown>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
@@ -179,10 +163,10 @@ export function CommandPalette() {
     }
     let cancelled = false;
     const handle = setTimeout(() => {
-      Promise.all([fetchGroupedSearchMatches(q, 20), fetchDiscovery()])
-        .then(([results, discovery]) => {
+      fetchGroupedSearchMatches(q, 20)
+        .then((hits) => {
           if (!cancelled) {
-            setMessages(annotateSearchResults(results, discovery));
+            setMessages(hits);
             setSearchError(null);
           }
         })
@@ -231,21 +215,20 @@ export function CommandPalette() {
 
   // Server-ranked transcript hits — deep-link each to its task turn. Kept OUT
   // of filterCommands (the snippet may not contain the literal query) and
-  // appended after the filtered local commands. A direct-lookup hit (empty
-  // snippet, from #350) renders its session/project identity instead of a
-  // content excerpt, and opens the same transcript turn as a content match.
+  // appended after the filtered local commands. Each is named by its session's
+  // title. A direct-lookup hit (empty snippet, from #350) names its session
+  // instead of quoting text, and opens the same turn as a content match.
   const messageCmds = useMemo<Command[]>(
     () =>
       messages.flatMap((r) => {
         const projectHash = parseProjectHash(r.projectHash);
         if (!projectHash) return [];
-        const direct = isDirectLookupResult(r);
         return [{
-          id: `${direct ? 'id' : 'msg'}:${r.sessionId}:${r.entryIndex}`,
-          label: direct ? directLookupLabel(r, projectHash) : messageLabel(r.snippet),
+          id: `${isDirectLookupResult(r) ? 'id' : 'msg'}:${r.sessionId}:${r.entryIndex}`,
+          label: groupedRowTitle(r.row),
           group: 'messages',
           keywords: r.project,
-          searchAnnotation: { discovery: r.discovery },
+          searchAnnotation: searchAnnotation(r, projectHash),
           run: go(transcriptHref(projectHash, r.sessionId, { turn: r.entryIndex })),
         }];
       }),
@@ -318,7 +301,7 @@ export function CommandPalette() {
         <ul id={listId} role="listbox" className="max-h-[50vh] overflow-y-auto py-1">
            {searchError !== null && (
              <li role="alert" className="px-3 py-3 text-base leading-relaxed text-danger">
-               <p><ServerText>{discoveryErrorMessage(searchError)}</ServerText></p>
+               <p><ServerText>{searchError instanceof Error ? searchError.message : String(searchError)}</ServerText></p>
                <button
                 type="button"
                 className="mt-3 border border-rule px-3 py-2 font-mono text-sm text-ink focus-mono"
@@ -327,7 +310,7 @@ export function CommandPalette() {
                    setQuery((value) => `${value} `);
                  }}
                >
-                 retry search discovery
+                 try again
               </button>
             </li>
           )}
@@ -363,7 +346,8 @@ export function CommandPalette() {
                       {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(c.searchAnnotation))}
                       className="min-w-0 break-words"
                     >
-                      {c.label}
+                      <span className={c.searchAnnotation && 'block text-base font-bold leading-snug text-ink-strong'}>{c.label}</span>
+                      {c.searchAnnotation && <span className="mt-1 line-clamp-2 leading-snug" data-testid="search-detail">{c.searchAnnotation.detail}</span>}
                     </span>
                    <span className="flex shrink-0 items-center justify-between gap-3 sm:ml-auto sm:justify-end">
                      {c.searchAnnotation && (
@@ -373,11 +357,9 @@ export function CommandPalette() {
                          data-testid="search-annotation"
                          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-snug text-ink-3"
                        >
-                         <span className="break-all" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{c.searchAnnotation.discovery.locationLabel}</span>
+                         <span className="[overflow-wrap:anywhere]" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{c.searchAnnotation.project}</span>
                          <span aria-hidden="true">·</span>
-                         <span {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(c.searchAnnotation.discovery.branch))}>{c.searchAnnotation.discovery.branch || 'no branch'}</span>
-                         <span aria-hidden="true">·</span>
-                         <span>{c.searchAnnotation.discovery.selectionStatus}</span>
+                         <span className="tabular-nums">{c.searchAnnotation.date}</span>
                        </span>
                      )}
                      <span className="v2-eyebrow shrink-0">{c.group}</span>

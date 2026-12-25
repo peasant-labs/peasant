@@ -24,7 +24,7 @@ const ORIGIN = `http://localhost:${PORT}`
 const CHROME = process.env.CHROME_PATH
 const FIXTURE = join(HERE, 'testdata/search-share.yaml')
 const FEATURE_BYTES = Object.freeze({
-  search: ['data-search-annotation', 'repositoryLocationId'],
+  search: ['data-search-annotation', 'search-detail'],
   // `share-helper-tree-scroll` is the marker the nested-helper-disclosure fix
   // introduces; an export that predates that fix carries the other share bytes
   // but not this one, so a stale build can no longer satisfy provenance.
@@ -85,8 +85,11 @@ const VISUAL_PROJECT_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 // The palette reads the opt-in grouped search view. Each flat fixture hit
 // becomes the owner transcript's own match, exactly how the grouped route
 // carries an ordinary result; the palette flattens it back for annotations.
-function groupedSearchEnvelope(search) {
-  const results = Array.isArray(search?.results) ? search.results : []
+// A result's session is the fixture session of the same id, which names its
+// title and date.
+function sessionTitle(fixture, id) { return fixture.sessions.find((session) => session.id === id)?.preview }
+function groupedSearchEnvelope(fixture) {
+  const results = Array.isArray(fixture.search?.results) ? fixture.search.results : []
   return {
     items: results.map((result) => ({
       kind: 'transcript',
@@ -94,7 +97,8 @@ function groupedSearchEnvelope(search) {
         session: {
           id: result.sessionId,
           harness: 'codex',
-          startTime: '2026-06-01T09:00:00Z',
+          startTime: fixture.sessions.find((session) => session.id === result.sessionId)?.startTime ?? '2026-06-01T09:00:00Z',
+          preview: sessionTitle(fixture, result.sessionId),
           durationMins: 1,
           turnCount: 1,
           totalTokens: 1,
@@ -161,7 +165,7 @@ function installMocks(page, fixture, diagnostics) {
     if (url.origin !== ORIGIN) return void request.continue().catch((e) => diagnostics.push(e.message))
     if (url.pathname === '/api/v1/config/mock') return void request.respond(response({ enabled: false })).catch((e) => diagnostics.push(e.message))
     if (url.pathname === '/api/v1/projects/summary') return void request.respond(response({ projects: [{ project: 'peasant-labs/engine', projectHash: VISUAL_PROJECT_HASH, sessions: 4 }] })).catch((e) => diagnostics.push(e.message))
-    if (url.pathname === '/api/v1/search') return void request.respond(response(groupedSearchEnvelope(fixture.search))).catch((e) => diagnostics.push(e.message))
+    if (url.pathname === '/api/v1/search') return void request.respond(response(groupedSearchEnvelope(fixture))).catch((e) => diagnostics.push(e.message))
     if (url.pathname === '/api/v1/sync/sessions') return void request.respond(response(groupedSyncPayload(fixture.sessions))).catch((e) => diagnostics.push(e.message))
     if (url.pathname === '/api/v1/sessions') {
       if (url.searchParams.get('view') === 'grouped') return void request.respond(response({ items: [], page: 1, limit: 20, totalItems: 0, ordinarySessionTotal: 0, helperThreadTotal: 0 })).catch((e) => diagnostics.push(e.message))
@@ -254,6 +258,7 @@ async function runSurface(page, fixture, theme, viewport, kind, gate) {
       })
       return {
         annotationGeometry,
+        titles: options.map((option) => option.querySelector('[data-testid="command-label"]')?.firstElementChild?.textContent?.trim() || ''),
         active,
         focused,
         focusStyle: { outlineStyle: focusStyle?.outlineStyle, outlineWidth: focusStyle?.outlineWidth, outlineColor: focusStyle?.outlineColor },
@@ -261,7 +266,7 @@ async function runSurface(page, fixture, theme, viewport, kind, gate) {
         rowOverflow: row ? row.scrollWidth > row.clientWidth : false,
       }
     })
-    if (!probe.annotationGeometry.every((annotation) => annotation.visible && annotation.unclipped && annotation.text) || !probe.annotationGeometry.some((annotation) => annotation.text.includes('worktrees/engine-main') && annotation.text.includes('selected')) || !probe.annotationGeometry.some((annotation) => annotation.text.includes('worktrees/engine-feature') && annotation.text.includes('unselected')) || !probe.descriptions.some((description) => description.visible && description.text.includes('feat/retry-observability') && description.text.includes('unselected')) || probe.active !== 1 || !probe.focused || probe.focusStyle.outlineStyle === 'none' || probe.focusStyle.outlineWidth === '0px' || probe.focusStyle.outlineColor === 'rgba(0, 0, 0, 0)' || probe.rowOverflow) fail(`${theme}/${viewport.id}/search: annotation/focus probe ${JSON.stringify(probe)}`)
+    if (!probe.annotationGeometry.every((annotation) => annotation.visible && annotation.unclipped && annotation.text) || !fixture.search.results.every((result) => probe.titles.includes(sessionTitle(fixture, result.sessionId))) || !probe.descriptions.every((description) => description.visible && description.text.includes('engine') && /20\d\d/.test(description.text)) || probe.active !== 1 || !probe.focused || probe.focusStyle.outlineStyle === 'none' || probe.focusStyle.outlineWidth === '0px' || probe.focusStyle.outlineColor === 'rgba(0, 0, 0, 0)' || probe.rowOverflow) fail(`${theme}/${viewport.id}/search: annotation/focus probe ${JSON.stringify(probe)}`)
     await capture(page, gate, join(OUT, theme, viewport.id, 'search.png'), '[role="dialog"][aria-label="Command palette"]', `${theme}/${viewport.id}/search`)
   } else {
     await wait(page, '[aria-label="choose sessions to publish"]', 'share chooser')
