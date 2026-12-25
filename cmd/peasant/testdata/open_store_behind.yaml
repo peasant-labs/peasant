@@ -1,0 +1,44 @@
+# `peasant open` over a store that needs an upgrade. "long" owes a step peasant
+# asks about, "real-quick" owes only steps it does not ask about. open shows
+# nothing while it works, so it never asks: a long upgrade stops it with one
+# line, the same at a terminal, without one, and as the hook response. The
+# session of the quick cases is in no source, which is how far they get.
+requiredNames:
+  - long-at-a-terminal
+  - long-at-a-terminal-as-a-hook
+  - long-without-a-terminal
+  - long-without-a-terminal-as-a-hook
+  - quick-at-a-terminal
+  - quick-without-a-terminal
+cases:
+  - name: long-at-a-terminal
+    store: long
+    terminal: true
+    wantLine: &upgradeFirst "peasant: harvest failed: your local store has to be upgraded first; fix: run `{peasant} migrate --schema-only` in a terminal, and run open again"
+    wantExit: 1
+  - name: long-at-a-terminal-as-a-hook
+    store: long
+    terminal: true
+    hook: true
+    wantLine: *upgradeFirst
+    wantExit: 0
+  - name: long-without-a-terminal
+    store: long
+    wantLine: *upgradeFirst
+    wantExit: 1
+  - name: long-without-a-terminal-as-a-hook
+    store: long
+    hook: true
+    wantLine: *upgradeFirst
+    wantExit: 0
+  - name: quick-at-a-terminal
+    store: real-quick
+    terminal: true
+    wantStart: "peasant: harvest failed: session "
+    wantExit: 1
+    wantUpgraded: true
+  - name: quick-without-a-terminal
+    store: real-quick
+    wantStart: "peasant: harvest failed: session "
+    wantExit: 1
+    wantUpgraded: true

@@ -119,13 +119,31 @@ const (
 	questionStopTerminate questionStop = "terminate"
 )
 
+const (
+	peasantChildArgsEnv   = "PEASANT_TEST_CHILD_ARGS"
+	peasantChildSeparator = "\x1f"
+)
+
+// peasantChild is the real command line as a process of its own, with its
+// configuration, data and state in dir. TestStopAtAQuestion is its way in.
+func peasantChild(t *testing.T, ctx context.Context, dir string, args ...string) *exec.Cmd {
+	t.Helper()
+	config := filepath.Join(dir, "peasant.yaml")
+	if err := os.WriteFile(config, []byte("version: 1\noutput:\n  basePath: "+filepath.Join(dir, "sync")+"\n"), defaults.PrivateFilePerm); err != nil {
+		t.Fatal(err)
+	}
+	args = append([]string{"--data-dir", dir, "--config-dir", dir, "--state-dir", dir, "--config", config}, args...)
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStopAtAQuestion$")
+	child.Env = append(os.Environ(), peasantChildArgsEnv+"="+strings.Join(args, peasantChildSeparator), "TMPDIR="+t.TempDir())
+	return child
+}
+
 // TestStopAtAQuestion runs the real command line in a session of its own on a
 // terminal, so ctrl+c is a key the terminal turns into the signal, and stops
 // it while a question is on screen.
 func TestStopAtAQuestion(t *testing.T) {
-	const argsEnv, separator = "PEASANT_TEST_QUESTION_ARGS", "\x1f"
-	if raw := os.Getenv(argsEnv); raw != "" {
-		os.Args = append([]string{"peasant"}, strings.Split(raw, separator)...)
+	if raw := os.Getenv(peasantChildArgsEnv); raw != "" {
+		os.Args = append([]string{"peasant"}, strings.Split(raw, peasantChildSeparator)...)
 		main()
 		os.Exit(0)
 	}
@@ -152,15 +170,9 @@ func TestStopAtAQuestion(t *testing.T) {
 			setTestTerminalSize(t, terminal, 24, 200)
 			dir := t.TempDir()
 			seedQuestionStore(t, dir, c.Store)
-			config := filepath.Join(dir, "peasant.yaml")
-			if err := os.WriteFile(config, []byte("version: 1\noutput:\n  basePath: "+filepath.Join(dir, "sync")+"\n"), defaults.PrivateFilePerm); err != nil {
-				t.Fatal(err)
-			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
-			args := append([]string{"--data-dir", dir, "--config-dir", dir, "--state-dir", dir, "--config", config}, c.Args...)
-			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStopAtAQuestion$")
-			child.Env = append(os.Environ(), argsEnv+"="+strings.Join(args, separator), "TMPDIR="+t.TempDir())
+			child := peasantChild(t, ctx, dir, c.Args...)
 			child.Stdin, child.Stdout, child.Stderr = terminal, terminal, terminal
 			child.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 

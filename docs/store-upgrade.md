@@ -28,6 +28,7 @@ store. The helper classes the entry point and applies this policy.
 |---|---|---|
 | a command at a terminal | says it upgrades first, then runs | says how long it can take, and asks first |
 | the same command with no terminal (a pipe, a script, CI) | runs, one line per step on standard error | refuses, changes nothing, exits 1 |
+| `peasant open`, with or without a terminal | runs, and shows nothing of it | stops before its harvest and names `peasant migrate --schema-only`; it shows no question, so it never asks |
 | a generated git hook (`village push --non-interactive`) | runs | skips with the nothing-attempted status; the hook script exits 0, so git is not blocked |
 | `peasant web start` | upgrades before it starts the server | the same, and asks first at a terminal |
 | a server process (the web server, an import started from the web, the import the web setup starts when it is saved) | never upgrades; refuses a behind store before it claims the import | the same |
@@ -45,7 +46,8 @@ refused before it is claimed, and every web import is refused again where it
 would open the store.
 
 A terminal also asks first when free disk is tight: known, and below twice
-what the plan asks for. A person at a terminal reads two or three plain
+what the plan asks for. `peasant open` stops then too, with or without a
+terminal. A person at a terminal reads two or three plain
 lines: your sessions stay, how long it can take, and the free disk only when it
 is tight. A pipe, a hook and `--dry-run` print the whole plan, with the line
 `free disk is tight: less than twice what the upgrade asks for` when it applies. Below what the plan asks for, the upgrade refuses
