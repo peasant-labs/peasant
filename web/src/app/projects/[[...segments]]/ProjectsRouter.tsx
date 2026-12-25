@@ -9,6 +9,7 @@ import { SessionDetailV2 } from '@/components/session-detail/v2/SessionDetailV2'
 import { adoptPositionedBootRead, peekPositionedBootRead, startPositionedInitialRead, type PositionedInitialRead } from '@/components/session-detail/v2/lib/positionedTransport';
 import { parseProjectDetailRoute, parseTranscriptRoute, parseTranscriptRouteQuery, sessionsHref, transcriptHref, type TranscriptHrefOptions, type TranscriptRouteQuery } from '@/lib/navigation/projectRoutes';
 import { ProjectIdentityPhase, useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
+import { BrokenLinkState } from '@/components/BrokenLinkState';
 import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
 
 /**
@@ -94,7 +95,15 @@ function ProjectsRouterMounted() {
     if (route.kind === ProjectRouteKind.Missing) router.replace('/');
   }, [detailIdentity, isViewer, route, router]);
 
-  if (isViewer && !query) return <p role="alert">This transcript link contains malformed navigation state. Return Home and open the session again.</p>;
+  if (isViewer && !query) {
+    return (
+      <BrokenLinkState
+        message="part of it can’t be read, but the session it points to can still be opened."
+        action="open the session from the start"
+        href={pathname}
+      />
+    );
+  }
   if (route.kind === ProjectRouteKind.Canonical && query) return <ResolvedProjectViewer projectLabel={route.projectHash} sessionId={route.sessionId} query={query} canonical initialRead={initialRead} onPositionedMount={markPositionedMount} />;
   if (route.kind === ProjectRouteKind.Legacy && query) return <LegacyProjectViewer projectLabel={route.projectLabel} sessionId={route.sessionId} query={query} initialRead={initialRead} onPositionedMount={markPositionedMount} />;
   if (detailIdentity !== null) return <ProjectDetailRedirect identity={detailIdentity} />;

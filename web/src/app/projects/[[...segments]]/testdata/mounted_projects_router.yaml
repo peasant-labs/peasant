@@ -1,4 +1,4 @@
-expectedCaseCount: 11
+expectedCaseCount: 12
 requiredNames:
   - canonical viewer uses resolved display label without hash copy
   - legacy viewer preserves every typed navigation field
@@ -11,6 +11,7 @@ requiredNames:
   - missing project resolution is actionable
   - transient project resolution can retry
   - project name opens the sessions of that project
+  - a link with an unreadable turn still opens the session
 cases:
   - {name: canonical viewer uses resolved display label without hash copy, scenario: canonical-viewer, pathname: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1, search: 'turn=42&scope=file&scopeVal=src%2Fapi.ts', resolution: ready, expected: /work/alpha}
   - {name: legacy viewer preserves every typed navigation field, scenario: legacy-viewer, pathname: /projects/team%20alpha/session-1, search: 'turn=12&origin=Map&originNode=src%2Fapi&originBranch=feat%2Fx&returnTo=v1.%2Fmap%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%3Fnode%3Dsrc%252Fapi', resolution: ready, expected: '/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1?turn=12&origin=Map&originNode=src%2Fapi&originBranch=feat%2Fx&returnTo=v1.%2Fmap%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%3Fnode%3Dsrc%252Fapi'}
@@ -23,3 +24,4 @@ cases:
   - {name: missing project resolution is actionable, scenario: missing, pathname: '/projects/absent/session-1', search: '', resolution: missing, expected: project not found}
   - {name: transient project resolution can retry, scenario: retry, pathname: '/projects/team/session-1', search: '', resolution: transient, expected: '/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1'}
   - {name: project name opens the sessions of that project, scenario: project-detail, pathname: '/projects/team%20alpha', search: '', resolution: ready, expected: '/sessions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}
+  - {name: a link with an unreadable turn still opens the session, scenario: broken-link, pathname: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1, search: turn=abc, resolution: none, expected: open the session from the start}

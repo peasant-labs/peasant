@@ -1,4 +1,4 @@
-expectedCaseCount: 8
+expectedCaseCount: 9
 requiredNames:
   - canonical route resolves label and loads canonical project
   - legacy route preserves branch and typed return
@@ -8,6 +8,7 @@ requiredNames:
   - missing review identity lists projects
   - missing legacy resolution is actionable
   - transient legacy resolution can retry
+  - a link with an unreadable return still opens the changes
 cases:
   - {name: canonical route resolves label and loads canonical project, scenario: canonical, pathname: /review/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, search: '', resolution: ready, expected: team alpha}
   - {name: legacy route preserves branch and typed return, scenario: legacy, pathname: /review/team%20alpha, search: 'branch=feat%2Fidentity&returnTo=v1.%2Fmap%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%3Fnode%3Dsrc%252Fapi', resolution: ready, expected: '/review/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?branch=feat%2Fidentity&returnTo=v1.%2Fmap%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%3Fnode%3Dsrc%252Fapi'}
@@ -17,3 +18,4 @@ cases:
   - {name: missing review identity lists projects, scenario: route-missing, pathname: '/review', search: '', resolution: none, expected: changes}
   - {name: missing legacy resolution is actionable, scenario: missing, pathname: '/review/absent', search: '', resolution: missing, expected: project not found}
   - {name: transient legacy resolution can retry, scenario: retry, pathname: '/review/team', search: 'branch=feat%2Fx', resolution: transient, expected: '/review/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?branch=feat%2Fx'}
+  - {name: a link with an unreadable return still opens the changes, scenario: broken-link, pathname: /review/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, search: returnTo=nowhere, resolution: none, expected: open changes}

@@ -139,7 +139,7 @@ describe('mounted ReviewRouter fixture', () => {
   afterEach(() => cleanup());
 
   it('rejects structural and semantic fixture mutations', () => {
-    expect(() => loadFixture(source.replace('expectedCaseCount: 8', 'unknown: true\nexpectedCaseCount: 8'))).toThrow(/fields/);
+    expect(() => loadFixture(source.replace('expectedCaseCount: 9', 'unknown: true\nexpectedCaseCount: 9'))).toThrow(/fields/);
     expect(() => loadFixture(`${source}\n---\n{}`)).toThrow();
     const firstRequired = source.match(/requiredNames:\n  - ([^\n]+)/)![1];
     expect(() => loadFixture(source.replace(`  - ${firstRequired}\n  - `, `  - ${firstRequired}\n  - ${firstRequired}\n  - `))).toThrow(/unique/);
@@ -197,6 +197,13 @@ describe('mounted ReviewRouter fixture', () => {
         await waitFor(() => expect(replace).toHaveBeenCalledWith(fixture.expected));
         expect(fetchProjectResolution).toHaveBeenCalledTimes(2);
         break;
+      case 'broken-link': {
+        const page = await screen.findByTestId('broken-link');
+        expect(within(page).getByRole('heading', { level: 1 })).toHaveTextContent('this link is broken');
+        expect(within(page).getByRole('link', { name: fixture.expected })).toHaveAttribute('href', fixture.pathname);
+        expect(page).not.toHaveTextContent(/malformed|navigation state/i);
+        break;
+      }
       default: throw new Error(`unsupported fixture scenario ${fixture.scenario}`);
     }
   });
