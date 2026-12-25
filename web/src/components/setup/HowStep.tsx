@@ -60,7 +60,7 @@ export function HowStep({
                 <span className="setup-sub" id={describedBy}>
                   {failed ? (
                     <span className="setup-failed" role="alert">
-                      <CircleAlert aria-hidden="true" /> {SETUP_COPY.logInUnfinished} <ServerText>{signIn.failure}</ServerText>
+                      <CircleAlert aria-hidden="true" /> <span>{SETUP_COPY.logInUnfinished} <ServerText>{signIn.failure}</ServerText></span>
                     </span>
                   ) : online && signIn.waiting ? (
                     <span role="status">finish logging in on the page that opened in your browser.{signIn.slow && ` ${SETUP_COPY.logInSlow}`}</span>
