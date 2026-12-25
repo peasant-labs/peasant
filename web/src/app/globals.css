@@ -776,6 +776,35 @@ textarea::placeholder {
 .share-evidence-text strong { color: var(--ink-strong); }
 .share-evidence-all { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--ink-2); text-underline-offset: 3px; }
 
+/* The harnesses an empty page names, in setup and in the publish page. */
+.harness-list {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  justify-content: start;
+  gap: var(--sp-3) var(--sp-5);
+  margin: var(--sp-3) 0 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--ink-2);
+}
+.harness-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+@media (max-width: 47.99rem) {
+  .harness-list { grid-template-columns: repeat(2, auto); }
+}
+/* The publish page with no sessions yet, under the steps, and the buttons of its empty and failed states. */
+.share-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-4); padding-block: var(--sp-5); }
+.share-empty h2,
+.share-empty p { margin: 0; }
+.share-empty p { font-size: var(--fs-body); color: var(--ink-2); }
+.share-ways { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.share-ways > .btn { min-height: var(--control-h); }
+.share-loading { display: grid; gap: var(--sp-4); padding-block: var(--sp-3); }
 .share-load-failed { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-4); padding-block: var(--sp-5); }
 .share-load-failed p { margin: 0; font-size: var(--fs-body); color: var(--ink-2); overflow-wrap: anywhere; }
 .share-load-failed-title { display: flex; align-items: center; gap: var(--sp-3); margin: 0; }

@@ -14,9 +14,12 @@ import type {
   SessionSummary,
 } from '@peasant-labs/schema';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
-import { IngestTeach } from '@/components/IngestTeach';
+import { DocsLink } from '@/components/DocsLink';
+import { ReportProblem } from '@/components/feedback/ReportProblem';
+import { HarnessList } from '@/components/HarnessList';
 import {
   Button,
+  Skeleton,
   StepIndicator,
   type WizardStep as FtWizardStep,
 } from '@/lib/ft-ui';
@@ -32,6 +35,7 @@ import {
   DEFAULT_REDACTION_LEVEL,
   type SelectableRedactionLevel,
 } from '@/lib/share/redactions';
+import { SELECTION_ROUTE } from '@/lib/kickstart/entry';
 import { isSelectable, isSelectableStatus } from '@/lib/share/group';
 import { fetchMockSessions } from '@/lib/share/mock-data';
 import { useMockConfig } from '@/hooks/useMockConfig';
@@ -394,6 +398,11 @@ function resolveDeepLinkStep(raw: string | null): WizardStep | null {
 // Linear advance order for the visible step machine.
 const STEP_ORDER: WizardStep[] = ['select', 'redact', 'submit'];
 
+/** While the sessions load no step is done and none can be opened. */
+const NO_STEPS: ReadonlySet<string> = new Set();
+const noJump = () => {};
+const PLACEHOLDER_ROWS = [1, 2, 3, 4, 5] as const;
+
 export function ShareWizardClient() {
   const { config, loading, error: configError } = useMockConfig();
   const searchParams = useSearchParams();
@@ -656,9 +665,19 @@ export function ShareWizardClient() {
       <div className="asb-page share-page wizard-page">
         <Breadcrumbs items={[{ label: 'home', href: '/' }, { label: 'publish' }]} />
         <h1 className="iu-page-title page-title">publish</h1>
-        <div className="flex items-center justify-center py-20">
-          <p className="text-sm text-ink-3" role="status">loading sessions…</p>
-        </div>
+        <section className="swz share-wizard wizard-host" aria-label="publish online" aria-busy="true">
+          <div className="swz-head">
+            <StepIndicator steps={WIZARD_STEPS} current={step} completed={NO_STEPS} reachable={NO_STEPS} onJump={noJump} aria-label="publish progress" />
+          </div>
+          <div className="swz-body">
+            <p className="sr-only" role="status">loading sessions…</p>
+            <div className="share-loading" aria-hidden="true">
+              {PLACEHOLDER_ROWS.map((row) => (
+                <Skeleton key={row} avatar lines={0} />
+              ))}
+            </div>
+          </div>
+        </section>
       </div>
     );
   }
@@ -672,15 +691,18 @@ export function ShareWizardClient() {
         <div className="share-load-failed" role="alert">
           <h2 className="share-load-failed-title"><CircleAlert aria-hidden="true" />couldn’t list your sessions</h2>
           <p>nothing was sent, and your sessions are safe. try again, and if it repeats, the details below say what stopped it.</p>
-          <Button
-            icon={RotateCcw}
-            onClick={() => {
-              setFetchError(null);
-              setRetryCount((c) => c + 1);
-            }}
-          >
-            try again
-          </Button>
+          <div className="share-ways">
+            <Button
+              icon={RotateCcw}
+              onClick={() => {
+                setFetchError(null);
+                setRetryCount((c) => c + 1);
+              }}
+            >
+              try again
+            </Button>
+            <ReportProblem />
+          </div>
           <details className="share-load-failed-details">
             <summary>technical details</summary>
             <p {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{fetchError}</p>
@@ -752,8 +774,18 @@ export function ShareWizardClient() {
           )}
 
           {/* Step 1 — Choose (projects). Starts empty + select-all. */}
-          {/* Nothing indexed yet: the shared empty state, which links how indexing works. */}
-          {step === 'select' && !evidenceSessions && disc.sessions.length === 0 && !disc.helperContexts?.length && <IngestTeach headline="nothing to publish yet" />}
+          {/* Nothing indexed yet: what can be indexed, and the page that does it. */}
+          {step === 'select' && !evidenceSessions && disc.sessions.length === 0 && !disc.helperContexts?.length && (
+            <div className="share-empty">
+              <h2>nothing to publish yet</h2>
+              <p>index sessions from any of these harnesses, then come back to publish them.</p>
+              <HarnessList />
+              <div className="share-ways">
+                <Link href={SELECTION_ROUTE} className="btn btn-primary">index your sessions</Link>
+                <DocsLink topic="record">how indexing works</DocsLink>
+              </div>
+            </div>
+          )}
           {step === 'select' && (evidenceSessions || disc.sessions.length > 0 || !!disc.helperContexts?.length) && (
             <SessionPicker
               sessions={chooseSessions}

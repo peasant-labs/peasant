@@ -236,24 +236,6 @@
   aspect-ratio: 13 / 9;
   background-image: url('./pictures/done.webp');
 }
-.setup-harnesses {
-  display: grid;
-  grid-template-columns: repeat(3, auto);
-  justify-content: start;
-  gap: var(--sp-3) var(--sp-5);
-  margin: var(--sp-3) 0 0;
-  padding: 0;
-  list-style: none;
-  font-family: var(--font-mono);
-  font-size: var(--fs-label);
-  color: var(--ink-2);
-}
-.setup-harnesses li {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
 /* Step 1. */
 .setup-opts,
 .setup-rows,
@@ -683,9 +665,6 @@
   }
   .setup-hero > .setup-picture {
     max-width: 60vw;
-  }
-  .setup-harnesses {
-    grid-template-columns: repeat(2, auto);
   }
   .setup-done-head > .setup-picture {
     display: none;
