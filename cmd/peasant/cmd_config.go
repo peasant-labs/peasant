@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
 
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
 	"github.com/peasant-labs/peasant/internal/tui/kickstart"
@@ -66,7 +67,7 @@ func defaultConfigCommandDeps() configCommandDeps {
 			if err := requireTerminal("config"); err != nil {
 				return nil, err
 			}
-			return tea.NewProgram(model).Run()
+			return runProgram(context.Background(), model)
 		},
 	}
 }
@@ -172,7 +173,10 @@ func buildConfigCommand(deps configCommandDeps) *cobra.Command {
 				model.screen = screenIn(th)
 				return model
 			}))
-			if err != nil {
+			if ask.Interrupted(err) && model.err == nil {
+				return stopped(cmd.ErrOrStderr(), err, settingsHold(model.screen.Saved()))
+			}
+			if err != nil && !ask.Interrupted(err) {
 				return fmt.Errorf(
 					"run config editor for %q: %w.\n"+
 						"what: the interactive terminal session stopped unexpectedly.\n"+

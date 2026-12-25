@@ -22,6 +22,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/animation"
 	"github.com/peasant-labs/peasant/internal/api"
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/browser"
 	"github.com/peasant-labs/peasant/internal/claudesettings"
@@ -58,7 +59,7 @@ func runKickstartSetup(cmd *cobra.Command, configPath string, port int) error {
 	}
 	return runKickstartSetupWith(cmd, configPath, port, kickstartSetupDeps{
 		runModel: func(model tea.Model) error {
-			_, err := tea.NewProgram(model, tea.WithFPS(progressProgramFPS)).Run()
+			_, err := runProgram(cmd.Context(), model, tea.WithFPS(progressProgramFPS))
 			return err
 		},
 		openBrowser: browser.Open,
@@ -120,6 +121,10 @@ func runKickstartSetupWith(cmd *cobra.Command, configPath string, port int, deps
 	previews.close()
 	restore()
 	held.release()
+	saved := program != nil && program.Close()
+	if ask.Interrupted(err) {
+		return stopped(cmd.ErrOrStderr(), err, settingsHold(saved))
+	}
 	if err != nil {
 		return fmt.Errorf("setup: %w", err)
 	}

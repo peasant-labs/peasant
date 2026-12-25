@@ -251,6 +251,10 @@ func (s Screen) save() (Screen, tea.Cmd) {
 	return s, func() tea.Msg { return SavedMsg{draft: draft} }
 }
 
+// Saved reports whether the screen saved the settings. It is true from the
+// moment the file is written, before the SavedMsg arrives.
+func (s Screen) Saved() bool { return s.savePending }
+
 func (s Screen) updateConfirm(msg tea.Msg) (Screen, tea.Cmd) {
 	var cmd tea.Cmd
 	s.confirm, cmd = s.confirm.Update(msg)

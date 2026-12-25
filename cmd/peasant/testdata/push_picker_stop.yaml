@@ -2,8 +2,10 @@
 # only after a person confirms on the last page. Every case runs the real command
 # on a terminal, against a stand-in for peasant online.
 #
-# steps: wait for text on the screen, then type keys. A key is a character, or
-#   enter. The case's end follows the last step.
+# command: what is run. PORT is a free port. The settings editors, config and
+#   kickstart, end the same way, and say whether the settings were saved.
+# steps: wait for text on the screen, then type keys. A key is a character,
+#   enter or down. The case's end follows the last step.
 # theme: the display.theme in the settings. With none, the picker first asks the
 #   terminal for its background, and the terminal here never answers.
 # visibility: push.visibility in the settings, private without one.
@@ -29,8 +31,12 @@ requiredNames:
   - consent-under-a-public-setting
   - rules-that-cannot-be-read
   - confirm
+  - terminate-config
+  - terminate-setup-before-its-save
+  - terminate-setup-after-its-save
 cases:
   - name: terminate-on-the-start-page
+    command: [village, push]
     theme: dark
     steps:
       - {wait: "choose from the 2 sessions that can be published?"}
@@ -38,6 +44,7 @@ cases:
     wantEnd: "\nstopped. nothing was published.\n"
     wantExit: 143
   - name: terminate-on-the-selection-page
+    command: [village, push]
     theme: dark
     steps:
       - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
@@ -46,6 +53,7 @@ cases:
     wantEnd: "\nstopped. nothing was published.\n"
     wantExit: 143
   - name: terminate-on-the-consent-page
+    command: [village, push]
     theme: dark
     steps:
       - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
@@ -55,6 +63,7 @@ cases:
     wantEnd: "\nstopped. nothing was published.\n"
     wantExit: 143
   - name: terminate-on-the-confirm-page
+    command: [village, push]
     theme: dark
     steps:
       - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
@@ -65,6 +74,7 @@ cases:
     wantEnd: "\nstopped. nothing was published.\n"
     wantExit: 143
   - name: terminate-before-the-terminal-answers
+    command: [village, push]
     steps:
       # The question for the background colour.
       - {wait: "\e]11;?"}
@@ -72,6 +82,7 @@ cases:
     wantEnd: "\nstopped. nothing was published.\n"
     wantExit: 143
   - name: interrupt-signal-on-the-start-page
+    command: [village, push]
     theme: dark
     steps:
       - {wait: "choose from the 2 sessions that can be published?"}
@@ -79,6 +90,7 @@ cases:
     wantEnd: "\nstopped. nothing was published.\n"
     wantExit: 130
   - name: hangup-on-the-selection-page
+    command: [village, push]
     theme: dark
     steps:
       - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
@@ -86,12 +98,14 @@ cases:
     signal: hangup
     wantExit: -1
   - name: quit-on-the-selection-page
+    command: [village, push]
     theme: dark
     steps:
       - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
       - {wait: "selected 2 of 2", keys: [q]}
     wantExit: 0
   - name: consent-names-the-rules-collective
+    command: [village, push]
     theme: dark
     rule: named
     steps:
@@ -100,6 +114,7 @@ cases:
       - {wait: "you and the members of research, or anyone", keys: [q]}
     wantExit: 0
   - name: consent-without-the-collectives-name
+    command: [village, push]
     theme: dark
     rule: unnamed
     steps:
@@ -108,6 +123,7 @@ cases:
       - {wait: "you and the members of your auto-publish rule's collective", keys: [q]}
     wantExit: 0
   - name: consent-under-a-public-setting
+    command: [village, push]
     theme: dark
     visibility: public
     steps:
@@ -117,6 +133,7 @@ cases:
     wantExit: 0
   # Nobody is asked to confirm a push whose readers are unknown.
   - name: rules-that-cannot-be-read
+    command: [village, push]
     theme: dark
     rule: broken
     steps:
@@ -127,6 +144,7 @@ cases:
     wantExit: 3
   # The one way to publish. It also proves the other cases could have.
   - name: confirm
+    command: [village, push]
     theme: dark
     steps:
       - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
@@ -135,3 +153,32 @@ cases:
       - {wait: "publish 2 sessions now?", keys: [h, enter]}
     wantExit: 0
     wantPublished: 2
+  - name: terminate-config
+    command: [config]
+    theme: dark
+    steps:
+      - {wait: "save with ctrl+s."}
+    signal: terminate
+    wantEnd: "\nstopped. no settings were saved.\n"
+    wantExit: 143
+  - name: terminate-setup-before-its-save
+    command: [kickstart, --port, PORT]
+    theme: dark
+    steps:
+      - {wait: "set up here in the terminal", keys: [down, enter]}
+      - {wait: "how you'll use"}
+    signal: terminate
+    wantEnd: "\nstopped. no settings were saved.\n"
+    wantExit: 143
+  - name: terminate-setup-after-its-save
+    command: [kickstart, --port, PORT]
+    theme: dark
+    steps:
+      - {wait: "set up here in the terminal", keys: [down, enter]}
+      - {wait: "how you'll use", keys: [enter]}
+      - {wait: "your own patterns", keys: [down, down, enter]}
+      - {wait: "change any of this later with", keys: [enter]}
+      - {wait: "didn't find any sessions"}
+    signal: terminate
+    wantEnd: "\nstopped. your settings are saved.\n"
+    wantExit: 143

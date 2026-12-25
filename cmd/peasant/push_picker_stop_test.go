@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,10 +28,11 @@ import (
 var pushPickerStopYAML []byte
 
 type pushPickerStopCase struct {
-	Name       string `yaml:"name"`
-	Theme      string `yaml:"theme"`
-	Visibility string `yaml:"visibility"`
-	Rule       string `yaml:"rule"`
+	Name       string   `yaml:"name"`
+	Command    []string `yaml:"command"`
+	Theme      string   `yaml:"theme"`
+	Visibility string   `yaml:"visibility"`
+	Rule       string   `yaml:"rule"`
 	Steps      []struct {
 		Wait string   `yaml:"wait"`
 		Keys []string `yaml:"keys"`
@@ -43,7 +45,7 @@ type pushPickerStopCase struct {
 
 // TestPushPickerStopMounted runs the real command in a process of its own, so a
 // real signal reaches it while its picker holds a real terminal. Publishing starts
-// only after a person confirms.
+// only after a person confirms. The settings editors end the same way.
 func TestPushPickerStopMounted(t *testing.T) {
 	requireMountedInterruptSupport(t)
 	t.Parallel()
@@ -80,7 +82,10 @@ func TestPushPickerStopMounted(t *testing.T) {
 
 			writePickerRule(t, w, c.Rule)
 
-			args := []string{"--data-dir", w.dir, "--config-dir", w.dir, "--state-dir", w.dir, "--config", w.cfgPath, "village", "push"}
+			args := []string{"--data-dir", w.dir, "--config-dir", w.dir, "--state-dir", w.dir, "--config", w.cfgPath}
+			for _, arg := range c.Command {
+				args = append(args, strings.ReplaceAll(arg, "PORT", strconv.Itoa(freeTCPPort(t))))
+			}
 			child := exec.Command(os.Args[0], "-test.run=^TestHarvestInterruptProcess$")
 			// Outside a repository the command has no pull request to ask about,
 			// so every request it makes is part of publishing.
@@ -119,8 +124,11 @@ func TestPushPickerStopMounted(t *testing.T) {
 					}
 				}
 				for _, key := range step.Keys {
-					if key == defaults.KeyEnter.String() {
+					switch key {
+					case defaults.KeyEnter.String():
 						key = "\r"
+					case defaults.KeyDown.String():
+						key = "\x1b[B"
 					}
 					if _, err := master.WriteString(key); err != nil {
 						t.Fatal(err)
