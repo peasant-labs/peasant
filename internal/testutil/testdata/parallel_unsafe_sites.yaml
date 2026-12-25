@@ -60,7 +60,7 @@ cases:
 
   - name: prune-nontty-stdin
     file: cmd/peasant/cmd_prune_test.go
-    line: 426
+    line: 446
     test: TestPruneCmd_NonTTY_NoConfirm_Error
     hazard: os.Stdin
 
