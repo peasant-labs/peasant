@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1628,6 +1629,14 @@ func printSummary(w io.Writer, result *ingest.PipelineResult, verbose bool, incl
 	printSummaryWithForecast(w, result, verbose, includeActive, outputDir, configPath, sources, customPatternCount, false)
 }
 
+// sessionsInOrder sorts the sessions of a report by harness and id. The run
+// finishes them in a different order each time.
+func sessionsInOrder(sessions []ingest.SessionResult) []ingest.SessionResult {
+	return slices.SortedFunc(slices.Values(sessions), func(a, b ingest.SessionResult) int {
+		return cmp.Or(cmp.Compare(a.Harness, b.Harness), cmp.Compare(a.SessionID, b.SessionID))
+	})
+}
+
 func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbose bool, includeActive bool, outputDir string, configPath string, sources map[defaults.Harness]ingest.SourceConfig, customPatternCount int, forecast bool) {
 	// Path header.
 	fmt.Fprintf(w, "Output:  %s\n", outputDir)
@@ -1752,27 +1761,29 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 		return sr.Failure() != nil || sr.Status != ingest.DiffUnchanged
 	}
 
+	sessions := sessionsInOrder(result.Sessions)
+
 	// Build subagent maps using ParentUUID (semantic, not path-based).
 	subagentCount := map[ingest.SessionID]int{}
 	subagentsByParent := map[ingest.SessionID][]ingest.SessionResult{}
-	for _, sr := range result.Sessions {
+	for _, sr := range sessions {
 		if sr.ParentUUID != nil && shouldPrintSession(sr) {
 			subagentCount[*sr.ParentUUID]++
 			subagentsByParent[*sr.ParentUUID] = append(subagentsByParent[*sr.ParentUUID], sr)
 		}
 	}
 
-	// Collect visible root sessions preserving original order. Unchanged rows stay
+	// Collect visible root sessions in the printed order. Unchanged rows stay
 	// out of the detail list because large warm harvests can contain thousands.
 	var rootSessions []ingest.SessionResult
 	printedRoot := map[ingest.SessionID]bool{}
-	for _, sr := range result.Sessions {
+	for _, sr := range sessions {
 		if sr.ParentUUID == nil && shouldPrintSession(sr) {
 			rootSessions = append(rootSessions, sr)
 			printedRoot[sr.SessionID] = true
 		}
 	}
-	for _, sr := range result.Sessions {
+	for _, sr := range sessions {
 		if sr.ParentUUID != nil && shouldPrintSession(sr) && !printedRoot[*sr.ParentUUID] {
 			rootSessions = append(rootSessions, sr)
 		}

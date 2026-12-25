@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
@@ -211,5 +212,23 @@ func TestHarvestExcludedBySelectionAcrossRulesAndReaders(t *testing.T) {
 	}
 	if unchanged != 3 {
 		t.Errorf("ingest_log sessions_unchanged = %d, want 3 (excluded stay in unchanged so the stored counts add up)", unchanged)
+	}
+}
+
+// TestReportListsSessionsInOneOrder covers a run that finished its sessions in
+// no particular order.
+func TestReportListsSessionsInOneOrder(t *testing.T) {
+	t.Parallel()
+	sessions := []ingest.SessionResult{
+		{Harness: defaults.HarnessCodex, SessionID: "b"},
+		{Harness: defaults.HarnessClaudeCode, SessionID: "c"},
+		{Harness: defaults.HarnessCodex, SessionID: "a"},
+	}
+	var got []ingest.SessionID
+	for _, session := range sessionsInOrder(sessions) {
+		got = append(got, session.SessionID)
+	}
+	if want := []ingest.SessionID{"c", "a", "b"}; !slices.Equal(got, want) {
+		t.Fatalf("listed %v, want %v", got, want)
 	}
 }
