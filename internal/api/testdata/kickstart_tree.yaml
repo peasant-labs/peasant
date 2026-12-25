@@ -43,6 +43,12 @@ cases:
           "nodes[id=11111111-1111-4111-8111-111111111111].parentId": branch:10:/work/toolmain
           "nodes[id=11111111-1111-4111-8111-111111111111].sessionId": 11111111-1111-4111-8111-111111111111
           "nodes[id=44444444-4444-4444-8444-444444444444].label": landing page
+          # Only a session says when it was last active, and only when the scan knows.
+          "nodes[id=33333333-3333-4333-8333-333333333333].lastActiveAt": "2026-03-10T12:00:00Z"
+        absent:
+          - nodes[id=/work/tool].lastActiveAt
+          - nodes[id=branch:10:/work/toolmain].lastActiveAt
+          - nodes[id=44444444-4444-4444-8444-444444444444].lastActiveAt
         noReset: true
       - call: POST /api/v1/kickstart/sessions
         body: {scope: selection}

@@ -1,10 +1,11 @@
 import { SelectionNodeKind, SelectionNodeState } from '@/lib/ft-ui';
 import type { KickstartTree } from '@/lib/kickstart/model';
-import { formatCount } from './format';
+import { daysSince, formatAge, formatCount } from './format';
+import { LastActive } from './lastActive';
 
 /**
  * Projections of the served forest for the first-sessions step: search, the
- * harness filter and grouping by Git branch. They choose which rows are drawn.
+ * harness and last-active filters, and grouping by Git branch. They choose which rows are drawn.
  * They never decide what is selected: a session row keeps the state the server
  * gave it, and the ids sent back are session ids only.
  *
@@ -18,6 +19,7 @@ export interface ForestView {
   readonly query: string;
   /** A harness as served, or null for every harness. */
   readonly harness: string | null;
+  readonly lastActive: LastActive;
   readonly byBranch: boolean;
 }
 
@@ -61,9 +63,14 @@ function ancestorsOf(node: ForestNode, byId: ReadonlyMap<string, ForestNode>): F
   return chain;
 }
 
-export function viewForest(nodes: readonly ForestNode[], view: ForestView): readonly ForestNode[] {
+/** Whether a session was active recently enough. One with no served time is drawn only under any time. */
+function activeWithin(node: ForestNode, { days }: LastActive, now: Date): boolean {
+  return days === null || (node.lastActiveAt !== undefined && daysSince(new Date(node.lastActiveAt), now) <= days);
+}
+
+export function viewForest(nodes: readonly ForestNode[], view: ForestView, now: Date): readonly ForestNode[] {
   const query = view.query.trim().toLowerCase();
-  if (query === '' && view.harness === null && view.byBranch) return nodes;
+  if (query === '' && view.harness === null && view.lastActive === LastActive.AnyTime && view.byBranch) return nodes;
 
   const byId = new Map(nodes.map((node) => [node.id, node]));
   // A row of the project, branch or session that names the query keeps the sessions under it.
@@ -73,6 +80,7 @@ export function viewForest(nodes: readonly ForestNode[], view: ForestView): read
     if (!isSession(node)) continue;
     const above = ancestorsOf(node, byId);
     if (view.harness !== null && harnessOf(node, byId) !== view.harness) continue;
+    if (!activeWithin(node, view.lastActive, now)) continue;
     if (!matches(node) && !above.some(matches)) continue;
     kept.add(node.id);
     for (const row of above) kept.add(row.id);
@@ -111,6 +119,21 @@ function restateGroups(rows: readonly ForestNode[]): readonly ForestNode[] {
   });
 }
 
+/** Above this many sessions the list opens as projects only: about what one screen holds. */
+export const FOLD_ABOVE = 20;
+
+/**
+ * The rows that are closed before the reader folds or opens any. A short list is
+ * open. In a long one every group is closed, except a project that is alone: it
+ * would leave one row on the page.
+ */
+export function foldedAtFirst(rows: readonly ForestNode[]): readonly string[] {
+  if (sessionRows(rows).length <= FOLD_ABOVE) return [];
+  const roots = rows.filter((node) => !node.parentId);
+  const folded = foldableIds(rows);
+  return roots.length === 1 ? folded.filter((id) => id !== roots[0].id) : folded;
+}
+
 /** The rows that hold other rows: what "collapse all" folds. */
 export function foldableIds(rows: readonly ForestNode[]): readonly string[] {
   const parents = new Set(rows.map((node) => node.parentId));
@@ -119,25 +142,33 @@ export function foldableIds(rows: readonly ForestNode[]): readonly string[] {
 
 const counted = (count: number, one: string, many: string) => `${formatCount(count)} ${count === 1 ? one : many}`;
 
-/** A group row of these rows with what it holds, in words: "2 Git branches, 24 sessions". */
-export function describeGroups(rows: readonly ForestNode[]): readonly (ForestNode & { readonly facts?: string })[] {
+/**
+ * These rows with their facts in words. A group says what it holds and when any of
+ * it was last active, "2 Git branches, 24 sessions, yesterday"; a session says when
+ * it was last active. A time that was not served is not said.
+ */
+export function describeRows(rows: readonly ForestNode[], now: Date): readonly (ForestNode & { readonly facts?: string })[] {
   const byId = new Map(rows.map((node) => [node.id, node]));
-  const held = new Map<string, { branches: number; sessions: number }>();
+  const held = new Map<string, { branches: number; sessions: number; latest: string | undefined }>();
   for (const node of rows) {
     const branch = node.kind === SelectionNodeKind.Branch.wire;
     if (!branch && !isSession(node)) continue;
     for (const row of ancestorsOf(node, byId)) {
-      const sum = held.get(row.id) ?? { branches: 0, sessions: 0 };
+      const sum = held.get(row.id) ?? { branches: 0, sessions: 0, latest: undefined };
       if (branch) sum.branches += 1;
       else sum.sessions += 1;
+      if (node.lastActiveAt !== undefined && (sum.latest === undefined || Date.parse(node.lastActiveAt) > Date.parse(sum.latest))) sum.latest = node.lastActiveAt;
       held.set(row.id, sum);
     }
   }
   return rows.map((node) => {
     const sum = held.get(node.id);
-    if (isSession(node) || sum === undefined) return node;
-    const sessions = counted(sum.sessions, 'session', 'sessions');
-    return { ...node, facts: sum.branches === 0 ? sessions : `${counted(sum.branches, 'Git branch', 'Git branches')}, ${sessions}` };
+    if (isSession(node)) return node.lastActiveAt === undefined ? node : { ...node, facts: formatAge(new Date(node.lastActiveAt), now) };
+    if (sum === undefined) return node;
+    const facts = [counted(sum.sessions, 'session', 'sessions')];
+    if (sum.branches > 0) facts.unshift(counted(sum.branches, 'Git branch', 'Git branches'));
+    if (sum.latest !== undefined) facts.push(formatAge(new Date(sum.latest), now));
+    return { ...node, facts: facts.join(', ') };
   });
 }
 

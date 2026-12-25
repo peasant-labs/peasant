@@ -291,7 +291,7 @@ from `@peasant-labs/fairtrade/ui` and `/graph`. Peasant only adapts local data t
 | `/share` | `web/src/app/share/` | REST `/api/v1/sync/*` |
 | `/review/...` | `web/src/app/review/` | REST `/api/v1/review/*` |
 | `/map/...` | `web/src/app/map/` | REST `/api/v1/map/*`, capability gated |
-| `/analytics` | `web/src/app/analytics/` | WS `quality`, rendered by fairtrade analytics |
+| `/analytics`, `/analytics/<projectHash>` | `web/src/app/analytics/` | WS `sessions` and `quality`; one project's page adds `GET /api/v1/map/{projectHash}/tasks` and `GET /api/v1/review/{projectHash}`. Rendered by fairtrade analytics |
 
 ```mermaid
 flowchart TB

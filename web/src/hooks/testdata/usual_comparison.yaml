@@ -1,0 +1,8 @@
+# The transcript's comparison with the person's other sessions. others is how many the list holds beside
+# this one, each 10 minutes long; minutes is this session's length.
+cases:
+  - {name: a long session among enough others, others: 10, minutes: 40, ready: true, reads: 1, want: longer than 9 in 10}
+  - {name: too few others to call anything usual, others: 9, minutes: 40, ready: true, reads: 1, want: null}
+  - {name: a session the list does not hold, others: 10, minutes: null, ready: true, reads: 1, want: null}
+  - {name: the transcript has not arrived, others: 10, minutes: 40, ready: false, reads: 0, want: null}
+  - {name: the list could not be read, others: 10, minutes: 40, ready: true, refused: true, reads: 1, want: null}

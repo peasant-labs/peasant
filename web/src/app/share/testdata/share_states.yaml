@@ -1,0 +1,43 @@
+# The publish page before there is a list: loading, nothing indexed, and a list
+# that could not be read. `feedback` is whether the page has a feedback panel.
+defaultServer:
+  "GET /api/v1/config/mock": {body: {enabled: false, web: [], tui: []}}
+  "GET /api/v1/web/discovery": {body: {items: []}}
+  "GET /api/v1/sync/sessions": {body: {items: [], nextItems: [], page: 1, perPage: 25, total: 0, revision: "0", ordinarySessionTotal: 0, helperThreadTotal: 0}}
+requiredNames:
+  - loading-shows-the-steps
+  - nothing-indexed-offers-indexing
+  - a-failed-list-offers-a-report
+  - no-panel-offers-no-report
+cases:
+  - name: loading-shows-the-steps
+    feedback: true
+    server:
+      "GET /api/v1/sync/sessions": {held: true, body: {items: [], nextItems: [], page: 1, perPage: 25, total: 0, revision: "0", ordinarySessionTotal: 0, helperThreadTotal: 0}}
+    steps:
+      - expectText: [loading sessions, choose, redact]
+      - expectNoText: [nothing to publish yet]
+      - release: "GET /api/v1/sync/sessions"
+      - expectText: [nothing to publish yet]
+      - expectNoText: [loading sessions]
+  - name: nothing-indexed-offers-indexing
+    feedback: true
+    steps:
+      - expectText: [nothing to publish yet, claude code, codex, cursor, opencode]
+      - expectLink: {name: index your sessions, href: /selection}
+      - expectControl: {role: button, name: report this problem, present: false}
+  - name: a-failed-list-offers-a-report
+    feedback: true
+    server:
+      "GET /api/v1/sync/sessions": {status: 500, body: {error: the store is locked}}
+    steps:
+      - expectText: [nothing was sent, and your sessions are safe.]
+      - expectControl: {role: button, name: try again}
+      - click: report this problem
+  - name: no-panel-offers-no-report
+    feedback: false
+    server:
+      "GET /api/v1/sync/sessions": {status: 500, body: {error: the store is locked}}
+    steps:
+      - expectControl: {role: button, name: try again}
+      - expectControl: {role: button, name: report this problem, present: false}

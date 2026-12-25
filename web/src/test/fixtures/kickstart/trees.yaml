@@ -9,6 +9,8 @@ requiredNames:
   - forest-two-selected
   - two-harnesses
   - folders-gone
+  - many-sessions
+  - aged
 cases:
   - name: forest
     tree:
@@ -64,3 +66,42 @@ cases:
         - {id: "group:folder-gone", kind: group, state: none, label: folder no longer on this computer, childCount: 2}
         - {id: s-old, parentId: "group:folder-gone", kind: session, state: none, label: move the old invoices, harness: codex, sessionId: s-old}
         - {id: s-gone, parentId: "group:folder-gone", kind: session, state: none, label: try a worktree, harness: claude-code, sessionId: s-gone}
+  # More sessions than the list opens at once, with the time each was last active.
+  - name: many-sessions
+    tree:
+      nodes:
+        - {id: p-ledger, kind: project, state: none, label: ledger, childCount: 1}
+        - {id: g-ledger, parentId: p-ledger, kind: branch, state: none, label: main, childCount: 12}
+        - {id: ledger-1, parentId: g-ledger, kind: session, state: none, label: ledger session 1, harness: claude-code, sessionId: ledger-1, lastActiveAt: "2020-03-01T12:00:00Z"}
+        - {id: ledger-2, parentId: g-ledger, kind: session, state: none, label: ledger session 2, harness: claude-code, sessionId: ledger-2, lastActiveAt: "2020-03-02T12:00:00Z"}
+        - {id: ledger-3, parentId: g-ledger, kind: session, state: none, label: ledger session 3, harness: claude-code, sessionId: ledger-3, lastActiveAt: "2020-03-03T12:00:00Z"}
+        - {id: ledger-4, parentId: g-ledger, kind: session, state: none, label: ledger session 4, harness: claude-code, sessionId: ledger-4, lastActiveAt: "2020-03-04T12:00:00Z"}
+        - {id: ledger-5, parentId: g-ledger, kind: session, state: none, label: ledger session 5, harness: claude-code, sessionId: ledger-5, lastActiveAt: "2020-03-05T12:00:00Z"}
+        - {id: ledger-6, parentId: g-ledger, kind: session, state: none, label: ledger session 6, harness: claude-code, sessionId: ledger-6, lastActiveAt: "2020-03-06T12:00:00Z"}
+        - {id: ledger-7, parentId: g-ledger, kind: session, state: none, label: ledger session 7, harness: claude-code, sessionId: ledger-7, lastActiveAt: "2020-03-07T12:00:00Z"}
+        - {id: ledger-8, parentId: g-ledger, kind: session, state: none, label: ledger session 8, harness: claude-code, sessionId: ledger-8, lastActiveAt: "2020-03-08T12:00:00Z"}
+        - {id: ledger-9, parentId: g-ledger, kind: session, state: none, label: ledger session 9, harness: claude-code, sessionId: ledger-9, lastActiveAt: "2020-03-09T12:00:00Z"}
+        - {id: ledger-10, parentId: g-ledger, kind: session, state: none, label: ledger session 10, harness: claude-code, sessionId: ledger-10, lastActiveAt: "2020-03-10T12:00:00Z"}
+        - {id: ledger-11, parentId: g-ledger, kind: session, state: none, label: ledger session 11, harness: claude-code, sessionId: ledger-11, lastActiveAt: "2020-03-11T12:00:00Z"}
+        - {id: ledger-12, parentId: g-ledger, kind: session, state: none, label: ledger session 12, harness: claude-code, sessionId: ledger-12, lastActiveAt: "2020-03-12T12:00:00Z"}
+        - {id: p-orchard, kind: project, state: none, label: orchard, childCount: 1}
+        - {id: g-orchard, parentId: p-orchard, kind: branch, state: none, label: main, childCount: 9}
+        - {id: orchard-1, parentId: g-orchard, kind: session, state: none, label: orchard session 1, harness: codex, sessionId: orchard-1}
+        - {id: orchard-2, parentId: g-orchard, kind: session, state: none, label: orchard session 2, harness: codex, sessionId: orchard-2}
+        - {id: orchard-3, parentId: g-orchard, kind: session, state: none, label: orchard session 3, harness: codex, sessionId: orchard-3}
+        - {id: orchard-4, parentId: g-orchard, kind: session, state: none, label: orchard session 4, harness: codex, sessionId: orchard-4}
+        - {id: orchard-5, parentId: g-orchard, kind: session, state: none, label: orchard session 5, harness: codex, sessionId: orchard-5}
+        - {id: orchard-6, parentId: g-orchard, kind: session, state: none, label: orchard session 6, harness: codex, sessionId: orchard-6}
+        - {id: orchard-7, parentId: g-orchard, kind: session, state: none, label: orchard session 7, harness: codex, sessionId: orchard-7}
+        - {id: orchard-8, parentId: g-orchard, kind: session, state: none, label: orchard session 8, harness: codex, sessionId: orchard-8}
+        - {id: orchard-9, parentId: g-orchard, kind: session, state: none, label: orchard session 9, harness: codex, sessionId: orchard-9}
+  # Sessions whose last activity is known, and one whose is not.
+  - name: aged
+    tree:
+      nodes:
+        - {id: p-ledger, kind: project, state: none, label: ledger, childCount: 2}
+        - {id: g-main, parentId: p-ledger, kind: branch, state: none, label: main, childCount: 2}
+        - {id: s-one, parentId: g-main, kind: session, state: none, label: fix the ledger rounding, harness: claude-code, sessionId: s-one, lastActiveAt: "2026-03-09T12:00:00Z"}
+        - {id: s-two, parentId: g-main, kind: session, state: none, label: add a CSV export, harness: codex, sessionId: s-two, lastActiveAt: "2026-02-20T12:00:00Z"}
+        - {id: p-orchard, kind: project, state: none, label: orchard, childCount: 1}
+        - {id: s-three, parentId: p-orchard, kind: session, state: none, label: prune the old rows, harness: codex, sessionId: s-three}

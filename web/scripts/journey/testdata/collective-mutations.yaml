@@ -18,6 +18,8 @@ cases:
   - name: village-body-missing
     testName: village-direct-link-mounts-body
     asset: /app/village/
-    find: '("div",{className:"village-page",children:['
+    # Logged out, the route has another body with the same class; the one with the page's
+    # own heading row is the observations, which the journey opens logged in.
+    findRegex: '\("div",\{className:"village-page",children:\[(?=\(0,[$\w]+\.[$\w]+\)\("div",\{className:"village-page-context")'
     replace: '("section",{className:"village-page",hidden:!0,children:['
     expectedError: online observations

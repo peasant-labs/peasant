@@ -8,6 +8,8 @@ import {
   TranscriptScope,
   formatMapRouteState,
   mapHref,
+  metricsHref,
+  parseMetricsRoute,
   parseMapRoute,
   parseMapRouteState,
   parseProjectDetailRoute,
@@ -149,6 +151,11 @@ describe.each(cases)('$name', (fixture) => {
       case 'project-detail': {
         const route = parseProjectDetailRoute(fixture.pathname);
         expect(route.kind === ProjectRouteKind.Canonical ? route.projectHash : route.kind === ProjectRouteKind.Legacy ? route.projectLabel : route.kind).toBe(fixture.expected);
+        break;
+      }
+      case 'metrics': {
+        const route = parseMetricsRoute(fixture.pathname);
+        expect(route.kind === ProjectRouteKind.Canonical ? metricsHref(route.projectHash) : route.kind).toBe(fixture.expected);
         break;
       }
       default:

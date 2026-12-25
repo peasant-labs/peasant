@@ -6,14 +6,16 @@ import { DOCS, type DocsTopic } from '@/lib/docs';
  * A link to the docs page that teaches a task, opened in a new tab. The app
  * names what the reader can learn there and never restates the steps.
  *
- * - `button`: fairtrade's small secondary button, for an empty state's action.
+ * - `button`: fairtrade's secondary button, for an empty state's action. It is
+ *   small on its own, and `size="md"` beside a button of the control height.
  * - `inline`: a text link inside a sentence.
  * - `icon`: a square help button beside a heading, named by `children`.
  */
-export function DocsLink({ topic, children, variant = 'button', className }: {
+export function DocsLink({ topic, children, variant = 'button', size = 'sm', className }: {
   topic: DocsTopic;
   children: ReactNode;
   variant?: 'button' | 'inline' | 'icon';
+  size?: 'sm' | 'md';
   className?: string;
 }) {
   const href = DOCS[topic];
@@ -28,7 +30,7 @@ export function DocsLink({ topic, children, variant = 'button', className }: {
     );
   }
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className={[variant === 'button' ? 'btn btn-secondary btn-sm docs-link' : 'docs-link-inline', className].filter(Boolean).join(' ')} data-docs-topic={topic}>
+    <a href={href} target="_blank" rel="noopener noreferrer" className={[variant === 'button' ? 'btn btn-secondary docs-link' : 'docs-link-inline', variant === 'button' && size === 'sm' && 'btn-sm', className].filter(Boolean).join(' ')} data-docs-topic={topic}>
       {children}
       <ExternalLink aria-hidden="true" className="docs-link-glyph" />
       {opens}

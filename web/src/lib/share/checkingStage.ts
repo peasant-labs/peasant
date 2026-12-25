@@ -29,7 +29,7 @@ const STAGES: Record<CheckingStep, { stage: (turns: number) => string; slow: str
   scanning: {
     // A page that has not received the session's turns has no count to name.
     stage: (turns) => (turns > 0 ? `checking ${turns} ${turns === 1 ? 'turn' : 'turns'} for secrets and personal details` : 'checking for secrets and personal details'),
-    slow: 'a long session takes a few minutes. keep this tab open, it won’t time out.',
+    slow: 'a long session takes a few minutes. it won’t time out.',
   },
   reading: {
     stage: () => 'reading who can read it online',

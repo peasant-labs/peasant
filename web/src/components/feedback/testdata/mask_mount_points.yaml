@@ -801,6 +801,9 @@ serverTexts:
   - file: 'src/components/setup/HowStep.tsx'
     texts:
       - 'log in failed: why'
+  - file: 'src/app/village/SignedOut.tsx'
+    texts:
+      - 'log in failed: why'
   - file: 'src/components/setup/ImportPrivacyStep.tsx'
     texts:
       - 'answer refused: why'

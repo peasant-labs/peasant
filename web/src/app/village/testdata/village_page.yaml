@@ -1,0 +1,39 @@
+# The online page by how this computer is logged in. The routes are the local
+# server's; no case reaches a real peasant online.
+defaultServer:
+  "GET /api/v1/sync/auth": {body: {authenticated: false}}
+requiredNames:
+  - logged-out-is-one-line-and-a-log-in
+  - logging-in-waits-and-can-be-stopped
+  - a-log-in-that-fails-says-why
+  - a-login-that-cannot-be-read-shows-the-saved-observations
+cases:
+  - name: logged-out-is-one-line-and-a-log-in
+    steps:
+      - expectText: [log in to share your sessions with others and see your collectives.]
+      - expectControl: {role: heading, name: peasant online, count: 1}
+      - expectControl: {role: button, name: log in with github, count: 1}
+      - expectNoText: [observations, "401", /api/]
+      # Nothing about an account is asked for while there is none.
+      - expectNoCalls: collectives|contributions|observations
+  - name: logging-in-waits-and-can-be-stopped
+    server:
+      "POST /api/v1/sync/login": {body: {status: pending}}
+    steps:
+      - click: log in with github
+      - expectText: [finish logging in on the page that opened in your browser.]
+      - click: stop waiting
+      - expectControl: {role: button, name: log in with github, disabled: false}
+  - name: a-log-in-that-fails-says-why
+    server:
+      "POST /api/v1/sync/login": {status: 500, body: {error: could not open the browser to sign in}}
+    steps:
+      - click: log in with github
+      - expectText: ["log in didn't finish:", could not open the browser to sign in]
+      - expectControl: {role: button, name: try again, disabled: false}
+  - name: a-login-that-cannot-be-read-shows-the-saved-observations
+    server:
+      "GET /api/v1/sync/auth": {status: 500, body: {error: the credentials file could not be read}}
+    steps:
+      - expectControl: {role: heading, name: online observations}
+      - expectControl: {role: button, name: log in with github, present: false}

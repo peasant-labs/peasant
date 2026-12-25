@@ -14,6 +14,8 @@ requiredNames:
   - a-harness-narrows-the-list
   - grouping-by-git-branch-can-be-turned-off
   - select-all-adds-only-what-is-drawn
+  - a-long-list-opens-as-projects-only
+  - last-active-narrows-the-list
   - every-group-can-be-folded-and-a-search-opens-them
   - a-group-row-says-what-it-holds
   - the-list-waits-for-the-scan
@@ -117,6 +119,33 @@ cases:
       - click: collapse all
       - type: {name: search sessions, text: csv}
       - expectRows: [p-ledger, g-export, s-two]
+
+  - name: a-long-list-opens-as-projects-only
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: many-sessions}}
+    steps:
+      - expectRows: [p-ledger, p-orchard]
+      - expectText: [21 sessions]
+      - click: show ledger
+      - click: show main
+      - expectText: [ledger session 12]
+      - click: collapse all
+      - expectRows: [p-ledger, p-orchard]
+      # A search opens what it finds, and clearing it closes the list again.
+      - type: {name: search sessions, text: orchard session 9}
+      - expectRows: [p-orchard, g-orchard, orchard-9]
+      - type: {name: search sessions, text: ""}
+      - expectRows: [p-ledger, p-orchard]
+
+  - name: last-active-narrows-the-list
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: many-sessions}}
+    steps:
+      - expectText: [years ago]
+      - select: {name: last active, value: "7"}
+      - expectText: [no session matches., 0 sessions]
+      - select: {name: last active, value: any}
+      - expectText: [21 sessions]
 
   - name: a-group-row-says-what-it-holds
     steps:

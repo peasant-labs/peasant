@@ -165,6 +165,16 @@ export function displayProject(project: string): string {
 }
 
 /**
+ * A project's name on its own, and with the owner in front when its label
+ * carries one: "github.com:acme/widget" is `widget` and `acme/widget`.
+ */
+export function projectNameParts(project: string): { name: string; withOwner: string } {
+  const shown = displayProject(project);
+  if (!REMOTE_DISPLAY_LABEL.test(shown)) return { name: shown, withOwner: shown };
+  return { name: shown.slice(shown.lastIndexOf("/") + 1), withOwner: shown.slice(shown.indexOf(":") + 1) };
+}
+
+/**
  * Middle-truncate a path so the meaningful tail (the unique end of the path)
  * always survives. Collapses the home directory to `~` first, then drops middle
  * segments, replacing them with an ellipsis: `/Users/x/Documents/Projects/peasant`
