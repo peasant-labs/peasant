@@ -28,7 +28,7 @@ peasant harvest index [flags]
       --session strings         Filter to specific session IDs (repeatable, comma-separated)
       --since string            Only sessions newer than this (positive Go duration (e.g. 30m, 1h30m), integer d, w, mo (months), y, YYYY-MM-DD (UTC), or RFC3339)
       --source-harness string   Filter stored sessions by harness (antigravity-cli, claude-code, codex, cursor, opencode, pi, strike; cleared by --all)
-      --verbose                 Show file-level detail
+      --verbose                 Show the full report, with file-level detail
 ```
 
 ### Options inherited from parent commands

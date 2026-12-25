@@ -173,7 +173,7 @@ func registerHarvestFlags(cmd *cobra.Command, flags *harvestFlags, mode harvestM
 		allHelp = "Process ALL sessions (clears filters, implies --force; rebuilds a lost database from peasant-sync/)"
 	}
 	cmd.Flags().BoolVar(&flags.all, "all", false, allHelp)
-	cmd.Flags().BoolVar(&flags.verbose, "verbose", false, "Show file-level detail")
+	cmd.Flags().BoolVar(&flags.verbose, "verbose", false, "Show the full report, with file-level detail")
 	cmd.Flags().BoolVar(&flags.debug, "debug", false, "Show debug-level logging")
 	_ = cmd.Flags().MarkHidden("debug")
 	cmd.Flags().BoolVar(&flags.jsonOutput, defaults.JSONFlagName, false, "Output as JSON instead of human-readable")
@@ -858,9 +858,9 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 }
 
 // printScopeWarnings prints the stored-but-unreadable warning once per unreadable
-// selected session, as one line or, when details were asked for, as a block, on stderr and before the summary. The block is not a
-// failure: the run keeps the stored copy, prints the summary for the sessions it
-// did process, and exits 0.
+// selected session, on stderr and before the summary: as one line or, when
+// details were asked for, as a block. It is not a failure: the run keeps the
+// stored copy, prints the summary for the sessions it did process, and exits 0.
 func printScopeWarnings(w io.Writer, result *ingest.PipelineResult, options harvestOutputOptions) {
 	if !options.scopeRun || result == nil || result.ScopeReport == nil {
 		return
