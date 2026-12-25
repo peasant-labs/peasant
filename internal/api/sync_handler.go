@@ -621,8 +621,10 @@ func (d reviewDocument) locate(offset int) (entryIndex int, toolCallID string, o
 // entries pass, and the check as the entries pass returns only spares the
 // builds that run before the check ahead of the document pass.
 //
-// job is told how much the finished passes covered. The size of the later
-// passes is known only when the transcript is built, after the entries pass.
+// job is told how much there is to cover before the first long pass, so who
+// follows the scan sees a measured one from its start, and then how much the
+// finished passes covered. The transcript is therefore built first, and a
+// refusal to build it still waits for the entries pass, which answers before it.
 func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr string, redactor redact.JSONRedactor, job *syncjobs.Job) (reviewDocument, error) {
 	input, detail, err := push.LoadPublicationInput(ctx, h.store, sessionIDStr)
 	if err != nil {
@@ -635,6 +637,20 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	if cfg := h.currentConfig(); cfg != nil {
 		fields = cfg.Push.Fields
 	}
+	// The review scan must see the exact bytes the publish will carry, so it
+	// builds the same envelope through the shared durable-first builder and
+	// derives the same capability requirements the upload gate will enforce.
+	// Building it can mark the metadata partial, so the entries keep the metadata
+	// as it was stored for their own check.
+	storedMetadata := input.Metadata
+	content, contentErr := push.BuildPublishTranscriptContent(detail, &input.Metadata, input.Entries, defaults.PublishSchemaVersion, fields, input.SessionOrigin, input.UnreadParts)
+	var entriesBytes, contentBytes int64
+	if contentErr == nil {
+		entriesBytes, contentBytes = jsonSize(job, input.Entries), jsonSize(job, content)
+	}
+	// The entries, the transcript, and the detection that runs over it.
+	total := entriesBytes + 2*contentBytes
+	job.Cover(0, total)
 	if err := ctx.Err(); err != nil {
 		return reviewDocument{}, err
 	}
@@ -647,15 +663,11 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	if err := ctx.Err(); err != nil {
 		return reviewDocument{}, err
 	}
-	if _, err := push.BuildTranscriptContentValidated(&input.Metadata, redacted, defaults.PublishSchemaVersion, fields, input.SessionOrigin); err != nil {
+	if _, err := push.BuildTranscriptContentValidated(&storedMetadata, redacted, defaults.PublishSchemaVersion, fields, input.SessionOrigin); err != nil {
 		return reviewDocument{}, err
 	}
-	// The review scan must see the exact bytes the publish will carry, so it
-	// builds the same envelope through the shared durable-first builder and
-	// derives the same capability requirements the upload gate will enforce.
-	content, err := push.BuildPublishTranscriptContent(detail, &input.Metadata, input.Entries, defaults.PublishSchemaVersion, fields, input.SessionOrigin, input.UnreadParts)
-	if err != nil {
-		return reviewDocument{}, err
+	if contentErr != nil {
+		return reviewDocument{}, contentErr
 	}
 	metadata, err := push.MapMetadata(push.MapOptions{Meta: &input.Metadata, Metrics: input.Quality, Entries: input.Entries, Associations: input.Associations, Fields: fields.Resolve()})
 	if err != nil {
@@ -667,9 +679,6 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	if err := ctx.Err(); err != nil {
 		return reviewDocument{}, err
 	}
-	entriesBytes, contentBytes := jsonSize(job, input.Entries), jsonSize(job, content)
-	// The entries, the transcript, and the detection that runs over it.
-	total := entriesBytes + 2*contentBytes
 	job.Cover(entriesBytes, total)
 	data, err := push.PublicationReviewText(content, redactor)
 	if err != nil {

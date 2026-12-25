@@ -1,5 +1,8 @@
 # What /analytics shows for each state of its two channels. The page is titled in every one of them.
 # sessions and quality are how many rows each channel has sent; null means it has not answered.
+# project opens one project's page, by the letter its hash repeats: a is the sessions' own, b has none. prompts and
+# commits are what its two reads answer; failed makes the first one refuse and commitsFailed the second. The server
+# refuses both for a project it does not know.
 cases:
   - {name: before the session list arrives, sessions: null, quality: null, connected: true, shows: [], busy: true}
   - {name: before the quality list arrives, sessions: 2, quality: null, connected: true, shows: [], busy: true}
@@ -8,4 +11,9 @@ cases:
   - {name: the quality list failed, sessions: 2, quality: null, connected: true, qualityFault: The quality list could not be read., shows: [by harness, by project, Claude Code], absent: [tokens written], busy: false}
   - {name: both lists arrived, sessions: 2, quality: 2, connected: true, shows: [by harness, by project, Claude Code, tokens written, demo-app], busy: false}
   - {name: the app stopped after the lists arrived, sessions: 2, quality: 2, connected: false, shows: [connection lost, by harness], busy: false}
-  - {name: nothing is indexed, sessions: 0, quality: 0, connected: true, shows: [no sessions indexed yet], absent: [by harness], busy: false}
+  - {name: nothing is indexed, sessions: 0, quality: 0, connected: true, shows: [no sessions yet, index your sessions, how indexing works], absent: [by harness], busy: false}
+  - {name: a project's own page, sessions: 2, quality: 2, connected: true, project: a, prompts: 2, commits: 1, title: demo-app, shows: [metrics, sessions, when you work here, files edited most, src/, api.ts, edited again in the same session, linked to a commit], absent: [by project], busy: false}
+  - {name: a project's latest prompts only, sessions: 2, quality: 2, connected: true, project: a, prompts: 500, title: demo-app, shows: [last 500 prompts], busy: false}
+  - {name: a project whose files could not be read, sessions: 2, quality: 2, connected: true, project: a, failed: true, title: demo-app, shows: [the files edited in this project could not be read., try again, by harness], absent: [files edited most], busy: false}
+  - {name: a project whose commits could not be read, sessions: 2, quality: 2, connected: true, project: a, prompts: 2, commitsFailed: true, title: demo-app, shows: [files edited most, tokens written, by harness], absent: [linked to a commit, the files edited in this project could not be read., try again], busy: false}
+  - {name: a project this computer does not know, sessions: 2, quality: 2, connected: true, project: b, failed: true, commitsFailed: true, title: bbbbbbbb, shows: [no sessions indexed for this project yet], absent: [by harness, the files edited in this project could not be read., try again], busy: false}

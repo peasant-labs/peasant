@@ -1,0 +1,6 @@
+requiredNames:
+  - a remote is its repository name
+  - a folder is its own name
+  - two owners of one name keep the owner
+  - two hosts of one repository keep the host
+  - a nested group keeps its path

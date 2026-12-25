@@ -2,3 +2,5 @@ requiredNames:
   - the quality list adds the tokens written
   - a session the quality list does not hold has no written count
   - a session without a project hash is keyed by its project
+  - a project's own read says which sessions are linked to a commit
+  - a session that read does not name stays unknown

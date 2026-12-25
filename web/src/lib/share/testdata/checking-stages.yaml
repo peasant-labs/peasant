@@ -55,28 +55,28 @@ cases:
     elapsedMs: 10000
     stage: checking 468 turns for secrets and personal details
     time: 10s so far
-    note: a long session takes a few minutes. keep this tab open, it won’t time out.
+    note: a long session takes a few minutes. it won’t time out.
   - name: scanning-past-a-minute
     step: scanning
     turns: 468
     elapsedMs: 119999
     stage: checking 468 turns for secrets and personal details
     time: 1 min so far
-    note: a long session takes a few minutes. keep this tab open, it won’t time out.
+    note: a long session takes a few minutes. it won’t time out.
   - name: scanning-past-the-old-limit
     step: scanning
     turns: 468
     elapsedMs: 252000
     stage: checking 468 turns for secrets and personal details
     time: 4 min so far
-    note: a long session takes a few minutes. keep this tab open, it won’t time out.
+    note: a long session takes a few minutes. it won’t time out.
   - name: scanning-past-an-hour
     step: scanning
     turns: 0
     elapsedMs: 3900000
     stage: checking for secrets and personal details
     time: 1h 5m so far
-    note: a long session takes a few minutes. keep this tab open, it won’t time out.
+    note: a long session takes a few minutes. it won’t time out.
   - name: scanning-with-a-measured-end
     step: scanning
     turns: 468
@@ -84,7 +84,7 @@ cases:
     left: about 1 min left
     stage: checking 468 turns for secrets and personal details
     time: 4 min so far, about 1 min left
-    note: a long session takes a few minutes. keep this tab open, it won’t time out.
+    note: a long session takes a few minutes. it won’t time out.
   - name: reading-slow
     step: reading
     turns: 468
