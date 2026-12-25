@@ -50,7 +50,7 @@ export interface SearchAnnotation {
   detail: string;
   /** The session's project, or the start of its hash when no folder was recorded. */
   project: string;
-  /** The day the session started. */
+  /** The day the session started, with its time when another result reads the same. */
   date: string;
 }
 
@@ -87,12 +87,22 @@ export function isDirectLookupResult(result: Pick<SearchResult, 'snippet'>): boo
 }
 
 /** The two lines under a transcript hit's title. A direct lookup has no text to quote, so it names its session. */
-export function searchAnnotation(hit: SearchHit, projectHash: string): SearchAnnotation {
+export function searchAnnotation(hit: SearchHit, projectHash: string, withTime = false): SearchAnnotation {
   return {
     detail: isDirectLookupResult(hit) ? `session ${hit.sessionId}` : messageLabel(hit.snippet),
     project: displayProject(hit.project) || projectHash.slice(0, 8),
-    date: new Date(hit.row.session.startTime).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }),
+    date: new Date(hit.row.session.startTime).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', ...(withTime ? { hour: 'numeric', minute: '2-digit' } : {}) }),
   };
+}
+
+/** The sessions among the hits that read like another one: same title, project and day. */
+function sessionsThatReadAlike(hits: readonly SearchHit[]): ReadonlySet<string> {
+  const byLook = new Map<string, Set<string>>();
+  for (const hit of hits) {
+    const look = JSON.stringify([groupedRowTitle(hit.row), hit.project, new Date(hit.row.session.startTime).toDateString()]);
+    byLook.set(look, (byLook.get(look) ?? new Set()).add(hit.sessionId));
+  }
+  return new Set([...byLook.values()].filter((sessions) => sessions.size > 1).flatMap((sessions) => [...sessions]));
 }
 
 /** Event name a visible affordance (e.g. the nav ⌘K pill) dispatches to open
@@ -219,8 +229,9 @@ export function CommandPalette() {
   // title. A direct-lookup hit (empty snippet, from #350) names its session
   // instead of quoting text, and opens the same turn as a content match.
   const messageCmds = useMemo<Command[]>(
-    () =>
-      messages.flatMap((r) => {
+    () => {
+      const alike = sessionsThatReadAlike(messages);
+      return messages.flatMap((r) => {
         const projectHash = parseProjectHash(r.projectHash);
         if (!projectHash) return [];
         return [{
@@ -228,10 +239,11 @@ export function CommandPalette() {
           label: groupedRowTitle(r.row),
           group: 'messages',
           keywords: r.project,
-          searchAnnotation: searchAnnotation(r, projectHash),
+          searchAnnotation: searchAnnotation(r, projectHash, alike.has(r.sessionId)),
           run: go(transcriptHref(projectHash, r.sessionId, { turn: r.entryIndex })),
         }];
-      }),
+      });
+    },
     [messages, go],
   );
 

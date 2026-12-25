@@ -51,6 +51,8 @@ const REQUIRED_SEARCH_CASES = [
   'a typed session id finds that session',
   'a typed project hash finds its newest session',
   'a session with no title is named by its short id',
+  'two sessions that read the same also show their time',
+  'two matches in one session show no time',
 ] as const;
 const searchFixture = requireRecord(
   parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/components/command/testdata/search_results.yaml'), 'utf8'), 'search results fixture'),
@@ -229,9 +231,11 @@ describe('CommandPalette', () => {
       const label = within(button).getByTestId('command-label');
       expect(label.firstElementChild).toHaveTextContent(shown.title);
       expect(within(button).getByTestId('search-detail').textContent).toBe(shown.detail);
-      expect(hits[index]).toHaveTextContent(shown.about);
+      const time = new Date(entry.results[index].startTime).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      const about = shown.about.replace('{time}', time).replace(/\s+/g, ' ');
+      expect(hits[index].textContent?.replace(/\s+/g, ' ')).toBe(about);
       // The project and date also describe the row to a screen reader.
-      expect(button).toHaveAccessibleDescription(shown.about.replace('·', ' '));
+      expect(button).toHaveAccessibleDescription(about.replace('·', ' '));
     });
     fireEvent.mouseDown(hits[entry.open.row].closest('button') as HTMLButtonElement);
     expect(push).toHaveBeenCalledWith(entry.open.href);

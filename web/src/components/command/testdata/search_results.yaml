@@ -1,5 +1,6 @@
 # What the search window shows for each transcript hit: the session's title, the
-# matched text, then the project and the day. `about` is read without its spaces.
+# matched text, then the project and the day. `about` is read without its spaces, and
+# {time} stands for the start time on the reader's clock.
 cases:
   - name: a text match is named by its session
     query: pipeline
@@ -44,3 +45,33 @@ cases:
     shows:
       - {title: sess-unt, detail: "[retry] twice", about: "alpha-project·Jun 1, 2026"}
     open: {row: 0, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sess-untitled?turn=2}
+  - name: two sessions that read the same also show their time
+    query: deploy
+    results:
+      - match: {sessionId: sess-morning, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        preview: deploy the site
+        startTime: 2026-06-01T12:00:00Z
+      - match: {sessionId: sess-later, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        preview: deploy the site
+        startTime: 2026-06-01T12:20:00Z
+      - match: {sessionId: sess-other, project: /work/beta-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        preview: deploy the site
+        startTime: 2026-06-01T12:40:00Z
+    shows:
+      - {title: deploy the site, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026, {time}"}
+      - {title: deploy the site, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026, {time}"}
+      - {title: deploy the site, detail: "[deploy] again", about: "beta-project·Jun 1, 2026"}
+    open: {row: 1, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sess-later?turn=1}
+  - name: two matches in one session show no time
+    query: deploy
+    results:
+      - match: {sessionId: sess-morning, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        preview: deploy the site
+        startTime: 2026-06-01T12:00:00Z
+      - match: {sessionId: sess-morning, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 5, role: user, snippet: "[deploy] again", score: 1}
+        preview: deploy the site
+        startTime: 2026-06-01T12:00:00Z
+    shows:
+      - {title: deploy the site, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026"}
+      - {title: deploy the site, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026"}
+    open: {row: 1, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sess-morning?turn=5}
