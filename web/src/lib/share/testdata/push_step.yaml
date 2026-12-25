@@ -25,6 +25,8 @@ requiredNames:
   - an-update-of-a-public-session
   - public-and-in-a-collective
   - only-some-are-public
+  - the-one-that-was-published-is-public
+  - some-of-those-that-were-published-are-public
   - refused-request
   - lost-connection
 collectives:
@@ -166,7 +168,7 @@ cases:
     retry: {status: 401, error: "not authenticated, run 'peasant village login' first"}
     failure: nothing more was sent.
     online: [{}, null]
-    afterwards: only you can read them until you add a collective.
+    afterwards: 1 of 2 is online. only you can read it until you add a collective.
   - name: failure-names-its-reason
     statuses: [new, new]
     tick: []
@@ -178,7 +180,7 @@ cases:
     rows: [published, failed]
     notes: [the upload was refused; sign in again.]
     online: [{}, null]
-    afterwards: only you can read them until you add a collective.
+    afterwards: 1 of 2 is online. only you can read it until you add a collective.
   - name: held-session-was-not-sent
     statuses: [new]
     tick: []
@@ -237,6 +239,32 @@ cases:
     online: [{}, {}]
     public: [true, false]
     afterwards: 1 of 2 is public, so anyone can read it. only you can read the rest.
+  - name: the-one-that-was-published-is-public
+    statuses: [updated, new]
+    tick: []
+    audience: with none ticked, only you can read the new ones. an update keeps its readers.
+    button: publish
+    expectedAdd: []
+    response: {updated: 1, errors: 1, sessions: [{status: updated}, {status: error, error: the upload was refused}]}
+    headline: 1 published, 1 failed
+    rows: [updated, failed]
+    notes: [the upload was refused.]
+    online: [{}, null]
+    public: [true, false]
+    afterwards: 1 of 2 is online. it is public, so anyone can read it.
+  - name: some-of-those-that-were-published-are-public
+    statuses: [updated, new, new]
+    tick: []
+    audience: with none ticked, only you can read the new ones. an update keeps its readers.
+    button: publish
+    expectedAdd: []
+    response: {new: 1, updated: 1, errors: 1, sessions: [{status: updated}, {status: new}, {status: error, error: the upload was refused}]}
+    headline: 2 published, 1 failed
+    rows: [updated, published, failed]
+    notes: [the upload was refused.]
+    online: [{}, {}, null]
+    public: [true, false, false]
+    afterwards: 2 of 3 are online. 1 of those 2 is public, so anyone can read it. only you can read the rest.
   - name: refused-request
     statuses: [new]
     tick: []

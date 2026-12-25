@@ -183,6 +183,7 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 				return setup.Found{}, errors.New("the index of codex can't be read")
 			case setupEmpty:
 				found.Listings = nil
+				found.Inventory = discovery.ProviderInventory{defaults.HarnessClaudeCode: {}, defaults.HarnessCodex: {Absent: true}}
 			}
 			turns := kickstart.NewSourceTurns(&ingest.OSFileSystem{}, listings)
 			found.Preview = func(contexts kickstart.ListingPreviewContextSource) kit.BodySource {

@@ -1,0 +1,26 @@
+# `peasant migrate` on a terminal, over a store that is behind. Every question
+# is answered with y once it is on screen, in the order of questions. An
+# upgrade can end before its first running frame is drawn, so the cases name
+# only what stays on screen. wantLogged is what the log of the upgrade holds.
+requiredNames:
+  - a-session-to-convert-asks-twice
+  - nothing-to-convert-asks-nothing
+cases:
+  - name: a-session-to-convert-asks-twice
+    store: one-session
+    questions: ["upgrade it now?", "convert them now?"]
+    wantShown:
+      - peasant has to upgrade your local store first. your sessions stay.
+      - upgraded your local store
+      - logs/upgrade--
+      - 1 session is still stored the old way. peasant can convert it.
+      - "converted 1 session(s)"
+    wantAbsent: [aborted, "Phase 2", busy_timeout, "needs an upgrade: schema", "INFO "]
+    wantLogged: [turn count recount complete]
+  - name: nothing-to-convert-asks-nothing
+    store: nothing-to-convert
+    wantShown:
+      - upgraded your local store
+      - logs/upgrade--
+      - your local store is up to date. there is nothing to convert.
+    wantAbsent: ["[y/N]", "Phase 2", aborted]

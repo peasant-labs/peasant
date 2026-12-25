@@ -31,13 +31,13 @@ cases:
     world: empty-store
     scoped: true
     wantCode: store_has_no_sessions
-    reasonPrefix: "No sessions are recorded for scope"
+    reasonPrefix: "No sessions are indexed for scope"
 
   - name: scope_nothing_recorded_is_filters_excluded_all
     world: other-only
     scoped: true
     wantCode: filters_excluded_all
-    reasonPrefix: "No sessions are recorded for scope"
+    reasonPrefix: "No sessions are indexed for scope"
 
   - name: scope_selection_excluded_is_filters_excluded_all
     world: selection-excluded

@@ -70,7 +70,9 @@ type stateFixture struct {
 }
 
 type statesFixture struct {
-	States []stateFixture `yaml:"states"`
+	// LogPath is where every state's upgrade writes its log.
+	LogPath string         `yaml:"logPath"`
+	States  []stateFixture `yaml:"states"`
 }
 
 func loadStates(t *testing.T) statesFixture {
@@ -187,9 +189,13 @@ func TestStates(t *testing.T) {
 				for _, size := range []struct{ width, height int }{{80, 24}, {120, 40}} {
 					t.Run(fmt.Sprintf("%s-%dx%d", mode, size.width, size.height), func(t *testing.T) {
 						model := state.model(t, theme.New(mode))
+						model.logPath = fixtures.LogPath
 						model.SetSize(size.width, size.height)
 						view := model.View()
 						assertViewMarkers(t, state.Key, view, state.WantContains, state.WantAbsent)
+						if fixtures.LogPath == "" || !strings.Contains(ansi.Strip(view), "  log  "+fixtures.LogPath) {
+							t.Errorf("state %q does not say where its log is:\n%s", state.Key, view)
+						}
 						assertViewFits(t, state.Key, view, size.width, size.height)
 						again := model.View()
 						if view != again {

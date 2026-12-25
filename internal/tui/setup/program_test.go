@@ -86,6 +86,8 @@ type journey struct {
 	Press    []string `yaml:"press"`
 	// ClaudeAbsent is a computer without Claude Code's folder.
 	ClaudeAbsent bool `yaml:"claudeAbsent"`
+	// Absent are the harnesses this computer doesn't have.
+	Absent []defaults.Harness `yaml:"absent"`
 	// Finds keeps only one harness's sessions.
 	Finds defaults.Harness `yaml:"finds"`
 	// Gone are project folders that are no longer on this computer.
@@ -183,6 +185,9 @@ func (j journey) found(t *testing.T) Found {
 	found.Inventory = discovery.ProviderInventory{
 		defaults.HarnessClaudeCode: {}, defaults.HarnessCodex: {},
 		defaults.HarnessCursor: {State: discovery.DiscoveryFailed}, defaults.HarnessOpenCode: {State: discovery.DiscoveryUnavailable},
+	}
+	for _, harness := range j.Absent {
+		found.Inventory[harness] = discovery.ProviderDiscovery{Absent: true}
 	}
 	found.Preview = func(kickstart.ListingPreviewContextSource) kit.BodySource { return bodies{} }
 	if j.Finds != "" {

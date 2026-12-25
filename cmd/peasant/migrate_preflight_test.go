@@ -8,6 +8,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/schema"
 	"gopkg.in/yaml.v3"
 )
 
@@ -25,6 +26,8 @@ type migratePreflightCase struct {
 	DiskOK        bool     `yaml:"diskOK"`
 	Refuses       bool     `yaml:"refuses"`
 	TextContains  []string `yaml:"textContains"`
+	Sessions      int      `yaml:"sessions"`
+	Notice        []string `yaml:"notice"`
 }
 
 func TestMigratePreflightFixture(t *testing.T) {
@@ -52,7 +55,7 @@ func TestMigratePreflightFixture(t *testing.T) {
 	}
 	for _, c := range fixture.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			plan := store.MigratePlan{StoreBytes: c.StoreBytes, DiskFreeBytes: c.FreeBytes, DiskRequiredBytes: c.RequiredBytes, DiskFreeOK: c.DiskOK, Advisory: "no other writer running is recommended"}
+			plan := store.MigratePlan{Sessions: make([]schema.SessionID, c.Sessions), StoreBytes: c.StoreBytes, DiskFreeBytes: c.FreeBytes, DiskRequiredBytes: c.RequiredBytes, DiskFreeOK: c.DiskOK, Advisory: "no other writer running is recommended"}
 			err := plan.CheckDisk()
 			if (err != nil) != c.Refuses {
 				t.Fatalf("CheckDisk = %v, refuses=%v", err, c.Refuses)
@@ -65,6 +68,13 @@ func TestMigratePreflightFixture(t *testing.T) {
 			for _, text := range c.TextContains {
 				if !strings.Contains(out.String(), text) {
 					t.Errorf("missing %q: %s", text, out.String())
+				}
+			}
+			out.Reset()
+			writeMigrateNotice(&out, plan)
+			for _, text := range c.Notice {
+				if !strings.Contains(out.String(), text+"\n") {
+					t.Errorf("notice misses %q: %s", text, out.String())
 				}
 			}
 		})

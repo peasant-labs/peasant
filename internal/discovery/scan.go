@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,6 +55,7 @@ func Scan(
 			inventory[provider] = discovery
 			continue
 		}
+		discovery.Absent = absent(fs, src.Paths)
 		// Inventory available data before the user chooses providers. The saved
 		// selection still controls which providers ingestion enables.
 		src.Enabled = true
@@ -212,6 +214,17 @@ func setProgress(progress ScanProgress, done, total int) {
 		return
 	}
 	progress.SetProgress(done, total)
+}
+
+// absent reports that none of paths exists. A path that can't be looked at may
+// exist, so it does not count as missing.
+func absent(files ingest.FileSystem, paths []ingest.ResolvedPath) bool {
+	for _, path := range paths {
+		if _, err := files.Stat(string(path)); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
 }
 
 func configuredSource(cfg *config.Config, harness defaults.Harness) (ingest.SourceConfig, bool) {

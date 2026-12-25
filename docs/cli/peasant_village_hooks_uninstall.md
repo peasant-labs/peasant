@@ -4,7 +4,7 @@ Remove the peasant online upload hooks Peasant installed
 
 ### Synopsis
 
-Manage the opt-in Git hooks that upload a repository's recorded sessions to peasant online.
+Manage the opt-in Git hooks that upload a repository's indexed sessions to peasant online.
 
 A managed hook runs 'peasant village push --non-interactive --quiet --timeout 5s --repository <resolved-repository>'
 for the repository git is acting on, and nothing else. Explicit path overrides

@@ -110,7 +110,7 @@ func (e *LoginError) Cause() string {
 }
 
 func (e *LoginError) Error() string {
-	text := "log in didn't finish: " + e.Cause()
+	text := "login didn't finish: " + e.Cause()
 	if e.LogPath != "" {
 		text += "\ndetails are in " + e.LogPath
 	} else if e.Err != nil {

@@ -647,7 +647,7 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['stopped while starting the github sign-in: can’t reach peasant online right now.']
+        texts: ['stopped while starting the github login: can’t reach peasant online right now.']
         primary: { label: retry, enabled: true }
       request: null
 
@@ -662,7 +662,7 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['stopped while finishing the github sign-in: it was refused on github.']
+        texts: ['stopped while finishing the github login: it was refused on github.']
         primary: { label: retry, enabled: true }
       request: null
 

@@ -108,5 +108,5 @@ func commandInputIsTerminal(in io.Reader) bool {
 // completed sign-in. The local retry path is named so the person is not stuck.
 func claimPromptWarning(err error) string {
 	message := strings.TrimSpace(err.Error())
-	return "warning: local ownership was not claimed after sign-in: " + message + "\nRun `peasant user claim` to claim your local sessions and annotations."
+	return "warning: local ownership was not claimed after the login: " + message + "\nRun `peasant user claim` to claim your local sessions and annotations."
 }

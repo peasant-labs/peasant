@@ -28,8 +28,8 @@ The first page offers two places:
 Then come three steps. A line at the top shows where you are, and a finished step is green.
 
 1. **How you'll use.** `local` keeps everything on this computer. `online` logs you in to peasant
-   online with GitHub. The page shows the log in address for a browser that did not open; it works
-   only on this computer, and `c` copies it. If the log in does not finish, the step says why, names
+   online with GitHub. The page shows the login address for a browser that did not open; it works
+   only on this computer, and `c` copies it. If the login does not finish, the step says why, names
    the log file, and lets you choose again.
 2. **Import & privacy.** Whether sessions on a new Git branch come in without asking, how long Claude
    Code keeps its sessions (when Claude Code is on this computer), and what redaction hides. Local
@@ -93,7 +93,7 @@ the whole screen, without the sidebar.
 
 1. **How you'll use.** `local` keeps everything on this computer. `online` asks you to log in to
    peasant online with GitHub, on the same row. You can go on with `online` only once you are logged
-   in. If the log in does not finish, the choice goes back to `local` and the row says why.
+   in. If the login does not finish, the choice goes back to `local` and the row says why.
 2. **Import & privacy.** Whether sessions on a new Git branch come in without asking, how long Claude
    Code keeps its sessions (shown when Claude Code sessions were found, or while the scan still runs),
    and the redaction level with an example made by the real redactor.
@@ -163,7 +163,7 @@ See [TUI keyboard shortcuts](TUI.md#config-screen) for its controls.
 | Go back | `esc` |
 | Leave setup | `q` or `ctrl+c`; asks first when something is not saved |
 | Stop an import | `ctrl+c`; `q` does nothing while one runs |
-| Copy the log in address | `c` |
+| Copy the login address | `c` |
 
 The list of sessions has more keys, shown under it. See
 [TUI keyboard shortcuts](TUI.md#kickstart-session-selection).

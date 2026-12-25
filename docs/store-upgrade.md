@@ -26,7 +26,7 @@ store. The helper classes the entry point and applies this policy.
 
 | entry point | behind, quick steps only | behind, a long step |
 |---|---|---|
-| a command at a terminal | names the steps and runs them | shows the plan, the store size and the free disk, and asks first |
+| a command at a terminal | says it upgrades first, then runs | says how long it can take, and asks first |
 | the same command with no terminal (a pipe, a script, CI) | runs, one line per step on standard error | refuses, changes nothing, exits 1 |
 | a generated git hook (`village push --non-interactive`) | runs | skips with the nothing-attempted status; the hook script exits 0, so git is not blocked |
 | `peasant web start` | upgrades before it starts the server | the same, and asks first at a terminal |
@@ -45,9 +45,10 @@ refused before it is claimed, and every web import is refused again where it
 would open the store.
 
 A terminal also asks first when free disk is tight: known, and below twice
-what the plan asks for. Every mode that runs the upgrade prints the plan
-first, so a pipe and a hook also print the line `free disk is tight: less
-than twice what the upgrade asks for`. Below what the plan asks for, the upgrade refuses
+what the plan asks for. A person at a terminal reads two or three plain
+lines: your sessions stay, how long it can take, and the free disk only when it
+is tight. A pipe, a hook and `--dry-run` print the whole plan, with the line
+`free disk is tight: less than twice what the upgrade asks for` when it applies. Below what the plan asks for, the upgrade refuses
 before any step runs, and the message names the bytes needed and the bytes
 free. Unknown free disk gives a warning before a long step and the upgrade
 continues.
@@ -208,6 +209,11 @@ store to read. A declined upgrade ends the command with nothing changed.
 3. It runs each step in one transaction: the migration's script, any data fill
    the step needs, and the version stamp commit together.
 4. After the last step it truncates the write-ahead log.
+
+Every upgrade writes a log of its own, `logs/upgrade--<start>.log` in the state
+directory, readable only by its owner. It holds the plan, the time of each step
+and how the upgrade ended. The terminal names the file, and other modes print
+its path. An upgrade still runs when the log can't be written.
 
 Ctrl-C stops the running step. That step rolls back. The steps before it stay
 applied, and the next `peasant migrate --schema-only` resumes at the step that

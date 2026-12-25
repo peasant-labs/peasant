@@ -1,5 +1,7 @@
 cases:
   - name: below-floor
+    sessions: 1
+    notice: ["1 session is still stored the old way. peasant can convert it.", "it needs 600 B of free disk, and you have 599 B. free some space first."]
     storeBytes: 1000
     freeBytes: 599
     requiredBytes: 600
@@ -7,12 +9,16 @@ cases:
     refuses: true
     textContains: ['free disk:', 'INSUFFICIENT', '60% of the', 'advisory: no other writer']
   - name: at-floor
+    sessions: 3
+    notice: ["3 sessions are still stored the old way. peasant can convert them.", "it needs 600 B of free disk, and you have 600 B."]
     storeBytes: 1000
     freeBytes: 600
     requiredBytes: 600
     diskOK: true
     textContains: ['free disk:', '(OK)', '60% of the', 'advisory: no other writer']
   - name: unknown-fs
+    sessions: 0
+    notice: ["peasant can tidy up your local store now.", "it needs 600 B of free disk. peasant can't see how much you have, so check that first."]
     storeBytes: 1000
     freeBytes: -1
     requiredBytes: 600

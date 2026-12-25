@@ -302,7 +302,7 @@ func TestStoreUpgradePolicy(t *testing.T) {
 			if got != c.Exit {
 				t.Errorf("exit status = %d (error: %v), want %d", got, err, c.Exit)
 			}
-			prompted := strings.Contains(stderr.String(), "upgrade the store now?")
+			prompted := strings.Contains(stderr.String(), storeUpgradeQuestion)
 			if prompted != (want == storeUpgradeAsk) {
 				t.Errorf("prompt shown = %v, want %v; stderr:\n%s", prompted, want == storeUpgradeAsk, stderr.String())
 			}
@@ -318,8 +318,15 @@ func TestStoreUpgradePolicy(t *testing.T) {
 				if c.Store == "owed-recount" {
 					wantHeader = "is current, but an earlier upgrade did not finish 1 step(s)"
 				}
+				if mode == storeEntryTerminal {
+					// A person reads plain words; the steps are on screen while they run.
+					if strings.Contains(stderr.String(), wantHeader) {
+						t.Errorf("a terminal was shown the technical plan; stderr:\n%s", stderr.String())
+					}
+					wantHeader = storeUpgradeNotice
+				}
 				if !strings.Contains(stderr.String(), wantHeader) {
-					t.Errorf("the steps were not named before the upgrade ran; stderr:\n%s", stderr.String())
+					t.Errorf("the upgrade was not announced before it ran; stderr:\n%s", stderr.String())
 				}
 				// Tight disk is said in every mode the upgrade runs in, a
 				// pipe and a hook included, not only where it asks.
@@ -743,8 +750,8 @@ func runKickstartDeclinedUpgrade(t *testing.T) {
 	if !strings.Contains(err.Error(), "peasant migrate --schema-only") {
 		t.Errorf("the refusal does not name the command to run: %v", err)
 	}
-	if !strings.Contains(out.String(), "upgrade the store now?") || !strings.Contains(out.String(), "long:") {
-		t.Errorf("kickstart did not show the plan and the prompt; output:\n%s", out.String())
+	if !strings.Contains(out.String(), storeUpgradeQuestion) || !strings.Contains(out.String(), storeUpgradeNotice) {
+		t.Errorf("kickstart did not say what it is about to do and ask; output:\n%s", out.String())
 	}
 	if len(probe.discoveredAt) != 0 || probe.flowRuns != 0 {
 		t.Errorf("discovery ran %d times and the flow %d times after a declined upgrade, want neither", len(probe.discoveredAt), probe.flowRuns)

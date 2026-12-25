@@ -771,10 +771,10 @@ func (p *Pipeline) scopedEmptyReason(all []ingest.PushSessionRow, allErr error, 
 	if allErr != nil {
 		return "", p.renderEmpty(
 			fmt.Sprintf(
-				"Nothing was pushed for scope %s: the recorded sessions could not be read to say why. Check the analytics store, then re-run '%s'.",
+				"Nothing was pushed for scope %s: the indexed sessions could not be read to say why. Check the analytics store, then re-run '%s'.",
 				scope.Summary(), p.manualPushCommand("--dry-run")),
 			"Scope: "+scope.Describe(),
-			"No session was eligible, and the recorded sessions could not be read to say why. --force re-pushes already-pushed sessions; it cannot widen a repository scope.")
+			"No session was eligible, and the indexed sessions could not be read to say why. --force re-pushes already-pushed sessions; it cannot widen a repository scope.")
 	}
 	// The one cause of a thin or empty scope that no amount of ordinary
 	// ingesting fixes. It is stated in the SUMMARY line rather than the detail
@@ -793,11 +793,11 @@ func (p *Pipeline) scopedEmptyReason(all []ingest.PushSessionRow, allErr error, 
 		}
 		return code, p.renderEmpty(
 			joinSentences(
-				fmt.Sprintf("No sessions are recorded for scope %s.", scope.Summary()),
+				fmt.Sprintf("No sessions are indexed for scope %s.", scope.Summary()),
 				stale,
 				p.noRecordedSessionsPrecondition(scope.Root)),
 			"Scope: "+scope.Describe(),
-			"Nothing was eligible and nothing was withheld — this scope has no recorded sessions at all, so --force has nothing to re-push.",
+			"Nothing was eligible and nothing was withheld — this scope has no indexed sessions at all, so --force has nothing to re-push.",
 			priorCandidateNote(baseCount))
 	}
 	// The selection is applied on top, so a scope that IS populated but whose

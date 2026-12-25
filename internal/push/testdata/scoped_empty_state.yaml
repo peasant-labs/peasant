@@ -45,8 +45,8 @@ cases:
     world: nothing-recorded
     otherPending: true
     mustContain:
-      - "No sessions are recorded for scope"
-      - "has no recorded sessions at all"
+      - "No sessions are indexed for scope"
+      - "has no indexed sessions at all"
       - "--data-dir '/tmp/bound data' ingest"
     mustNotContain:
       - "recorded for other projects"
@@ -63,7 +63,7 @@ cases:
     otherPending: true
     staleIdentity: true
     mustContain:
-      - "No sessions are recorded for scope"
+      - "No sessions are indexed for scope"
       - "carry a project identity this scope does not admit"
       - "--data-dir '/tmp/bound data' ingest --force --session"
       - "clears every already-published marker"
@@ -104,7 +104,7 @@ cases:
       - "recorded for other projects"
       - "without --repository"
       - "All sessions already pushed"
-      - "no recorded sessions at all"
+      - "no indexed sessions at all"
 
   - name: a scope narrowed further by the selection blames the selection
     world: selection-excluded
@@ -117,5 +117,5 @@ cases:
     mustNotContain:
       - "recorded for other projects"
       - "without --repository"
-      - "no recorded sessions at all"
+      - "no indexed sessions at all"
       - "already pushed"

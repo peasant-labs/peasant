@@ -49,7 +49,7 @@ func TestMigrateConsentReader(t *testing.T) {
 			if c.Error && !strings.Contains(err.Error(), "--confirm") {
 				t.Fatalf("error lacks recovery: %v", err)
 			}
-			if c.Reprompt && !strings.Contains(out.String(), "y/yes") {
+			if c.Reprompt && !strings.Contains(out.String(), "answer y or n") {
 				t.Fatalf("no accepted answers on retry: %s", out.String())
 			}
 		})

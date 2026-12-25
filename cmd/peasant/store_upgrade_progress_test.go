@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testkit/testwait"
 	"github.com/peasant-labs/peasant/internal/testutil"
@@ -93,6 +94,7 @@ type upgradeProgressMountedCase struct {
 	Name         string                         `yaml:"name"`
 	Scenario     upgradeProgressMountedScenario `yaml:"scenario"`
 	Notice       string                         `yaml:"notice"`
+	WantLog      []string                       `yaml:"wantLog"`
 	WantContains []string                       `yaml:"wantContains"`
 	WantAbsent   []string                       `yaml:"wantAbsent"`
 }
@@ -197,6 +199,8 @@ func TestRunUpgradeWithProgressMountedRendering(t *testing.T) {
 			cmd.SetContext(ctx)
 			cmd.SetErr(terminal)
 			cmd.Flags().String("config", filepath.Join(t.TempDir(), "absent.yaml"), "")
+			state := t.TempDir()
+			cmd.Flags().String("state-dir", state, "")
 			type result struct {
 				report store.UpgradeReport
 				err    error
@@ -246,6 +250,31 @@ func TestRunUpgradeWithProgressMountedRendering(t *testing.T) {
 				t.Fatalf("read mounted upgrade output: %v", err)
 			}
 			text := ansi.Strip(header.String())
+			logs, err := filepath.Glob(filepath.Join(defaults.ResolveStateDirPathWith(state).String(), "logs", storeUpgradeLogPrefix+"*.log"))
+			if err != nil || len(logs) != 1 {
+				t.Fatalf("upgrade logs = %v, %v; want one", logs, err)
+			}
+			if info, err := os.Stat(logs[0]); err != nil || info.Mode().Perm() != defaults.PrivateFilePerm {
+				t.Errorf("log %v, %v; want it private to the user", info, err)
+			}
+			log, err := os.ReadFile(logs[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, marker := range c.WantLog {
+				if !strings.Contains(string(log), marker) {
+					t.Errorf("the log does not contain %q:\n%s", marker, log)
+				}
+			}
+			if !strings.Contains(strings.Join(strings.Fields(text), ""), filepath.Base(logs[0])) {
+				t.Errorf("the log %s is not named on screen:\n%s", logs[0], text)
+			}
+			// The renderer clears from the start of its last row when it stops, so
+			// the row that names the log can't be that row.
+			_, after, _ := strings.Cut(header.String()[strings.LastIndex(header.String(), "upgrade--"):], ".log")
+			if cleared, _, _ := strings.Cut(after, ansi.EraseScreenBelow); !strings.Contains(cleared, "\n") {
+				t.Errorf("the row that names the log is cleared when the upgrade ends: %q", after)
+			}
 			for _, marker := range c.WantContains {
 				if !strings.Contains(text, marker) {
 					t.Errorf("mounted output does not contain %q:\n%s", marker, text)
@@ -558,7 +587,7 @@ func TestStoreUpgradeThemeFromConfig(t *testing.T) {
 			if got.Mode != want {
 				t.Fatalf("resolved theme = %q, want %q", got.Mode, want)
 			}
-			production := newUpgradeProgressModel(plan, got)
+			production := newUpgradeProgressModel(plan, got, "")
 			production.SetSize(80, 24)
 			explicit := upgradeprogress.New(upgradeprogress.Options{Theme: theme.New(want), Plan: plan})
 			explicit.SetSize(80, 24)

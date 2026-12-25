@@ -110,16 +110,18 @@ export function readerLine({ shared, waiting }: Reader, published: number): stri
 
 /**
  * Who can read the sessions besides the collectives that are listed, or null
- * when that is nobody. `total` is how many were sent, which the heading counts too.
+ * when that is nobody. `total` is how many were sent: when fewer are online, the
+ * line says how many, because it speaks of those alone.
  */
 export function restLine({ published, open, collectives }: Readers, total: number): string | null {
-  const [are, them] = total === 1 ? ['it is', 'it'] : ['they are', 'them'];
-  if (open > 0 && open === published) return `${are} public, so anyone can read ${them}.`;
+  const [are, them] = published === 1 ? ['it is', 'it'] : ['they are', 'them'];
+  const online = published < total ? `${published} of ${total} ${published === 1 ? 'is' : 'are'} online. ` : '';
+  if (open > 0 && open === published) return `${online}${are} public, so anyone can read ${them}.`;
   if (open > 0) {
-    const some = `${open} of ${published} ${open === 1 ? 'is public, so anyone can read it' : 'are public, so anyone can read those'}.`;
+    const some = `${online}${open} of ${online ? 'those ' : ''}${published} ${open === 1 ? 'is public, so anyone can read it' : 'are public, so anyone can read those'}.`;
     return collectives.length > 0 ? some : `${some} only you can read the rest.`;
   }
-  return collectives.length > 0 ? null : `only you can read ${them} until you add a collective.`;
+  return collectives.length > 0 ? null : `${online}only you can read ${them} until you add a collective.`;
 }
 
 /** The headline of a finished push. */

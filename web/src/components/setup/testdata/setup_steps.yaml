@@ -83,7 +83,7 @@ cases:
       - click: start setup
       - choose: online
       - click: log in with github
-      - expectText: ["log in didn't finish:", could not open the browser to sign in]
+      - expectText: ["login didn't finish:", could not open the browser to sign in]
       - expectControl: {role: radio, name: local, checked: true}
       - expectControl: {role: button, name: try again}
       - expectControl: {role: button, name: next, disabled: false}
@@ -97,9 +97,9 @@ cases:
       - choose: online
       - click: log in with github
       - advance: 299000
-      - expectNoText: ["log in didn't finish:"]
+      - expectNoText: ["login didn't finish:"]
       - advance: 3000
-      - expectText: ["log in didn't finish:", no answer from your browser after 5 minutes.]
+      - expectText: ["login didn't finish:", no answer from your browser after 5 minutes.]
       - expectControl: {role: radio, name: local, checked: true}
       - click: try again
       - expectCalls: {route: "POST /api/v1/sync/login", count: 2}
@@ -114,9 +114,9 @@ cases:
       - click: start setup
       - choose: online
       - click: log in with github
-      - expectNoText: ["log in didn't finish:"]
+      - expectNoText: ["login didn't finish:"]
       - advance: 2100
-      - expectText: ["log in didn't finish:", it was refused on github.]
+      - expectText: ["login didn't finish:", it was refused on github.]
       - expectControl: {role: radio, name: local, checked: true}
       - expectControl: {role: button, name: try again}
 
@@ -129,12 +129,12 @@ cases:
       - choose: online
       - click: log in with github
       - advance: 29000
-      - expectNoText: ["if your browser says the log in failed, stop waiting and try again."]
+      - expectNoText: ["if your browser says the login failed, stop waiting and try again."]
       - advance: 1100
-      - expectText: ["if your browser says the log in failed, stop waiting and try again."]
+      - expectText: ["if your browser says the login failed, stop waiting and try again."]
       - expectControl: {role: button, name: stop waiting}
       - click: stop waiting
-      - expectNoText: ["if your browser says the log in failed, stop waiting and try again."]
+      - expectNoText: ["if your browser says the login failed, stop waiting and try again."]
 
   - name: stopping-the-wait-goes-back-to-local
     server:
@@ -145,7 +145,7 @@ cases:
       - click: log in with github
       - click: stop waiting
       - expectControl: {role: radio, name: local, checked: true}
-      - expectNoText: ["log in didn't finish:"]
+      - expectNoText: ["login didn't finish:"]
 
   - name: choosing-local-while-logged-in-says-the-log-in-stays
     server:

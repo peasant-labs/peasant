@@ -3,6 +3,6 @@ requiredNames:
 cases:
   - name: home-guidance-can-be-dismissed-without-changing-the-transcript-exit
     session: {id: s-tip, project: alpha, syncStatus: new, state: unpublished}
-    copy: "automatic publishing sends new sessions when you git push, with secrets hidden. set up, opens the docs in a new tab"
-    docs: set up
+    copy: "automatic publishing sends new sessions when you git push, with secrets hidden. set up"
+    settings: set up
     dismiss: dismiss automatic publishing tip

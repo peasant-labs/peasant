@@ -127,7 +127,14 @@ func BuildMigrateCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("plan migration: %w", err)
 			}
-			writeMigratePreflight(cmd.ErrOrStderr(), plan)
+			if confirm || jsonOutput {
+				writeMigratePreflight(cmd.ErrOrStderr(), plan)
+			} else if !migrateHasWork(plan) {
+				fmt.Fprintln(cmd.OutOrStdout(), migrateNothingToDo)
+				return nil
+			} else {
+				writeMigrateNotice(cmd.ErrOrStderr(), plan)
+			}
 			if err := plan.CheckDisk(); err != nil {
 				return err
 			}
@@ -237,7 +244,7 @@ func readMigrateConsent(in io.Reader, out io.Writer) (bool, error) {
 		consentNo  = "no"
 	)
 	reader := bufio.NewReader(in)
-	fmt.Fprint(out, "\nWith no other writer running (stop any harvest), convert file-backed sessions in place? [y/yes/N/no]: ")
+	fmt.Fprint(out, "convert them now? [y/N]: ")
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil {
@@ -249,7 +256,7 @@ func readMigrateConsent(in io.Reader, out io.Writer) (bool, error) {
 		case "", "n", consentNo:
 			return false, nil
 		default:
-			fmt.Fprint(out, "Please answer y/yes or n/no: ")
+			fmt.Fprint(out, "answer y or n: ")
 		}
 	}
 }
@@ -408,6 +415,40 @@ func writeMigratePreflight(out io.Writer, plan store.MigratePlan) {
 		fmt.Fprintf(out, "free disk: unknown on this platform; required %s (60%% of the peasant database); check available space before continuing\n", formatMigrateBytes(plan.DiskRequiredBytes))
 	}
 	fmt.Fprintf(out, "advisory: %s\n", plan.Advisory)
+}
+
+// migrateNothingToDo is what a person reads when the store holds nothing to
+// convert.
+const migrateNothingToDo = "your local store is up to date. there is nothing to convert."
+
+// migrateHasWork reports whether a pass would change anything a person is
+// asked about: sessions to convert, leftovers to clear, or search to rebuild.
+func migrateHasWork(plan store.MigratePlan) bool {
+	return len(plan.Sessions) > 0 || plan.PendingIntents > 0 || plan.SupersededGenerations > 0 || plan.NeedsSearchConsolidation
+}
+
+// writeMigrateNotice says to a person at a terminal what the conversion does
+// before it asks. `--dry-run` has the numbers of every phase.
+func writeMigrateNotice(out io.Writer, plan store.MigratePlan) {
+	what := "peasant can tidy up your local store now."
+	switch count := len(plan.Sessions); {
+	case count == 1:
+		what = "1 session is still stored the old way. peasant can convert it."
+	case count > 1:
+		what = fmt.Sprintf("%d sessions are still stored the old way. peasant can convert them.", count)
+	}
+	fmt.Fprintf(out, "\n%s\n", what)
+	fmt.Fprintln(out, "each session is checked before its old copy goes. you can stop with ctrl+c and go on later.")
+	fmt.Fprintln(out, "don't import at the same time: the import would have to wait.")
+	need := formatMigrateBytes(plan.DiskRequiredBytes)
+	switch {
+	case plan.DiskFreeBytes < 0:
+		fmt.Fprintf(out, "it needs %s of free disk. peasant can't see how much you have, so check that first.\n", need)
+	case !plan.DiskFreeOK:
+		fmt.Fprintf(out, "it needs %s of free disk, and you have %s. free some space first.\n", need, formatMigrateBytes(plan.DiskFreeBytes))
+	default:
+		fmt.Fprintf(out, "it needs %s of free disk, and you have %s.\n", need, formatMigrateBytes(plan.DiskFreeBytes))
+	}
 }
 
 // writeMigratePlanSessions lists the sessions with conversion work,
