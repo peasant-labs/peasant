@@ -76,16 +76,15 @@ func runKickstartSetupWith(cmd *cobra.Command, configPath string, port int, deps
 	held := &heldOutput{to: cmd.ErrOrStderr()}
 	cmd.SetErr(held)
 	defer held.release()
-	th := theme.New(themeModeFor(loaded))
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
-	previews := &setupPreviews{cmd: cmd, theme: th, configPath: configPath}
+	previews := &setupPreviews{cmd: cmd, configPath: configPath}
 	defer previews.close()
 	server := &setupServer{cmd: cmd, configPath: configPath, port: port, openBrowser: deps.openBrowser}
 	defer func() { cancel(); server.stop() }()
 
-	program := setup.New(setup.Deps{
-		Theme: th, Context: ctx, Source: kickstartSetupSource(cmd, configPath),
+	setupDeps := setup.Deps{
+		Context: ctx, Source: kickstartSetupSource(cmd, configPath),
 		Connected: func() bool { return villageAlreadyConnected(configDirOverride(cmd)) },
 		Login:     kickstartLoginFunc(cmd, configPath), LoginWait: auth.LoginWaitWords(),
 		Browser: server.open, Clock: deps.clock,
@@ -106,10 +105,16 @@ func runKickstartSetupWith(cmd *cobra.Command, configPath string, port int, deps
 			return kickstartLocalIngest(cmd, configPath, listings)
 		},
 		Animation: animation.IngestAnimation(),
+	}
+	var program *setup.Program
+	model := themedModel(loaded, terminalAnswers(), func(th theme.Theme) tea.Model {
+		previews.theme, setupDeps.Theme = th, th
+		program = setup.New(setupDeps)
+		return program
 	})
 
 	restore := muteDefaultLoggers()
-	err = deps.runModel(program)
+	err = deps.runModel(model)
 	cancel()
 	server.stop()
 	previews.close()
@@ -117,6 +122,10 @@ func runKickstartSetupWith(cmd *cobra.Command, configPath string, port int, deps
 	held.release()
 	if err != nil {
 		return fmt.Errorf("setup: %w", err)
+	}
+	if program == nil {
+		// Stopped before the first page.
+		return nil
 	}
 	outcome := program.Outcome()
 	if outcome.Result != nil && len(outcome.Result.Diagnostics) > 0 {

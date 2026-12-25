@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
@@ -46,6 +49,74 @@ func TestHarvestReportsSessionsExcludedBySelection(t *testing.T) {
 		}
 		if !strings.Contains(output, "   - 2     excluded by selection") || !strings.Contains(output, "peasant config") {
 			t.Errorf("harvest %v did not report the 2 sessions excluded by selection with a hint:\n%s", args, output)
+		}
+	}
+}
+
+// TestHarvestDryRunSaysWhatTheRunSays compares the two reports, before the
+// first harvest and after it. They differ only in what a run alone can know: how
+// long it took, how much it indexed, and where it put things. Both list the
+// harnesses in one order.
+func TestHarvestDryRunSaysWhatTheRunSays(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	project := filepath.Join(t.TempDir(), "projects", "-tmp-same")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const session = "dddddddd-0000-4000-8000-000000000001"
+	line := `{"type":"user","sessionId":"` + session + `","uuid":"u-1","cwd":"/tmp/same","timestamp":"2026-10-01T10:00:00Z","message":{"role":"user","content":"hello"}}` + "\n"
+	transcript := filepath.Join(project, session+".jsonl")
+	if err := os.WriteFile(transcript, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An hour old, so the session is not one that is still being written.
+	if err := os.Chtimes(transcript, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	empty := t.TempDir()
+	settings := fmt.Sprintf("version: 1\nsources:\n  claude-code: {enabled: true, paths: [%s]}\n  opencode: {enabled: true, paths: [%s]}\n  cursor: {enabled: true, paths: [%s]}\n  codex: {enabled: true, paths: [%s]}\n  strike: {enabled: false}\n  pi: {enabled: true, paths: [%s]}\n  antigravity-cli: {enabled: false}\noutput:\n  basePath: %s\n",
+		filepath.Dir(project), empty, empty, empty, empty, filepath.Join(dir, "out"))
+	if err := os.WriteFile(config, []byte(settings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := func(args ...string) string {
+		t.Helper()
+		output, err := executeHarvestCmd(t, dir, append([]string{"--config=" + config}, args...))
+		if err != nil {
+			t.Fatalf("harvest %v: %v\n%s", args, err, output)
+		}
+		_, output, _ = strings.Cut(output, "Output:")
+		same := strings.NewReplacer(" (forecast)", "", " (includes failed attempts)", "")
+		var lines []string
+	next:
+		for line := range strings.Lines(output) {
+			for _, only := range []string{"duration:", "forecast ", "index:", "indexed bytes", "harvest log:"} {
+				if strings.HasPrefix(strings.TrimSpace(line), only) {
+					continue next
+				}
+			}
+			line, _, _ = strings.Cut(line, "  ->")
+			if line = strings.TrimSpace(same.Replace(line)); line != "" {
+				lines = append(lines, line)
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	for _, when := range []string{"first", "second"} {
+		dry, wet := report("--dry-run"), report()
+		if dry != wet {
+			t.Errorf("the %s dry run and run differ\n--- dry run\n%s\n--- run\n%s", when, dry, wet)
+		}
+		var order []string
+		for line := range strings.Lines(wet) {
+			if name, ok := strings.CutPrefix(line, "- "); ok && strings.Contains(name, ":") {
+				order = append(order, strings.Fields(name)[0])
+			}
+		}
+		if len(order) != 5 || !slices.IsSorted(order) {
+			t.Errorf("sources are listed as %v, want the five in order", order)
 		}
 	}
 }
@@ -141,5 +212,23 @@ func TestHarvestExcludedBySelectionAcrossRulesAndReaders(t *testing.T) {
 	}
 	if unchanged != 3 {
 		t.Errorf("ingest_log sessions_unchanged = %d, want 3 (excluded stay in unchanged so the stored counts add up)", unchanged)
+	}
+}
+
+// TestReportListsSessionsInOneOrder covers a run that finished its sessions in
+// no particular order.
+func TestReportListsSessionsInOneOrder(t *testing.T) {
+	t.Parallel()
+	sessions := []ingest.SessionResult{
+		{Harness: defaults.HarnessCodex, SessionID: "b"},
+		{Harness: defaults.HarnessClaudeCode, SessionID: "c"},
+		{Harness: defaults.HarnessCodex, SessionID: "a"},
+	}
+	var got []ingest.SessionID
+	for _, session := range sessionsInOrder(sessions) {
+		got = append(got, session.SessionID)
+	}
+	if want := []ingest.SessionID{"c", "a", "b"}; !slices.Equal(got, want) {
+		t.Fatalf("listed %v, want %v", got, want)
 	}
 }

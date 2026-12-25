@@ -385,7 +385,7 @@ func openHarvestOutcome(execution harvestExecution, id ingest.SessionID) error {
 	case execution.uiErr != nil:
 		return fmt.Errorf("harvest progress failed: %w", execution.uiErr)
 	case execution.kind == harvestCompletionCanceled:
-		return harvestCancellationError(execution.ctxErr)
+		return harvestCancellationError(execution.ctxErr, execution.stoppedBy)
 	case execution.kind == harvestCompletionFailed:
 		return fmt.Errorf("pipeline failed: %w", execution.runErr)
 	case execution.kind != harvestCompletionSucceeded || execution.result == nil:

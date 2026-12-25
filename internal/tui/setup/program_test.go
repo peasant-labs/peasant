@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -75,9 +76,11 @@ type journey struct {
 	Sizes    []string `yaml:"sizes"`
 	Config   string   `yaml:"config"`
 	LoggedIn bool     `yaml:"loggedIn"`
-	Browser  outcome  `yaml:"browser"`
-	Login    outcome  `yaml:"login"`
-	Scan     outcome  `yaml:"scan"`
+	// ReadOnlyFolder is a configuration folder nothing can be written in.
+	ReadOnlyFolder bool    `yaml:"readOnlyFolder"`
+	Browser        outcome `yaml:"browser"`
+	Login          outcome `yaml:"login"`
+	Scan           outcome `yaml:"scan"`
 	// ScanAgain is every scan after the first, when it goes another way.
 	ScanAgain outcome `yaml:"scanAgain"`
 	// ScanEnds is how a scan that waits ends, after FoundAfter presses.
@@ -216,6 +219,16 @@ func (j journey) scanned(t *testing.T, ends outcome) (Found, error) {
 func newWorld(t *testing.T, test journey) (*world, Source) {
 	t.Helper()
 	source, retention := testSource(t, test.Config)
+	if test.ReadOnlyFolder {
+		if os.Geteuid() == 0 {
+			t.Skip("root writes in a read-only folder")
+		}
+		folder := filepath.Dir(source.ConfigPath)
+		if err := os.Chmod(folder, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
+	}
 	source.ClaudeInstalled = func() bool { return !test.ClaudeAbsent }
 	source.Paths = plainPaths(test.Gone)
 	w := &world{t: t, retention: retention, now: time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC)}

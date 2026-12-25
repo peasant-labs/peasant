@@ -616,14 +616,8 @@ func kickstartImportedEmptySessionBody(ctx context.Context, db *store.Store) kic
 // themeModeFor picks the palette mode from config, defaulting to dark when the
 // config names no (or an unknown) theme.
 func themeModeFor(cfg *config.Config) theme.Mode {
-	if cfg == nil {
-		return theme.ModeDark
-	}
-	mode, err := theme.ModeFromConfig(string(cfg.Display.Theme))
-	if err != nil {
-		return theme.ModeDark
-	}
-	return mode
+	th, _ := chosenTheme(cfg)
+	return th.Mode
 }
 
 // seedRetentionChoice initializes both copies of the draft's transient Claude

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,16 +10,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/animation"
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -27,7 +28,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/selectionfilter"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/tui/ingestprogress"
-	"github.com/peasant-labs/peasant/internal/tui/theme"
 	"github.com/spf13/cobra"
 )
 
@@ -253,6 +253,10 @@ func runHarvest(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, files
 		cmd.SilenceUsage = true
 		fmt.Fprintln(cmd.ErrOrStderr(), scopeErr.Error())
 	}
+	var canceled *harvestCanceledError
+	if errors.As(err, &canceled) {
+		return stopped(cmd.ErrOrStderr(), canceled.stoppedBy, "what was indexed so far is kept. run `peasant harvest` to continue")
+	}
 	return err
 }
 
@@ -275,16 +279,22 @@ type harvestReport func(cmd *cobra.Command, execution harvestExecution, options 
 
 // runHarvestWith runs one harvest through the production wiring and hands the
 // committed execution to report.
-func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, filesystem ingest.FileSystem, report harvestReport) error {
+func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, filesystem ingest.FileSystem, report harvestReport) (err error) {
 	// The run's start names its log file (harvest--<unix>.log).
 	startedAt := time.Now()
-	signalCtx, stopSignals := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
-	defer stopSignals()
-	ctx, cancelOperation := context.WithCancel(signalCtx)
-	defer cancelOperation()
+	ctx, stopWith := stoppable(cmd.Context())
+	defer stopWith(context.Canceled)
+	cancelOperation := func() { stopWith(&ask.InterruptedError{Signal: os.Interrupt}) }
+	// A stop can also end the run inside a step of its own, such as opening the store.
+	defer func() {
+		var canceled *harvestCanceledError
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) && !errors.As(err, &canceled) {
+			err = harvestCancellationError(err, context.Cause(ctx))
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		cmd.SilenceUsage = true
-		return harvestCancellationError(err)
+		return harvestCancellationError(err, context.Cause(ctx))
 	}
 	// resolveConfigPath, not the raw flag: reading --config directly returns its
 	// default when unset, so --config-dir was ignored and this command read a
@@ -329,7 +339,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	}
 	if err := ctx.Err(); err != nil {
 		cmd.SilenceUsage = true
-		return harvestCancellationError(err)
+		return harvestCancellationError(err, context.Cause(ctx))
 	}
 
 	// Notify the user when no config file exists.
@@ -503,6 +513,9 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		}
 		if absent {
 			skipDB = true
+			// The real run opens a store that keeps managed generations, so the
+			// forecast uses the versions that run will use.
+			pipelineOpts = append(pipelineOpts, ingest.WithHarvesterVersions(ingest.GenerationTargets(ingest.HarvesterVersionRegistry)))
 			// The notice says HOW the forecast decides, not what it will
 			// decide. With no stored row each session is classified from the
 			// stored artifacts under the output tree, so on a tree that still
@@ -532,7 +545,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	// rather than a frozen terminal. The renderer reads progState; every stage,
 	// including RECOVER, reports through it.
 	renderer := newProgressProgram(cmd.ErrOrStderr(), progState, animation.IngestAnimation(), cancelOperation)
-	renderer.theme = theme.New(themeModeFor(cfg))
+	renderer.cfg = cfg
 	if flags.jsonOutput {
 		renderer.isTTY = false
 		renderer.input = nil
@@ -671,7 +684,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	// 9. Create and run pipeline.
 	if err := ctx.Err(); err != nil {
 		cmd.SilenceUsage = true
-		return harvestCancellationError(err)
+		return harvestCancellationError(err, context.Cause(ctx))
 	}
 	pipeline, err := ingest.NewPipeline(fs, git, adapters, pipelineCfg, pipelineOpts...)
 	if err != nil {
@@ -679,7 +692,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	}
 	if err := ctx.Err(); err != nil {
 		cmd.SilenceUsage = true
-		return harvestCancellationError(err)
+		return harvestCancellationError(err, context.Cause(ctx))
 	}
 	execution := executeHarvest(ctx, pipeline, progState, renderer)
 	stopProgress()
@@ -756,7 +769,7 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 	}
 	if execution.kind == harvestCompletionCanceled {
 		cmd.SilenceUsage = true
-		return harvestCancellationError(execution.ctxErr)
+		return harvestCancellationError(execution.ctxErr, execution.stoppedBy)
 	}
 	if execution.kind == harvestCompletionFailed {
 		if ingest.DiskFull(execution.runErr) {
@@ -841,8 +854,21 @@ func printScopeWarnings(w io.Writer, result *ingest.PipelineResult, options harv
 	}
 }
 
-func harvestCancellationError(err error) error {
-	return fmt.Errorf("harvest canceled while the ingest pipeline was running: %w; rerun 'peasant harvest' to continue", err)
+// harvestCanceledError is a harvest that ended before its work was done.
+type harvestCanceledError struct {
+	err error
+	// stoppedBy is the cause of the ended context. It names the signal.
+	stoppedBy error
+}
+
+func (e *harvestCanceledError) Error() string {
+	return fmt.Sprintf("harvest canceled while the ingest pipeline was running: %v; rerun 'peasant harvest' to continue", e.err)
+}
+
+func (e *harvestCanceledError) Unwrap() error { return e.err }
+
+func harvestCancellationError(err, stoppedBy error) error {
+	return &harvestCanceledError{err: err, stoppedBy: stoppedBy}
 }
 
 func printIndexProfile(w io.Writer, profile ingest.IndexProfileSnapshot) {
@@ -1603,6 +1629,14 @@ func printSummary(w io.Writer, result *ingest.PipelineResult, verbose bool, incl
 	printSummaryWithForecast(w, result, verbose, includeActive, outputDir, configPath, sources, customPatternCount, false)
 }
 
+// sessionsInOrder sorts the sessions of a report by harness and id. The run
+// finishes them in a different order each time.
+func sessionsInOrder(sessions []ingest.SessionResult) []ingest.SessionResult {
+	return slices.SortedFunc(slices.Values(sessions), func(a, b ingest.SessionResult) int {
+		return cmp.Or(cmp.Compare(a.Harness, b.Harness), cmp.Compare(a.SessionID, b.SessionID))
+	})
+}
+
 func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbose bool, includeActive bool, outputDir string, configPath string, sources map[defaults.Harness]ingest.SourceConfig, customPatternCount int, forecast bool) {
 	// Path header.
 	fmt.Fprintf(w, "Output:  %s\n", outputDir)
@@ -1612,7 +1646,8 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 		fmt.Fprintf(w, "Config:  (using defaults)\n")
 	}
 	fmt.Fprintf(w, "Sources:\n")
-	for provider, cfg := range sources {
+	for _, provider := range slices.Sorted(maps.Keys(sources)) {
+		cfg := sources[provider]
 		if !cfg.Enabled {
 			continue
 		}
@@ -1726,27 +1761,29 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 		return sr.Failure() != nil || sr.Status != ingest.DiffUnchanged
 	}
 
+	sessions := sessionsInOrder(result.Sessions)
+
 	// Build subagent maps using ParentUUID (semantic, not path-based).
 	subagentCount := map[ingest.SessionID]int{}
 	subagentsByParent := map[ingest.SessionID][]ingest.SessionResult{}
-	for _, sr := range result.Sessions {
+	for _, sr := range sessions {
 		if sr.ParentUUID != nil && shouldPrintSession(sr) {
 			subagentCount[*sr.ParentUUID]++
 			subagentsByParent[*sr.ParentUUID] = append(subagentsByParent[*sr.ParentUUID], sr)
 		}
 	}
 
-	// Collect visible root sessions preserving original order. Unchanged rows stay
+	// Collect visible root sessions in the printed order. Unchanged rows stay
 	// out of the detail list because large warm harvests can contain thousands.
 	var rootSessions []ingest.SessionResult
 	printedRoot := map[ingest.SessionID]bool{}
-	for _, sr := range result.Sessions {
+	for _, sr := range sessions {
 		if sr.ParentUUID == nil && shouldPrintSession(sr) {
 			rootSessions = append(rootSessions, sr)
 			printedRoot[sr.SessionID] = true
 		}
 	}
-	for _, sr := range result.Sessions {
+	for _, sr := range sessions {
 		if sr.ParentUUID != nil && shouldPrintSession(sr) && !printedRoot[*sr.ParentUUID] {
 			rootSessions = append(rootSessions, sr)
 		}

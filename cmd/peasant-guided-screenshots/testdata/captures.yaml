@@ -55,12 +55,12 @@ sheets:
     kind: setup
     title: "terminal setup: first page, three steps, sessions, list, import and last page, dark theme"
     theme: dark
-    viewport: {width: 1800, height: 13100}
+    viewport: {width: 1800, height: 13670}
   - name: setup-light
     kind: setup
     title: "terminal setup: first page, three steps, sessions, list, import and last page, light theme"
     theme: light
-    viewport: {width: 1800, height: 13100}
+    viewport: {width: 1800, height: 13670}
 
 # Every state is captured in both themes and at 80x24 and 120x40.
 setup:
@@ -88,6 +88,7 @@ setup:
     - import-failed
     - done
     - done-logged-in
+    - done-skipped
   states:
     - key: welcome
       wantContains: ["welcome to peasant", "› set up in your browser", "set up here in the terminal"]
@@ -172,6 +173,10 @@ setup:
       press: [down, enter, down, enter, down, down, enter, enter, enter]
       wantContains: ["you're set up", "publish a session", "peasant village push", "finish"]
       wantAbsent: ["log in to peasant online"]
+    - key: done-skipped
+      press: [down, enter, enter, down, down, enter, enter, down, down, enter]
+      wantContains: ["you're set up", "no sessions are imported yet", "› finish", "log in to peasant online"]
+      wantAbsent: ["open your sessions", "publish a session"]
 
 completion:
   new: 2

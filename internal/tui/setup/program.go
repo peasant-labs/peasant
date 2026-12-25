@@ -808,7 +808,7 @@ func (p *Program) saveDone(m savedMsg) tea.Cmd {
 		p.leaving = false
 	}
 	if m.err != nil {
-		p.problem = firstLine(m.err)
+		p.problem = saveProblem(m.err)
 		return nil
 	}
 	if m.chosen != nil {

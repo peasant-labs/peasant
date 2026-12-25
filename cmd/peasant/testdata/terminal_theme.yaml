@@ -1,0 +1,27 @@
+# Which theme a program on the terminal starts in, and whether it asks first.
+requiredNames:
+  - a-chosen-light-theme-wins
+  - a-chosen-dark-theme-wins
+  - nothing-chosen-asks-the-terminal
+  - nothing-chosen-and-nobody-to-ask
+  - set-back-to-the-terminal
+cases:
+  - name: a-chosen-light-theme-wins
+    config: "version: 1\ndisplay:\n  theme: light\n"
+    terminal: true
+    want: light
+  - name: a-chosen-dark-theme-wins
+    config: "version: 1\ndisplay:\n  theme: dark\n"
+    terminal: true
+    want: dark
+  - name: nothing-chosen-asks-the-terminal
+    config: "version: 1\n"
+    terminal: true
+    wantAsks: true
+  - name: nothing-chosen-and-nobody-to-ask
+    config: "version: 1\n"
+    want: dark
+  - name: set-back-to-the-terminal
+    config: "version: 1\ndisplay:\n  theme: \"\"\n"
+    terminal: true
+    wantAsks: true

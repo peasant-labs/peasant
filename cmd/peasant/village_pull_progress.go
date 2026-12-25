@@ -11,7 +11,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/pull"
 	"github.com/peasant-labs/peasant/internal/tui/pullprogress"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
-	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
 
@@ -50,16 +49,6 @@ func collectivePullTerminalWidth(w io.Writer) int {
 	return width
 }
 
-// pullProgressTheme resolves the palette mode for the bulk-pull bar from
-// the loaded config, defaulting to dark when no config names a theme. The
-// bar renders in both themes; this only picks the production default.
-func pullProgressTheme(cmd *cobra.Command) theme.Theme {
-	if cfg, err := loadConfig(resolveConfigPath(cmd)); err == nil && cfg != nil {
-		return theme.New(themeModeFor(cfg))
-	}
-	return theme.New(theme.ModeDark)
-}
-
 // collectivePullProgressFloor is the minimum gap between two stderr bar
 // writes while transcripts keep landing. It follows the migrate progress
 // tracker's floor: a bulk pull of hundreds of transcripts must not fill
@@ -86,10 +75,12 @@ const collectivePullProgressFloor = 5 * time.Second
 type collectivePullProgress struct {
 	// mu guards the surface against the interrupt watcher, which paints the
 	// canceling state from its own goroutine while the loop is blocked in a pull.
-	mu         sync.Mutex
-	w          io.Writer
-	enabled    bool
-	model      pullprogress.Model
+	mu      sync.Mutex
+	w       io.Writer
+	enabled bool
+	model   pullprogress.Model
+	// themed reports that the settings name a theme (terminalColours).
+	themed     bool
 	started    time.Time
 	lastRender time.Time
 	// final is set once the cancellation is reported, so a watcher that wakes
@@ -205,7 +196,7 @@ func (p *collectivePullProgress) sinceStart() time.Duration {
 
 // renderLocked writes one panel. The caller holds p.mu.
 func (p *collectivePullProgress) renderLocked() {
-	fmt.Fprintln(p.w, p.model.View())
+	fmt.Fprintln(p.w, terminalColours(p.themed, p.model.View()))
 	p.lastRender = p.now()
 }
 

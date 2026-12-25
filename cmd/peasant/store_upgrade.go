@@ -13,6 +13,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/peasant-labs/peasant/internal/ask"
+	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -562,7 +563,7 @@ func runUpgradeWithProgressMode(cmd *cobra.Command, plan store.UpgradePlan, prog
 		}
 		return report, nil
 	}
-	report, err := runUpgradeProgressProgram(ctx, stderr, plan, options, storeUpgradeTheme(cmd), log)
+	report, err := runUpgradeProgressProgram(ctx, stderr, plan, options, displayConfig(cmd), log)
 	log.finish(report, time.Since(started), err)
 	return report, err
 }
@@ -591,16 +592,15 @@ func shouldMountUpgradeProgress(progress storeUpgradeProgressMode, terminal bool
 	return err == nil && !consentPending
 }
 
-// storeUpgradeTheme resolves the palette for the upgrade progress child from
-// the command's config without opening the store. It follows the same path as
-// the other pre-store terminal surfaces: resolveConfigPath, loadConfig, and
-// themeModeFor. A missing, unreadable, or invalid config falls back to dark,
-// the default the rest of the CLI uses.
-func storeUpgradeTheme(cmd *cobra.Command) theme.Theme {
-	if cfg, err := loadConfig(resolveConfigPath(cmd)); err == nil && cfg != nil {
-		return theme.New(themeModeFor(cfg))
+// displayConfig is the command's settings for a surface that starts before
+// the store opens and only needs to know how to draw. A missing, unreadable or
+// invalid file names no theme.
+func displayConfig(cmd *cobra.Command) *config.Config {
+	cfg, err := loadConfig(resolveConfigPath(cmd))
+	if err != nil {
+		return nil
 	}
-	return theme.New(theme.ModeDark)
+	return cfg
 }
 
 // newUpgradeProgressModel builds the production progress model. The theme is
@@ -615,14 +615,15 @@ func newUpgradeProgressModel(plan store.UpgradePlan, th theme.Theme, logPath str
 // the terminal's final block in place. Input is disabled so the terminal stays
 // in cooked mode and ctrl+c reaches the command's signal context; the model
 // has no keyboard interaction.
-func runUpgradeProgressProgram(ctx context.Context, out io.Writer, plan store.UpgradePlan, options store.UpgradeOptions, th theme.Theme, log *storeUpgradeLog) (store.UpgradeReport, error) {
+func runUpgradeProgressProgram(ctx context.Context, out io.Writer, plan store.UpgradePlan, options store.UpgradeOptions, cfg *config.Config, log *storeUpgradeLog) (store.UpgradeReport, error) {
+	th, chosen := chosenTheme(cfg)
 	model := newUpgradeProgressModel(plan, th, discovery.ShortenPath(log.Path()))
 	if file, ok := out.(*os.File); ok {
 		if width, height, err := term.GetSize(int(file.Fd())); err == nil {
 			model.SetSize(width, height)
 		}
 	}
-	program := tea.NewProgram(upgradeProgramModel{child: model},
+	program := tea.NewProgram(upgradeProgramModel{child: model, themed: chosen},
 		tea.WithOutput(out),
 		tea.WithInput(nil),
 		tea.WithFPS(progressProgramFPS),
@@ -675,6 +676,8 @@ var _ io.Writer = upgradeProgramNoticeWriter{}
 // only forwards messages and quits once the final report is applied.
 type upgradeProgramModel struct {
 	child upgradeprogress.Model
+	// themed reports that the settings name a theme (terminalColours).
+	themed bool
 }
 
 func (m upgradeProgramModel) Init() tea.Cmd { return m.child.Init() }
@@ -690,7 +693,9 @@ func (m upgradeProgramModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 
 // View ends in an empty row: when the program stops, Bubble Tea clears the last
 // row of an inline view and leaves the cursor on it.
-func (m upgradeProgramModel) View() tea.View { return tea.NewView(m.child.View() + "\n") }
+func (m upgradeProgramModel) View() tea.View {
+	return tea.NewView(terminalColours(m.themed, m.child.View()) + "\n")
+}
 
 var _ tea.Model = upgradeProgramModel{}
 

@@ -257,7 +257,9 @@ func runVillageTranscriptsPullCollectives(ctx context.Context, cmd *cobra.Comman
 	// Nothing here wipes the panel. The bar and its final footer are the ending
 	// state: a user who looks back after a cancelled run must still find them on
 	// the terminal, so every write appends and the last one to land stays.
-	progress := newCollectivePullProgress(cmd.ErrOrStderr(), flags.JSON, pullProgressTheme(cmd))
+	th, themed := chosenTheme(displayConfig(cmd))
+	progress := newCollectivePullProgress(cmd.ErrOrStderr(), flags.JSON, th)
+	progress.themed = themed
 	progress.SetTotal(len(listed))
 
 	// Paint the canceling state the moment the interrupt arrives, while the

@@ -22,6 +22,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/peasant-labs/peasant/internal/animation"
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/clicontract"
@@ -34,6 +35,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/tui/termtheme"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/redact"
@@ -581,12 +583,15 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						wizLicenseCfg, wizLicenseRun = push.CollectiveAudience(cfg, runCfg)
 					}
 					wizardIDs, wizErr := runPushWizard(
-						ctx, db, theme.New(themeModeFor(cfg)),
+						ctx, db, cfg,
 						wizQuery, runCfg.Selection,
 						push.NewPublishedTurns(storedSessionEntries(ctx, db), pushRedactor),
 						func(sessionIDs []string) (int, error) { return push.CountUnreadParts(ctx, db, sessionIDs) },
 						push.NewLicenseChoice(wizLicenseRun, wizLicenseCfg),
 					)
+					if ask.Interrupted(wizErr) {
+						return stopped(cmd.ErrOrStderr(), wizErr, "nothing was published")
+					}
 					if wizErr != nil {
 						return wizErr
 					}
@@ -2408,12 +2413,14 @@ func pushWizardEnabled(dryRun, jsonOutput, isTTY, nonInteractive, lastGood, expl
 
 // runPushWizard is a thin TTY wrapper over buildPushWizardSessions: it builds the
 // selection-aware session list, runs the interactive BubbleTea program, and
-// returns the session IDs the user confirmed for push (nil if cancelled, empty
-// slice if there was nothing to show).
+// returns the session IDs the user confirmed for push (nil if they did not, empty
+// slice if there was nothing to show). Every session starts out selected, so a
+// selection counts only once the user confirmed it. A picker a signal ended
+// returns an *ask.InterruptedError.
 func runPushWizard(
 	ctx context.Context,
 	db publicationWizardStore,
-	th theme.Theme,
+	cfg *config.Config,
 	q push.PushCandidateQuery,
 	selection *push.SessionSelection,
 	turns push.PublishedTurnsFunc,
@@ -2429,16 +2436,16 @@ func runPushWizard(
 		return []string{}, nil
 	}
 
-	model := push.NewPushWizard(th, wizSessions, turns, license).WithUnreadParts(unread)
-	p := tea.NewProgram(model)
-	finalModel, err := p.Run()
+	finalModel, err := runProgram(ctx, themedModel(cfg, terminalAnswers(), func(th theme.Theme) tea.Model {
+		return push.NewPushWizard(th, wizSessions, turns, license).WithUnreadParts(unread)
+	}))
 	if err != nil {
 		return nil, fmt.Errorf("push wizard: %w", err)
 	}
 
-	result := finalModel.(push.PushWizardModel)
-	if result.Quitting() {
-		return nil, nil // user cancelled
+	result := termtheme.Unwrap(finalModel).(push.PushWizardModel)
+	if !result.Confirmed() {
+		return nil, nil
 	}
 
 	return result.SelectedSessionIDs(), nil

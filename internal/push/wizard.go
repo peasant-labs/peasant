@@ -257,9 +257,6 @@ func publishableSessionCount(sessions []PushWizardSession) int {
 // Confirmed returns true if the user confirmed the push.
 func (m PushWizardModel) Confirmed() bool { return m.confirmed }
 
-// Quitting returns true if the user cancelled.
-func (m PushWizardModel) Quitting() bool { return m.quitting }
-
 // SelectedSessionIDs returns the session IDs that the user approved for push.
 // Locked (withheld branch-conflict) sessions are never returned.
 func (m PushWizardModel) SelectedSessionIDs() []string {

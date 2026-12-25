@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"errors"
@@ -556,10 +557,8 @@ func TestShouldMountUpgradeProgress(t *testing.T) {
 }
 
 // TestStoreUpgradeThemeFromConfig is the production-wiring test for the
-// inline upgrade child's palette: the same resolveConfigPath/loadConfig/
-// themeModeFor path the rest of the CLI uses picks the theme before the store
-// opens, a configured light theme reaches the production model, and an absent
-// or malformed config falls back to dark.
+// inline upgrade child's palette: a theme the config names reaches the mounted
+// model, and without one the text carries no colours of its own.
 func TestStoreUpgradeThemeFromConfig(t *testing.T) {
 	fixtures := loadUpgradeProgressFixtures(t)
 	plan := store.UpgradePlan{From: 69, To: 70, StoreBytes: 1 << 20, Steps: []store.UpgradeStep{{
@@ -579,26 +578,24 @@ func TestStoreUpgradeThemeFromConfig(t *testing.T) {
 			if err := cmd.Flags().Set("config", path); err != nil {
 				t.Fatal(err)
 			}
-			got := storeUpgradeTheme(cmd)
-			want, err := theme.ModeFromConfig(c.Want)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.Mode != want {
-				t.Fatalf("resolved theme = %q, want %q", got.Mode, want)
-			}
-			production := newUpgradeProgressModel(plan, got, "")
-			production.SetSize(80, 24)
-			explicit := upgradeprogress.New(upgradeprogress.Options{Theme: theme.New(want), Plan: plan})
+			th, chosen := chosenTheme(displayConfig(cmd))
+			child := newUpgradeProgressModel(plan, th, "")
+			child.SetSize(80, 24)
+			view := strings.TrimSuffix(upgradeProgramModel{child: child, themed: chosen}.View().Content, "\n")
+			explicit := upgradeprogress.New(upgradeprogress.Options{Theme: theme.New(theme.Mode(cmp.Or(c.Want, "dark"))), Plan: plan})
 			explicit.SetSize(80, 24)
-			if view := production.View(); view != explicit.View() {
-				t.Fatalf("the production model did not render in the resolved %q palette", want)
+			want := explicit.View()
+			if c.Want == "" {
+				want = ansi.Strip(want)
 			}
-			switch want {
+			if view != want {
+				t.Fatalf("mounted view = %q, want %q", view, want)
+			}
+			switch theme.Mode(c.Want) {
 			case theme.ModeLight:
-				lightView = production.View()
+				lightView = view
 			case theme.ModeDark:
-				darkView = production.View()
+				darkView = view
 			}
 		})
 	}

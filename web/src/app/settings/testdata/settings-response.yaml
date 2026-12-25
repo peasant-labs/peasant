@@ -399,8 +399,9 @@ settings:
   - key: display.theme
     kind: choice
     value: null
-    effective: dark
+    effective: ""
     options:
+      - ""
       - dark
       - light
     editable: true

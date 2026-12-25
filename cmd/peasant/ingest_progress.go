@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/peasant-labs/peasant/internal/animation"
+	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/tui/harvestprogress"
 	"github.com/peasant-labs/peasant/internal/tui/ingestprogress"
@@ -33,12 +34,13 @@ import (
 //	r.Wait()            // blocks until renderer goroutine exits
 //	r.Clear()           // erase progress lines before printing final summary
 type progressProgram struct {
-	w            io.Writer
-	input        io.Reader
-	state        *ingest.ProgressState
-	anim         *animation.Animation
-	isTTY        bool
-	theme        theme.Theme
+	w     io.Writer
+	input io.Reader
+	state *ingest.ProgressState
+	anim  *animation.Animation
+	isTTY bool
+	// cfg names the theme, or leaves it to the terminal.
+	cfg          *config.Config
 	wg           sync.WaitGroup
 	cancel       context.CancelFunc
 	errMu        sync.Mutex
@@ -70,18 +72,20 @@ const (
 )
 
 type harvestExecution struct {
-	kind     harvestCompletionKind
-	result   *ingest.PipelineResult
-	runErr   error
-	ctxErr   error
-	uiErr    error
-	at       time.Time
-	snapshot map[ingest.Stage]ingest.StageProgress
+	kind   harvestCompletionKind
+	result *ingest.PipelineResult
+	runErr error
+	ctxErr error
+	// stoppedBy is the cause of the ended context, when one ended the run.
+	stoppedBy error
+	uiErr     error
+	at        time.Time
+	snapshot  map[ingest.Stage]ingest.StageProgress
 }
 
 func executeHarvest(ctx context.Context, pipeline harvestPipeline, progress *ingest.ProgressState, program harvestProgressProgram) harvestExecution {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return harvestExecution{kind: harvestCompletionCanceled, ctxErr: ctxErr, at: time.Now(), snapshot: progress.Snapshot()}
+		return harvestExecution{kind: harvestCompletionCanceled, ctxErr: ctxErr, stoppedBy: context.Cause(ctx), at: time.Now(), snapshot: progress.Snapshot()}
 	}
 	// The caller starts the renderer before this call so pre-store work (the
 	// upgrade pass, the store open) is already visible; this stage only runs the
@@ -101,7 +105,7 @@ func executeHarvest(ctx context.Context, pipeline harvestPipeline, progress *ing
 	}
 	program.Finish(ingestprogress.FinalMsg{At: completedAt, Snapshot: snapshot, Outcome: finalOutcome})
 	program.Wait()
-	return harvestExecution{kind: kind, result: result, runErr: runErr, ctxErr: ctxErr, uiErr: program.Err(), at: completedAt, snapshot: snapshot}
+	return harvestExecution{kind: kind, result: result, runErr: runErr, ctxErr: ctxErr, stoppedBy: context.Cause(ctx), uiErr: program.Err(), at: completedAt, snapshot: snapshot}
 }
 
 const progressProgramFPS = 24
@@ -127,7 +131,6 @@ func newProgressProgram(w io.Writer, state *ingest.ProgressState, anim *animatio
 		state:        state,
 		anim:         anim,
 		isTTY:        isTTY,
-		theme:        theme.New(theme.ModeDark),
 		finish:       make(chan ingestprogress.FinalMsg, 1),
 		programReady: make(chan struct{}),
 		runDone:      make(chan struct{}),
@@ -155,9 +158,8 @@ func (r *progressProgram) Run(ctx context.Context) {
 		<-r.finish
 		return
 	}
-	model := r.newModel(ctx, time.Now())
 	program := tea.NewProgram(
-		model,
+		r.themedModel(ctx, time.Now()),
 		tea.WithOutput(r.w),
 		tea.WithInput(r.input),
 		tea.WithFPS(progressProgramFPS),
@@ -213,8 +215,19 @@ func (r *progressProgram) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (r *progressProgram) newModel(ctx context.Context, startedAt time.Time) harvestprogress.Model {
-	return harvestprogress.New(harvestprogress.Options{Progress: r.state, Theme: r.theme, Animation: r.anim, StartedAt: startedAt, Cancel: r.cancel, ContextErr: ctx.Err})
+// themedModel is the model in the theme for this terminal. The terminal can be
+// asked only when this program also reads its input.
+func (r *progressProgram) themedModel(ctx context.Context, startedAt time.Time) tea.Model {
+	asks := r.input != nil && !dumbTerminal()
+	model := themedModel(r.cfg, asks, func(th theme.Theme) tea.Model { return r.newModel(ctx, startedAt, th) })
+	if _, chosen := chosenTheme(r.cfg); chosen || asks {
+		return model
+	}
+	return unaskedModel{model}
+}
+
+func (r *progressProgram) newModel(ctx context.Context, startedAt time.Time, th theme.Theme) harvestprogress.Model {
+	return harvestprogress.New(harvestprogress.Options{Progress: r.state, Theme: th, Animation: r.anim, StartedAt: startedAt, Cancel: r.cancel, ContextErr: ctx.Err})
 }
 
 // Finish publishes the command-owned final outcome. Cancellation alone must not

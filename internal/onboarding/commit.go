@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/filelock"
 	"github.com/peasant-labs/schema"
 )
 
@@ -138,7 +139,8 @@ type CommitFailure uint8
 
 const (
 	CommitFailureUnknown CommitFailure = iota
-	// CommitFailureLock means the configuration lock was not taken in time.
+	// CommitFailureLock means another writer held the configuration lock until
+	// the deadline.
 	CommitFailureLock
 	// CommitFailureRead means the file on disk could not be read, holds more than
 	// one document, or does not parse.
@@ -149,7 +151,8 @@ const (
 	// CommitFailureChanged means the file changed again after the commit
 	// recomputed against it once.
 	CommitFailureChanged
-	// CommitFailureWrite means the atomic replacement failed.
+	// CommitFailureWrite means the file could not be written: its folder or its
+	// lock file refused, or the atomic replacement failed.
 	CommitFailureWrite
 )
 
@@ -231,6 +234,9 @@ func (d *Draft) Commit(ctx context.Context, in CommitInput) (result CommitResult
 	}
 	handle, err := config.OpenConfigFile(d.path, in.LockDeadline)
 	if err != nil {
+		if !filelock.IsDeadline(err) {
+			return CommitResult{}, commitFailure(CommitFailureWrite, err)
+		}
 		return CommitResult{}, commitFailure(CommitFailureLock, err)
 	}
 	defer func() {

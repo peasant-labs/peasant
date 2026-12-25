@@ -1,0 +1,46 @@
+# A run that is told to stop ends every stage it leaves. before is what the last
+# picture showed; after is what the run says once it has ended. A tick may only
+# stand beside a stage that was finished.
+requiredNames:
+  - a-stage-cut-short
+  - a-stage-that-counts-nothing
+  - a-stage-finished-before-the-stop
+  - a-stage-that-finished-while-stopping
+  - a-stage-that-failed
+  - a-stage-that-never-began
+  - a-run-nobody-stopped
+cases:
+  - name: a-stage-cut-short
+    stopped: true
+    before: {started: true, done: 100, total: 704}
+    after: {started: true, ended: true, done: 116, total: 704}
+    want: "● extract+write"
+  - name: a-stage-that-counts-nothing
+    stopped: true
+    before: {started: true}
+    after: {started: true, ended: true}
+    want: "○ extract+write"
+  - name: a-stage-finished-before-the-stop
+    stopped: true
+    before: {started: true, ended: true}
+    after: {started: true, ended: true}
+    want: "✓ extract+write"
+  - name: a-stage-that-finished-while-stopping
+    stopped: true
+    before: {started: true, done: 703, total: 704}
+    after: {started: true, ended: true, done: 704, total: 704}
+    want: "✓ extract+write"
+  - name: a-stage-that-failed
+    stopped: true
+    before: {started: true, done: 1, total: 4}
+    after: {started: true, ended: true, hasErr: true, done: 2, total: 4}
+    want: "✗ extract+write"
+  - name: a-stage-that-never-began
+    stopped: true
+    before: {}
+    after: {}
+    want: "○ extract+write"
+  - name: a-run-nobody-stopped
+    before: {started: true, done: 3, total: 4}
+    after: {started: true, ended: true, done: 3, total: 4}
+    want: "✓ extract+write"

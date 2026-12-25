@@ -441,7 +441,7 @@ type DaemonConfig struct {
 type Theme string
 
 const (
-	// ThemeDark selects dark terminal colors. This is the default.
+	// ThemeDark selects dark terminal colors.
 	ThemeDark Theme = "dark"
 	// ThemeLight selects light terminal colors.
 	ThemeLight Theme = "light"
@@ -458,11 +458,10 @@ var AllThemes = []Theme{ThemeDark, ThemeLight}
 
 // DisplayConfig controls terminal rendering preferences for the TUI.
 type DisplayConfig struct {
-	// Theme selects dark or light terminal colors. Empty is accepted by
-	// validate() the same way Selection.Mode's empty is - BaseConfig already
-	// sets ThemeDark, so an explicit config.yaml only needs to name this key
-	// to override it, never to satisfy it.
-	Theme Theme `yaml:"theme"`
+	// Theme selects dark or light terminal colors. Empty means nobody chose:
+	// the terminal's own background decides. It is left out of a saved file
+	// while empty, so a theme in the file is always one a person picked.
+	Theme Theme `yaml:"theme,omitempty"`
 }
 
 // SelectionMode controls how the ingest pipeline selects sessions.
@@ -562,7 +561,7 @@ type Config struct {
 	Daemon    DaemonConfig    `yaml:"daemon"`
 	Push      PushConfig      `yaml:"push"`
 	Selection SelectionConfig `yaml:"selection"`
-	Display   DisplayConfig   `yaml:"display"`
+	Display   DisplayConfig   `yaml:"display,omitempty"`
 	// Write carries the write.* budgets the ingest pipeline enforces
 	// (batch bounds, per-worker buffers, staged-memory caps, and the
 	// flush interval). Unset knobs take the shipped defaults at the
@@ -756,9 +755,6 @@ func BaseConfig() *Config {
 		Selection: SelectionConfig{
 			Mode:                  SelectionModeAll,
 			AutoIngestNewBranches: true,
-		},
-		Display: DisplayConfig{
-			Theme: ThemeDark,
 		},
 		// The write budgets resolve to the shipped defaults at load: scalar
 		// knobs are filled here, and the staged-memory cap (which depends on

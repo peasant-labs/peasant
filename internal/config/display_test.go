@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
@@ -67,34 +69,59 @@ func TestTheme_IsValid(t *testing.T) {
 	}
 }
 
-func TestBaseConfig_DisplayThemeDefaultsToDark(t *testing.T) {
-	t.Parallel()
-	cfg := config.BaseConfig()
-	if cfg.Display.Theme != config.ThemeDark {
-		t.Fatalf("BaseConfig().Display.Theme = %q, want %q", cfg.Display.Theme, config.ThemeDark)
-	}
-}
+//go:embed testdata/theme_saves.yaml
+var themeSavesYAML []byte
 
-func TestParse_MissingDisplaySectionKeepsBaseConfigDefault(t *testing.T) {
+// TestSavingAnotherSettingKeepsTheTheme checks that a save neither adds nor
+// changes a theme. A theme in the file has to mean a person picked it, because
+// it wins over what the terminal says.
+func TestSavingAnotherSettingKeepsTheTheme(t *testing.T) {
 	t.Parallel()
-	// A config.yaml written before this feature existed has no "display:"
-	// key at all. Parse starts from BaseConfig() and unmarshals onto it, so
-	// an absent key must leave the preset default untouched rather than
-	// zeroing it.
-	cfg, err := config.Parse([]byte("version: 1\n"))
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
+	var fixture struct {
+		RequiredNames []string `yaml:"requiredNames"`
+		Cases         []struct {
+			Name      string `yaml:"name"`
+			File      string `yaml:"file"`
+			Want      string `yaml:"want"`
+			WantError string `yaml:"wantError"`
+		} `yaml:"cases"`
 	}
-	if cfg.Display.Theme != config.ThemeDark {
-		t.Fatalf("Parse of a config with no display section: Display.Theme = %q, want default %q", cfg.Display.Theme, config.ThemeDark)
+	if err := testutil.DecodeNamedFixtureYAML(themeSavesYAML, &fixture); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestParse_RejectsUnknownDisplayTheme(t *testing.T) {
-	t.Parallel()
-	_, err := config.Parse([]byte("version: 1\ndisplay:\n  theme: solarized\n"))
-	if err == nil || !strings.Contains(err.Error(), "unknown display.theme") {
-		t.Fatalf("error = %v, want rejection of an unknown display.theme", err)
+	for _, c := range fixture.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := config.Parse([]byte(c.File))
+			if c.WantError != "" {
+				if err == nil || !strings.Contains(err.Error(), c.WantError) {
+					t.Fatalf("Parse error = %v, want %q", err, c.WantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			cfg.Push.License = config.LicenseCCBY
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := config.SaveAtomic(path, cfg); err != nil {
+				t.Fatalf("SaveAtomic: %v", err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var saved struct {
+				Display map[string]string `yaml:"display"`
+			}
+			if err := yaml.Unmarshal(raw, &saved); err != nil {
+				t.Fatal(err)
+			}
+			theme, written := saved.Display["theme"]
+			if theme != c.Want || written != (c.Want != "") || (c.Want == "" && saved.Display != nil) {
+				t.Errorf("the saved display section is %v, want theme %q", saved.Display, c.Want)
+			}
+		})
 	}
 }
 

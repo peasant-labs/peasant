@@ -14,6 +14,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/tui/kickstart"
 	"github.com/peasant-labs/peasant/internal/tui/kit"
 	"github.com/peasant-labs/peasant/internal/tui/settings"
+	"github.com/peasant-labs/peasant/internal/tui/termtheme"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 )
 
@@ -150,22 +151,27 @@ func buildConfigCommand(deps configCommandDeps) *cobra.Command {
 					configPath)
 			}
 
-			registry := kickstart.BuildRegistry(kickstart.Options{
-				Source:                discovery.source,
-				VillageConnected:      loaded.Village.Connected,
-				ClaudeSessionsPresent: claudeSessionsPresent(discovery.inventory),
-			})
-			screen := settings.NewScreen(theme.New(themeModeFor(loaded)), registry, draft)
-			if err := screen.Err(); err != nil {
+			screenIn := func(th theme.Theme) settings.Screen {
+				return settings.NewScreen(th, kickstart.BuildRegistry(kickstart.Options{
+					Source:                discovery.source,
+					VillageConnected:      loaded.Village.Connected,
+					ClaudeSessionsPresent: claudeSessionsPresent(discovery.inventory),
+				}), draft)
+			}
+			// A screen that cannot be mounted is refused before the terminal is
+			// taken. The theme plays no part in that.
+			if err := screenIn(theme.New(theme.ModeDark)).Err(); err != nil {
 				return err
 			}
 			model := &configScreenModel{
-				screen:     screen,
 				draft:      draft,
 				retention:  retentionFile,
 				configPath: configPath,
 			}
-			final, err := deps.run(model)
+			final, err := deps.run(themedModel(loaded, terminalAnswers(), func(th theme.Theme) tea.Model {
+				model.screen = screenIn(th)
+				return model
+			}))
 			if err != nil {
 				return fmt.Errorf(
 					"run config editor for %q: %w.\n"+
@@ -177,8 +183,10 @@ func buildConfigCommand(deps configCommandDeps) *cobra.Command {
 						"fix: inspect both named files, repair the terminal error, and retry peasant config.",
 					configPath, err)
 			}
-			if returned, ok := final.(*configScreenModel); ok {
-				model = returned
+			if final != nil {
+				if returned, ok := termtheme.Unwrap(final).(*configScreenModel); ok {
+					model = returned
+				}
 			}
 			if model.err != nil {
 				return model.err

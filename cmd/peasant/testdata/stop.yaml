@@ -1,0 +1,40 @@
+# Commands that a person or the system stops while they work. The whole output
+# is one line that says what holds now, and the exit status names the signal.
+requiredNames:
+  - ctrl-c-in-harvest
+  - terminate-in-harvest
+  - ctrl-c-in-harvest-index
+  - ctrl-c-in-a-json-harvest
+  - ctrl-c-in-login
+  - terminate-in-login
+cases:
+  - name: ctrl-c-in-harvest
+    args: [harvest]
+    signal: interrupt
+    want: "\nstopped. what was indexed so far is kept. run `peasant harvest` to continue.\n"
+    wantExit: 130
+  - name: terminate-in-harvest
+    args: [harvest]
+    signal: terminate
+    want: "\nstopped. what was indexed so far is kept. run `peasant harvest` to continue.\n"
+    wantExit: 143
+  - name: ctrl-c-in-harvest-index
+    args: [harvest, index]
+    signal: interrupt
+    want: "\nstopped. what was indexed so far is kept. run `peasant harvest` to continue.\n"
+    wantExit: 130
+  - name: ctrl-c-in-a-json-harvest
+    args: [harvest, --json]
+    signal: interrupt
+    want: "\nstopped. what was indexed so far is kept. run `peasant harvest` to continue.\n"
+    wantExit: 130
+  - name: ctrl-c-in-login
+    args: [village, login]
+    signal: interrupt
+    want: "\nstopped. nothing was changed.\n"
+    wantExit: 130
+  - name: terminate-in-login
+    args: [village, login]
+    signal: terminate
+    want: "\nstopped. nothing was changed.\n"
+    wantExit: 143
