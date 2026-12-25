@@ -199,7 +199,7 @@ func piLocalDetail(t *testing.T, sandbox disposableSandbox, sessionID string) *s
 	piNoError(t, err)
 	detail, err := transcript.SessionToDetailValidated(session)
 	piNoError(t, err)
-	exported, err := export.ExportSession(t.Context(), db, &ingest.OSFileSystem{}, sessionID)
+	exported, err := export.ExportSessionWithOptions(t.Context(), db, &ingest.OSFileSystem{}, sessionID, export.Options{FullText: true})
 	piNoError(t, err)
 	piEqual(t, detail.Turns, exported.Turns)
 	piEqual(t, detail.NativeMetadata, exported.NativeMetadata)

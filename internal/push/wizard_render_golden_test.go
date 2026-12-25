@@ -27,8 +27,8 @@ import (
 var wizardRenderData []byte
 
 const (
-	expectedWizardRenderCaseCount      = 15
-	expectedWizardRenderAssertionCount = 8
+	expectedWizardRenderCaseCount      = 19
+	expectedWizardRenderAssertionCount = 10
 )
 
 // wizardRenderState is the closed set of screens the goldens capture.
@@ -48,14 +48,17 @@ const (
 	// of the top-of-page capture.
 	wizardRenderConsentScrolled wizardRenderState = "consent-scrolled"
 	wizardRenderReceipt         wizardRenderState = "receipt"
-	wizardRenderHelp            wizardRenderState = "help"
+	// The two pages that say how many parts peasant can't read are left out.
+	wizardRenderConsentUnread wizardRenderState = "consent-unread"
+	wizardRenderReceiptUnread wizardRenderState = "receipt-unread"
+	wizardRenderHelp          wizardRenderState = "help"
 )
 
 func (s wizardRenderState) valid() bool {
 	switch s {
 	case wizardRenderStart, wizardRenderSelection, wizardRenderSessionPreview,
 		wizardRenderEmptyPreview, wizardRenderConsent, wizardRenderConsentScrolled,
-		wizardRenderReceipt, wizardRenderHelp:
+		wizardRenderReceipt, wizardRenderConsentUnread, wizardRenderReceiptUnread, wizardRenderHelp:
 		return true
 	default:
 		return false
@@ -170,6 +173,9 @@ func loadWizardRenderDoc(t *testing.T) wizardRenderDoc {
 	return doc
 }
 
+// twoPerSession counts two unread parts in every selected session.
+func twoPerSession(sessionIDs []string) (int, error) { return 2 * len(sessionIDs), nil }
+
 // buildWizardScreen drives the real model through the real Update loop into one
 // state and returns it ready to render.
 func buildWizardScreen(t *testing.T, c wizardRenderCase) PushWizardModel {
@@ -199,6 +205,10 @@ func buildWizardScreen(t *testing.T, c wizardRenderCase) PushWizardModel {
 		return pressKey(pressKey(acceptStart(m), keyEnter()), keyRune('G'))
 	case wizardRenderReceipt:
 		return pressKey(pressKey(acceptStart(m), keyEnter()), keyEnter())
+	case wizardRenderConsentUnread:
+		return pressKey(acceptStart(m.WithUnreadParts(twoPerSession)), keyEnter())
+	case wizardRenderReceiptUnread:
+		return pressKey(pressKey(acceptStart(m.WithUnreadParts(twoPerSession)), keyEnter()), keyEnter())
 	case wizardRenderHelp:
 		return pressKey(acceptStart(m), keyRune('?'))
 	default:

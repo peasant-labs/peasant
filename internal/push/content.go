@@ -87,19 +87,32 @@ func BuildPublishTranscriptContent(
 	emit schema.PushContractVersion,
 	fields config.PushFieldVisibility,
 	origin sessionorigin.Origin,
+	unreadParts int,
 ) (schema.TranscriptContent, error) {
 	if committedDetail == nil {
 		content, err := BuildTranscriptContentValidated(meta, entries, emit, fields, origin)
 		if err == nil {
+			markUnreadParts(content.SessionDetail, unreadParts)
 			mirrorInterpretationDiagnostics(meta, content.SessionDetail)
 		}
 		return content, err
 	}
 	detail := cloneSessionDetail(committedDetail)
+	markUnreadParts(&detail, unreadParts)
 	publishDetailImages(&detail)
 	applyPublishConsentOverlay(&detail, meta, fields)
 	mirrorInterpretationDiagnostics(meta, &detail)
 	return BuildTranscriptContentFromDetail(&detail, emit, origin), nil
+}
+
+// markUnreadParts states on the published detail that peasant did not read all
+// of the session. diagnostics.partial is the mark the contract has for it; the
+// contract has no field for the place or the count, so the review states the
+// count before the person publishes.
+func markUnreadParts(detail *schema.SessionDetailPayload, unreadParts int) {
+	if unreadParts > 0 {
+		detail.Diagnostics = &schema.InterpretationDiagnostics{Partial: true}
+	}
 }
 
 // Only the built, selected content may supply interpretation partial state.
@@ -236,39 +249,14 @@ func RedactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.Se
 		profiled.rec.Count(perf.CounterRedactionEntriesScanned, int64(len(entries)), perf.UnitCount, nil)
 	}
 	defer observeRedactionDocument(redactor, &err, redactionEntriesValidation)
-	entries = append([]schema.SessionEntry(nil), entries...)
-	unknown := make(map[int][]ingest.RetainedUnknown)
-	for i := range entries {
-		records, err := ingest.RetainedUnknownOf(entries[i])
-		if err != nil {
-			return nil, err
-		}
-		if len(records) == 0 {
-			continue
-		}
-		for j := range records {
-			records[j].Kind, records[j].Namespace, err = redactRetainedLabels(records[j].Kind, records[j].Namespace, redactor)
-			if err != nil {
-				return nil, err
-			}
-			payload, err := redactRetainedJSON(string(records[j].Payload), redactor, 0)
-			if err != nil {
-				return nil, err
-			}
-			records[j].Payload = json.RawMessage(payload)
-		}
-		unknown[i] = records
-		var extra map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(*entries[i].Extra), &extra); err != nil {
-			return nil, err
-		}
-		delete(extra, "retainedUnknown")
-		encoded, err := json.Marshal(extra)
-		if err != nil {
-			return nil, err
-		}
-		text := string(encoded)
-		entries[i].Extra = &text
+	// Whoever asks for publishable entries gets none of the parts peasant could
+	// not read, also a caller that did not come through LoadPublicationInput.
+	entries, _, err = ingest.LeaveOutUnreadParts(entries)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return entries, nil
 	}
 	protected := make(map[int]*string)
 	for i := range entries {
@@ -331,11 +319,6 @@ func RedactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.Se
 		for i, extra := range protected {
 			entries[i].Extra = extra
 		}
-		for i, records := range unknown {
-			if err := ingest.AttachRetainedUnknown(&entries[i], records); err != nil {
-				return nil, err
-			}
-		}
 		return entries, nil
 	}
 	// Every other Extra is redacted as the JSON document it is, and kept out
@@ -366,8 +349,8 @@ func RedactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.Se
 	var redactedEntries []schema.SessionEntry
 	if err := json.Unmarshal(redactedRaw, &redactedEntries); err != nil {
 		return nil, fmt.Errorf(
-			"redact transcript entries for publication: the redacted entries could not be read back as entries: %w. "+
-				"This ran in internal/push.RedactEntries, between redaction and upload, so nothing was published. It "+
+			"redact transcript entries for publication: the redacted entries could not be read back as entries: %w; nothing uploaded. "+
+				"This ran in internal/push.RedactEntries, between redaction and upload. It "+
 				"means the redactor returned something that is no longer a valid entry list, which would otherwise be "+
 				"published as the transcript's content layer. Report this with the session id from the line above; the "+
 				"push can be retried, but it will fail the same way until the rule that reshaped the document is fixed",
@@ -391,11 +374,6 @@ func RedactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.Se
 				return nil, err
 			}
 			redactedEntries[index].Extra = restored
-		}
-	}
-	for i, records := range unknown {
-		if err := ingest.AttachRetainedUnknown(&redactedEntries[i], records); err != nil {
-			return nil, err
 		}
 	}
 	return redactedEntries, nil
@@ -492,6 +470,53 @@ func redactJSONDocumentWithInputCap(redactor redact.JSONRedactor, document []byt
 	return encoded, nil
 }
 
+// RedactDocument redacts every string value of a value through the same
+// fail-closed round trip the published parts use, and returns it as the same
+// type. `peasant export` runs what it writes through it, so a file and a
+// publication hide the same things. what names the value in a refusal. A nil
+// redactor is refused: a caller that wants the full text must not call this.
+func RedactDocument[T any](value T, redactor redact.JSONRedactor, what string, inputCapBytes int) (T, error) {
+	var redacted T
+	if redactor == nil {
+		return redacted, fmt.Errorf("redact the %s: no redactor was given; nothing was written; build one with redact.NewRedactor and retry", what)
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return redacted, fmt.Errorf("redact the %s: encode it: %w", what, err)
+	}
+	encoded, err := redactJSONDocumentWithInputCap(redactor, raw, what, inputCapBytes)
+	if err != nil {
+		return redacted, err
+	}
+	if err := json.Unmarshal(encoded, &redacted); err != nil {
+		var zero T
+		return zero, fmt.Errorf("redact the %s: a redaction rule changed its shape: %w; nothing was written; correct the rule so it only rewrites text", what, err)
+	}
+	return redacted, nil
+}
+
+// RedactSessionDetail redacts a whole session detail and keeps the exact
+// observed models, as the published transcript does. The caller redacts
+// retainedUnknown itself, because each payload is a JSON document in a string.
+func RedactSessionDetail(detail schema.SessionDetailPayload, redactor redact.JSONRedactor, inputCapBytes int) (schema.SessionDetailPayload, error) {
+	redacted, err := RedactDocument(detail, redactor, "session detail", inputCapBytes)
+	if err != nil {
+		return schema.SessionDetailPayload{}, err
+	}
+	if len(redacted.EarlierHistory) != len(detail.EarlierHistory) {
+		return schema.SessionDetailPayload{}, transcriptShapeRedactionError("earlier history sections changed")
+	}
+	if err := restoreObservedModels(detail.Turns, redacted.Turns); err != nil {
+		return schema.SessionDetailPayload{}, err
+	}
+	for i := range detail.EarlierHistory {
+		if err := restoreObservedModels(detail.EarlierHistory[i].Turns, redacted.EarlierHistory[i].Turns); err != nil {
+			return schema.SessionDetailPayload{}, err
+		}
+	}
+	return redacted, nil
+}
+
 // marshalTranscriptContent builds and serializes the structured push body at the
 // negotiated emit contract version, REDACTED at the level the push applies.
 //
@@ -549,14 +574,8 @@ func marshalBuiltTranscriptContent(content schema.TranscriptContent, redactor re
 // passes defaults.PushRedactionInputCapBytes and defaults.PushTranscriptDocumentCapBytes,
 // so this seam changes no production boundary.
 func marshalBuiltTranscriptContentWithPolicy(content schema.TranscriptContent, redactor redact.JSONRedactor, inputLimitBytes, outputLimitBytes int) (_ []byte, err error) {
-	// Embedded JSON is text on the public wire. Redact its decoded string
-	// tokens separately, preserving number literals and the capture's coordinates.
-	var retained []schema.RetainedUnknownRecord
-	if content.SessionDetail != nil {
-		retained, err = redactRetainedRecords(content.SessionDetail.RetainedUnknown, redactor)
-		if err != nil {
-			return nil, err
-		}
+	if content.SessionDetail != nil && len(content.SessionDetail.RetainedUnknown) > 0 {
+		return nil, unreadPartsError(len(content.SessionDetail.RetainedUnknown))
 	}
 	b, err := json.Marshal(content)
 	if err != nil {
@@ -569,16 +588,6 @@ func marshalBuiltTranscriptContentWithPolicy(content schema.TranscriptContent, r
 		return b, nil
 	}
 	defer observeRedactionDocument(redactor, &err, redactionTranscriptValidation)
-	if len(retained) > 0 {
-		copy := *content.SessionDetail
-		copy.RetainedUnknown = nil
-		redactionInput := content
-		redactionInput.SessionDetail = &copy
-		b, err = json.Marshal(redactionInput)
-		if err != nil {
-			return nil, err
-		}
-	}
 	// Through the SAME fail-closed round trip as the other two seams. This one
 	// called redact.RedactJSONDocBytes directly and returned its value, so a
 	// re-marshal failure published the assembled document exactly as built, with
@@ -627,12 +636,6 @@ func marshalBuiltTranscriptContentWithPolicy(content schema.TranscriptContent, r
 	if content.SessionDetail != nil {
 		if err := restoreObservedModels(content.SessionDetail.Turns, check.SessionDetail.Turns); err != nil {
 			return nil, err
-		}
-		if len(retained) > 0 {
-			check.SessionDetail.RetainedUnknown = retained
-			if check.SessionDetail.Diagnostics == nil || !check.SessionDetail.Diagnostics.Partial {
-				return nil, transcriptShapeRedactionError("retained evidence lost its partial diagnostic")
-			}
 		}
 	}
 	final, err := json.Marshal(check)

@@ -193,6 +193,45 @@ describe('mounted category review boundary', () => {
   }
 });
 
+describe('parts peasant can’t read', () => {
+  // The page's own detail names no unread part, as the opening frame of a real
+  // session does not. The count has to come from the whole session.
+  it('says how many are left out before the publish, and still publishes', async () => {
+    const ready = fixture.cases.find((row) => row.name === 'ready-to-publish')!;
+    const world = createPublishWorld(fixture, ready, { sessionId: SESSION_ID, turns: detail.turns ?? [] });
+    installWorld(world, { unread: [{}, {}, {}] });
+    render(<Page><ProjectsRouter /></Page>);
+    const user = userEvent.setup();
+    await runStep('open', user);
+    await waitFor(() => expect(primaryButton()).toBeEnabled(), WAIT);
+    expect(dialog()).toHaveTextContent('3 parts peasant can’t read are left out of what you publish.');
+    expect(world.pushRequests).toEqual([]);
+    await runStep('publish', user);
+    await waitFor(() => expect(world.pushRequests).toHaveLength(1), WAIT);
+  }, 15000);
+
+  it('shows the review at once, and publishes only after the count', async () => {
+    const ready = fixture.cases.find((row) => row.name === 'ready-to-publish')!;
+    const world = createPublishWorld(fixture, ready, { sessionId: SESSION_ID, turns: detail.turns ?? [] });
+    let release!: () => void;
+    const counted = new Promise<void>((done) => { release = done; });
+    installWorld(world, { unread: [{}], hold: (url) => (url.endsWith(LocalRoute.GetSession.path({ id: SESSION_ID })) ? counted : undefined) });
+    render(<Page><ProjectsRouter /></Page>);
+    const user = userEvent.setup();
+    await runStep('open', user);
+    await waitFor(() => expect(dialog()).toHaveTextContent('counting the parts peasant can’t read…'), WAIT);
+    expect(dialog()).toHaveTextContent(/\d+ match(es)? hidden/);
+    expect(primaryButton()).toBeDisabled();
+    await user.click(primaryButton()!);
+    expect(world.pushRequests).toEqual([]);
+    release();
+    await waitFor(() => expect(primaryButton()).toBeEnabled(), WAIT);
+    expect(dialog()).toHaveTextContent('1 part peasant can’t read is left out of what you publish.');
+    await runStep('publish', user);
+    await waitFor(() => expect(world.pushRequests).toHaveLength(1), WAIT);
+  }, 15000);
+});
+
 describe('stale local index', () => {
   // The server refuses a session whose stored index a re-index can repair,
   // with the code the popup's re-index action answers. Its message carries
@@ -553,6 +592,8 @@ describe('prerequisite recovery through the actual popup action', () => {
 type World = ReturnType<typeof createPublishWorld>;
 
 interface WorldOptions {
+  /** The parts of the session peasant can't read. */
+  unread?: object[];
   /** Answers a route the world does not serve; any other route fails the test. */
   extra?: (url: string) => Response | Promise<Response> | null;
   /** Holds a request until the returned promise settles. */
@@ -576,6 +617,8 @@ function installWorld(world: World, options: WorldOptions = {}) {
     if (answer === null) {
       const handled = options.extra?.(url);
       if (handled) return handled;
+      // The whole session, which the review counts the unread parts of. It has none unless a test says so.
+      if (url.endsWith(LocalRoute.GetSession.path({ id: SESSION_ID }))) return Response.json({ ...detail, retainedUnknown: options.unread });
       throw new Error(`unexpected fetch in the mounted publish states test: ${init?.method ?? 'GET'} ${url}`);
     }
     // A request nobody answers ends only when its caller gives up, as a real one does.

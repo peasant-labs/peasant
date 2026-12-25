@@ -1,0 +1,42 @@
+# How many parts peasant can't read, on both sides of a publish.
+#
+# `served` is the `retainedUnknown` list that GET /api/v1/sessions/{id} answers
+# for a session holding `parts`; the publish popup and /share count it.
+# `leftOut` is how many parts a publish of the same session leaves out.
+# The Go test serves the session and builds its publication; the web test
+# (web/src/lib/share/unreadParts.test.tsx) counts `served` as the page does.
+# Both must give `leftOut`. Every value is made up.
+requiredNames: [nothing-unread, one-record, beside-readable-text, several-in-one-turn, records-and-a-part-beside-text]
+cases:
+  - name: nothing-unread
+    parts: []
+    leftOut: 0
+    served: null
+  - name: one-record
+    parts: [{ pointer: "" }]
+    leftOut: 1
+    served:
+      - { kind: future, namespace: record, payload: '{"type":"future"}', pointer: "", sourceRef: source-0, recordIndex: 1, position: 2 }
+  - name: beside-readable-text
+    parts: [{ pointer: /message/content/1, attached: true }]
+    leftOut: 1
+    served:
+      - { kind: future, namespace: record, payload: '{"type":"future"}', pointer: "/message/content/1", sourceRef: source-0, recordIndex: 1, position: 2 }
+  - name: several-in-one-turn
+    parts:
+      - { pointer: /message/content/1, attached: true }
+      - { pointer: /message/content/2, attached: true }
+    leftOut: 2
+    served:
+      - { kind: future, namespace: record, payload: '{"type":"future"}', pointer: "/message/content/1", sourceRef: source-0, recordIndex: 1, position: 2 }
+      - { kind: future, namespace: record, payload: '{"type":"future"}', pointer: "/message/content/2", sourceRef: source-0, recordIndex: 2, position: 3 }
+  - name: records-and-a-part-beside-text
+    parts:
+      - { pointer: /message/content/1, attached: true }
+      - { pointer: "" }
+      - { pointer: "" }
+    leftOut: 3
+    served:
+      - { kind: future, namespace: record, payload: '{"type":"future"}', pointer: "/message/content/1", sourceRef: source-0, recordIndex: 1, position: 2 }
+      - { kind: future, namespace: record, payload: '{"type":"future"}', pointer: "", sourceRef: source-0, recordIndex: 2, position: 3 }
+      - { kind: future, namespace: record, payload: '{"type":"future"}', pointer: "", sourceRef: source-0, recordIndex: 3, position: 4 }

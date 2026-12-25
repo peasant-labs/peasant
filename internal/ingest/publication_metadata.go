@@ -64,6 +64,10 @@ type PublicationInputBundle struct {
 	// the inventory and in readiness; this flag only names why the refusal
 	// happened, so the caller can report the actionable coexistence reason.
 	LatestAttemptPending bool
+	// UnreadParts is how many parts of the session peasant could not read. They
+	// are already left out of Entries and of the hydrated detail when
+	// push.LoadPublicationInput returns, and the review states the count.
+	UnreadParts int
 }
 
 // PublicationInputReader keeps managed content alive through the

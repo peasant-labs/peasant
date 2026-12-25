@@ -41,6 +41,10 @@ func TestContentModelParityFixtureManifest(t *testing.T) {
 // (opencode-omitted-placeholder serves one tool turn and no conversation
 // turn). Exact equality on the whole payload remains; only the count fields
 // moved.
+//
+// A publish surface holds no part peasant can't read; pi-carrier-v1 and
+// retained-unknown-carrier pin that beside the detail and export surfaces, which
+// keep it.
 func TestContentModelParity(t *testing.T) {
 	t.Parallel()
 	for _, c := range LoadContentModelParityFixtures(t) {

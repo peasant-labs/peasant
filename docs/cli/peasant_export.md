@@ -2,6 +2,14 @@
 
 Export session data, annotations, and schemas
 
+### Synopsis
+
+Export session data, annotations, and schemas.
+
+Peasant hides keys and passwords, emails and phone numbers, and your username
+in file paths, the way it does when you publish. People's names, project names
+and git links stay. --unredacted writes the full text instead.
+
 ```
 peasant export [flags]
 ```

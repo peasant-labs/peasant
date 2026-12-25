@@ -1189,7 +1189,6 @@ rules:
     internal/metrics/classifier_scope.go: 2
     internal/metrics/compute.go: 14
     internal/onboarding/docdiff_test.go: 1
-    internal/push/images.go: 5
     internal/push/mapper_test.go: 30
     internal/push/pipeline_test.go: 1
     internal/push/project_wire_test.go: 5

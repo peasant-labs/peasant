@@ -1,14 +1,15 @@
 requiredNames:
-  - configured_secret_whole_record_label
-  - configured_secret_nested_block_label
-  - image_source_strips_local_fields_keeps_number
-  - managed_partition_preserves_unknown
-  - earlier_history_restores_source_order
-  - managed_earlier_image_source_strips_local_fields_keeps_number
-  - full_record_between_known_records
-  - nested_large_payload_keeps_precision
-  - escaped_secret_is_redacted
-  - embedded_json_secret_is_redacted
+  - whole_record_between_readable_ones
+  - type_name_that_holds_a_secret
+  - nested_block
+  - part_beside_readable_text
+  - escaped_text
+  - json_inside_text
+  - image_data
+  - large_part
+  - managed_capture
+  - managed_capture_with_earlier_history
+  - managed_part_beside_readable_text
   - receiver_without_preservation_refuses
   - missing_traversal_coordinate_refuses_write
   - duplicate_location_refuses_write

@@ -653,7 +653,7 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	// The review scan must see the exact bytes the publish will carry, so it
 	// builds the same envelope through the shared durable-first builder and
 	// derives the same capability requirements the upload gate will enforce.
-	content, err := push.BuildPublishTranscriptContent(detail, &input.Metadata, input.Entries, defaults.PublishSchemaVersion, fields, input.SessionOrigin)
+	content, err := push.BuildPublishTranscriptContent(detail, &input.Metadata, input.Entries, defaults.PublishSchemaVersion, fields, input.SessionOrigin, input.UnreadParts)
 	if err != nil {
 		return reviewDocument{}, err
 	}

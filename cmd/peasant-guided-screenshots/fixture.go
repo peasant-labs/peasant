@@ -396,6 +396,9 @@ type pushSessionFixture struct {
 	Redaction   pushRedactionState `yaml:"redaction"`
 	Withheld    bool               `yaml:"withheld"`
 	NeedsIngest bool               `yaml:"needsIngest"`
+	// UnreadParts is how many parts of the session peasant can't read. The
+	// screens say how many a publish leaves out.
+	UnreadParts int `yaml:"unreadParts"`
 }
 
 // pushFixture is the candidate inventory the captured wizard mounts over.

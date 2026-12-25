@@ -33,6 +33,9 @@ func BuildExportCommand() *cobra.Command {
 	exportCmd := &cobra.Command{
 		Use:   "export",
 		Short: "Export session data, annotations, and schemas",
+		Long: `Export session data, annotations, and schemas.
+
+` + exportRedactionHelp,
 	}
 
 	exportCmd.AddCommand(
@@ -68,7 +71,9 @@ Maps Peasant annotation types to EEE metric types:
   - described/enumerated + boolean -> boolean
   - described  + text        -> categorical (nominal)
 
-Output includes configs array and summary statistics.`,
+Output includes configs array and summary statistics.
+
+` + exportRedactionHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if shape != "eee" {
 				return fmt.Errorf(
@@ -80,6 +85,10 @@ Output includes configs array and summary statistics.`,
 				)
 			}
 
+			redaction, err := newExportRedaction(cmd)
+			if err != nil {
+				return err
+			}
 			db, cleanup, err := openDB(cmd)
 			if err != nil {
 				return err
@@ -106,12 +115,20 @@ Output includes configs array and summary statistics.`,
 			if err != nil {
 				return fmt.Errorf("export: %w", err)
 			}
+			result, err = redactExported(redaction, result, "annotation schema")
+			if err != nil {
+				return err
+			}
 
 			if jsonOutput {
-				return printExportJSON(cmd.OutOrStdout(), result)
+				err = printExportJSON(cmd.OutOrStdout(), result)
+			} else {
+				printExportSummary(cmd.OutOrStdout(), result)
 			}
-			printExportSummary(cmd.OutOrStdout(), result)
-			return nil
+			if err == nil {
+				redaction.notice()
+			}
+			return err
 		},
 	}
 
@@ -119,6 +136,7 @@ Output includes configs array and summary statistics.`,
 	cmd.Flags().StringVar(&statusFilter, "status", "", "Filter by annotation type status (active, proposed, deprecated, retired)")
 	cmd.Flags().BoolVar(&includeAll, "all", false, "Include deprecated and retired types")
 	cmd.Flags().StringVar(&shape, "shape", "eee", "Schema shape to export (currently only 'eee')")
+	registerUnredacted(cmd)
 
 	return cmd
 }
@@ -130,13 +148,17 @@ func buildExportFrictionCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "friction",
 		Short: "Export friction episode annotations as CSV or JSON",
-		RunE:  runAnnotateExport,
+		Long: `Export friction episode annotations as CSV or JSON.
+
+` + exportRedactionHelp,
+		RunE: runAnnotateExport,
 	}
 	cmd.Flags().Bool(defaults.JSONFlagName, false, "Output as JSON instead of CSV")
 	cmd.Flags().String("annotator", "", "Filter by annotator name (e.g., 'llm-judge:claude-opus-4-6', 'human-cli')")
 	cmd.Flags().String("session", "", "Filter to a specific session ID")
 	cmd.Flags().Bool("paired", false, "Pair human and agent annotations per session for agreement analysis")
 	cmd.Flags().Bool("summary", false, "Output per-session summary instead of per-episode detail")
+	registerUnredacted(cmd)
 
 	return cmd
 }
@@ -162,6 +184,10 @@ func runAnnotateExport(cmd *cobra.Command, _ []string) error {
 	paired, _ := cmd.Flags().GetBool("paired")
 	summary, _ := cmd.Flags().GetBool("summary")
 
+	redaction, err := newExportRedaction(cmd)
+	if err != nil {
+		return err
+	}
 	rows, err := queryFrictionAnnotations(cmd, annotator, sessionFilter)
 	if err != nil {
 		return err
@@ -171,23 +197,32 @@ func runAnnotateExport(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintln(cmd.OutOrStdout(), "No friction episode annotations found.")
 		return nil
 	}
-
-	if summary {
-		return exportSessionSummary(cmd, rows, asJSON)
+	// Every format below prints these rows, so they are redacted once here.
+	rows, err = redactExported(redaction, rows, "friction annotations")
+	if err != nil {
+		return err
 	}
 
-	if paired {
-		return exportPaired(cmd, rows, asJSON)
-	}
-
-	if asJSON {
+	switch {
+	case summary:
+		err = exportSessionSummary(cmd, rows, asJSON, redaction)
+	case paired:
+		err = exportPaired(cmd, rows, asJSON)
+	case asJSON:
 		enc := json.NewEncoder(cmd.OutOrStdout())
 		enc.SetIndent("", "  ")
-		return enc.Encode(rows)
+		err = enc.Encode(rows)
+	default:
+		writeFrictionCSV(cmd.OutOrStdout(), rows)
 	}
+	if err == nil {
+		redaction.notice()
+	}
+	return err
+}
 
-	// CSV output
-	w := csv.NewWriter(cmd.OutOrStdout())
+func writeFrictionCSV(out io.Writer, rows []frictionExportRow) {
+	w := csv.NewWriter(out)
 	w.Write([]string{"session_id", "value", "annotator", "annotator_kind", "confidence", "reason", "start_entry", "end_entry", "created_at"})
 	for _, r := range rows {
 		conf := ""
@@ -208,7 +243,6 @@ func runAnnotateExport(cmd *cobra.Command, _ []string) error {
 		})
 	}
 	w.Flush()
-	return nil
 }
 
 // queryFrictionAnnotations builds and executes the friction episode annotation query.
@@ -389,7 +423,7 @@ type sessionSummaryRow struct {
 }
 
 // exportSessionSummary aggregates friction episodes per session and outputs as CSV or JSON.
-func exportSessionSummary(cmd *cobra.Command, rows []frictionExportRow, asJSON bool) (retErr error) {
+func exportSessionSummary(cmd *cobra.Command, rows []frictionExportRow, asJSON bool, redaction exportRedaction) (retErr error) {
 	db, cleanup, err := openDB(cmd)
 	if err != nil {
 		return err
@@ -453,7 +487,12 @@ func exportSessionSummary(cmd *cobra.Command, rows []frictionExportRow, asJSON b
 		`, &sqlitex.ExecOptions{
 			Args: []any{sid},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
-				cwd := stmt.ColumnText(0)
+				// Hide the path before its last part is taken: the last part of a
+				// home directory is the username.
+				cwd, err := redactExported(redaction, stmt.ColumnText(0), "project path")
+				if err != nil {
+					return err
+				}
 				// Extract project name from path.
 				if cwd != "" {
 					parts := strings.Split(cwd, "/")
@@ -539,6 +578,11 @@ AND EXISTS (SELECT 1 FROM session_generations g WHERE g.session_id = s.session_i
 	var result []sessionSummaryRow
 	for _, sid := range order {
 		result = append(result, *sessions[sid])
+	}
+	// The project name joins the rows after they were redacted.
+	result, err = redactExported(redaction, result, "friction summary")
+	if err != nil {
+		return err
 	}
 
 	if asJSON {
@@ -667,7 +711,9 @@ stale, incomplete, or missing session writes nothing to stdout; its reason and
 repair go to stderr and the command exits 1. Only a failure to write stdout
 itself, such as a closed pipe, can leave a partial document, and it also exits
 1, so treat stdout as a transcript only when the command exits 0. --stdout
-cannot be combined with --sessions-from, --output-dir, or --json.`,
+cannot be combined with --sessions-from, --output-dir, or --json.
+
+` + exportRedactionHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if toStdout {
 				if err := validateExportStdout(cmd); err != nil {
@@ -679,6 +725,10 @@ cannot be combined with --sessions-from, --output-dir, or --json.`,
 				return err
 			}
 			sessionIDs := sessionList.IDs
+			redaction, err := newExportRedaction(cmd)
+			if err != nil {
+				return err
+			}
 
 			if !toStdout {
 				if err := ensureOutputDir(outputDir); err != nil {
@@ -721,13 +771,11 @@ cannot be combined with --sessions-from, --output-dir, or --json.`,
 				// resolved server-side: the selector carries only the intent, and
 				// the store picks the last-good authority itself. No session or
 				// generation identifier is accepted from the caller.
-				var exported *schema.SessionDetailPayload
-				var exportErr error
+				opts := redaction.options()
 				if lastGood {
-					exported, exportErr = exportSessionTranscriptSelected(ctx, db, fs, sid, ingest.SessionReadSelection{LastGood: true}, cfg.Output.BasePath)
-				} else {
-					exported, exportErr = exportSessionTranscript(ctx, db, fs, sid, cfg.Output.BasePath)
+					opts.Selection = ingest.SessionReadSelection{LastGood: true}
 				}
+				exported, exportErr := exportSessionTranscript(ctx, db, fs, sid, opts, cfg.Output.BasePath)
 				if exportErr != nil {
 					refuse(sid, exportRefusalReason(exportErr), exportErr.Error())
 					failed++
@@ -780,6 +828,9 @@ cannot be combined with --sessions-from, --output-dir, or --json.`,
 				succeeded++
 			}
 
+			if succeeded > 0 {
+				redaction.notice()
+			}
 			// A bulk run ends with one summary line on stderr, so the refusals
 			// and their reasons are visible without reading every warning.
 			if len(sessionIDs) > 1 {
@@ -831,6 +882,7 @@ cannot be combined with --sessions-from, --output-dir, or --json.`,
 	cmd.Flags().BoolVar(&jsonOutput, defaults.JSONFlagName, false, "Print one JSON document of the exported sessions and warnings on stdout")
 	cmd.Flags().BoolVar(&toStdout, "stdout", false, "Write the one --session transcript JSON document to stdout instead of a file; nothing else is written to stdout")
 	cmd.Flags().BoolVar(&lastGood, "last-good", false, "Export the last-good full transcript when a newer incomplete attempt is kept beside it. Without it such a session is refused rather than exporting the incomplete attempt; the store resolves the last-good authority server-side, so no session or generation identifier is accepted")
+	registerUnredacted(cmd)
 
 	return cmd
 }
@@ -959,8 +1011,20 @@ func buildExportAnnotationsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "annotations",
 		Short: "Export session annotations as JSONL",
+		Long: `Export session annotations as JSONL, one file per session.
+
+` + exportRedactionHelp + `
+
+'peasant annotate import' reads these files. Use --unredacted when you move
+your own annotations to another machine: hidden text can't be restored, so a
+reason or an annotator name that holds an email comes back changed.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			sessionIDs, err := resolveSessionIDs(cmd)
+			if err != nil {
+				return err
+			}
+
+			redaction, err := newExportRedaction(cmd)
 			if err != nil {
 				return err
 			}
@@ -987,6 +1051,9 @@ func buildExportAnnotationsCommand() *cobra.Command {
 			var exported int
 			for _, sid := range sessionIDs {
 				annotations, err := export.ExportAnnotations(ctx, db, sid)
+				if err == nil {
+					annotations, err = redactExported(redaction, annotations, "annotations")
+				}
 				if err != nil {
 					fmt.Fprintf(errW, "warning: export annotations for session %s: %v\n", sid, err)
 					continue
@@ -1003,6 +1070,7 @@ func buildExportAnnotationsCommand() *cobra.Command {
 			if exported == 0 {
 				return fmt.Errorf("export annotations: all %d session(s) failed", len(sessionIDs))
 			}
+			redaction.notice()
 			fmt.Fprintf(w, "exported annotations for %d of %d session(s) to %s\n", exported, len(sessionIDs), outputDir)
 			return nil
 		},
@@ -1011,6 +1079,7 @@ func buildExportAnnotationsCommand() *cobra.Command {
 	cmd.Flags().String("session", "", "Single session ID whose annotations to export")
 	cmd.Flags().String("session-from-file", "", "Path to a newline-delimited file of session IDs")
 	cmd.Flags().StringVar(&outputDir, "output-dir", ".", "Directory to write exported annotation JSONL files")
+	registerUnredacted(cmd)
 
 	return cmd
 }

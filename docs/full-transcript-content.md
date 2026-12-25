@@ -20,6 +20,10 @@ stored text, and an omission that nothing stands in for. That last one is raised
 part this build cannot render and by an orphan graph part: it carries the same failure code with
 no placeholder, so it stays a bounded preview. What decides is the stored entries, not the code.
 
+A capture that holds parts Peasant can't read is also read, exported and published. A publication
+leaves those parts out and is marked partial; the review says how many there are first. An export
+keeps them, redacted like the rest of the file.
+
 ## Bounded tool results on served reads
 
 A stored record may be much larger than the wire contract lets a served session detail document

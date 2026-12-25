@@ -5,8 +5,8 @@
 # uses: a small 80x24 window and a large 120x40 one. Each state also names what
 # its screen must and must not show, so a golden that changes says WHAT changed
 # rather than only THAT it changed.
-expectedCaseCount: 15
-expectedAssertionCount: 8
+expectedCaseCount: 19
+expectedAssertionCount: 10
 
 cases:
   - name: start-dark-120x40
@@ -71,6 +71,26 @@ cases:
     height: 40
   - name: receipt-light-80x24
     state: receipt
+    theme: light
+    width: 80
+    height: 24
+  - name: consent-unread-dark-120x40
+    state: consent-unread
+    theme: dark
+    width: 120
+    height: 40
+  - name: consent-unread-light-80x24
+    state: consent-unread
+    theme: light
+    width: 80
+    height: 24
+  - name: receipt-unread-dark-120x40
+    state: receipt-unread
+    theme: dark
+    width: 120
+    height: 40
+  - name: receipt-unread-light-80x24
+    state: receipt-unread
     theme: light
     width: 80
     height: 24
@@ -153,6 +173,20 @@ assertions:
       - "Proceed?"
       - "leave this machine"
       - "stay on it"
+  - state: consent-unread
+    wantContains:
+      - "6 parts peasant can't read are left out of what you publish."
+      - "known patterns"
+    wantMissing:
+      - "counting the parts"
+  - state: receipt-unread
+    wantContains:
+      - "publish 3 session(s) to peasant online."
+      - "6 parts peasant can't read are left out of what you publish."
+      - "nothing is removed from this machine."
+      - "sessions to publish"
+    wantMissing:
+      - "counting the parts"
   - state: help
     wantContains:
       - "keyboard shortcuts"

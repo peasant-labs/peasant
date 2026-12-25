@@ -714,7 +714,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     (whole: SessionDetailWire, wholeTurns: TurnDetail[]) => cookSession({ detail: whole, turns: wholeTurns, medians, commits: sessionCommits, title: sessionTitle }),
     [medians, sessionCommits, sessionTitle],
   );
-  const { wholeDocument, whole, readWhole } = useWholeSession({
+  const { wholeDocument, whole, readWhole, heldWhole } = useWholeSession({
     sessionId,
     representation: positioned.viewerProps.directory?.revision ?? detail?.revision ?? '',
     totalTurns: positioned.viewerProps.directory?.totalTurns,
@@ -760,8 +760,15 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     void positioned.controls.retry();
   }, [refreshDetail, positioned.controls]);
 
+  const revision = detail?.revision;
+  // The popup counts on the page's own whole read only when it is of this version.
+  const heldSession = useCallback(
+    () => heldWhole()?.then(({ detail: held }) => (revision !== undefined && held.revision === revision ? held : null)) ?? null,
+    [heldWhole, revision],
+  );
   const publish = useTranscriptPublish({
     sessionId,
+    heldSession,
     title: sessionTitle ?? UNTITLED_SESSION_TITLE,
     turns: loadedWireTurns,
     revision: detail?.revision ?? '',

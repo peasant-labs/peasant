@@ -55,6 +55,7 @@ func TestBuildPublishTranscriptContent_CarriesControlKind(t *testing.T) {
 		defaults.PublishSchemaVersion,
 		config.DefaultPushFieldVisibility(),
 		sessionorigin.User,
+		0,
 	)
 	if err != nil {
 		t.Fatalf("BuildPublishTranscriptContent (fold branch): %v", err)
@@ -105,6 +106,7 @@ func TestSessionToDetail_ControlKindOnCommittedDetail(t *testing.T) {
 		defaults.PublishSchemaVersion,
 		config.DefaultPushFieldVisibility(),
 		sessionorigin.User,
+		0,
 	)
 	if err != nil {
 		t.Fatalf("BuildPublishTranscriptContent (committed branch): %v", err)
