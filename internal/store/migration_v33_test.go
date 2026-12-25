@@ -463,7 +463,7 @@ func TestNewConsentPrompter_Parsing(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			prompter := newConsentPrompter(strings.NewReader(c.in), &out, c.interactive)
+			prompter := newConsentPrompter(t.Context(), strings.NewReader(c.in), &out, c.interactive)
 			got, err := prompter(MigrationConsentContext{CurrentVersion: 32, TargetVersion: 33})
 			if err != nil {
 				t.Fatalf("prompter returned error: %v", err)
@@ -482,4 +482,4 @@ func TestNewConsentPrompter_Parsing(t *testing.T) {
 }
 
 // Compile-time assurance that the seam returns the public callback type.
-var _ MigrationConsent = newConsentPrompter(strings.NewReader(""), io.Discard, false)
+var _ MigrationConsent = newConsentPrompter(context.Background(), strings.NewReader(""), io.Discard, false)

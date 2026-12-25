@@ -1,0 +1,11 @@
+# One answer read from an input that may hold more than the answer. wantLeft is
+# what the next question, or the shell, still finds there.
+requiredNames: [one-line, empty-line, windows-line-end, more-lines-stay, closed, closed-without-a-line-end, letters-beyond-ascii]
+cases:
+  - {name: one-line, input: "y\n", wantLine: "y"}
+  - {name: empty-line, input: "\n", wantLine: ""}
+  - {name: windows-line-end, input: "yes\r\n", wantLine: "yes"}
+  - {name: more-lines-stay, input: "y\nn\nls\n", wantLine: "y", wantLeft: "n\nls\n"}
+  - {name: closed, input: "", wantLine: "", wantEOF: true}
+  - {name: closed-without-a-line-end, input: "yes", wantLine: "yes", wantEOF: true}
+  - {name: letters-beyond-ascii, input: "não\n", wantLine: "não"}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -344,8 +344,10 @@ func confirmStoreUpgrade(cmd *cobra.Command, stderr io.Writer) (bool, error) {
 	if cmd != nil {
 		in = cmd.InOrStdin()
 	}
-	fmt.Fprint(stderr, storeUpgradeQuestion+" ctrl+c stops safely, and finished steps are kept. [y/N]: ")
-	line, err := bufio.NewReader(in).ReadString('\n')
+	line, err := ask.Line(signalParentContext(cmd), in, stderr, storeUpgradeQuestion+" ctrl+c stops safely, and finished steps are kept. [y/N]: ", "nothing was changed")
+	if ask.Interrupted(err) {
+		return false, err
+	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, fmt.Errorf("read the answer to the store upgrade prompt: %w; nothing was changed; run `peasant migrate --schema-only --confirm` to upgrade without a prompt", err)
 	}
@@ -523,7 +525,7 @@ func runUpgradeWithProgressMode(cmd *cobra.Command, plan store.UpgradePlan, prog
 	defer stop()
 	options := store.UpgradeOptions{
 		Notices: stderr,
-		Consent: store.PromptMigrationConsentOnTTY(),
+		Consent: store.PromptMigrationConsentOnTTY(ctx),
 	}
 	started := time.Now()
 	log := openStoreUpgradeLog(cmd, stderr, plan, started)
@@ -536,7 +538,7 @@ func runUpgradeWithProgressMode(cmd *cobra.Command, plan store.UpgradePlan, prog
 		}
 		report, err := upgradeStore(ctx, plan.DBPath, options)
 		log.finish(report, time.Since(started), err)
-		if path := log.Path(); path != "" {
+		if path := log.Path(); path != "" && !ask.Interrupted(err) {
 			fmt.Fprintf(stderr, "store upgrade log: %s\n", path)
 		}
 		if err != nil {

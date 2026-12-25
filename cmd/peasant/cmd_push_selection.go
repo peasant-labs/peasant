@@ -1,8 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/clicontract"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -251,24 +252,24 @@ func collectiveConfirmationRefusal(cmd *cobra.Command) error {
 
 // promptCollectiveConfirmation asks once before an explicit --collective run
 // skips the auto-publish rules. Anything but y or Y declines.
-func promptCollectiveConfirmation(r io.Reader, w io.Writer, sessions int, names []string) (bool, error) {
-	fmt.Fprintf(w, "Publish %d session(s) privately to %s? This skips your auto-publish rules for these sessions. [y/N] ",
+func promptCollectiveConfirmation(ctx context.Context, r io.Reader, w io.Writer, sessions int, names []string) (bool, error) {
+	question := fmt.Sprintf("Publish %d session(s) privately to %s? This skips your auto-publish rules for these sessions. [y/N] ",
 		sessions, strings.Join(names, ", "))
-	return readConfirmation(r)
+	return readConfirmation(ctx, r, w, question, "nothing was published")
 }
 
-// readConfirmation reads one answer. Anything but y or Y declines, end of
-// input included.
-func readConfirmation(r io.Reader) (bool, error) {
-	scanner := bufio.NewScanner(r)
-	if !scanner.Scan() {
-		if err := scanner.Err(); err != nil {
-			return false, fmt.Errorf("read confirmation: %w", err)
-		}
-		return false, nil
+// readConfirmation asks one question. Anything but y or Y declines, end of
+// input included. unchanged is what the person reads the command did not do
+// when a signal ends the question.
+func readConfirmation(ctx context.Context, r io.Reader, w io.Writer, question, unchanged string) (bool, error) {
+	line, err := ask.Line(ctx, r, w, question, unchanged)
+	if ask.Interrupted(err) {
+		return false, err
 	}
-	answer := strings.TrimSpace(scanner.Text())
-	return answer == "y" || answer == "Y", nil
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, fmt.Errorf("read confirmation: %w", err)
+	}
+	return strings.EqualFold(strings.TrimSpace(line), "y"), nil
 }
 
 // PlanVerdict is what a push does, or would do, with one requested session.

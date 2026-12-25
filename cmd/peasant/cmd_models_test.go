@@ -403,7 +403,8 @@ func TestModelsSync_CanceledContext_Propagates(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // cancel before execution
 
-	_, stderr, err := runModelsSync(t, ctx, dataHome, fetcher)
+	// --yes, because a cancelled command stops at the question before it fetches.
+	_, stderr, err := runModelsSync(t, ctx, dataHome, fetcher, "--yes")
 	if err == nil {
 		t.Fatal("canceled context must yield a non-zero error, got nil")
 	}

@@ -72,7 +72,7 @@ func TestPromptPublicConsent_NamesLicenseAndNotice(t *testing.T) {
 			var out bytes.Buffer
 			// A TTY, not auto-confirmed: the interactive branch that prints the
 			// notice. The reader answers "n" so the call returns without blocking.
-			consented, err := promptPublicConsent(strings.NewReader("n\n"), &out, false, true, choice)
+			consented, err := promptPublicConsent(t.Context(), strings.NewReader("n\n"), &out, false, true, choice)
 			if err != nil {
 				t.Fatalf("promptPublicConsent: %v", err)
 			}

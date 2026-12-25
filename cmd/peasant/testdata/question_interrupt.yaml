@@ -1,0 +1,81 @@
+# A command that is stopped while it waits at a question. The questions in
+# agree are answered with y first. stopAt is the end of the question the
+# command is stopped at, so what follows it on screen is the whole reaction:
+# one line that says nothing was done, and no error.
+requiredNames:
+  - ctrl-c-at-the-first-migrate-question
+  - ctrl-c-at-the-second-migrate-question
+  - terminate-at-the-first-migrate-question
+  - terminate-at-the-second-migrate-question
+  - ctrl-c-at-the-upgrade-question-of-harvest
+  - ctrl-c-at-the-one-time-question
+  - ctrl-c-at-prune
+  - terminate-at-prune
+cases:
+  - name: ctrl-c-at-the-first-migrate-question
+    store: behind
+    args: [migrate]
+    stopAt: "finished steps are kept. [y/N]: "
+    stop: ctrl+c
+    wantLast: stopped. nothing was changed.
+    wantExit: 130
+    wantLeft: upgrade
+  - name: ctrl-c-at-the-second-migrate-question
+    store: behind
+    args: [migrate]
+    agree: ["finished steps are kept. [y/N]: "]
+    stopAt: "convert them now? [y/N]: "
+    stop: ctrl+c
+    wantLast: stopped. nothing was converted.
+    wantExit: 130
+    wantLeft: convert
+  - name: terminate-at-the-first-migrate-question
+    store: behind
+    args: [migrate]
+    stopAt: "finished steps are kept. [y/N]: "
+    stop: terminate
+    wantLast: stopped. nothing was changed.
+    wantExit: 143
+    wantLeft: upgrade
+  - name: terminate-at-the-second-migrate-question
+    store: behind
+    args: [migrate]
+    agree: ["finished steps are kept. [y/N]: "]
+    stopAt: "convert them now? [y/N]: "
+    stop: terminate
+    wantLast: stopped. nothing was converted.
+    wantExit: 143
+    wantLeft: convert
+  - name: ctrl-c-at-the-upgrade-question-of-harvest
+    store: behind
+    args: [harvest]
+    stopAt: "finished steps are kept. [y/N]: "
+    stop: ctrl+c
+    wantLast: stopped. nothing was changed.
+    wantExit: 130
+    wantLeft: upgrade
+  - name: ctrl-c-at-the-one-time-question
+    store: before-the-rename
+    args: [migrate]
+    agree: ["finished steps are kept. [y/N]: "]
+    stopAt: "Proceed? [y/N] "
+    stop: ctrl+c
+    wantLast: stopped. nothing was changed.
+    wantExit: 130
+    wantLeft: upgrade
+  - name: ctrl-c-at-prune
+    store: current
+    args: [prune, --all]
+    stopAt: "session(s)? [y/N]: "
+    stop: ctrl+c
+    wantLast: stopped. nothing was deleted.
+    wantExit: 130
+    wantLeft: sessions
+  - name: terminate-at-prune
+    store: current
+    args: [prune, --all]
+    stopAt: "session(s)? [y/N]: "
+    stop: terminate
+    wantLast: stopped. nothing was deleted.
+    wantExit: 143
+    wantLeft: sessions

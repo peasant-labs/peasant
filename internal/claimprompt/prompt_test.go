@@ -62,7 +62,7 @@ func TestPromptDefaultsAndRetries(t *testing.T) {
 	t.Run("empty-answer-is-unclaimed-default", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		choice, err := claimprompt.Prompt(strings.NewReader("\n"), &out, "alice")
+		choice, err := claimprompt.Prompt(t.Context(), strings.NewReader("\n"), &out, "alice")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -76,7 +76,7 @@ func TestPromptDefaultsAndRetries(t *testing.T) {
 	t.Run("invalid-answer-repeats-then-accepts", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		choice, err := claimprompt.Prompt(strings.NewReader("yes\n2\n"), &out, "")
+		choice, err := claimprompt.Prompt(t.Context(), strings.NewReader("yes\n2\n"), &out, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,7 +90,7 @@ func TestPromptDefaultsAndRetries(t *testing.T) {
 	t.Run("eof-dismisses", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		choice, err := claimprompt.Prompt(strings.NewReader(""), &out, "")
+		choice, err := claimprompt.Prompt(t.Context(), strings.NewReader(""), &out, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +101,7 @@ func TestPromptDefaultsAndRetries(t *testing.T) {
 	t.Run("read-error-is-reported", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		_, err := claimprompt.Prompt(errorReader{}, &out, "")
+		_, err := claimprompt.Prompt(t.Context(), errorReader{}, &out, "")
 		if err == nil || !strings.Contains(err.Error(), "nothing was claimed") {
 			t.Fatalf("error = %v, want a read failure naming that nothing was claimed", err)
 		}

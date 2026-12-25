@@ -1,0 +1,5 @@
+# signal is the number the system gives it: 2 is ctrl+c, 15 is terminate.
+requiredNames: [ctrl-c, terminate]
+cases:
+  - {name: ctrl-c, signal: 2}
+  - {name: terminate, signal: 15}

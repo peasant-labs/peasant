@@ -285,21 +285,20 @@ func confirmKickstartReset(cmd *cobra.Command, configPath string) (bool, error) 
 		return false, fmt.Errorf("non-interactive terminal: `peasant kickstart --reset` refused to prompt for consent because its standard input is not a terminal; nothing was removed; re-run with --confirm to reset without a prompt, or run the command from an interactive shell")
 	}
 	targets := kickstartResetTargets(configPath, dataDirOverride(cmd), stateDirOverride(cmd))
-	return promptKickstartReset(cmd.ErrOrStderr(), file, targets), nil
+	return promptKickstartReset(cmd.Context(), cmd.ErrOrStderr(), file, targets)
 }
 
 // promptKickstartReset prints the targets and reads one answer. Only "y" or
 // "yes" (any case, blanks trimmed) consents; anything else, including "y" with
 // more words, an empty line or EOF, keeps everything.
-func promptKickstartReset(w io.Writer, r io.Reader, targets kickstartResetTargetList) bool {
+func promptKickstartReset(ctx context.Context, w io.Writer, r io.Reader, targets kickstartResetTargetList) (bool, error) {
 	fmt.Fprintln(w, "kickstart --reset permanently removes:")
 	fmt.Fprintf(w, "  config:       %s\n", targets.config)
 	fmt.Fprintln(w, "  credentials:  the saved village login")
 	fmt.Fprintf(w, "  database:     %s (and its -wal, -shm and -journal files)\n", targets.database)
 	fmt.Fprintf(w, "  peasant-sync: %s\n", targets.sync)
 	fmt.Fprintf(w, "  state:        %s\n", targets.state)
-	fmt.Fprint(w, "Reset everything? [y/N]: ")
-	return readConsent(r)
+	return readConsent(ctx, r, w, "Reset everything? [y/N]: ", "nothing was removed")
 }
 
 // resetAll removes the config file, credentials, database, peasant-sync directory, and state directory.

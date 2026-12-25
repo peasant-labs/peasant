@@ -164,10 +164,7 @@ func confirmReclaim(cmd *cobra.Command) (bool, error) {
 	if !isFile || !term.IsTerminal(int(file.Fd())) {
 		return false, fmt.Errorf("non-interactive terminal: `peasant reclaim` refused to prompt for consent to delete superseded generations because its standard input is not a terminal; nothing was deleted; re-run with --confirm to proceed without a prompt, or run the command from an interactive shell")
 	}
-	fmt.Fprint(cmd.OutOrStderr(), "\nReclaim all superseded managed generations? [y/N]: ")
-	var response string
-	fmt.Fscanln(file, &response)
-	return response == "y" || response == "Y", nil
+	return readConsent(cmd.Context(), file, cmd.OutOrStderr(), "\nReclaim all superseded managed generations? [y/N]: ", "nothing was deleted")
 }
 
 // writeReclaimPlan prints a dry-run forecast.

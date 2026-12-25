@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"io"
 	"strings"
 	"testing"
 
@@ -34,8 +35,9 @@ func TestDestructiveConsentAnswers(t *testing.T) {
 	for _, tc := range loadConsentAnswers(t) {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			if got := readConsent(strings.NewReader(tc.Input)); got != tc.Want {
-				t.Errorf("consent = %v, want %v", got, tc.Want)
+			got, err := readConsent(t.Context(), strings.NewReader(tc.Input), io.Discard, "", "nothing was deleted")
+			if err != nil || got != tc.Want {
+				t.Errorf("consent = %v, %v, want %v", got, err, tc.Want)
 			}
 		})
 	}

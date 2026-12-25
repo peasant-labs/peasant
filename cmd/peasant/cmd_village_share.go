@@ -261,7 +261,7 @@ func runVillageShare(cmd *cobra.Command, deps pushCommandDependencies, opts vill
 		asked, askedNames := shareAsked(doc.Transcripts, doc.Collectives)
 		if asked > 0 {
 			if decision == clicontract.ConfirmAsk {
-				confirmed, promptErr := promptShareConfirmation(cmd.InOrStdin(), cmd.ErrOrStderr(), asked, askedNames)
+				confirmed, promptErr := promptShareConfirmation(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), asked, askedNames)
 				if promptErr != nil {
 					return promptErr
 				}
@@ -380,7 +380,7 @@ func shareAsked(transcripts []shareTranscript, collectives []shareCollective) (i
 
 // promptShareConfirmation asks once. It restates that members can read what is
 // shared; Village decides who actually can.
-func promptShareConfirmation(r io.Reader, w io.Writer, transcripts int, names []string) (bool, error) {
+func promptShareConfirmation(ctx context.Context, r io.Reader, w io.Writer, transcripts int, names []string) (bool, error) {
 	noun, members := "transcripts", "Its"
 	if transcripts == 1 {
 		noun = "transcript"
@@ -392,9 +392,9 @@ func promptShareConfirmation(r io.Reader, w io.Writer, transcripts int, names []
 	if transcripts == 1 {
 		pronoun = "it"
 	}
-	fmt.Fprintf(w, "Share %d %s with %s? %s members will be able to read %s. [y/N] ",
+	question := fmt.Sprintf("Share %d %s with %s? %s members will be able to read %s. [y/N] ",
 		transcripts, noun, strings.Join(names, ", "), members, pronoun)
-	return readConfirmation(r)
+	return readConfirmation(ctx, r, w, question, "nothing was shared")
 }
 
 func shareFailures(doc shareDocument) int {

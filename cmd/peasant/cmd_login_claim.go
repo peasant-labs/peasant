@@ -47,7 +47,7 @@ func promptSignInClaim(ctx context.Context, creds *auth.Credentials, deps signIn
 	if state.Decided(deps.localOwnerID, base, creds.UserID) {
 		return nil
 	}
-	choice, err := claimprompt.Prompt(deps.in, deps.out, creds.Username)
+	choice, err := claimprompt.Prompt(ctx, deps.in, deps.out, creds.Username)
 	if err != nil {
 		return err
 	}

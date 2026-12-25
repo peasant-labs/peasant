@@ -370,8 +370,7 @@ func confirmPrune(cmd *cobra.Command, plannedSessions []ingest.PruneSessionRow, 
 	if !isFile || !term.IsTerminal(int(file.Fd())) {
 		return false, fmt.Errorf("non-interactive terminal: `peasant prune` refused to prompt for consent to delete %s because its standard input is not a terminal, so an affirmative answer cannot be attributed to a person; nothing was deleted; re-run with --confirm to proceed without a prompt, or run the command from an interactive shell", subject)
 	}
-	fmt.Fprintf(cmd.OutOrStderr(), "\nDelete %s? [y/N]: ", subject)
-	return readConsent(file), nil
+	return readConsent(cmd.Context(), file, cmd.OutOrStderr(), fmt.Sprintf("\nDelete %s? [y/N]: ", subject), "nothing was deleted")
 }
 
 // printPrunePreview displays a table of sessions that will be deleted.

@@ -108,9 +108,9 @@ func TestKickstartResetPromptAnswers(t *testing.T) {
 			t.Parallel()
 			stateDir := t.TempDir()
 			var prompt bytes.Buffer
-			got := promptKickstartReset(&prompt, strings.NewReader(c.Input), kickstartResetTargets("cfg.yaml", "", stateDir))
-			if got != c.Want {
-				t.Fatalf("answer %q: consent = %v, want %v", c.Input, got, c.Want)
+			got, err := promptKickstartReset(t.Context(), &prompt, strings.NewReader(c.Input), kickstartResetTargets("cfg.yaml", "", stateDir))
+			if err != nil || got != c.Want {
+				t.Fatalf("answer %q: consent = %v, %v, want %v", c.Input, got, err, c.Want)
 			}
 			if !strings.Contains(prompt.String(), string(defaults.ResolveStateDirPathWith(stateDir))) || !strings.Contains(prompt.String(), "[y/N]") {
 				t.Fatalf("prompt does not name the --state-dir location:\n%s", prompt.String())

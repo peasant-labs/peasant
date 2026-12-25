@@ -3,7 +3,9 @@ package main
 import (
 	"errors"
 	"os"
+	"syscall"
 
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/clicontract"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/spf13/cobra"
@@ -61,6 +63,7 @@ func buildRootCommand() *cobra.Command {
 	// version alias reaches `peasant web`, `peasant metrics`, and every other
 	// parent exactly like it reaches a leaf command.
 	makeGroupCommandsRunnable(rootCmd)
+	quietInterruptedQuestions(rootCmd)
 	return rootCmd
 }
 
@@ -145,6 +148,23 @@ func makeGroupCommandsRunnable(cmd *cobra.Command) {
 	}
 }
 
+// quietInterruptedQuestions keeps Cobra from printing an error for a question
+// that ctrl+c or a terminate signal ended: the question already said so.
+func quietInterruptedQuestions(cmd *cobra.Command) {
+	for _, sub := range cmd.Commands() {
+		if run := sub.RunE; run != nil {
+			sub.RunE = func(c *cobra.Command, args []string) error {
+				err := run(c, args)
+				if ask.Interrupted(err) {
+					c.SilenceErrors = true
+				}
+				return err
+			}
+		}
+		quietInterruptedQuestions(sub)
+	}
+}
+
 // silenceUsageAfterInvocationChecks turns the usage block off once the
 // invocation itself is known to be well formed, so a runtime failure (a failed
 // harvest, an unreadable config, a missing session) prints only its error.
@@ -176,6 +196,13 @@ func exitCodeFor(err error) defaults.ExitCode {
 	var versionRequested *versionRequestedError
 	if errors.As(err, &versionRequested) {
 		return defaults.ExitOK
+	}
+	var interrupted *ask.InterruptedError
+	if errors.As(err, &interrupted) {
+		if interrupted.Signal == syscall.SIGTERM {
+			return defaults.ExitTerminated
+		}
+		return defaults.ExitInterrupted
 	}
 	var nothingAttempted *pushNothingAttemptedError
 	if errors.As(err, &nothingAttempted) {

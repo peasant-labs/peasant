@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/claimprompt"
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"gopkg.in/yaml.v3"
@@ -216,5 +218,29 @@ func TestWriteClaimOutcome(t *testing.T) {
 				t.Fatalf("writeClaimOutcome = %q, want %q", out.String(), test.want)
 			}
 		})
+	}
+}
+
+// TestPromptSignInClaimStopped stops the question. The claim is not made and no
+// decision is recorded, so the next login asks again.
+func TestPromptSignInClaimStopped(t *testing.T) {
+	t.Parallel()
+	deps, statePath := signInClaimTestDeps(t, "2\n", true, func(context.Context, auth.CredentialSnapshot, bool) (store.ClaimResult, error) {
+		t.Error("a stopped question claimed")
+		return store.ClaimResult{}, nil
+	})
+	var out bytes.Buffer
+	deps.out = &out
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := promptSignInClaim(ctx, signInClaimTestCreds(), deps)
+	if !ask.Interrupted(err) || exitCodeFor(err) != defaults.ExitInterrupted {
+		t.Errorf("err = %v, exit status %d, want it stopped with %d", err, exitCodeFor(err), defaults.ExitInterrupted)
+	}
+	if want := "\nstopped. you are logged in, and nothing was claimed.\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("written = %q, want it to end with %q", out.String(), want)
+	}
+	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+		t.Errorf("a stopped question wrote prompt state: %v", err)
 	}
 }
