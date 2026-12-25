@@ -6,8 +6,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Skeleton } from '@/lib/ft-ui';
 import { SessionDetailV2 } from '@/components/session-detail/v2/SessionDetailV2';
-import { adoptPositionedBootRead, peekPositionedBootRead, startPositionedInitialRead, type PositionedInitialRead } from '@/components/session-detail/v2/lib/positionedTransport';
-import { parseProjectDetailRoute, parseTranscriptRoute, parseTranscriptRouteQuery, sessionsHref, transcriptHref, type TranscriptHrefOptions, type TranscriptRouteQuery } from '@/lib/navigation/projectRoutes';
+import { SessionNotFound } from '@/components/session-detail/v2/SessionNotFound';
+import { adoptPositionedBootRead, peekPositionedBootRead, sessionIsMissing, startPositionedInitialRead, type PositionedInitialRead } from '@/components/session-detail/v2/lib/positionedTransport';
+import { parseProjectDetailRoute, parseTranscriptRoute, parseTranscriptRouteQuery, sessionsHref, transcriptHref, type ProjectHash, type TranscriptHrefOptions, type TranscriptRouteQuery } from '@/lib/navigation/projectRoutes';
 import { ProjectIdentityPhase, useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
 import { BrokenLinkState } from '@/components/BrokenLinkState';
 import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
@@ -96,13 +97,7 @@ function ProjectsRouterMounted() {
   }, [detailIdentity, isViewer, route, router]);
 
   if (isViewer && !query) {
-    return (
-      <BrokenLinkState
-        message="part of it can’t be read, but the session it points to can still be opened."
-        action="open the session from the start"
-        href={pathname}
-      />
-    );
+    return <BrokenSessionLink key={pathname} projectHash={route.kind === ProjectRouteKind.Canonical ? route.projectHash : null} sessionId={route.sessionId} href={pathname} />;
   }
   if (route.kind === ProjectRouteKind.Canonical && query) return <ResolvedProjectViewer projectLabel={route.projectHash} sessionId={route.sessionId} query={query} canonical initialRead={initialRead} onPositionedMount={markPositionedMount} />;
   if (route.kind === ProjectRouteKind.Legacy && query) return <LegacyProjectViewer projectLabel={route.projectLabel} sessionId={route.sessionId} query={query} initialRead={initialRead} onPositionedMount={markPositionedMount} />;
@@ -116,6 +111,21 @@ function ProjectsRouterMounted() {
       taking you home…
     </div>
   );
+}
+
+/** A session link whose details cannot be read. It offers the session only after checking that this computer has it. */
+function BrokenSessionLink({ projectHash, sessionId, href }: { projectHash: ProjectHash | null; sessionId: string; href: string }) {
+  const [missing, setMissing] = useState<boolean | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const settle = (answer: boolean) => { if (!controller.signal.aborted) setMissing(answer); };
+    // A check that fails is not a missing session: opening it says what went wrong and offers to try again.
+    sessionIsMissing(sessionId, controller.signal).then(settle, () => settle(false));
+    return () => controller.abort();
+  }, [sessionId]);
+  if (missing === null) return <ProjectsRouteSkeleton />;
+  if (missing) return <SessionNotFound projectHash={projectHash} crumbs={[{ label: 'sessions', href: '/' }, { label: 'session not found' }]} />;
+  return <BrokenLinkState message="part of its address can’t be read." action="open the session from the start" href={href} />;
 }
 
 /** Looks the project up first, so an unknown one says so instead of showing an empty session list. */

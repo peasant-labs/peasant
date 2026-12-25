@@ -17,9 +17,9 @@ vi.mock('@/components/session-detail/v2/SessionDetailV2', () => ({
   SessionDetailV2: ({ projectHash, projectName, routeQuery }: { projectHash: string; projectName: string; routeQuery: { turn: number | null; scope: string | null; scopeVal: string } }) => <div data-testid="viewer" data-project-hash={projectHash} data-route-turn={routeQuery.turn ?? -1} data-route-scope={routeQuery.scope ?? 'none'} data-route-scope-value={routeQuery.scopeVal}>{projectName}</div>,
 }));
 
-type FixtureCase = { name: string; scenario: string; pathname: string; search: string; resolution: string; expected: string };
+type FixtureCase = { name: string; scenario: string; pathname: string; search: string; resolution: string; expected: string; session: string };
 const source = readFileSync(resolve(process.cwd(), 'src/app/projects/[[...segments]]/testdata/mounted_projects_router.yaml'), 'utf8');
-const caseFields = ['name', 'scenario', 'pathname', 'search', 'resolution', 'expected'] as const;
+const caseFields = ['name', 'scenario', 'pathname', 'search', 'resolution', 'expected', 'session'] as const;
 
 function loadFixture(value: string): FixtureCase[] {
   const root = requireRecord(parseStrictYAML(value, 'mounted projects router fixture'), 'mounted projects router fixture');
@@ -42,10 +42,10 @@ const MISSING_PROJECT_REASON = 'The project could not be opened because its cano
 
 describe('mounted ProjectsRouter fixture', () => {
   beforeEach(() => { replace.mockReset(); fetchProjectResolution.mockReset(); });
-  afterEach(() => cleanup());
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
   it('rejects structural and semantic fixture mutations', () => {
-    expect(() => loadFixture(source.replace('expectedCaseCount: 12', 'unknown: true\nexpectedCaseCount: 12'))).toThrow(/fields/);
+    expect(() => loadFixture(source.replace('expectedCaseCount: 16', 'unknown: true\nexpectedCaseCount: 16'))).toThrow(/fields/);
     expect(() => loadFixture(`${source}\n---\n{}`)).toThrow();
     const firstRequired = source.match(/requiredNames:\n  - ([^\n]+)/)![1];
     expect(() => loadFixture(source.replace(`  - ${firstRequired}\n  - `, `  - ${firstRequired}\n  - ${firstRequired}\n  - `))).toThrow(/unique/);
@@ -61,6 +61,7 @@ describe('mounted ProjectsRouter fixture', () => {
     if (fixture.resolution === 'ready') fetchProjectResolution.mockResolvedValue({ project: fixture.scenario === 'canonical-viewer' ? fixture.expected : 'team alpha', projectHash: hash });
     if (fixture.resolution === 'missing') fetchProjectResolution.mockRejectedValue(new DiscoveryRequestError('/api/v1/projects/resolve', 404, MISSING_PROJECT_REASON));
     if (fixture.resolution === 'transient') fetchProjectResolution.mockRejectedValueOnce(new Error('temporary provider failure')).mockResolvedValueOnce({ project: 'team', projectHash: hash });
+    if (fixture.session !== 'none') vi.stubGlobal('fetch', vi.fn(async () => { if (fixture.session === 'unreachable') throw new TypeError('Failed to fetch'); return new Response('{}', { status: Number(fixture.session) }); }));
     render(<ProjectsRouter />);
 
     switch (fixture.scenario) {
@@ -97,6 +98,12 @@ describe('mounted ProjectsRouter fixture', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'try again' }));
         await waitFor(() => expect(replace).toHaveBeenCalledWith(fixture.expected));
         expect(fetchProjectResolution).toHaveBeenCalledTimes(2);
+        break;
+      }
+      case 'broken-link-missing': {
+        expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(fixture.expected);
+        expect(screen.queryByRole('link', { name: 'open the session from the start' })).not.toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'go to home' })).toHaveAttribute('href', '/');
         break;
       }
       case 'broken-link': {
