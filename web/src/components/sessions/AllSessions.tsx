@@ -14,7 +14,7 @@ import {
 import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { formatTokens, hasTokenCount, NotRecorded } from '@/lib/sessions/columns';
 import { harnessName } from '@/lib/harnessName';
-import { displayProject } from '@/lib/quality/utils';
+import { displayProject, projectNameParts } from '@/lib/quality/utils';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
@@ -192,11 +192,11 @@ export function AllSessions({
       align: ColumnAlign.Start,
       render: (session) => (
         <span
-          className="block max-w-[12rem] truncate text-[length:var(--fs-label)] text-ink-3"
+          className="line-clamp-2 min-w-[11rem] max-w-[12rem] text-[length:var(--fs-label)] text-ink-3 [overflow-wrap:anywhere]"
           title={session.project ?? undefined}
           {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.project))}
         >
-          {session.project ? displayProject(session.project) : <NotRecorded />}
+          {session.project ? projectNameParts(session.project).withOwner : <NotRecorded />}
         </span>
       ),
     },

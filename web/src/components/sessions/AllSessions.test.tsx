@@ -55,6 +55,11 @@ describe('AllSessions', () => {
     expect(screen.getByLabelText(/no project recorded, not openable/)).toBeInTheDocument();
   });
 
+  it('names a project by its owner and name, and keeps the whole address in the tooltip', () => {
+    render(<AllSessions sessions={[session({ project: 'github.com:example-org/garden-app' })]} />);
+    expect(screen.getByText('example-org/garden-app')).toHaveAttribute('title', 'github.com:example-org/garden-app');
+  });
+
   it('filters by project, harness, and the visible short id', () => {
     const sessions = [
       session({ id: 'aaaa1111zzzz', project: 'peasant', projectHash: hash('b') }),
