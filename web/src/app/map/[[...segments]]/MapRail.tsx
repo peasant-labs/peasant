@@ -705,11 +705,11 @@ export function NodeRail({
               Across every indexed session that touched this area.
             </p>
             <div className="flex flex-col gap-1">
-              <FootnoteRow label="times the AI retried" value={String(detail.retryLoops)} />
+              <FootnoteRow label="retries" value={String(detail.retryLoops)} />
               <FootnoteRow label="files re-edited" value={String(detail.reEdits)} />
               <FootnoteRow label="files in this area" value={String(detail.totalFiles)} />
               {detail.costUsd != null && (
-                <FootnoteRow label="estimated AI spend" value={`$${detail.costUsd.toFixed(2)}`} />
+                <FootnoteRow label="estimated cost" value={`$${detail.costUsd.toFixed(2)}`} />
               )}
             </div>
           </RailSection>

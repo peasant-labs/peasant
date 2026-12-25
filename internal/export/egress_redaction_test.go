@@ -148,7 +148,7 @@ func TestExportRedactionFailureLeavesTargetUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	beforeBytes, _ := json.Marshal(before)
-	if _, err := export.ExportSessionWithRedactor(ctx, s, testutil.NewMemFS(), sessionID, failingExportRedactor{}); err == nil {
+	if _, err := export.ExportSessionWithOptions(ctx, s, testutil.NewMemFS(), sessionID, export.Options{Redactor: failingExportRedactor{}}); err == nil {
 		t.Fatal("failing-engine export succeeded; want refusal")
 	} else if strings.Contains(err.Error(), secret) {
 		t.Fatalf("redaction-failure error carries raw bytes: %v", err)
@@ -168,7 +168,7 @@ func TestExportRedactionFailureLeavesTargetUntouched(t *testing.T) {
 	if err := os.WriteFile(target, beforeBytes, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := export.ExportSessionWithRedactor(ctx, s, testutil.NewMemFS(), sessionID, failingExportRedactor{}); err == nil {
+	if _, err := export.ExportSessionWithOptions(ctx, s, testutil.NewMemFS(), sessionID, export.Options{Redactor: failingExportRedactor{}}); err == nil {
 		t.Fatal("failing-engine export succeeded on the file-target pass; want refusal")
 	}
 	committed, err := os.ReadFile(target)

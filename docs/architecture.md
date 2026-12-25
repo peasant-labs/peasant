@@ -93,7 +93,16 @@ Peasant ships as one static Go binary. The same binary runs the CLI commands and
 binary embeds with `//go:embed all:web/out` in `embed.go` and serves on port 8690.
 
 Harvest stores transcripts as recorded. It does not redact them. Redaction runs on the way
-out: in the `/share` scan, in `peasant village push`, and in `peasant export`.
+out: in the `/share` scan, in `peasant village push`, and in `peasant export`. Publishing and
+export use the same engine, the same `standard` level and the same custom patterns.
+`peasant export --unredacted` is the one way to write the full text, and it says on stderr that
+the export is not redacted.
+
+A part of a session that Peasant can't read is kept in the local database and shown as before.
+Publishing leaves it out, because no review can show it: `ingest.LeaveOutUnreadParts` is the one
+rule, and the terminal review, the web scan and every upload read a session through it. The
+review says how many parts are left out, and the published transcript is marked
+`diagnostics.partial`. `peasant export` keeps those parts, redacted.
 
 Elements:
 
@@ -744,7 +753,7 @@ candidate to remove. No command opens it.
 | `internal/config` | Settings, selection, redaction policy. | CLI, api, push |
 | `internal/defaults` | Paths, ports, limits, shared constants. | everywhere |
 | `internal/sessionvisibility`, `internal/selectionprojection` | Origin-only discovery scope for browsing; the saved selection is ingest/push metadata only and never narrows the library. Not access control. | api, kickstart |
-| `internal/export` | Redacted session and annotation export. | `peasant export` |
+| `internal/export` | Session, annotation, friction and schema export, redacted unless `--unredacted` is given. | `peasant export` |
 | `internal/annotations` | Annotation type registry and validation. | api, `annotate` |
 | `internal/metrics` | Session metrics and classifiers. | ingest, `metrics` |
 | `internal/sessionorigin`, `internal/salt`, `internal/title`, `internal/projectlabel`, `internal/codexstate` | Origin labels, install salt, title redaction, project labels, Codex rollout pointer. | ingest, store, push |

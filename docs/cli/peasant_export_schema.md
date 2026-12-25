@@ -17,6 +17,10 @@ Maps Peasant annotation types to EEE metric types:
 
 Output includes configs array and summary statistics.
 
+Peasant hides keys and passwords, emails and phone numbers, and your username
+in file paths, the way it does when you publish. People's names, project names
+and git links stay. --unredacted writes the full text instead.
+
 ```
 peasant export schema [flags]
 ```
@@ -29,6 +33,7 @@ peasant export schema [flags]
       --json            Output as JSON instead of human-readable
       --shape string    Schema shape to export (currently only 'eee') (default "eee")
       --status string   Filter by annotation type status (active, proposed, deprecated, retired)
+      --unredacted      Write the full text: keep keys, passwords, emails and your username in the export
 ```
 
 ### Options inherited from parent commands

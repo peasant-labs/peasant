@@ -104,6 +104,7 @@ func (s *Server) serveGroupedSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	payload, err := buildGroupedListPayload(filters, candidates, page, perPage, revision, s)
 	if err != nil {
+		logProviderFailure("grouped sessions: a request failed", err)
 		writeAPIError(w, http.StatusInternalServerError,
 			"Grouped sessions could not be assembled because the grouped projection failed in internal/api.serveGroupedSessions after the session rows were read. No grouped response was returned, because a partial list would misstate the counts. Retry the grouped list; if the failure repeats, inspect the Peasant server logs.",
 			"grouped_projection_failure")
@@ -139,6 +140,7 @@ func (s *Server) serveGroupedSearch(w http.ResponseWriter, r *http.Request, quer
 	}
 	payload, err := buildGroupedListPayload(filters, candidates, page, perPage, revision, s)
 	if err != nil {
+		logProviderFailure("grouped search: a request failed", err)
 		writeAPIError(w, http.StatusInternalServerError,
 			"Grouped search results could not be assembled because the grouped projection failed in internal/api.serveGroupedSearch after the matching sessions were read. No grouped response was returned, because a partial list would misstate the counts. Retry the search; if the failure repeats, inspect the Peasant server logs.",
 			"grouped_projection_failure")
@@ -216,6 +218,7 @@ func (s *Server) handleHelperGroupMembers(w http.ResponseWriter, r *http.Request
 		s.writeGroupedScopeExpired(w, groupID)
 		return
 	case err != nil:
+		logProviderFailure("helper group members: a request failed", err)
 		writeAPIError(w, http.StatusInternalServerError,
 			"Helper group members could not be assembled because the member projection failed in internal/api.handleHelperGroupMembers after the scope was validated. No member page was returned, because a partial page would misstate the total. Refresh the originating grouped list and retry; if the failure repeats, inspect the Peasant server logs.",
 			"grouped_projection_failure")

@@ -129,14 +129,16 @@ func (h *autoPublishHandler) handleSaveRule(w http.ResponseWriter, r *http.Reque
 	}
 	err := request.Validate()
 	if err == nil && request.SessionID != nil {
-		var session *store.SessionRow
-		session, err = h.store.SessionByID(r.Context(), string(*request.SessionID))
-		if err == nil && session == nil {
-			err = errors.New("the stored session could not be found; reload the session before enabling automatic publishing")
+		id := string(*request.SessionID)
+		var directories map[string]string
+		directories, err = h.store.SessionDirectories(r.Context(), []string{id})
+		directory, recorded := directories[id]
+		if err == nil && !recorded {
+			err = errors.New("this computer has no session with this identifier, or no folder for it; reload the session before enabling automatic publishing")
 		}
 		if err == nil {
 			var repository autopublish.Repository
-			repository, err = autopublish.Resolve(r.Context(), &ingest.ExecGitResolver{}, session.GitWorktree, false)
+			repository, err = autopublish.Resolve(r.Context(), &ingest.ExecGitResolver{}, directory, false)
 			if err == nil {
 				root := repository.Root
 				if repository.MainRoot != "" {

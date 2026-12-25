@@ -236,6 +236,9 @@ type SessionPushResult struct {
 	// a receiver must advertise before any negotiation and can explain a refusal
 	// in terms of the payload. It is never a statement about a receiver's support.
 	RequiredCapabilities []schema.ContentCapability
+	// UnreadParts is how many parts of the session peasant could not read and
+	// left out of the upload. A dry run states it before anything is sent.
+	UnreadParts int
 }
 
 // PushResult is the aggregate outcome of a complete push run.

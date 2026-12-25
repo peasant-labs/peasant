@@ -14,7 +14,7 @@ import { parseRedactionCategoryLabel, redactionCategoryFromLabel } from '@peasan
 
 const CASE_FIELDS = ['name', 'publication', 'signIn', 'village', 'scan', 'push', 'steps', 'expect']
 const ROOT_FIELDS = ['requiredNames', 'mobileCases', 'visualEquivalentCases', 'wizardLinks', 'collectives', 'matches', 'pullRequest', 'cases']
-const SIGN_IN = ['signed-in', 'signed-out', 'waits', 'login-failed', 'already-authenticated']
+const SIGN_IN = ['signed-in', 'signed-out', 'waits', 'login-failed', 'login-refused', 'already-authenticated']
 /** Scans that never fail, and scans whose popup shows a failure line. A new
     scan mode is one or the other. */
 const PASSING_SCANS = ['matches', 'pending']
@@ -185,17 +185,17 @@ export function loadPublishStates(source) {
     exactFields(entry, CASE_FIELDS, CASE_FIELDS, where)
     text(entry.name, `${where}.name`)
     const publication = record(entry.publication, `${where}.publication`)
-    exactFields(publication, ['state', 'outsideSelection', 'autoPublish', 'newTurns', 'audience', 'audienceRead'], ['state'], `${where}.publication`)
+    exactFields(publication, ['state', 'outsideSelection', 'autoPublish', 'newTurns', 'audience', 'public', 'audienceRead'], ['state'], `${where}.publication`)
     if (publication.audienceRead !== undefined) oneOf(publication.audienceRead, AUDIENCE_READ, `${where}.publication.audienceRead`)
     oneOf(publication.state, ['unpublished', 'published'], `${where}.publication.state`)
-    for (const flag of ['outsideSelection', 'autoPublish']) {
+    for (const flag of ['outsideSelection', 'autoPublish', 'public']) {
       if (publication[flag] !== undefined && typeof publication[flag] !== 'boolean') fail(`${where}.publication.${flag}`, 'expected a boolean')
     }
     if (publication.state === 'published') {
       if (!Number.isSafeInteger(publication.newTurns) || publication.newTurns < 0) fail(`${where}.publication.newTurns`, 'a published case says how many turns followed it')
       names(publication.audience, catalog, `${where}.publication.audience`)
-    } else if (publication.newTurns !== undefined || publication.audience !== undefined) {
-      fail(`${where}.publication`, 'an unpublished case has no new turns and no audience')
+    } else if (publication.newTurns !== undefined || publication.audience !== undefined || publication.public !== undefined) {
+      fail(`${where}.publication`, 'an unpublished case has no new turns, no audience and is not public')
     }
     oneOf(entry.signIn, SIGN_IN, `${where}.signIn`)
     if (entry.village !== 'unreachable') names(entry.village, catalog, `${where}.village`)
@@ -289,6 +289,7 @@ export function createPublishWorld(fixture, entry, { sessionId, turns }) {
   const pushTarget = entry.push.match(/^(stopped|stopped-once|skipped):(.+)$/)
   const target = pushTarget ? { kind: pushTarget[1], id: byName.get(pushTarget[2]).id } : null
   let signedIn = entry.signIn === 'signed-in'
+  let refused = false
   let pushes = 0
   const world = { pushRequests: [], scanRequests: 0, respond }
 
@@ -311,7 +312,7 @@ export function createPublishWorld(fixture, entry, { sessionId, turns }) {
     // A signed-out computer holds no account to read receipts for.
     if (signedIn && publication.state === 'published') {
       Object.assign(row, { state: 'published', transcriptId: FIXTURE_TRANSCRIPT_ID, transcriptUrl: FIXTURE_TRANSCRIPT_URL, publishedAt: publication.publishedAt })
-      if (withAudience) row.audience = publication.audience
+      if (withAudience) Object.assign(row, { audience: publication.audience, public: entry.publication.public ?? false })
     }
     return row
   }
@@ -416,9 +417,10 @@ export function createPublishWorld(fixture, entry, { sessionId, turns }) {
       case 'GET /api/v1/settings':
         return { status: 200, json: { settings: [{ key: 'push.autoPublishIntent', kind: 'boolean', value: null, effective: false, editable: true, inPeasantConfig: true, description: 'offer automatic publishing' }], autoPublish: [] } }
       case 'GET /api/v1/sync/auth':
-        return { status: 200, json: signedIn ? { authenticated: true, username: 'alice-dev', villageUrl: FIXTURE_VILLAGE_API, villageConfigured: true } : { authenticated: false } }
+        return { status: 200, json: signedIn ? { authenticated: true, username: 'alice-dev', villageUrl: FIXTURE_VILLAGE_API, villageConfigured: true } : { authenticated: false, ...(refused ? { loginFailure: 'refused-on-provider' } : {}) } }
       case 'POST /api/v1/sync/login':
         if (entry.signIn === 'login-failed') return refuse(502, 'github sign-in could not be started: connection refused')
+        refused = entry.signIn === 'login-refused'
         if (entry.signIn === 'signed-out' || entry.signIn === 'already-authenticated') signedIn = true
         return { status: 200, json: { status: entry.signIn === 'already-authenticated' ? 'already_authenticated' : 'pending' } }
       case 'GET /api/v1/publications': {

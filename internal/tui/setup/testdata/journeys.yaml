@@ -15,6 +15,7 @@ requiredNames:
   - waiting-for-the-login-keeps-the-cursor
   - the-address-can-be-copied
   - waiting-for-the-login-can-stop
+  - a-login-that-takes-long-can-be-tried-again
   - a-login-that-is-refused
   - a-failed-login-names-its-log-on-one-row
   - a-login-that-works
@@ -167,6 +168,7 @@ cases:
       - stops waiting after 5 minutes.
       - esc stop waiting
       - c copy the address
+    wantHidden: [if your browser says]
   - name: waiting-for-the-login-keeps-the-cursor
     login: waits
     press: [down, enter, down, enter, up]
@@ -180,6 +182,14 @@ cases:
     press: [down, enter, down, enter, esc]
     wantShown: ["1. how you'll use", "› online", esc back]
     wantHidden: [logging in, didn't finish]
+  - name: a-login-that-takes-long-can-be-tried-again
+    login: waits
+    press: [down, enter, down, enter]
+    later: 30s
+    wantShown:
+      - if your browser says the log in failed, stop waiting and try again.
+      - stops waiting after 5 minutes.
+      - esc stop waiting
   - name: a-login-that-is-refused
     login: refused
     press: [down, enter, down, enter]

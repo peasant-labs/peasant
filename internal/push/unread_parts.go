@@ -1,0 +1,96 @@
+package push
+
+import (
+	"context"
+	"fmt"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/peasant-labs/peasant/internal/ingest"
+)
+
+// UnreadPartsText says how many parts of the sessions peasant can't read, for
+// the review a person reads before publishing and for the push summary.
+func UnreadPartsText(parts int) string {
+	if parts == 1 {
+		return "1 part peasant can't read"
+	}
+	return fmt.Sprintf("%d parts peasant can't read", parts)
+}
+
+// CountUnreadParts reads the sessions the way the upload does and returns how
+// many parts a publication of them leaves out.
+func CountUnreadParts(ctx context.Context, reader ingest.PublicationInputReader, sessionIDs []string) (int, error) {
+	total := 0
+	for _, id := range sessionIDs {
+		input, _, err := LoadPublicationInput(ctx, reader, id)
+		if err != nil {
+			return 0, err
+		}
+		total += input.UnreadParts
+	}
+	return total, nil
+}
+
+// UnreadPartsFunc counts what a publication of the named sessions leaves out.
+type UnreadPartsFunc func(sessionIDs []string) (int, error)
+
+// unreadCount is what the consent page knows about the parts left out of the
+// current selection.
+type unreadCount struct {
+	count UnreadPartsFunc
+	// run names the count in progress, so an answer for a selection the user
+	// has since left is dropped.
+	run      int
+	counting bool
+	parts    int
+	failed   bool
+}
+
+type unreadCountedMsg struct {
+	run   int
+	parts int
+	err   error
+}
+
+// start counts the selection off the UI goroutine.
+func (u *unreadCount) start(sessionIDs []string) tea.Cmd {
+	if u.count == nil || len(sessionIDs) == 0 {
+		return nil
+	}
+	u.run++
+	u.counting, u.parts, u.failed = true, 0, false
+	run, count := u.run, u.count
+	return func() tea.Msg {
+		parts, err := count(sessionIDs)
+		return unreadCountedMsg{run: run, parts: parts, err: err}
+	}
+}
+
+func (u *unreadCount) finish(msg unreadCountedMsg) {
+	if msg.run != u.run {
+		return
+	}
+	u.counting, u.parts, u.failed = false, msg.parts, msg.err != nil
+}
+
+// line is the consent page's sentence, or "" when nothing is left out.
+func (u unreadCount) line() string {
+	switch {
+	case u.counting:
+		return "counting the parts peasant can't read..."
+	case u.failed:
+		return "peasant couldn't count the parts it can't read. they are left out of what you publish."
+	case u.parts == 0:
+		return ""
+	}
+	return unreadPartsNote(u.parts)
+}
+
+// unreadPartsNote is the review's sentence about parts that are left out.
+func unreadPartsNote(parts int) string {
+	if parts == 1 {
+		return UnreadPartsText(parts) + " is left out of what you publish."
+	}
+	return UnreadPartsText(parts) + " are left out of what you publish."
+}

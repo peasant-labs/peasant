@@ -95,6 +95,8 @@ type journey struct {
 	ConnectsAfter int `yaml:"connectsAfter"`
 	FoundAfter    int `yaml:"foundAfter"`
 	ShrinkAfter   int `yaml:"shrinkAfter"`
+	// Later is how long nothing happens after the last press.
+	Later time.Duration `yaml:"later"`
 	// Hurried is how many of the last presses come at once, before a person can
 	// have read what the one before them brought.
 	Hurried int `yaml:"hurried"`
@@ -346,6 +348,7 @@ func TestJourneys(t *testing.T) {
 						w.send(tea.WindowSizeMsg{Width: width, Height: height})
 					}
 				}
+				w.now = w.now.Add(test.Later)
 				if w.p.importing {
 					w.p.observe(w.now.Add(12 * time.Second))
 				}

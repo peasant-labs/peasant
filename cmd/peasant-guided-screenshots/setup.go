@@ -59,10 +59,12 @@ type setupStateFixture struct {
 	Scan   setupOutcome `yaml:"scan"`
 	Import setupOutcome `yaml:"import"`
 	// Gone are the sessions' project folders that are no longer on this computer.
-	Gone         []string `yaml:"gone"`
-	Press        []string `yaml:"press"`
-	WantContains []string `yaml:"wantContains"`
-	WantAbsent   []string `yaml:"wantAbsent"`
+	Gone  []string `yaml:"gone"`
+	Press []string `yaml:"press"`
+	// Later is how long nothing happens after the last press.
+	Later        time.Duration `yaml:"later"`
+	WantContains []string      `yaml:"wantContains"`
+	WantAbsent   []string      `yaml:"wantAbsent"`
 }
 
 // setupFixture is the terminal setup's sheets. Every state is captured in both
@@ -217,6 +219,7 @@ func renderSetupCapture(directory string, index int, state setupStateFixture, mo
 		}
 	}
 	endScan()
+	now = now.Add(state.Later)
 	// Any message lets the driver run what the end of the scan brings.
 	if err := driver.Send(tea.WindowSizeMsg{Width: size.Width, Height: size.Height}); err != nil {
 		return "", err

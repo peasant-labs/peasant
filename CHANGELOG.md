@@ -6,6 +6,12 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.39.0] - 2026-12-25
+
+- plain words, amber progress and working addresses on the changes page and code map (#1485)
+- say who can read a transcript and why a login failed, and save the automatic publishing rule (#1491)
+- change a feedback screenshot and its label together, and log why a list could not be served (#1490)
+
 ## [0.38.4] - 2026-12-24
 
 - draw the code map and review for TypeScript in released builds (#1478)

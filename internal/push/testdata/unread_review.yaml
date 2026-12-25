@@ -1,0 +1,16 @@
+# What the wizard's consent page says about the parts peasant can't read.
+requiredNames: [several-parts, one-part, no-parts, count-failed]
+cases:
+  - name: several-parts
+    parts: 6
+    want: "6 parts peasant can't read are left out of what you publish."
+  - name: one-part
+    parts: 1
+    want: "1 part peasant can't read is left out of what you publish."
+  - name: no-parts
+    parts: 0
+    missing: "can't read"
+  # A count that failed is said, never shown as zero.
+  - name: count-failed
+    fails: true
+    want: "peasant couldn't count the parts it can't read. they are left out of what you publish."

@@ -396,6 +396,9 @@ type pushSessionFixture struct {
 	Redaction   pushRedactionState `yaml:"redaction"`
 	Withheld    bool               `yaml:"withheld"`
 	NeedsIngest bool               `yaml:"needsIngest"`
+	// UnreadParts is how many parts of the session peasant can't read. The
+	// screens say how many a publish leaves out.
+	UnreadParts int `yaml:"unreadParts"`
 }
 
 // pushFixture is the candidate inventory the captured wizard mounts over.
@@ -933,8 +936,8 @@ func validateSheets(sheets []sheetFixture) error {
 		sheetDiscovery:       {kind: sheetKindDiscovery, theme: captureThemeDark, width: 1800, height: 3600},
 		sheetPullProgress:    {kind: sheetKindPullProgress, theme: captureThemeDark, width: 1800, height: 3600},
 		sheetUpgradeProgress: {kind: sheetKindUpgradeProgress, theme: captureThemeDark, width: 1800, height: 15000},
-		sheetSetupDark:       {kind: sheetKindSetup, theme: captureThemeDark, width: 1800, height: 12500},
-		sheetSetupLight:      {kind: sheetKindSetup, theme: captureThemeLight, width: 1800, height: 12500},
+		sheetSetupDark:       {kind: sheetKindSetup, theme: captureThemeDark, width: 1800, height: 13100},
+		sheetSetupLight:      {kind: sheetKindSetup, theme: captureThemeLight, width: 1800, height: 13100},
 	}
 	seen := make(map[sheetName]bool, len(sheets))
 	for _, sheet := range sheets {

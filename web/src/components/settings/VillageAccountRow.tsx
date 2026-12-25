@@ -53,12 +53,12 @@ export function VillageAccountRow({ auth, readError, onRetry, onLoggedOut }: {
   };
 
   const label = auth === null
-    ? 'log-in'
+    ? 'login'
     : signedIn
       ? <>connected as <strong className="stg-strong" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>@{auth.username}</strong></>
       : 'not connected';
   const help = auth === null
-    ? readError ? 'the log-in could not be read.' : 'reading the log-in on this computer.'
+    ? readError ? 'the login could not be read.' : 'reading the login on this computer.'
     : signedIn
       ? <>logged in to peasant online with github. log out removes the key from this computer only. <DocsLink topic="signIn" variant="inline">revoke it everywhere</DocsLink>{otherServer && <span className="stg-muted stg-server"> server: <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{otherServer}</span></span>}</>
       : <>log in from the publish popup. <DocsLink topic="signIn" variant="inline">other ways to log in</DocsLink></>;
@@ -71,7 +71,7 @@ export function VillageAccountRow({ auth, readError, onRetry, onLoggedOut }: {
         {readError && <span className="srow-error" role="alert" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{readError}</span>}
         {status === 'failed' && <span className="srow-error" role="alert" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{error}</span>}
       </span>
-      {readError && onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>retry log-in</Button>}
+      {readError && onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>retry login</Button>}
       {signedIn && (
         <span className="srow-control">
           <Button variant="secondary" size="sm" onClick={logOut} disabled={status === 'pending'}>log out</Button>

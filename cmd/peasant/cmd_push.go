@@ -585,6 +585,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						ctx, db, theme.New(themeModeFor(cfg)),
 						wizQuery, runCfg.Selection,
 						push.NewPublishedTurns(storedSessionEntries(ctx, db), pushRedactor),
+						func(sessionIDs []string) (int, error) { return push.CountUnreadParts(ctx, db, sessionIDs) },
 						push.NewLicenseChoice(wizLicenseRun, wizLicenseCfg),
 					)
 					if wizErr != nil {
@@ -1907,6 +1908,9 @@ type jsonPushSession struct {
 	// call. It is populated on a dry-run scan and on a real push; it describes
 	// the payload, never a receiver.
 	RequiredCapabilities []string `json:"required_capabilities,omitempty"`
+	// UnreadParts is how many parts of the session peasant can't read. They are
+	// left out of the upload.
+	UnreadParts int `json:"unread_parts,omitempty"`
 }
 
 // jsonPushPlan is the plan of a push that names its sessions: one entry per
@@ -1989,6 +1993,8 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 			HostSlug:  sr.HostSlug,
 			Title:     sr.Title,
 			Status:    sr.Status.String(),
+
+			UnreadParts: sr.UnreadParts,
 		}
 		for _, capability := range sr.RequiredCapabilities {
 			js.RequiredCapabilities = append(js.RequiredCapabilities, string(capability))
@@ -2264,6 +2270,13 @@ func printPushSummary(w io.Writer, result *push.PushResult, counts pushCounts, d
 		fmt.Fprintln(w)
 	}
 
+	unread := 0
+	for _, sr := range result.Sessions {
+		// A session that is not sent again leaves nothing out in this run.
+		if sr.Status == push.PushStatusNew || sr.Status == push.PushStatusUpdated {
+			unread += sr.UnreadParts
+		}
+	}
 	if dryRun {
 		wouldPush := counts.New + counts.Updated
 		if counts.fromPlan {
@@ -2272,6 +2285,9 @@ func printPushSummary(w io.Writer, result *push.PushResult, counts pushCounts, d
 		} else {
 			fmt.Fprintf(w, "Dry run summary: %d would push, %d unchanged, %d held, %d error(s) (nothing uploaded)\n",
 				wouldPush, counts.Skipped, counts.Held, counts.Errors)
+		}
+		if unread > 0 {
+			fmt.Fprintf(w, "Dry run: %s would be left out\n", push.UnreadPartsText(unread))
 		}
 		if required := requiredCapabilitiesAcross(result); len(required) > 0 {
 			fmt.Fprintf(w, "Dry run: receiver support was not checked; this selection requires: %s\n", strings.Join(required, ", "))
@@ -2282,6 +2298,9 @@ func printPushSummary(w io.Writer, result *push.PushResult, counts pushCounts, d
 	} else {
 		fmt.Fprintf(w, "Summary: %d new, %d updated, %d error(s), %d skipped, %d held\n",
 			counts.New, counts.Updated, counts.Errors, counts.Skipped, counts.Held)
+	}
+	if unread > 0 && !dryRun {
+		fmt.Fprintf(w, "Left out: %s\n", push.UnreadPartsText(unread))
 	}
 }
 
@@ -2399,6 +2418,7 @@ func runPushWizard(
 	q push.PushCandidateQuery,
 	selection *push.SessionSelection,
 	turns push.PublishedTurnsFunc,
+	unread push.UnreadPartsFunc,
 	license push.LicenseChoice,
 ) ([]string, error) {
 	wizSessions, err := buildPushWizardSessions(ctx, db, q, selection)
@@ -2410,7 +2430,7 @@ func runPushWizard(
 		return []string{}, nil
 	}
 
-	model := push.NewPushWizard(th, wizSessions, turns, license)
+	model := push.NewPushWizard(th, wizSessions, turns, license).WithUnreadParts(unread)
 	p := tea.NewProgram(model)
 	finalModel, err := p.Run()
 	if err != nil {

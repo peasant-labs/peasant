@@ -1,0 +1,84 @@
+# What `peasant export` writes, over one store that holds a token, an email and
+# a username path in every place these exports read text from. Every value is
+# made up.
+#
+# By default no format holds any `hidden` text. With --unredacted the same
+# command holds the texts its case names in `full`, and says once on stderr
+# that the file is not redacted.
+hidden:
+  - ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789
+  - dana@example.com
+  - /Users/dana
+  - dana
+  - ticket-4821
+texts:
+  token: ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789
+  email: dana@example.com
+  home: /Users/dana
+  # Matched only by the custom pattern in the configuration.
+  custom: ticket-4821
+requiredNames:
+  - sessions-to-a-file
+  - sessions-to-stdout
+  - sessions-json
+  - annotations
+  - schema-text
+  - schema-json
+  - friction-csv
+  - friction-json
+  - friction-paired-text
+  - friction-paired-json
+  - friction-summary-csv
+  - friction-summary-json
+cases:
+  - name: sessions-to-a-file
+    args: [sessions, --session, "{session}", --output-dir, "{outdir}"]
+    keeps: the readable reply
+    full: [ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789, dana@example.com, /Users/dana, ticket-4821]
+  - name: sessions-to-stdout
+    args: [sessions, --session, "{session}", --stdout]
+    keeps: the readable reply
+    full: [ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789, dana@example.com, /Users/dana, ticket-4821]
+  # The files, beside the JSON document stdout holds.
+  - name: sessions-json
+    args: [sessions, --session, "{session}", --output-dir, "{outdir}", --json]
+    keeps: the readable reply
+    full: [ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789, dana@example.com, /Users/dana, ticket-4821]
+  - name: annotations
+    args: [annotations, --session, "{session}", --output-dir, "{outdir}"]
+    keeps: bad_handoff
+    full: [ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789, dana@example.com, /Users/dana, ticket-4821]
+  - name: schema-text
+    args: [schema]
+    keeps: EveryEvalEver Export
+    full: [dana@example.com]
+  - name: schema-json
+    args: [schema, --json]
+    keeps: total_types
+    full: [ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789, dana@example.com, /Users/dana, ticket-4821]
+  - name: friction-csv
+    args: [friction]
+    keeps: bad_handoff
+    full: [ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789, dana@example.com, /Users/dana, ticket-4821]
+  - name: friction-json
+    args: [friction, --json]
+    keeps: bad_handoff
+    full: [ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789, dana@example.com, /Users/dana, ticket-4821]
+  - name: friction-paired-text
+    args: [friction, --paired]
+    keeps: bad_handoff
+    full: [ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789, dana@example.com, /Users/dana, ticket-4821]
+  - name: friction-paired-json
+    args: [friction, --paired, --json]
+    keeps: bad_handoff
+    full: [ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789, dana@example.com, /Users/dana, ticket-4821]
+  # The project a summary names is the last part of the session's directory,
+  # which is the username when the session ran in the home directory.
+  - name: friction-summary-csv
+    args: [friction, --summary]
+    keeps: bad_handoff
+    full: [dana]
+  - name: friction-summary-json
+    args: [friction, --summary, --json]
+    keeps: bad_handoff
+    full: [dana]

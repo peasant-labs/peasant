@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import YAML from 'yaml';
 import { FEEDBACK_COPY } from '@/lib/feedback/copy';
-import { CaptureKind, ClipboardOutcome, type CaptureBatchResult, type CaptureRequest } from '@/lib/feedback/types';
+import { CaptureKind, ClipboardOutcome, MaskMode, type CaptureBatchResult, type CaptureRequest } from '@/lib/feedback/types';
 
 const capture = vi.hoisted(() => ({
   captureFeedbackArtifacts: vi.fn(),
@@ -149,6 +149,22 @@ const PLAY: Record<string, (value: never) => void | Promise<unknown>> = {
   },
 };
 
+/** One screenshot, as the browser would take it. */
+function taken(request: CaptureRequest): CaptureBatchResult {
+  return {
+    errors: [],
+    captures: [{
+      id: 1,
+      kind: request.capturePage ? CaptureKind.Page : CaptureKind.Element,
+      elementId: request.elements[0]?.id ?? null,
+      blob: new Blob(['png']),
+      width: 10,
+      height: 10,
+      maskMode: request.maskMode,
+    }],
+  };
+}
+
 describe('the feedback panel', () => {
   it('retains the named cases', () => {
     expect(fixture.cases.map((row) => row.name)).toEqual(fixture.requiredNames);
@@ -171,19 +187,7 @@ describe('the feedback panel', () => {
         nextError = null;
         return { captures: [], errors };
       }
-      const element = request.elements[0];
-      return {
-        errors: [],
-        captures: [{
-          id: 1,
-          kind: request.capturePage ? CaptureKind.Page : CaptureKind.Element,
-          elementId: element?.id ?? null,
-          blob: new Blob(['png']),
-          width: 10,
-          height: 10,
-          maskMode: request.maskMode,
-        }],
-      };
+      return taken(request);
     });
     // Outside React's tree, so a case can take it away as another page would.
     const save = document.body.appendChild(document.createElement('button'));
@@ -201,5 +205,55 @@ describe('the feedback panel', () => {
       if (play === undefined) throw new Error(`unknown step ${verb}`);
       await act(async () => { await play(value as never); });
     }
+  });
+
+  // Reads the page after every change to it, outside act(), which would run the
+  // effects before anyone could look: a browser shows the steps in between.
+  it('never draws a screenshot with a released address or another picture', async () => {
+    const live = new Map<string, Blob>();
+    const pictures = new Map<Blob, MaskMode>();
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      const url = `blob:shot-${pictures.size}-${live.size}`;
+      live.set(url, blob);
+      return url;
+    });
+    URL.revokeObjectURL = vi.fn((url: string) => { live.delete(url); });
+    let finish = () => {};
+    capture.captureFeedbackArtifacts.mockImplementation(async (request: CaptureRequest) => {
+      await new Promise<void>((done) => { finish = done; });
+      const result = taken(request);
+      pictures.set(result.captures[0].blob, request.maskMode);
+      return result;
+    });
+    render(<FeedbackProvider><div className="asb-layout"><Switch /></div></FeedbackProvider>);
+
+    const drawn: string[] = [];
+    const look = () => {
+      for (const image of panel()?.querySelectorAll('img') ?? []) {
+        const blob = live.get(image.getAttribute('src')!);
+        const picture = blob === undefined ? 'released' : pictures.get(blob) === MaskMode.Masked ? FEEDBACK_COPY.hidden : FEEDBACK_COPY.shown;
+        const step = `${image.alt} | ${picture}`;
+        if (drawn.at(-1) !== step) drawn.push(step);
+      }
+    };
+    const watcher = new MutationObserver(look);
+    watcher.observe(document.body, { subtree: true, childList: true, attributes: true });
+    const arrives = async (label: string) => {
+      const image = screen.findByRole('img', { name: `screenshot 1: the page, ${label}` });
+      finish();
+      await image;
+    };
+
+    fireEvent.click(await screen.findByRole('button', { name: FEEDBACK_COPY.panel }));
+    await arrives(FEEDBACK_COPY.hidden);
+    fireEvent.click(named('show transcripts: screenshot 1, the page'));
+    fireEvent.click(named(FEEDBACK_COPY.confirmShow));
+    await arrives(FEEDBACK_COPY.shown);
+    fireEvent.click(named('hide: screenshot 1, the page'));
+    await arrives(FEEDBACK_COPY.hidden);
+    watcher.disconnect();
+
+    expect(drawn).toEqual([FEEDBACK_COPY.hidden, FEEDBACK_COPY.shown, FEEDBACK_COPY.hidden]
+      .map((label) => `screenshot 1: the page, ${label} | ${label}`));
   });
 });

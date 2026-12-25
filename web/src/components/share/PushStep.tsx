@@ -1,20 +1,21 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, Clock, ExternalLink, LoaderCircle, CircleHelp, LockKeyhole, Minus, RotateCcw, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Clock, ExternalLink, LoaderCircle, Globe, Info, LockKeyhole, Minus, RotateCcw, ShieldCheck } from 'lucide-react';
 import type { SyncPushResponse } from '@peasant-labs/schema';
 import { Button, Checkbox, ProviderIcon } from '@/lib/ft-ui';
 import { runPush } from '@/lib/share/push';
 import { PublishingRequestError } from '@/lib/share/publishing';
-import { pushHeadline, pushRowResult, readerLine, type PushRowResult } from '@/lib/share/pushSummary';
-import { redactionCacheKey, type RedactionCache } from '@/lib/share/redactionScan';
-import { ChooserStatus, chooserPublishState } from '@/lib/share/chooserFilter';
+import { pushHeadline, pushRowResult, readerLine, restLine, type PushRowResult } from '@/lib/share/pushSummary';
+import { redactionCacheKey, unreadPartsOf, type RedactionCache } from '@/lib/share/redactionScan';
+import { unreadPartsLine } from '@/lib/share/unreadParts';
 import { sessionPreviewTitle } from '@/lib/share/sessionLabel';
 import { SLOW_AFTER_MS, timeSoFar } from '@/lib/share/checkingStage';
 import type { ShareSession } from '@/lib/share/types';
 import { DEFAULT_REDACTION_LEVEL, type SelectableRedactionLevel } from '@/lib/share/redactions';
 import { useVillageSignIn } from '@/lib/kickstart/useVillageSignIn';
 import { collectiveNames, collectiveNote } from '@/components/session-detail/v2/publish/publishModel';
+import { SETUP_COPY } from '@/lib/setup/copy';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
 import { useReaders, type ReadersRead } from '@/components/share/useReaders';
 import { useWizardCollectives } from '@/components/share/useWizardCollectives';
@@ -35,6 +36,7 @@ export const PushStepLabels = Object.freeze({
   TryAgain: 'try again',
   ReadAgain: 'read again',
   LogIn: 'log in',
+  StopWaiting: 'stop waiting',
   OpenOnline: 'open peasant online',
   Sessions: 'your sessions',
   /** Who can read what is sent, before and after the push. */
@@ -166,7 +168,7 @@ export function PushStep({
   const stopped = push.phase === 'error' ? push : null;
   const elapsedMs = useElapsed(startedAt);
   const { read, retry } = useWizardCollectives(sessionIds[0], !useMock);
-  const { waiting, failure, signIn } = useVillageSignIn();
+  const { waiting, slow, failure, signIn, cancel } = useVillageSignIn();
   const [ticked, setTicked] = useState<ReadonlySet<string>>(NO_COLLECTIVES);
 
   const collectives = useMemo(() => (read.status === 'ready' ? read.collectives : []), [read]);
@@ -204,6 +206,10 @@ export function PushStep({
     () => answered && new Map(answered.sessions.map((session) => [session.sessionId, session])),
     [answered],
   );
+  const leftOut = useMemo(() => unreadPartsLine(selected.flatMap((session) => {
+    const unreadParts = unreadPartsOf(cache?.get(redactionCacheKey(redactionLevel, session.id)));
+    return unreadParts === undefined ? [] : [unreadParts];
+  })), [cache, redactionLevel, selected]);
   const readersRead = useReaders(sessionIds, answered);
   const members = useMemo(() => new Map(collectives.map(({ group }) => [group.id, group.member_count])), [collectives]);
   const url = onlineUrl();
@@ -243,12 +249,13 @@ export function PushStep({
           })}
         </ul>
         {!results && <>
+        {leftOut && <p className="share-send-fact"><Info aria-hidden="true" /><span>{leftOut}</span></p>}
         <p className="share-send-fact"><ShieldCheck aria-hidden="true" /><span>redacted here first, at the {redactionLevel} level, which hides what its patterns match. the originals stay on this computer.</span></p>
         <p className="share-send-fact"><ExternalLink aria-hidden="true" /><span>annotations and commit links go with each session, to <a href={url} target="_blank" rel="noopener noreferrer">peasant online</a>.</span></p>
         </>}
       </section>
 
-      {answered && <ReadersNow read={readersRead} total={selected.length} firstOnly={selected.every((session) => chooserPublishState(session.shareStatus) === ChooserStatus.NotPublished.lists)} members={members} />}
+      {answered && <ReadersNow read={readersRead} total={selected.length} members={members} />}
       {!answered && <section className="share-send-who" aria-labelledby="share-send-who">
         <h2 id="share-send-who">who can read {selected.length === 1 ? 'it' : 'them'}</h2>
         {useMock && <p className="share-send-fact">these are example sessions, so nothing can be published.</p>}
@@ -257,6 +264,8 @@ export function PushStep({
           <div className="share-send-login">
             <p>log in to peasant online to share your sessions with others.</p>
             <Button variant="primary" onClick={logIn} disabled={waiting}>{waiting ? 'waiting for your browser…' : PushStepLabels.LogIn}</Button>
+            {waiting && <Button variant="ghost" onClick={cancel}>{PushStepLabels.StopWaiting}</Button>}
+            {slow && <p className="share-send-note" role="status">{SETUP_COPY.logInSlow}</p>}
             {failure && <p className="share-send-note" data-state="error" role="alert"><ServerText>{failure}</ServerText></p>}
           </div>
         )}
@@ -305,16 +314,15 @@ function CollectiveName({ name, note }: { name: string; note?: string | null }) 
 }
 
 /** Who can read the sessions once a push answered. With none of them online, there is nothing to read. */
-function ReadersNow({ read: { readers, error, retry }, total, firstOnly, members }: {
+function ReadersNow({ read: { readers, error, retry }, total, members }: {
   read: ReadersRead;
   total: number;
-  /** None of the sessions was online before. */
-  firstOnly: boolean;
   /** How many members each of the account's collectives has. */
   members: ReadonlyMap<string, number>;
 }) {
   if (readers?.published === 0) return null;
   const them = total === 1 ? 'it' : 'them';
+  const rest = readers && restLine(readers, total);
   return (
     <section className="share-send-who" aria-labelledby="share-send-who">
       <h2 id="share-send-who">who can read {them}</h2>
@@ -339,11 +347,10 @@ function ReadersNow({ read: { readers, error, retry }, total, firstOnly, members
           })}
         </ul>
       )}
-      {readers !== null && readers.collectives.length === 0 && (
+      {rest !== null && (
         <p className="share-send-fact">
-          {/* An update can be public, which the collectives do not say. */}
-          {firstOnly ? <LockKeyhole aria-hidden="true" /> : <CircleHelp aria-hidden="true" />}
-          <span>{firstOnly ? `only you can read ${them} until you add a collective.` : `${them === 'it' ? 'it is' : 'they are'} in no collective. who else can read ${them} isn't known here.`}</span>
+          {readers !== null && readers.open > 0 ? <Globe aria-hidden="true" /> : <LockKeyhole aria-hidden="true" />}
+          <span>{rest}</span>
         </p>
       )}
     </section>

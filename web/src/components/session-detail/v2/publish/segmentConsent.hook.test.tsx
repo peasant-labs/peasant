@@ -16,7 +16,7 @@ vi.mock('@/lib/share/redactionScan', () => ({
 vi.mock('@/lib/share/publishing', async (original) => ({
   ...(await original<typeof import('@/lib/share/publishing')>()),
   ...(await import('@/test/fixtures/publishingIdle')).PUBLISHING_IDLE,
-  fetchPublicationState: async () => ({ publication: { state: 'published', audience: [], publishedAt: '2026-07-15T08:00:00Z' }, audienceKnown: true }),
+  fetchPublicationState: async () => ({ publication: { state: 'published', audience: [], public: false, publishedAt: '2026-07-15T08:00:00Z' }, audienceKnown: true }),
 }));
 vi.mock('@/lib/ft-ui', async (original) => ({
   ...(await original<typeof import('@/lib/ft-ui')>()),

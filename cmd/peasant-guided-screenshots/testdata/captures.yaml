@@ -55,12 +55,12 @@ sheets:
     kind: setup
     title: "terminal setup: first page, three steps, sessions, list, import and last page, dark theme"
     theme: dark
-    viewport: {width: 1800, height: 12500}
+    viewport: {width: 1800, height: 13100}
   - name: setup-light
     kind: setup
     title: "terminal setup: first page, three steps, sessions, list, import and last page, light theme"
     theme: light
-    viewport: {width: 1800, height: 12500}
+    viewport: {width: 1800, height: 13100}
 
 # Every state is captured in both themes and at 80x24 and 120x40.
 setup:
@@ -69,6 +69,7 @@ setup:
     - browser
     - how-youll-use
     - logging-in
+    - logging-in-for-long
     - login-refused
     - import-and-privacy
     - review
@@ -100,6 +101,11 @@ setup:
       login: waits
       press: [down, enter, down, enter]
       wantContains: ["› online", "logging in", "https://api.village.example.org", "stops waiting after 5 minutes.", "c copy the address"]
+    - key: logging-in-for-long
+      login: waits
+      press: [down, enter, down, enter]
+      later: 40s
+      wantContains: ["› online", "if your browser says the log in failed", "esc stop waiting"]
     - key: login-refused
       login: fails
       press: [down, enter, down, enter]
@@ -606,11 +612,11 @@ pushStates:
   - key: selection
     wantContains: ["selected", "withheld by a branch conflict", "needs ingest", "tab", "project: peasant", "sessions: 2"]
   - key: session-preview
-    wantContains: ["push-current-0001", "<ANTHROPIC_KEY>", "peasant publishes the redacted form"]
+    wantContains: ["push-current-0001", "3 parts peasant can't read", "<ANTHROPIC_KEY>", "peasant publishes the redacted form"]
   - key: consent
-    wantContains: ["metadata", "known patterns", "before it publishes them to peasant online"]
+    wantContains: ["3 parts peasant can't read are left out of what you publish.", "metadata", "known patterns", "before it publishes them to peasant online"]
   - key: receipt
-    wantContains: ["to peasant online.", "nothing is removed from this machine.", "sessions to publish"]
+    wantContains: ["to peasant online.", "3 parts peasant can't read", "nothing is removed from this machine.", "sessions to publish"]
   - key: help
     wantContains: ["keyboard shortcuts", "navigation", "actions", "press ? or esc to close"]
 
@@ -621,6 +627,7 @@ push:
       project: peasant
       startMs: 1700000000000
       redaction: current
+      unreadParts: 3
     - sessionId: push-stale-0002
       harness: opencode
       project: village

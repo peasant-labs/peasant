@@ -1,0 +1,29 @@
+# Answers the server could not put together. The browser is told to look in the
+# server's log, so the log must hold the cause and the answer must not.
+requiredNames:
+  - grouped-sessions
+  - grouped-search
+  - grouped-sync-sessions
+  - helper-group-members
+  - quality-page
+cases:
+  - name: grouped-sessions
+    path: /api/v1/sessions?view=grouped
+    code: grouped_projection_failure
+    logged: ["grouped sessions: a request failed", "session.id is empty"]
+  - name: grouped-search
+    path: /api/v1/search?q=needle&view=grouped
+    code: grouped_projection_failure
+    logged: ["grouped search: a request failed", "session.id is empty"]
+  - name: grouped-sync-sessions
+    path: /api/v1/sync/sessions?view=grouped
+    code: grouped_projection_failure
+    logged: ["grouped sync sessions: a request failed", "session.id is empty"]
+  - name: helper-group-members
+    path: /api/v1/session-groups/{groupId}/members?scope={scope}
+    code: grouped_projection_failure
+    logged: ["helper group members: a request failed", "session.id is empty"]
+  - name: quality-page
+    path: /api/v1/quality
+    code: quality_contract_invalid
+    logged: ["quality page: a request failed"]

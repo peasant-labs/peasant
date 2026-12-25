@@ -10,7 +10,10 @@ import type { ShareFooterActions } from '@/components/share/footer-actions';
 import { SLOW_AFTER_MS } from '@/lib/share/checkingStage';
 import type { RedactionCache } from '@/lib/share/redactionScan';
 import type { ShareSession, ShareStatus } from '@/lib/share/types';
+import { unreadPartsLine } from '@/lib/share/unreadParts';
 
+import { SETUP_COPY } from '@/lib/setup/copy';
+import { SIGN_IN_SLOW_MS } from '@/lib/kickstart/useVillageSignIn';
 interface Case {
   name: string;
   statuses: ShareStatus[];
@@ -28,6 +31,7 @@ interface Case {
   links?: string[];
   online: Record<string, string>[];
   readers?: string[];
+  public?: boolean[];
   afterwards?: string;
   refusal?: { status: number; error: string };
   retry?: { status: number; error: string };
@@ -80,18 +84,19 @@ function sessionsOf(statuses: ShareStatus[]): ShareSession[] {
   }));
 }
 
-/** The publications read: `online` holds the collectives of each session that is online, by name. */
-function publicationsOf(sessions: ShareSession[], online: Case['online']) {
+/** The publications read: `online` holds the collectives of each session that is online, by name, and `open` which of them are public. */
+function publicationsOf(sessions: ShareSession[], online: Case['online'], open: boolean[] = []) {
   return sessions.map(({ id }, index) => ({
     sessionId: id, autoPublish: false, outsideSelection: false,
     ...(online[index] ? {
       state: 'published', transcriptId: `aaaaaaaa-aaaa-4aaa-8aaa-00000000000${index}`, transcriptUrl: `https://online.example.test/t${index}`, publishedAt: '2026-02-24T10:00:00Z',
+      public: Boolean(open[index]),
       audience: Object.entries(online[index]).map(([name, status]) => ({ collectiveId: idOf(name), name, status })),
     } : { state: 'unpublished' }),
   }));
 }
 
-function mount(options: { statuses?: ShareStatus[]; collectives?: () => Response; push?: () => Response | Promise<Response>; online?: Case['online']; publications?: () => Response; useMock?: boolean; cache?: RedactionCache; authenticated?: () => boolean } = {}) {
+function mount(options: { statuses?: ShareStatus[]; collectives?: () => Response; push?: () => Response | Promise<Response>; online?: Case['online']; open?: boolean[]; publications?: () => Response; useMock?: boolean; cache?: RedactionCache; authenticated?: () => boolean } = {}) {
   const sessions = sessionsOf(options.statuses ?? ['new']);
   const ids = new Set(sessions.map((session) => session.id));
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -99,7 +104,7 @@ function mount(options: { statuses?: ShareStatus[]; collectives?: () => Response
     switch (pathname) {
       case LocalRoute.ListVillageCollectives.path(): return (options.collectives ?? (() => Response.json({ collectives: COLLECTIVES })))();
       case LocalRoute.PushSyncSessions.path(): return options.push!();
-      case LocalRoute.ListPublications.path(): return options.publications?.() ?? Response.json({ publications: publicationsOf(sessions, options.online ?? []) });
+      case LocalRoute.ListPublications.path(): return options.publications?.() ?? Response.json({ publications: publicationsOf(sessions, options.online ?? [], options.open) });
       case LocalRoute.SyncLogin.path(): return Response.json({ status: 'pending' });
       case LocalRoute.GetSyncAuth.path(): return Response.json(options.authenticated?.() ? { authenticated: true, username: 'demo' } : { authenticated: false });
       default: throw new Error(`unexpected request ${init?.method ?? 'GET'} ${pathname}`);
@@ -136,6 +141,7 @@ describe('the publish step', () => {
     const fetchMock = mount({
       statuses: entry.statuses,
       online: entry.online,
+      open: entry.public,
       push: () => {
         answers += 1;
         if (entry.retry && answers > 1) return Response.json({ error: entry.retry.error }, { status: entry.retry.status });
@@ -245,6 +251,14 @@ describe('the publish step', () => {
     expect(screen.getByRole('link', { name: 'peasant online' })).toHaveAttribute('href', 'https://configured.example.test');
   });
 
+  it('says how many parts are left out of what is sent', async () => {
+    mount({ statuses: ['new', 'new'], cache: new Map([
+      ['standard:sess-0', { status: 'success', redactions: [], unreadParts: 2 }],
+      ['standard:sess-1', { status: 'success', redactions: [], unreadParts: 1 }],
+    ]) });
+    expect(await screen.findByText(unreadPartsLine([2, 1])!)).toBeInTheDocument();
+  });
+
   it('publishes for someone who is in no collective', async () => {
     mount({ collectives: () => Response.json({ collectives: [] }) });
     expect(await screen.findByText('only you can read it until you add a collective.')).toBeInTheDocument();
@@ -264,6 +278,23 @@ describe('the publish step', () => {
     await userEvent.click(screen.getByRole('button', { name: PushStepLabels.LogIn }));
     expect(await screen.findByRole('checkbox', { name: 'Acme Platform' })).toBeInTheDocument();
     expect(publish()).toBeEnabled();
+  });
+
+  it('can stop waiting for a log in, and says when to', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mount({ collectives: () => Response.json({ error: 'log in first', code: 'village_signed_out' }, { status: 401 }) });
+      const logIn = await screen.findByRole('button', { name: PushStepLabels.LogIn });
+      expect(screen.queryByRole('button', { name: PushStepLabels.StopWaiting })).toBeNull();
+      fireEvent.click(logIn);
+      const stop = await screen.findByRole('button', { name: PushStepLabels.StopWaiting });
+      expect(screen.queryByText(SETUP_COPY.logInSlow)).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(SIGN_IN_SLOW_MS); });
+      expect(screen.getByText(SETUP_COPY.logInSlow)).toBeInTheDocument();
+      fireEvent.click(stop);
+      expect(screen.getByRole('button', { name: PushStepLabels.LogIn })).toBeEnabled();
+      expect(screen.queryByText(SETUP_COPY.logInSlow)).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 
   it('still publishes when the collectives cannot be read', async () => {

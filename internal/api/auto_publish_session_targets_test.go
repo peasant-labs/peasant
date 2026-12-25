@@ -25,6 +25,7 @@ type autoPublishSessionTargetFixture struct {
 	Cases         []struct {
 		Name      string `yaml:"name"`
 		Directory string `yaml:"directory"`
+		Imported  bool   `yaml:"imported"`
 		Status    int    `yaml:"status"`
 	} `yaml:"cases"`
 }
@@ -74,7 +75,16 @@ func TestAutoPublishSessionTargets(t *testing.T) {
 				t.Fatalf("unknown directory fixture %q", row.Directory)
 			}
 			const targetID = "77778888-9999-4aaa-8bbb-ccccddddeeee"
-			if row.Directory != "missing" {
+			switch {
+			case row.Imported:
+				source := t.TempDir()
+				project := filepath.Join(source, "-workspace")
+				if err := os.MkdirAll(project, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writeClaudeSession(t, filepath.Join(project, targetID+".jsonl"), targetID, directory, "main")
+				runWebIngest(t, world.hs.handler(nil, webIngestConfig(t, source, filepath.Join(t.TempDir(), "managed"), ingestSelectionCase{Mode: "all"}, "", "")), false)
+			case row.Directory != "missing":
 				seedRecordedSession(t, world.db, targetID, schema.ProjectHash("7777777777777777777777777777777777777777777777777777777777777777"), "https://github.com/acme/tools.git", directory)
 			}
 			body := `{"sessionId":"` + targetID + `","events":["pre-push"],"collectives":[]}`

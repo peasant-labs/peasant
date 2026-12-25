@@ -2,7 +2,9 @@
 # sign-in gets, in order (the last repeats); `fail: true` is a check that could
 # not be made. `steps` move the clock (`advance`, in milliseconds) or stop the
 # wait (`stop`), then say how many checks have been made so far (`checks`) and,
-# when the wait has ended, how (`outcome`). A step without `outcome` says the
+# when the wait has ended, how (`outcome`): signed-in, stopped, or the reason it
+# failed, which the server says (`loginFailure`) or, for no-answer, the wait's own
+# end does. A step without `outcome` says the
 # wait is still going.
 requiredNames:
   - the-default-pause-between-checks-is-two-seconds
@@ -11,6 +13,10 @@ requiredNames:
   - a-check-that-fails-is-asked-again
   - a-sign-in-that-never-lands-times-out
   - a-wait-with-no-limit-keeps-asking
+  - a-refused-sign-in-ends-the-wait-at-once
+  - peasant-online-could-not-finish-it
+  - peasant-online-went-away
+  - the-sign-in-was-not-saved
   - stopping-ends-the-wait-and-asks-no-more
   - stopping-before-the-first-pause-asks-nothing
 cases:
@@ -49,12 +55,34 @@ cases:
     answers: [{authenticated: false}]
     steps:
       - {advance: 200, checks: 3}
-      - {advance: 100, checks: 4, outcome: timed-out}
+      - {advance: 100, checks: 4, outcome: no-answer}
   - name: a-wait-with-no-limit-keeps-asking
     options: {pollMs: 100}
     answers: [{authenticated: false}]
     steps:
       - {advance: 10000, checks: 100}
+  - name: a-refused-sign-in-ends-the-wait-at-once
+    options: {pollMs: 100}
+    answers: [{authenticated: false}, {authenticated: false, loginFailure: refused-on-provider}]
+    steps:
+      - {advance: 100, checks: 1}
+      - {advance: 100, checks: 2, outcome: refused-on-provider}
+      - {advance: 1000, checks: 2, outcome: refused-on-provider}
+  - name: peasant-online-could-not-finish-it
+    options: {pollMs: 100}
+    answers: [{authenticated: false, loginFailure: online-failed}]
+    steps:
+      - {advance: 100, checks: 1, outcome: online-failed}
+  - name: peasant-online-went-away
+    options: {pollMs: 100}
+    answers: [{authenticated: false, loginFailure: online-unreachable}]
+    steps:
+      - {advance: 100, checks: 1, outcome: online-unreachable}
+  - name: the-sign-in-was-not-saved
+    options: {pollMs: 100}
+    answers: [{authenticated: false, loginFailure: not-saved}]
+    steps:
+      - {advance: 100, checks: 1, outcome: not-saved}
   - name: stopping-ends-the-wait-and-asks-no-more
     options: {pollMs: 100}
     answers: [{authenticated: false}]
