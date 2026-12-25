@@ -283,10 +283,8 @@ await surface('txn-rails', async () => {
 })
 
 // per-turn label popover overlay — peasant mounts its own TurnLabelPopover via the renderTurnActions
-// slot (trigger button[aria-label="Label this turn"] -> the restored outcome+flag modal,
-// fairtrade's canonical `TranscriptLabelPopover`: a `.txn-label-scrim`-wrapped `.pop-card
-// txn-label-pop` portaled to document.body, with NO role="dialog" of its own — that role only
-// belongs to the separate "More labels" secondary picker). Open it, then capture the WHOLE
+// slot (trigger button[aria-label="Label this turn"] -> fairtrade's `TranscriptLabelPopover`,
+// a `.txn-label-pop` in the browser's top layer beside that button). Open it, then capture the WHOLE
 // viewer with the popover overlay open (pairing with the demo's whole-app-with-popover shot).
 await surface('txn-label-popover', async () => {
   await resetView()
@@ -297,8 +295,8 @@ await surface('txn-label-popover', async () => {
   })
   if (!opened) throw new Error('no per-turn label trigger found (button[aria-label="Label this turn"]) — canLabel may be off or the renderTurnActions slot is unwired')
   await pause(350)
-  const pop = await page.$('.txn-label-scrim')
-  if (!pop) throw new Error('label trigger clicked but no popover (.txn-label-scrim) mounted')
+  const pop = await page.$('.txn-label-pop')
+  if (!pop) throw new Error('label trigger clicked but no popover (.txn-label-pop) mounted')
   await shotFold('txn-label-popover', '.txn-app')
   await page.keyboard.press('Escape'); await pause(250)
 })

@@ -552,11 +552,11 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
     await waitFor(() => expect(view.container.textContent).toContain('segment 0 turn 0 content'));
     const rows = [...view.container.querySelectorAll('.txn-context-source')].map((row) => ({
       label: row.querySelector('.txn-context-row span')?.textContent ?? null,
-      linked: row.querySelector('.txn-context-link') !== null,
+      action: row.querySelector('.txn-context-link')?.textContent ?? null,
       status: row.querySelector('.txn-context-status')?.textContent ?? null,
       note: row.querySelector('.txn-context-note')?.textContent ?? null,
     }));
-    expect(rows).toEqual(relation.expectedRows.map(({ link, ...row }) => ({ ...row, linked: link !== null })));
+    expect(rows).toEqual(relation.expectedRows.map(({ link: _target, ...row }) => row));
   });
 
   it('fast_2b_segment_0_renders_directly_without_skeleton_flash', async () => {

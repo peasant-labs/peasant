@@ -608,6 +608,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
         audienceAfter,
         requestedAdds: request.collectives?.add ?? [],
         fallbackUrl: publication?.transcriptUrl,
+        cancelled: wasCancelled(sessionId),
       }));
       // The draft now describes what was asked; a retry starts from what
       // village holds, keeping the adds village did not take.
@@ -788,6 +789,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       cancelling={(cancelling !== null && cancelling.refused === undefined) || listedJob?.cancelling === true}
       stoppedAt={stopped?.stoppedAt}
       stoppedDetail={stopped?.detail}
+      cancelled={blocked === null && stoppedPush?.cancelled === true}
       accessFailure={accessFailure}
       onRecover={publishWaits || blocked?.retry ? recover : undefined}
       onRetry={publishWaits ? recover : blocked === null ? stopped?.retry : undefined}
@@ -796,6 +798,6 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     />
   );
 
-  const utilities = <Menu icon={MoreHorizontal} ariaLabel="more" size="sm" align="end" items={menuItems} />;
+  const utilities = <Menu icon={MoreHorizontal} ariaLabel="more" align="end" items={menuItems} />;
   return { bar, utilities, dialog };
 }

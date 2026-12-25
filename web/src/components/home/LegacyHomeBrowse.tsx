@@ -82,7 +82,7 @@ export default function LegacyHomeBrowse({ view }: { view: 'projects' | 'grouped
       {view === 'projects' && <>
         <h3 className="font-[family-name:var(--font-display)] text-base font-semibold lowercase text-ink">projects</h3>
         {rows.length > 0 && <StatGrid tiles={tiles} />}
-        {failure != null && rows.length > 0 && <p className="text-sm text-ink-3">Per-project stats couldn’t load, so coverage and unmerged-branch counts show “—”. Session counts and last-work are still accurate.</p>}
+        {failure != null && rows.length > 0 && <p className="text-sm text-ink-3">Per-project stats couldn’t load, so files from sessions and unmerged-branch counts show “—”. Session counts and last-work are still accurate.</p>}
         <ProjectPicker rows={rows} destination="sessions" statsPending={!settled} />
       </>}
       {view === 'grouped' && <GroupedSessionsSection variant="sessions" invalidationKey={data} heading="all sessions" />}

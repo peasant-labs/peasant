@@ -72,6 +72,7 @@ type contextNavigationSessionFixture struct {
 
 type contextNavigationExpectedFixture struct {
 	ContextLabel      string `yaml:"contextLabel"`
+	ContextLinkAction string `yaml:"contextLinkAction"`
 	StarterLabel      string `yaml:"starterLabel"`
 	StarterLinkAction string `yaml:"starterLinkAction"`
 	EarlierSummary    string `yaml:"earlierSummary"`
@@ -188,7 +189,7 @@ func loadContextNavigationFixture(source []byte) (contextNavigationFixture, erro
 	if fixture.Child.ParentSessionID != fixture.Parent.ID {
 		return contextNavigationFixture{}, fmt.Errorf("child.parentSessionId %q must be the started_by target %q, because a stored child's durable parent is the session its recorded spawn edge names", fixture.Child.ParentSessionID, fixture.Parent.ID)
 	}
-	if fixture.Expected.ContextLabel == "" || fixture.Expected.StarterLabel == "" || fixture.Expected.StarterLinkAction == "" || fixture.Expected.EarlierSummary == "" {
+	if fixture.Expected.ContextLabel == "" || fixture.Expected.ContextLinkAction == "" || fixture.Expected.StarterLabel == "" || fixture.Expected.StarterLinkAction == "" || fixture.Expected.EarlierSummary == "" {
 		return contextNavigationFixture{}, fmt.Errorf("expected labels and summary must be non-empty")
 	}
 	if len(fixture.Unresolved.Relationships) != 1 || fixture.Unresolved.Relationships[0].Kind != string(schema.SessionRelationshipStartedBy) {

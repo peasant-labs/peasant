@@ -36,9 +36,7 @@ export default function FlowGraph({ wholeDocument, allTurnsLoaded, ...graph }: C
         </div>
       )}
       <Suspense fallback={<Skeleton className="h-[min(72vh,760px)] min-h-[480px]" />}>
-        {/* The engine redraws only when the number of turns changes, and the whole
-            session can have as many turns as the page: a new key draws it again. */}
-        <LazyTrajectoryGraph key={status === WholeDocumentStatus.Ready ? 'whole' : 'loaded'} {...graph} />
+        <LazyTrajectoryGraph {...graph} />
       </Suspense>
     </>
   );

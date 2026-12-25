@@ -29,10 +29,12 @@ cases:
       rows:
         - label: context inherited from
           link: sess_contextsource
+          action: open the earlier session
           status: null
           note: "opens the current source. the earlier source state is not verified; captured child history stays unchanged."
         - label: started by
           link: sess_startersource
+          action: open the parent session
           status: null
           note: null
   - name: same-target-combines
@@ -52,6 +54,7 @@ cases:
       rows:
         - label: context inherited from and started by
           link: sess_sharedsource
+          action: open the parent session
           status: null
           note: "opens the current source. the earlier source state is not verified; captured child history stays unchanged."
   - name: known-unavailable-no-link
@@ -67,6 +70,7 @@ cases:
       rows:
         - label: context inherited from
           link: null
+          action: null
           status: source unavailable
           note: null
   - name: unknown-source-no-link
@@ -80,6 +84,7 @@ cases:
       rows:
         - label: context inherited from
           link: null
+          action: null
           status: unknown source
           note: null
   - name: conflicting-source-no-link
@@ -93,6 +98,7 @@ cases:
       rows:
         - label: context inherited from
           link: null
+          action: null
           status: conflicting source evidence
           note: null
   - name: navigation-for-another-session-never-links
@@ -108,6 +114,7 @@ cases:
       rows:
         - label: context inherited from
           link: null
+          action: null
           status: source unavailable
           note: null
   - name: durable-target-without-navigation-no-link
@@ -122,6 +129,7 @@ cases:
       rows:
         - label: context inherited from
           link: null
+          action: null
           status: source unavailable
           note: null
   - name: explicit-none-omits-row
