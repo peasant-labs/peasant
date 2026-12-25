@@ -96,10 +96,10 @@ const layoutFiles = "testdata/*.tmpl"
 //go:embed testdata/*.tmpl
 var templateFiles embed.FS
 
-// layouts holds the records of each harness's files. json writes a value as a
+// layouts holds the records of each harness's files. quote writes a value as a
 // JSON string.
 var layouts = template.Must(template.New("").Funcs(template.FuncMap{
-	"json": func(value string) (string, error) {
+	"quote": func(value string) (string, error) {
 		encoded, err := json.Marshal(value)
 		return string(encoded), err
 	},
@@ -157,7 +157,7 @@ func writeClaude(root string, session Session) error {
 	if session.Parent != "" {
 		path = filepath.Join(project, session.Parent, defaults.DirSubagents.String(), session.ID+defaults.ExtJSONL.String())
 	}
-	return writeLayout(path, "claude-code", session)
+	return writeLayout(path, session.Harness.String(), session)
 }
 
 func writeCodex(root string, session Session) error {
@@ -165,7 +165,7 @@ func writeCodex(root string, session Session) error {
 	when := session.Activity.Local()
 	path := filepath.Join(root, when.Format("2006"), when.Format("01"), when.Format("02"),
 		"rollout-"+when.Format("2006-01-02T15-04-05")+"-"+session.ID+defaults.ExtJSONL.String())
-	return writeLayout(path, "codex", session)
+	return writeLayout(path, session.Harness.String(), session)
 }
 
 const openCodeSchema = `
@@ -234,7 +234,7 @@ func writeOpenCodeJSON(root string, session Session) error {
 
 func writePi(root string, session Session) error {
 	name := session.Activity.UTC().Format("2006-01-02T15-04-05") + "_recording" + session.ID[:8] + defaults.ExtJSONL.String()
-	return writeLayout(filepath.Join(root, "-"+slug(session.Folder)+"--", name), "pi", session)
+	return writeLayout(filepath.Join(root, "-"+slug(session.Folder)+"--", name), session.Harness.String(), session)
 }
 
 func writeCursor(root string, session Session) error {
@@ -243,12 +243,12 @@ func writeCursor(root string, session Session) error {
 	if session.Parent != "" {
 		path = filepath.Join(transcripts, session.Parent, defaults.DirSubagents.String(), session.ID+defaults.ExtJSONL.String())
 	}
-	return writeLayout(path, "cursor", session)
+	return writeLayout(path, session.Harness.String(), session)
 }
 
 func writeStrike(root string, session Session) error {
 	base := filepath.Join(root, session.ID)
-	if err := writeLayout(base+defaults.ExtJSONL.String(), "strike", session); err != nil {
+	if err := writeLayout(base+defaults.ExtJSONL.String(), session.Harness.String(), session); err != nil {
 		return err
 	}
 	return writeLayout(base+".meta.json", "strike-sidecar", session)
@@ -256,7 +256,7 @@ func writeStrike(root string, session Session) error {
 
 func writeAntigravity(root string, session Session) (err error) {
 	system := filepath.Join(root, "brain", session.ID, ".system_generated")
-	if err := writeLayout(filepath.Join(system, "logs", "transcript.jsonl"), "antigravity-cli", session); err != nil {
+	if err := writeLayout(filepath.Join(system, "logs", "transcript.jsonl"), session.Harness.String(), session); err != nil {
 		return err
 	}
 	conn, err := sqlite.OpenConn(filepath.Join(root, "conversation_summaries.db"), sqlite.OpenReadWrite|sqlite.OpenCreate)

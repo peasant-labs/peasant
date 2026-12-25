@@ -2,8 +2,8 @@
 {"type":"file-history-snapshot","messageId":"m1","snapshot":{}}
 {{else -}}
 {{if .LongText -}}
-{"type":"queue-operation","operation":"enqueue","sessionId":{{json .Native}},"timestamp":{{json .Stamp}},"content":{{json .LongText}}}
+{"type":"queue-operation","operation":"enqueue","sessionId":{{quote .Native}},"timestamp":{{quote .Stamp}},"content":{{quote .LongText}}}
 {{end -}}
-{"type":"user","uuid":"u1","sessionId":{{json .Native}},"cwd":{{json .Folder}},"timestamp":{{json .Stamp}},"isSidechain":{{.IsSubagent}},"message":{"role":"user","content":{{json .Prompt}}}}
-{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":{{json .Native}},"cwd":{{json .Folder}},"timestamp":{{json .Stamp}},"isSidechain":{{.IsSubagent}},"message":{"role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Done."}]}}
+{"type":"user","uuid":"u1","sessionId":{{quote .Native}},"cwd":{{quote .Folder}},"timestamp":{{quote .Stamp}},"isSidechain":{{.IsSubagent}},"message":{"role":"user","content":{{quote .Prompt}}}}
+{"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":{{quote .Native}},"cwd":{{quote .Folder}},"timestamp":{{quote .Stamp}},"isSidechain":{{.IsSubagent}},"message":{"role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Done."}]}}
 {{end -}}
