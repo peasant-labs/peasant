@@ -467,6 +467,11 @@ type openWorld struct {
 	started           atomic.Bool
 	stopped           atomic.Bool
 	duringBrowserOpen func()
+	// servedID is the session the fake dashboard serves.
+	servedID string
+	// folder and environment are what a run without --session looks at.
+	folder      string
+	environment map[string]string
 	// muteLoggers replaces the mute the world injects, which only counts
 	// calls and touches no process state.
 	muteLoggers func() (restore func())
@@ -493,7 +498,7 @@ func (w *openWorld) muteBalanced() bool {
 
 func newOpenWorld(t *testing.T, tc openOutputCase) *openWorld {
 	t.Helper()
-	w := &openWorld{tc: tc, root: t.TempDir()}
+	w := &openWorld{tc: tc, root: t.TempDir(), servedID: openTestSessionID}
 	w.ctx, w.cancel = context.WithCancel(context.Background())
 	t.Cleanup(w.cancel)
 	w.repo = filepath.Join(w.root, "repo")
@@ -566,7 +571,7 @@ func (w *openWorld) startFakeDashboard(t *testing.T) int {
 			rw.WriteHeader(http.StatusOK)
 		case defaults.RouteSessionSummaries.String():
 			payload := schema.SessionsPayload{Sessions: []schema.SessionSummary{}}
-			if id := r.URL.Query().Get("ids"); w.serves.Load() && id == openTestSessionID {
+			if id := r.URL.Query().Get("ids"); w.serves.Load() && id == w.servedID {
 				payload.Sessions = append(payload.Sessions, schema.SessionSummary{ID: id})
 			}
 			_ = json.NewEncoder(rw).Encode(payload)
@@ -709,6 +714,8 @@ func (w *openWorld) dependencies(t *testing.T) openDependencies {
 			}
 			return nil
 		},
+		getenv:      func(name string) string { return w.environment[name] },
+		workingDir:  func() (string, error) { return w.folder, nil },
 		muteLoggers: muteLoggers,
 		openBrowser: func(address string) error {
 			if !w.healthy.Load() || !w.serves.Load() {

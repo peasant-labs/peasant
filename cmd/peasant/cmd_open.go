@@ -86,6 +86,9 @@ type openDependencies struct {
 	// stopServer stops a server startServer forked that never answered.
 	stopServer  func(pid int) error
 	openBrowser func(url string) error
+	// getenv and workingDir are how open finds a session when none is named.
+	getenv     func(name string) string
+	workingDir func() (string, error)
 	// muteLoggers silences the process-wide loggers while open runs and
 	// returns the function that puts them back.
 	muteLoggers   func() (restore func())
@@ -94,13 +97,16 @@ type openDependencies struct {
 	readyInterval time.Duration
 }
 
-// BuildOpenCommand constructs `peasant open`, which records one session and
-// opens its transcript in the local web dashboard.
+// BuildOpenCommand constructs `peasant open`, which records one session, the
+// current one unless --session names another, and opens its transcript in the
+// local web dashboard.
 func BuildOpenCommand() *cobra.Command {
 	return buildOpenCommand(openDependencies{
 		startServer:   spawnWebServer,
 		stopServer:    stopForkedServer,
 		openBrowser:   browser.Open,
+		getenv:        os.Getenv,
+		workingDir:    os.Getwd,
 		muteLoggers:   muteDefaultLoggers,
 		client:        &http.Client{Timeout: defaults.ServerClientTimeout},
 		readyWait:     webServerReadyWait,
@@ -117,8 +123,15 @@ func buildOpenCommand(deps openDependencies) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   openCommandName,
-		Short: "Record one session and open its transcript in the web dashboard",
-		Long: "Record one session and open its transcript in the local web dashboard.\n\n" +
+		Short: "Open the current session's transcript in the web dashboard",
+		Long: "Open the current session's transcript in the local web dashboard.\n\n" +
+			"Without --session, open finds the session itself:\n\n" +
+			"  1. The session the calling harness names in the environment. Claude Code sets CLAUDE_CODE_SESSION_ID, " +
+			"Codex CODEX_THREAD_ID, OpenCode OPENCODE_SESSION_ID and Pi PI_SESSION_ID.\n" +
+			"  2. Else the session with the newest activity that was started in the current folder.\n" +
+			"  3. Else the newest one of the same Git repository, its worktrees included.\n\n" +
+			"It searches every configured harness and includes sessions that are not indexed yet. " +
+			"When the session is a subagent's, open shows the main session. It never publishes a session.\n\n" +
 			"open harvests the session with commit detection, starts the web dashboard when it is not running, " +
 			"checks that the dashboard serves the session, opens the transcript in the browser, and prints two lines on stdout:\n\n" +
 			"  peasant: opened \"<title>\" · not published\n" +
@@ -153,7 +166,11 @@ func buildOpenCommand(deps openDependencies) *cobra.Command {
 			cmd.SetOut(io.Discard)
 			cmd.SetErr(io.Discard)
 			restoreLoggers := deps.muteLoggers()
-			lines, warning, failure := runOpen(cmd, deps, sessionID, port, noRelated)
+			var named *string
+			if cmd.Flags().Changed("session") {
+				named = &sessionID
+			}
+			lines, warning, failure := runOpen(cmd, deps, named, port, noRelated)
 			restoreLoggers()
 			cmd.SetOut(nil)
 			cmd.SetErr(nil)
@@ -192,7 +209,7 @@ func buildOpenCommand(deps openDependencies) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&sessionID, "session", "", "ID of the session to record and open (required)")
+	cmd.Flags().StringVar(&sessionID, "session", "", "ID of the session to open (default: the calling harness's session, else the newest one of this folder)")
 	portFlagVar(cmd.Flags(), &port, defaults.DefaultPort, "Port of the web dashboard (1-65535)")
 	cmd.Flags().BoolVar(&hook, "hook", false, "Print the Claude Code hook response JSON instead of plain lines, and exit 0 on every outcome of the run (a flag error still exits 1)")
 	cmd.Flags().BoolVar(&noRelated, "no-related", false, "Process only the named sessions. By default a session-scoped run also processes each named session's child sessions and its ancestors that are not recorded yet.")
@@ -223,19 +240,34 @@ func muteDefaultLoggers() (restore func()) {
 	}
 }
 
-// runOpen records the session, reads what the output reports, makes sure the
-// dashboard serves it, and opens the transcript. It returns the two output
-// lines, or the failure of the first step that failed.
-func runOpen(cmd *cobra.Command, deps openDependencies, rawSessionID string, port int, noRelated bool) ([]string, string, *openFailure) {
-	id, err := ingest.NewSessionID(rawSessionID)
+// openSessionTarget is the session named with --session, or the one open finds
+// when the flag was not given. An empty --session value names nothing and is
+// refused: a script that lost its id must not open another session.
+func openSessionTarget(cmd *cobra.Command, deps openDependencies, named *string) (openTarget, *openFailure) {
+	if named == nil {
+		return findOpenTarget(cmd, deps)
+	}
+	id, err := ingest.NewSessionID(*named)
 	if err != nil {
-		return nil, "", &openFailure{
+		return openTarget{}, &openFailure{
 			step:   openStepSession,
-			reason: sessionCheckReason(rawSessionID, err),
+			reason: sessionCheckReason(*named, err),
 			fix:    fmt.Sprintf("pass the session to open as `%s`", peasantCommand(cmd, "open", "--session", "<id>")),
 		}
 	}
-	warning, err := recordOpenSession(cmd, id, noRelated)
+	return openTarget{id: id}, nil
+}
+
+// runOpen records the session, reads what the output reports, makes sure the
+// dashboard serves it, and opens the transcript. It returns the two output
+// lines, or the failure of the first step that failed.
+func runOpen(cmd *cobra.Command, deps openDependencies, named *string, port int, noRelated bool) ([]string, string, *openFailure) {
+	target, failure := openSessionTarget(cmd, deps, named)
+	if failure != nil {
+		return nil, "", failure
+	}
+	id := target.id
+	warning, err := recordOpenSession(cmd, target, noRelated)
 	if err != nil {
 		// A scope miss already renders as a full, actionable sentence pair: the
 		// reason names the searched sources and the fix names the command, so
@@ -305,8 +337,9 @@ func peasantCommand(cmd *cobra.Command, args ...string) string {
 
 // recordOpenSession harvests exactly this session, with commit detection,
 // through the production harvest wiring. It prints nothing.
-func recordOpenSession(cmd *cobra.Command, id ingest.SessionID, noRelated bool) (string, error) {
-	var flags harvestFlags
+func recordOpenSession(cmd *cobra.Command, target openTarget, noRelated bool) (string, error) {
+	id := target.id
+	flags := harvestFlags{knownSources: target.knownSources()}
 	parser := &cobra.Command{Use: "harvest"}
 	registerHarvestFlags(parser, &flags, harvestAll)
 	if err := parser.ParseFlags(openHarvestArgs(id, noRelated)); err != nil {

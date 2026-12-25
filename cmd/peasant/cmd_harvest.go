@@ -93,6 +93,9 @@ type harvestFlags struct {
 	sessionIDs     []string
 	since          string
 	noRelated      bool
+	// knownSources is set by `peasant open` only, for a session it found without
+	// an id lookup. No flag sets it.
+	knownSources map[ingest.SessionID]ingest.KnownSource
 }
 
 // BuildHarvestCommand constructs the harvest command with logs/index subcommands.
@@ -450,6 +453,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 			return err
 		}
 		pipelineCfg.Scope = &scope
+		pipelineCfg.KnownSources = flags.knownSources
 		pipelineCfg.Command = harvestCommandName(mode)
 		pipelineCfg.CommandPrefix = clicommand.Prefix(commandBinding(cmd))
 		// A named harness filters the scope by name, so a stored session under

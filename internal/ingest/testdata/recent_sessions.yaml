@@ -1,0 +1,290 @@
+# recent_sessions.yaml - which session the finder picks for a folder, or for an
+# id a harness names.
+#
+# Each case writes made-up sessions in the real layout of their harness, by
+# internal/testutil/harnesshome, and asks the finder one question. The folders:
+#
+#   repo          a Git repository
+#   repo-sub      a folder inside it
+#   worktree      a linked worktree of it, outside it
+#   gone          a linked worktree whose directory was deleted
+#   inner         another Git repository, cloned inside repo
+#   plain         a folder outside every repository
+#   elsewhere     another folder outside every repository
+#   link          a symlink to plain
+#
+# Case fields:
+#   sessions  name, harness, folder, minutes_ago since the last write, and
+#             optionally parent (a name) and shape (see harnesshome.Shape)
+#   in        the folder asked about, or
+#   named     the harness and session name asked about
+#   disabled  harnesses the configuration turns off
+#   want      the name of the session found, or none
+requiredNames:
+  - claude-code-in-folder
+  - claude-code-subagent-activity-counts
+  - claude-code-file-without-conversation
+  - claude-code-long-first-record
+  - codex-in-folder
+  - codex-subagent-opens-main
+  - codex-long-first-record
+  - codex-review-thread-is-not-a-session
+  - codex-named-subagent
+  - codex-named-subagent-without-parent-file
+  - codex-named-older-than-the-lookup-window
+  - opencode-in-folder
+  - opencode-subagent-opens-main
+  - opencode-named-subagent
+  - opencode-json-file
+  - opencode-json-file-left-behind
+  - pi-in-folder
+  - pi-named
+  - cursor-in-folder
+  - cursor-subagent-activity-counts
+  - strike-in-folder
+  - strike-subagent-opens-main
+  - antigravity-cli-in-folder
+  - antigravity-cli-subagent-opens-main
+  - newest-of-two-harnesses
+  - same-folder-before-newer-worktree
+  - worktree-of-the-repository
+  - main-worktree-from-linked-worktree
+  - deleted-worktree
+  - folder-inside-the-repository
+  - inner-repository-is-another-one
+  - outer-repository-is-another-one
+  - symlinked-folder
+  - subagent-without-main-session
+  - disabled-harness
+  - named-unknown
+  - nothing-here
+
+cases:
+  - name: claude-code-in-folder
+    sessions:
+      - {name: older, harness: claude-code, folder: plain, minutes_ago: 9}
+      - {name: newer, harness: claude-code, folder: plain, minutes_ago: 3}
+      - {name: other, harness: claude-code, folder: elsewhere, minutes_ago: 1}
+    in: plain
+    want: newer
+  - name: claude-code-subagent-activity-counts
+    sessions:
+      - {name: waiting, harness: claude-code, folder: plain, minutes_ago: 9}
+      - {name: agent-helper, harness: claude-code, folder: plain, minutes_ago: 1, parent: waiting}
+      - {name: idle, harness: claude-code, folder: plain, minutes_ago: 3}
+    in: plain
+    want: waiting
+  - name: claude-code-file-without-conversation
+    sessions:
+      - {name: empty, harness: claude-code, folder: plain, minutes_ago: 1, shape: no-conversation}
+      - {name: real, harness: claude-code, folder: plain, minutes_ago: 3}
+    in: plain
+    want: real
+  - name: claude-code-long-first-record
+    sessions:
+      - {name: long, harness: claude-code, folder: plain, minutes_ago: 1, shape: long-header}
+    in: plain
+    want: long
+  - name: codex-in-folder
+    sessions:
+      - {name: older, harness: codex, folder: plain, minutes_ago: 9}
+      - {name: newer, harness: codex, folder: plain, minutes_ago: 3}
+      - {name: other, harness: codex, folder: elsewhere, minutes_ago: 1}
+    in: plain
+    want: newer
+  - name: codex-subagent-opens-main
+    sessions:
+      - {name: main, harness: codex, folder: plain, minutes_ago: 9}
+      - {name: middle, harness: codex, folder: plain, minutes_ago: 8, parent: main}
+      - {name: deepest, harness: codex, folder: elsewhere, minutes_ago: 1, parent: middle}
+      - {name: idle, harness: codex, folder: plain, minutes_ago: 3}
+    in: plain
+    want: main
+  - name: codex-long-first-record
+    sessions:
+      - {name: long, harness: codex, folder: plain, minutes_ago: 1, shape: long-header}
+    in: plain
+    want: long
+  - name: codex-review-thread-is-not-a-session
+    sessions:
+      - {name: review, harness: codex, folder: plain, minutes_ago: 1, shape: unnamed-subagent}
+      - {name: real, harness: codex, folder: plain, minutes_ago: 3}
+    in: plain
+    want: real
+  - name: codex-named-subagent
+    sessions:
+      - {name: main, harness: codex, folder: plain, minutes_ago: 9}
+      - {name: middle, harness: codex, folder: plain, minutes_ago: 8, parent: main}
+      - {name: deepest, harness: codex, folder: elsewhere, minutes_ago: 1, parent: middle}
+    named: {harness: codex, session: deepest}
+    want: main
+  - name: codex-named-subagent-without-parent-file
+    sessions:
+      - {name: orphan, harness: codex, folder: plain, minutes_ago: 1, parent: deleted}
+    named: {harness: codex, session: orphan}
+    want: orphan
+  - name: codex-named-older-than-the-lookup-window
+    sessions:
+      - {name: resumed, harness: codex, folder: plain, minutes_ago: 20000}
+    named: {harness: codex, session: resumed}
+    want: resumed
+  - name: opencode-in-folder
+    sessions:
+      - {name: older, harness: opencode, folder: plain, minutes_ago: 9}
+      - {name: newer, harness: opencode, folder: plain, minutes_ago: 3}
+      - {name: other, harness: opencode, folder: elsewhere, minutes_ago: 1}
+    in: plain
+    want: newer
+  - name: opencode-subagent-opens-main
+    sessions:
+      - {name: main, harness: opencode, folder: plain, minutes_ago: 9}
+      - {name: helper, harness: opencode, folder: plain, minutes_ago: 1, parent: main}
+      - {name: idle, harness: opencode, folder: plain, minutes_ago: 3}
+    in: plain
+    want: main
+  - name: opencode-named-subagent
+    sessions:
+      - {name: main, harness: opencode, folder: plain, minutes_ago: 9}
+      - {name: helper, harness: opencode, folder: plain, minutes_ago: 1, parent: main}
+    named: {harness: opencode, session: helper}
+    want: main
+  - name: opencode-json-file
+    sessions:
+      - {name: old-layout, harness: opencode, folder: plain, minutes_ago: 3, shape: json-file}
+    in: plain
+    want: old-layout
+  - name: opencode-json-file-left-behind
+    sessions:
+      - {name: moved, harness: opencode, folder: elsewhere, minutes_ago: 9}
+      - {name: moved, harness: opencode, folder: plain, minutes_ago: 1, shape: json-file}
+    in: plain
+    want: none
+  - name: pi-in-folder
+    sessions:
+      - {name: older, harness: pi, folder: plain, minutes_ago: 9}
+      - {name: newer, harness: pi, folder: plain, minutes_ago: 3}
+      - {name: other, harness: pi, folder: elsewhere, minutes_ago: 1}
+    in: plain
+    want: newer
+  - name: pi-named
+    sessions:
+      - {name: wanted, harness: pi, folder: elsewhere, minutes_ago: 9}
+      - {name: newer, harness: pi, folder: plain, minutes_ago: 3}
+    named: {harness: pi, session: wanted}
+    want: wanted
+  - name: cursor-in-folder
+    sessions:
+      - {name: older, harness: cursor, folder: plain, minutes_ago: 9}
+      - {name: newer, harness: cursor, folder: plain, minutes_ago: 3}
+      - {name: other, harness: cursor, folder: elsewhere, minutes_ago: 1}
+    in: plain
+    want: newer
+  - name: cursor-subagent-activity-counts
+    sessions:
+      - {name: waiting, harness: cursor, folder: plain, minutes_ago: 9}
+      - {name: helper, harness: cursor, folder: plain, minutes_ago: 1, parent: waiting}
+      - {name: idle, harness: cursor, folder: plain, minutes_ago: 3}
+    in: plain
+    want: waiting
+  - name: strike-in-folder
+    sessions:
+      - {name: older, harness: strike, folder: plain, minutes_ago: 9}
+      - {name: newer, harness: strike, folder: plain, minutes_ago: 3}
+    in: plain
+    want: newer
+  - name: strike-subagent-opens-main
+    sessions:
+      - {name: main, harness: strike, folder: plain, minutes_ago: 9}
+      - {name: helper, harness: strike, folder: plain, minutes_ago: 1, parent: main}
+      - {name: idle, harness: strike, folder: plain, minutes_ago: 3}
+    in: plain
+    want: main
+  - name: antigravity-cli-in-folder
+    sessions:
+      - {name: older, harness: antigravity-cli, folder: plain, minutes_ago: 9}
+      - {name: newer, harness: antigravity-cli, folder: plain, minutes_ago: 3}
+      - {name: other, harness: antigravity-cli, folder: elsewhere, minutes_ago: 1}
+    in: plain
+    want: newer
+  - name: antigravity-cli-subagent-opens-main
+    sessions:
+      - {name: main, harness: antigravity-cli, folder: plain, minutes_ago: 9}
+      - {name: helper, harness: antigravity-cli, folder: plain, minutes_ago: 1, parent: main}
+      - {name: idle, harness: antigravity-cli, folder: plain, minutes_ago: 3}
+    in: plain
+    want: main
+  - name: newest-of-two-harnesses
+    sessions:
+      - {name: claude, harness: claude-code, folder: plain, minutes_ago: 5}
+      - {name: codex, harness: codex, folder: plain, minutes_ago: 2}
+    in: plain
+    want: codex
+  - name: same-folder-before-newer-worktree
+    sessions:
+      - {name: here, harness: claude-code, folder: repo, minutes_ago: 60}
+      - {name: there, harness: codex, folder: worktree, minutes_ago: 1}
+    in: repo
+    want: here
+  - name: worktree-of-the-repository
+    sessions:
+      - {name: there, harness: claude-code, folder: worktree, minutes_ago: 9}
+      - {name: older, harness: codex, folder: worktree, minutes_ago: 30}
+      - {name: unrelated, harness: claude-code, folder: plain, minutes_ago: 1}
+    in: repo
+    want: there
+  - name: main-worktree-from-linked-worktree
+    sessions:
+      - {name: main-tree, harness: codex, folder: repo-sub, minutes_ago: 9}
+      - {name: unrelated, harness: codex, folder: plain, minutes_ago: 1}
+    in: worktree
+    want: main-tree
+  - name: deleted-worktree
+    sessions:
+      - {name: finished, harness: codex, folder: gone, minutes_ago: 9}
+    in: repo
+    want: finished
+  - name: folder-inside-the-repository
+    sessions:
+      - {name: at-the-top, harness: claude-code, folder: repo, minutes_ago: 9}
+    in: repo-sub
+    want: at-the-top
+  - name: inner-repository-is-another-one
+    sessions:
+      - {name: inner, harness: codex, folder: inner, minutes_ago: 1}
+      - {name: outer, harness: codex, folder: repo-sub, minutes_ago: 9}
+    in: repo
+    want: outer
+  - name: outer-repository-is-another-one
+    sessions:
+      - {name: outer, harness: claude-code, folder: repo, minutes_ago: 1}
+    in: inner
+    want: none
+  - name: symlinked-folder
+    sessions:
+      - {name: through-link, harness: claude-code, folder: link, minutes_ago: 9}
+    in: plain
+    want: through-link
+  - name: subagent-without-main-session
+    sessions:
+      - {name: orphan, harness: codex, folder: plain, minutes_ago: 1, parent: deleted}
+      - {name: real, harness: codex, folder: plain, minutes_ago: 9}
+    in: plain
+    want: real
+  - name: disabled-harness
+    sessions:
+      - {name: off, harness: codex, folder: plain, minutes_ago: 1}
+      - {name: "on", harness: claude-code, folder: plain, minutes_ago: 9}
+    disabled: [codex]
+    in: plain
+    want: "on"
+  - name: named-unknown
+    sessions:
+      - {name: other, harness: claude-code, folder: plain, minutes_ago: 1}
+    named: {harness: claude-code, session: never-written}
+    want: none
+  - name: nothing-here
+    sessions:
+      - {name: other, harness: claude-code, folder: elsewhere, minutes_ago: 1}
+      - {name: inner, harness: codex, folder: inner, minutes_ago: 1}
+    in: plain
+    want: none

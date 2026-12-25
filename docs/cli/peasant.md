@@ -29,7 +29,7 @@ peasant [flags]
 * [peasant metrics](peasant_metrics.md)	 - Manage session metrics
 * [peasant migrate](peasant_migrate.md)	 - Upgrade the store schema, then convert file-backed sessions to the harmonized content model
 * [peasant models](peasant_models.md)	 - Manage model reference data
-* [peasant open](peasant_open.md)	 - Record one session and open its transcript in the web dashboard
+* [peasant open](peasant_open.md)	 - Open the current session's transcript in the web dashboard
 * [peasant prune](peasant_prune.md)	 - Remove sessions from local store and database
 * [peasant reclaim](peasant_reclaim.md)	 - Reclaim superseded managed generations (rows and blob directories)
 * [peasant redact](peasant_redact.md)	 - Redact local transcripts

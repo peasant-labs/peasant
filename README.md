@@ -85,7 +85,7 @@ privacy boundaries, and recovery behavior.
 | `peasant metrics compute` | Compute session metrics from stored transcripts |
 | `peasant web start` | Open peasant in your browser (default port 8690) |
 | `peasant web stop` | Stop the web dashboard server |
-| `peasant open --session <id>` | Record one session with its commits and open its transcript in the web dashboard (see [output](#peasant-open-output)) |
+| `peasant open` | Open the current session's transcript in the web dashboard, or another one with `--session <id>` (see [details](#peasant-open)) |
 | `peasant tui` | Launch the terminal UI (deprecated; use `peasant web` and `peasant annotate`) |
 | `peasant kickstart` | Set peasant up, then import your first sessions |
 | `peasant export sessions` | Export session transcripts as JSON |
@@ -278,11 +278,25 @@ requests get `403`. Local clients that send no `Origin` header are accepted, suc
 `peasant web stop`, and the TUI. A browser request without an `Origin` whose `Sec-Fetch-Site`
 header says it came from another origin is still refused.
 
-### `peasant open` output
+### `peasant open`
 
-`peasant open --session <id>` harvests that one session with commit detection, starts the web
-dashboard when it is not running, checks that the dashboard serves the session, opens the
-transcript in the browser, and prints two lines on stdout:
+`peasant open` opens the session you are working in. Run it in your project folder, or ask your
+harness to run it. Without `--session`, it looks for the session in this order:
+
+1. The session the calling harness names in the environment: `CLAUDE_CODE_SESSION_ID` (Claude Code),
+   `CODEX_THREAD_ID` (Codex), `OPENCODE_SESSION_ID` (OpenCode), or `PI_SESSION_ID` (Pi). The other
+   harnesses set no such variable.
+2. The session with the newest activity that was started in the current folder.
+3. The newest session of the same Git repository, its worktrees included.
+
+It searches every configured harness and includes sessions that are not indexed yet. When the
+session is a subagent's, it shows the main session. A variable that holds something other than a
+session id is an error, because opening another session would hide the mistake. The command never
+publishes a session.
+
+It then harvests that one session with commit detection, starts the web dashboard when it is not
+running, checks that the dashboard serves the session, opens the transcript in the browser, and
+prints two lines on stdout:
 
 ```
 peasant: opened "<title>" · not published
@@ -311,7 +325,7 @@ still be coming up; stop it with `peasant web stop`.
 
 | Flag | Description |
 |------|-------------|
-| `--session <id>` | The session to record and open (required) |
+| `--session <id>` | The session to open. By default, the calling harness's session, or else the newest one of this folder |
 | `--port <n>` | Port of the web dashboard, 1-65535 (default 8690, as for `peasant web start`) |
 | `--hook` | Print the Claude Code hook response `{"continue":false,"stopReason":"..."}` as one line on stdout instead, with the same lines in `stopReason`. Nothing goes to stderr, and the exit status is 0 on every outcome of the run. A flag or argument error, such as an extra argument, stops the command before it runs: it exits 1 with the usage on stderr, as for every command |
 | `--no-related` | Process only the named sessions. By default a session-scoped run also processes each named session's child sessions and its ancestors that are not recorded yet. |

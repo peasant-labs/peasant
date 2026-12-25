@@ -1,10 +1,18 @@
 ## peasant open
 
-Record one session and open its transcript in the web dashboard
+Open the current session's transcript in the web dashboard
 
 ### Synopsis
 
-Record one session and open its transcript in the local web dashboard.
+Open the current session's transcript in the local web dashboard.
+
+Without --session, open finds the session itself:
+
+  1. The session the calling harness names in the environment. Claude Code sets CLAUDE_CODE_SESSION_ID, Codex CODEX_THREAD_ID, OpenCode OPENCODE_SESSION_ID and Pi PI_SESSION_ID.
+  2. Else the session with the newest activity that was started in the current folder.
+  3. Else the newest one of the same Git repository, its worktrees included.
+
+It searches every configured harness and includes sessions that are not indexed yet. When the session is a subagent's, open shows the main session. It never publishes a session.
 
 open harvests the session with commit detection, starts the web dashboard when it is not running, checks that the dashboard serves the session, opens the transcript in the browser, and prints two lines on stdout:
 
@@ -34,7 +42,7 @@ peasant open [flags]
       --hook             Print the Claude Code hook response JSON instead of plain lines, and exit 0 on every outcome of the run (a flag error still exits 1)
       --no-related       Process only the named sessions. By default a session-scoped run also processes each named session's child sessions and its ancestors that are not recorded yet.
       --port int         Port of the web dashboard (1-65535) (default 8690)
-      --session string   ID of the session to record and open (required)
+      --session string   ID of the session to open (default: the calling harness's session, else the newest one of this folder)
 ```
 
 ### Options inherited from parent commands
