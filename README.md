@@ -310,11 +310,10 @@ command opens the browser itself, so a caller must not open the address again.
 When a step fails, the command prints one line on stderr and exits 1:
 
 ```
-peasant: <step> failed: <reason>; fix: <action>
+peasant: <what happened>: <reason>. <what to do>
 ```
 
-The step is one of `session check`, `harvest`, `session lookup`, `dashboard start`, or
-`dashboard check`. A command in the fix carries whichever of `--config`, `--config-dir`,
+A command in the line carries whichever of `--config`, `--config-dir`,
 `--data-dir`, and `--state-dir` the run was given. The command never opens the dashboard root in place of the
 session.
 

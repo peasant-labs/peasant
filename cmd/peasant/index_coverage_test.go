@@ -128,7 +128,7 @@ func TestHarvestSummary_PrintsCoverageSplit(t *testing.T) {
 			}
 			result := &ingest.PipelineResult{IndexLog: log, IndexCoverage: coverage}
 			var out strings.Builder
-			printSummary(&out, result, false, false, t.TempDir(), "", nil, 0)
+			printSummary(&out, result, false, t.TempDir(), "", nil, 0)
 			printed := out.String()
 
 			if testCase.WantEmpty > 0 {

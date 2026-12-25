@@ -222,7 +222,7 @@ func ServedLoopbackAddr(port int) (string, bool) {
 // the dashboard that may be running there, restart it on this version, or
 // choose another port.
 func PortServedHint(port int) string {
-	return fmt.Sprintf("If it is a Peasant dashboard, open http://localhost:%d, or run `peasant web stop --port %d` and retry to restart it on this version (for example after an upgrade). Otherwise, choose a free port with --port.", port, port)
+	return fmt.Sprintf("if that is peasant, open http://localhost:%d, or run `peasant web stop --port %d` first to restart it on this version.\notherwise choose a free port with --port.", port, port)
 }
 
 // probeServedLoopbackAddr returns the first loopback address at port that

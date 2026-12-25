@@ -56,6 +56,7 @@ type inlineFixture struct {
 	Name     string   `yaml:"name"`
 	Cancel   bool     `yaml:"cancel"`
 	Stop     bool     `yaml:"stop"`
+	Detailed bool     `yaml:"detailed"`
 	Theme    string   `yaml:"theme"`
 	Width    int      `yaml:"width"`
 	Height   int      `yaml:"height"`
@@ -214,6 +215,7 @@ func TestProgressModelCancellationRetainsEstimate(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			renderer := newProgressProgram(io.Discard, state, nil, cancel)
+			renderer.detailed = true
 			var model tea.Model = renderer.newModel(ctx, started, theme.New(theme.ModeDark))
 			if !c.Unavailable || c.Expired {
 				state.Update(ingest.ProgressEvent{Kind: ingest.KindAdvance, Stage: ingest.StageDiscover, Delta: 1, Total: 4})
@@ -250,7 +252,7 @@ func TestProgressModelCancellationRetainsEstimate(t *testing.T) {
 				// The tick is already queued while the context watcher has not
 				// delivered its CancelMsg. Use the renderer's real model wiring.
 				model, _ = model.Update(harvestprogress.TickMsg(started.Add(9 * time.Second)))
-				assertView("canceling harvest", "✗ discover", "2/4", "total elapsed: 9s")
+				assertView("stopping, once the current work is done", "✗ discover", "2/4", "total elapsed: 9s")
 				initialClock = "total elapsed: 9s"
 			}
 			if c.Key {
@@ -259,16 +261,16 @@ func TestProgressModelCancellationRetainsEstimate(t *testing.T) {
 				model, _ = model.Update(harvestprogress.CancelMsg{})
 			}
 			if c.Key || c.External {
-				assertView("canceling harvest", initialClock)
+				assertView("stopping, once the current work is done", initialClock)
 				model, _ = model.Update(harvestprogress.TickMsg(started.Add(9 * time.Second)))
-				assertView("canceling harvest", "✗ discover", "2/4", "total elapsed: 9s")
+				assertView("stopping, once the current work is done", "✗ discover", "2/4", "total elapsed: 9s")
 				// Repeated notification must not capture the now failed/expired ETA.
 				model, _ = model.Update(harvestprogress.CancelMsg{})
 				model, _ = model.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
-				assertView("canceling harvest", "2/4")
+				assertView("stopping, once the current work is done", "2/4")
 			}
 			model, _ = model.Update(ingestprogress.FinalMsg{At: started.Add(12 * time.Second), Snapshot: state.Snapshot(), Outcome: ingestprogress.FinalCanceled})
-			assertView("harvest canceled", "✗ discover", "2/4", "total elapsed: 12s")
+			assertView("stopped", "✗ discover", "2/4", "total elapsed: 12s")
 			wantStageClock := "12s"
 			if c.Key || c.External {
 				wantStageClock = "9s"
@@ -322,7 +324,7 @@ func newPausedProgressCapture(w *signalWriter, resume <-chan struct{}) *pausedPr
 
 func (w *pausedProgressCapture) Write(p []byte) (int, error) {
 	n, err := w.signalWriter.Write(p)
-	if strings.Contains(w.String(), "waiting for current work to stop") {
+	if strings.Contains(w.String(), "stopping, ") {
 		w.ackOnce.Do(func() { close(w.acknowledged) })
 		<-w.resume
 	}
@@ -340,8 +342,9 @@ func TestProgressRendererCancellationAcknowledgment(t *testing.T) {
 			state := ingest.NewProgressState()
 			state.Update(ingest.ProgressEvent{Kind: ingest.KindStart, Stage: ingest.StageDiff, Total: 10})
 			state.Update(ingest.ProgressEvent{Kind: ingest.KindAdvance, Stage: ingest.StageDiff, Delta: 4, Total: 10})
-			out := newSignalWriter("ctrl+c to cancel")
+			out := newSignalWriter("ctrl+c stop")
 			r := newProgressProgram(out, state, nil, cancel)
+			r.detailed = true
 			r.isTTY = true
 			master, terminal := openTestTerminal(t)
 			setTestTerminalSize(t, terminal, 24, 80)
@@ -422,10 +425,10 @@ func TestProgressRendererCancellationAcknowledgment(t *testing.T) {
 				t.Fatalf("read progress program output through PTY shutdown: %v", copyErr)
 			}
 			if c.Key || c.External {
-				if !strings.Contains(out.String(), "harvest canceled") || !strings.Contains(out.String(), "4/10") {
+				if !strings.Contains(out.String(), "stopped") || !strings.Contains(out.String(), "4/10") {
 					t.Fatalf("lost final snapshot: %s", out.String())
 				}
-			} else if strings.Contains(out.String(), "harvest canceled") {
+			} else if strings.Contains(out.String(), "stopped") {
 				t.Fatal("success labeled canceled")
 			}
 		})
@@ -476,12 +479,14 @@ type controlledHarvestProgram struct {
 }
 
 func newControlledHarvestProgram(state *ingest.ProgressState, cancel context.CancelFunc) *controlledHarvestProgram {
+	renderer := newProgressProgram(io.Discard, state, nil, cancel)
+	renderer.detailed = true
 	return &controlledHarvestProgram{
 		finishEntered: make(chan ingestprogress.FinalMsg, 1), releaseFinish: make(chan struct{}),
 		waitEntered: make(chan struct{}), releaseWait: make(chan struct{}),
 		ready: make(chan struct{}), exited: make(chan struct{}),
 		updates: make(chan harvestModelUpdate), done: make(chan struct{}),
-		renderer: newProgressProgram(io.Discard, state, nil, cancel),
+		renderer: renderer,
 	}
 }
 
@@ -580,7 +585,7 @@ func TestExecuteHarvestCommitsOutcomeBeforeFinalDelivery(t *testing.T) {
 				if c.CancelAt == harvestCancelBeforeFinal {
 					program.update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 					pending := program.update(harvestprogress.TickMsg(final.At.Add(time.Second)))
-					if ctx.Err() != context.Canceled || !strings.Contains(pending.view, "canceling harvest") || !strings.Contains(pending.view, "9/10") {
+					if ctx.Err() != context.Canceled || !strings.Contains(pending.view, "stopping, once the current work is done") || !strings.Contains(pending.view, "9/10") {
 						t.Fatalf("late key/tick did not reach mounted root/shared source: %s", pending.view)
 					}
 				}
@@ -600,7 +605,7 @@ func TestExecuteHarvestCommitsOutcomeBeforeFinalDelivery(t *testing.T) {
 					t.Fatal("final root scheduled another tick")
 				}
 				if c.Want == "canceled" {
-					if !strings.Contains(frozen.view, "harvest canceled") || !strings.Contains(frozen.view, "4/10") || strings.Contains(frozen.view, "9/10") {
+					if !strings.Contains(frozen.view, "stopped") || !strings.Contains(frozen.view, "4/10") || strings.Contains(frozen.view, "9/10") {
 						t.Fatalf("canceled root lost committed snapshot: %s", frozen.view)
 					}
 				} else if frozen.view != "" {
@@ -712,7 +717,7 @@ func TestHarvestCommandCanceledBeforeSetup(t *testing.T) {
 			if exitCodeFor(err) != defaults.ExitInterrupted || output.Len() != 0 {
 				t.Fatalf("pre-canceled command = %v, output %q", err, output.String())
 			}
-			if strings.Contains(diagnostic.String(), "local import progress") || strings.Contains(diagnostic.String(), "ctrl+c to cancel") {
+			if strings.Contains(diagnostic.String(), "harvest progress") || strings.Contains(diagnostic.String(), "ctrl+c stop") {
 				t.Fatalf("pre-canceled command mounted progress: %s", diagnostic.String())
 			}
 			entries, err := os.ReadDir(dir)
@@ -731,7 +736,7 @@ func TestHarvestCommandCanceledBeforeSetup(t *testing.T) {
 
 func TestProgressModelSuccessClears(t *testing.T) {
 	t.Parallel()
-	m := harvestprogress.New(harvestprogress.Options{Progress: ingest.NewProgressState(), Theme: theme.New(theme.ModeDark), StartedAt: time.Now()})
+	m := harvestprogress.New(harvestprogress.Options{Progress: ingest.NewProgressState(), Theme: theme.New(theme.ModeDark), StartedAt: time.Now(), Detailed: true})
 	updated, cmd := m.Update(ingestprogress.FinalMsg{At: time.Now(), Snapshot: ingest.NewProgressState().Snapshot(), Outcome: ingestprogress.FinalSucceeded})
 	if cmd == nil || updated.View().Content != "" {
 		t.Fatal("success must clear the live view")
@@ -749,7 +754,7 @@ func TestProgressModelAuthoritativeFinalOverridesPendingCancellation(t *testing.
 			started := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 			state := ingest.NewProgressState()
 			state.Update(ingest.ProgressEvent{Kind: ingest.KindStart, Stage: ingest.StageDiff, Total: 10})
-			model := harvestprogress.New(harvestprogress.Options{Progress: state, Theme: theme.New(theme.ModeDark), StartedAt: started})
+			model := harvestprogress.New(harvestprogress.Options{Progress: state, Theme: theme.New(theme.ModeDark), StartedAt: started, Detailed: true})
 			updated, _ := model.Update(harvestprogress.CancelMsg{})
 			finalSnapshot := state.Snapshot()
 			updated, cmd := updated.Update(ingestprogress.FinalMsg{At: started.Add(3 * time.Second), Snapshot: finalSnapshot, Outcome: outcome})
@@ -769,7 +774,7 @@ func TestProgressModelCancellationFreezesFinalSnapshot(t *testing.T) {
 	started := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
 	state := ingest.NewProgressState()
 	state.Update(ingest.ProgressEvent{Kind: ingest.KindStart, Stage: ingest.StageDiff, Total: 10})
-	m := harvestprogress.New(harvestprogress.Options{Progress: state, Theme: theme.New(theme.ModeDark), StartedAt: started})
+	m := harvestprogress.New(harvestprogress.Options{Progress: state, Theme: theme.New(theme.ModeDark), StartedAt: started, Detailed: true})
 	updated, _ := m.Update(harvestprogress.CancelMsg{})
 	state.Update(ingest.ProgressEvent{Kind: ingest.KindAdvance, Stage: ingest.StageDiff, Delta: 4, Total: 10})
 	updated, cmd := updated.Update(ingestprogress.FinalMsg{At: started.Add(8 * time.Second), Snapshot: state.Snapshot(), Outcome: ingestprogress.FinalCanceled})
@@ -777,7 +782,7 @@ func TestProgressModelCancellationFreezesFinalSnapshot(t *testing.T) {
 		t.Fatal("acknowledged cancellation did not quit")
 	}
 	view := updated.View().Content
-	if !strings.Contains(view, "4/10") || !strings.Contains(view, "total elapsed: 8s") || !strings.Contains(view, "harvest canceled") {
+	if !strings.Contains(view, "4/10") || !strings.Contains(view, "total elapsed: 8s") || !strings.Contains(view, "stopped") {
 		t.Fatalf("final snapshot omitted last operation progress or clock: %s", view)
 	}
 	state.Update(ingest.ProgressEvent{Kind: ingest.KindAdvance, Stage: ingest.StageDiff, Delta: 5, Total: 10})
@@ -898,7 +903,7 @@ func TestProgressModelRenderWritesOutput(t *testing.T) {
 		Total: 5,
 	})
 
-	model := harvestprogress.New(harvestprogress.Options{Progress: state, Theme: theme.New(theme.ModeDark), StartedAt: time.Now()})
+	model := harvestprogress.New(harvestprogress.Options{Progress: state, Theme: theme.New(theme.ModeDark), StartedAt: time.Now(), Detailed: true})
 	out := model.View().Content
 	if out == "" {
 		t.Fatal("render() wrote nothing, want non-empty output")
@@ -987,7 +992,7 @@ func (w *renderSignalWriter) Len() int {
 func TestProgressModelControlCCancelsPipeline(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
-	m := harvestprogress.New(harvestprogress.Options{Progress: ingest.NewProgressState(), Theme: theme.New(theme.ModeDark), StartedAt: time.Now(), Cancel: cancel})
+	m := harvestprogress.New(harvestprogress.Options{Progress: ingest.NewProgressState(), Theme: theme.New(theme.ModeDark), StartedAt: time.Now(), Cancel: cancel, Detailed: true})
 
 	updated, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if cmd != nil {
@@ -996,11 +1001,11 @@ func TestProgressModelControlCCancelsPipeline(t *testing.T) {
 	if ctx.Err() != context.Canceled {
 		t.Fatalf("pipeline context error = %v, want context.Canceled", ctx.Err())
 	}
-	if !strings.Contains(updated.View().Content, "canceling harvest") {
+	if !strings.Contains(updated.View().Content, "stopping, once the current work is done") {
 		t.Fatal("ctrl+c must retain progress while cancellation unwinds")
 	}
 	updated, cmd = updated.Update(ingestprogress.FinalMsg{At: time.Now(), Snapshot: ingest.NewProgressState().Snapshot(), Outcome: ingestprogress.FinalCanceled})
-	if cmd == nil || !strings.Contains(updated.View().Content, "harvest canceled") {
+	if cmd == nil || !strings.Contains(updated.View().Content, "stopped") {
 		t.Fatal("completion racing with a cancellation request must retain canceled progress")
 	}
 }
@@ -1017,7 +1022,7 @@ func TestInlineProgressLayout(t *testing.T) {
 			state.Update(ingest.ProgressEvent{Kind: ingest.KindStart, Stage: ingest.StageIndex, Total: 10})
 			state.Update(ingest.ProgressEvent{Kind: ingest.KindAdvance, Stage: ingest.StageIndex, Delta: 4, Total: 10})
 			started := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
-			model := harvestprogress.New(harvestprogress.Options{Progress: state, Animation: animation.IngestAnimation(), Theme: theme.New(mode), StartedAt: started})
+			model := harvestprogress.New(harvestprogress.Options{Progress: state, Animation: animation.IngestAnimation(), Theme: theme.New(mode), StartedAt: started, Detailed: c.Detailed})
 			updated, _ := model.Update(tea.WindowSizeMsg{Width: c.Width, Height: c.Height})
 			updated, _ = updated.Update(harvestprogress.TickMsg(started.Add(8 * time.Second)))
 			if c.Cancel {
@@ -1115,12 +1120,16 @@ func TestHarvestInterruptMounted(t *testing.T) {
 			if c.JSON {
 				args = append(args, "--json")
 			}
+			if c.DiffSession != "" {
+				// Only the detailed progress names the stage that is blocked.
+				args = append(args, "--verbose")
+			}
 			child := exec.Command(os.Args[0], "-test.run=^TestHarvestInterruptProcess$")
 			child.Env = append(os.Environ(), "PEASANT_INTERRUPT_CHILD=1", "PEASANT_INTERRUPT_ARGS="+strings.Join(args, "\n"), "PEASANT_INTERRUPT_READY="+ready, "PEASANT_INTERRUPT_FIFO="+fifo, "PATH="+gitDir+":"+os.Getenv("PATH"), "HOME="+dir, defaults.EnvXDGConfigHome.String()+"="+dir, defaults.EnvXDGDataHome.String()+"="+dir, "TERM=xterm-256color")
 			child.SysProcAttr = interruptGroupAttr()
 			child.Env = append(child.Env, "PEASANT_INTERRUPT_PROJECT="+project, defaults.EnvXDGStateHome.String()+"="+dir, "XDG_CACHE_HOME="+dir)
 			stdout := newSignalWriter("")
-			stderr := newSignalWriter("ctrl+c to cancel")
+			stderr := newSignalWriter("ctrl+c stop")
 			child.Stdout = stdout
 			child.Stderr = stderr
 			var master, terminal *os.File
@@ -1173,7 +1182,7 @@ func TestHarvestInterruptMounted(t *testing.T) {
 						err = nil
 					}
 				}
-				if err == nil && (!c.Terminal || c.JSON || strings.Contains(stderr.String(), "ctrl+c to cancel")) {
+				if err == nil && (!c.Terminal || c.JSON || strings.Contains(stderr.String(), "ctrl+c stop")) {
 					break
 				}
 				select {
@@ -1213,7 +1222,7 @@ func TestHarvestInterruptMounted(t *testing.T) {
 				// Cancellation cannot interrupt an in-flight OS read. Retain the
 				// renderer until the dependency returns, then require bounded exit
 				// without another key. Backend tests cover cancellation between Stats.
-				for !strings.Contains(stderr.String(), "waiting for current work to stop") {
+				for !strings.Contains(stderr.String(), "stopping, ") {
 					select {
 					case <-ctx.Done():
 						t.Fatalf("DIFF did not acknowledge first key: %s", stderr.String())
@@ -1260,7 +1269,7 @@ func TestHarvestInterruptMounted(t *testing.T) {
 			if (!c.Terminal || c.JSON) && strings.Contains(stderr.String(), "\x1b[") {
 				t.Fatalf("non-terminal harvest animated progress: %q", stderr.String())
 			}
-			if c.Terminal && !c.JSON && !strings.Contains(stderr.String(), "harvest canceled") {
+			if c.Terminal && !c.JSON && !strings.Contains(stderr.String(), "stopped") {
 				t.Fatalf("terminal cancellation lost final progress: %s", stderr.String())
 			}
 			if c.DiffSession != "" {

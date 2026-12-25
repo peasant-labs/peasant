@@ -131,7 +131,7 @@ func TestHarvestDataDirOwnsTranscriptCopies(t *testing.T) {
 	var out strings.Builder
 	root.SetOut(&out)
 	root.SetErr(&out)
-	root.SetArgs([]string{"--data-dir", dir, "--config-dir", dir, "--config", path, "harvest", "--source-harness", "claude-code", "--source-path", src})
+	root.SetArgs([]string{"--data-dir", dir, "--config-dir", dir, "--config", path, "harvest", "--verbose", "--source-harness", "claude-code", "--source-path", src})
 	if err := root.Execute(); err != nil {
 		t.Fatalf("harvest: %v\n%s", err, out.String())
 	}

@@ -52,7 +52,7 @@ func writeDuplicateSessionHarvestFixture(t *testing.T) duplicateSessionHarvestFi
 }
 
 func harvestReportsDuplicateSession(output string) bool {
-	return strings.Contains(output, "   - 1     errors") && strings.Contains(output, "same session id") &&
+	return strings.Contains(output, "1 session failed:") && strings.Contains(output, "same session id") &&
 		strings.Contains(output, "-tmp-qa-one") && strings.Contains(output, "-tmp-qa-two") &&
 		strings.Contains(output, "do not delete")
 }

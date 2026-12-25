@@ -146,7 +146,7 @@ func TestHarvestProgressNoticeWriterKeepsPlainOutput(t *testing.T) {
 func TestHarvestProgressNoticeWriterAfterRendererExit(t *testing.T) {
 	master, terminal := openTestTerminal(t)
 	setTestTerminalSize(t, terminal, 24, 80)
-	output := newSignalWriter("ctrl+c to cancel")
+	output := newSignalWriter("ctrl+c stop")
 	copied := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(output, master)

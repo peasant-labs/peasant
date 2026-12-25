@@ -240,7 +240,7 @@ func TestLegacyOpenCodeSQLiteCommittedWALUpdateRefreshesMountedState(t *testing.
 
 	commandRoot := t.TempDir()
 	outputRoot := filepath.Join(commandRoot, "managed")
-	args := []string{"--source-harness=" + defaults.HarnessOpenCode.String(), "--source-path=" + filepath.Dir(materialized.Path), "--output=" + outputRoot}
+	args := []string{"--verbose", "--source-harness=" + defaults.HarnessOpenCode.String(), "--source-path=" + filepath.Dir(materialized.Path), "--output=" + outputRoot}
 	initialArgs := append(append([]string(nil), args...), "--force", "--include-active")
 	// Prepare the database path the harvest opens with the pre-migrated
 	// golden copy, so the command's version check finds no pending
@@ -419,7 +419,7 @@ func TestLegacyOpenCodeSQLiteSourceInfoRecoveryValidatesManagedEnvelope(t *testi
 			setSyntheticSQLiteContentModTime(t, materialized.Path, time.UnixMilli(1_700_000_000_000))
 			commandRoot := t.TempDir()
 			outputRoot := filepath.Join(commandRoot, "managed")
-			args := []string{"--source-harness=" + defaults.HarnessOpenCode.String(), "--source-path=" + filepath.Dir(materialized.Path), "--output=" + outputRoot}
+			args := []string{"--verbose", "--source-harness=" + defaults.HarnessOpenCode.String(), "--source-path=" + filepath.Dir(materialized.Path), "--output=" + outputRoot}
 			initialArgs := append(append([]string(nil), args...), "--force", "--include-active")
 			// Prepared path for the initial harvest's version check; the
 			// recovery rerun below reuses the same harvest-written path.

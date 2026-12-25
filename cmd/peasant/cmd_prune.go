@@ -73,7 +73,7 @@ func BuildPruneCommand() *cobra.Command {
 				cfgPath := resolveConfigPath(cmd)
 				cfg, cfgErr := loadConfig(cfgPath)
 				if cfgErr != nil {
-					return fmt.Errorf("load config: %w", cfgErr)
+					return settingsError(cfgPath, cfgErr)
 				}
 				if cfg.Selection.Mode != config.SelectionModeSelected {
 					return fmt.Errorf("--unselected requires selection.mode=%q in config, but mode is %q; with mode=%q all sessions are selected so nothing would be pruned",

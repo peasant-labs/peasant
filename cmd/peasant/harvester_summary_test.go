@@ -223,7 +223,7 @@ func TestPrintSummaryHarvesterTargets(t *testing.T) {
 	t.Parallel()
 	result := &ingest.PipelineResult{Summary: ingest.PipelineSummary{HarvesterVersions: maps.Clone(ingest.HarvesterVersionRegistry)}}
 	var out bytes.Buffer
-	printSummary(&out, result, false, false, "/fixture/output", "", nil, 0)
+	printSummary(&out, result, false, "/fixture/output", "", nil, 0)
 	text := out.String()
 	if !strings.Contains(text, "harvester targets:\n") {
 		t.Fatalf("targets not labeled: %s", text)

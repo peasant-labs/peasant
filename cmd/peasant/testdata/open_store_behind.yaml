@@ -14,7 +14,7 @@ cases:
   - name: long-at-a-terminal
     store: long
     terminal: true
-    wantLine: &upgradeFirst "peasant: harvest failed: your local store has to be upgraded first; fix: run `{peasant} migrate --schema-only` in a terminal, and run open again"
+    wantLine: &upgradeFirst "peasant: the session couldn't be indexed: your local store has to be upgraded first. run `{peasant} migrate --schema-only` in a terminal, and run open again"
     wantExit: 1
   - name: long-at-a-terminal-as-a-hook
     store: long
@@ -34,11 +34,11 @@ cases:
   - name: quick-at-a-terminal
     store: real-quick
     terminal: true
-    wantStart: "peasant: harvest failed: session "
+    wantStart: "peasant: the session couldn't be opened: session "
     wantExit: 1
     wantUpgraded: true
   - name: quick-without-a-terminal
     store: real-quick
-    wantStart: "peasant: harvest failed: session "
+    wantStart: "peasant: the session couldn't be opened: session "
     wantExit: 1
     wantUpgraded: true

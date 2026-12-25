@@ -347,7 +347,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 
 				cfg, err := loadRunConfig(cmd, cfgPath, dryRun)
 				if err != nil {
-					return fmt.Errorf("load config: %w", err)
+					return settingsError(cfgPath, err)
 				}
 
 				// A configured level this version cannot apply refuses the push
@@ -386,8 +386,8 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// hook runs — this printed on every commit and every push, and
 				// named a remedy that needs a terminal a hook does not have.
 				if cfgPath != "" && level != outputQuiet {
-					if _, statErr := os.Stat(cfgPath); os.IsNotExist(statErr) {
-						fmt.Fprintf(cmd.ErrOrStderr(), "notice: no config found at %s — using defaults. Run 'peasant kickstart' to configure.\n", cfgPath)
+					if notice := noSettingsNotice(cmd, cfgPath); notice != "" {
+						fmt.Fprintln(cmd.ErrOrStderr(), notice)
 					}
 				}
 

@@ -28,6 +28,7 @@ type harvestRunLogFixture struct {
 	SetupHarvest bool     `yaml:"setup_harvest"`
 	WantError    bool     `yaml:"want_error"`
 	WantLog      bool     `yaml:"want_log"`
+	Unnamed      bool     `yaml:"unnamed"`
 	JSONStdout   bool     `yaml:"json_stdout"`
 	LogContains  []string `yaml:"log_contains"`
 }
@@ -122,7 +123,8 @@ func runHarvestWithStateDir(t *testing.T, dir, configPath, stateDir string, args
 // TestHarvestWritesOneRunLogToTheStateDir proves each harvest, harvest logs,
 // and harvest index run writes exactly one harvest--<unix>.log under the state
 // log directory, with private permissions, holding the summary counts, the
-// warnings, and each failed session's reason, and prints its path.
+// warnings, and each failed session's reason. It names the file when the file
+// says more than the report.
 func TestHarvestWritesOneRunLogToTheStateDir(t *testing.T) {
 	t.Parallel()
 	for _, fixture := range loadHarvestRunLogFixtures(t) {
@@ -173,8 +175,8 @@ func TestHarvestWritesOneRunLogToTheStateDir(t *testing.T) {
 				if got := document["runLog"]; got != path {
 					t.Fatalf("JSON runLog = %v, want %s\n%s", got, path, stdout)
 				}
-			} else if !strings.Contains(stdout, "harvest log: "+path+"\n") {
-				t.Fatalf("harvest %v did not print the log path %s on stdout:\n%s", fixture.Args, path, stdout)
+			} else if strings.Contains(stdout, "harvest log: "+path+"\n") == fixture.Unnamed {
+				t.Fatalf("harvest %v names the log %s = %t:\n%s", fixture.Args, path, fixture.Unnamed, stdout)
 			}
 			if strings.Contains(stderr, path) {
 				t.Fatalf("harvest %v printed the log path on stderr:\n%s", fixture.Args, stderr)

@@ -3,10 +3,10 @@ expectedRequiredHintCount: 4
 expectedForbiddenModalCount: 2
 expectedTailCaseCount: 1
 requiredHints:
-  - 'backspace: delete'
-  - 'enter: keep filter'
-  - 'esc: clear filter'
-  - 'tab: next field'
+  - 'backspace delete'
+  - 'enter keep filter'
+  - 'esc clear filter'
+  - 'tab next field'
 forbiddenModals:
   - 'discard changes and leave config?'
   - 'keyboard shortcuts'
@@ -15,17 +15,17 @@ cases:
     input: q
     wantEditing: 'search: q▏'
     wantKept: 'search: q'
-    forbiddenHint: 'q: quit'
+    forbiddenHint: 'q quit'
   - name: config-search-accepts-back-letter
     input: b
     wantEditing: 'search: b▏'
     wantKept: 'search: b'
-    forbiddenHint: 'esc: back'
+    forbiddenHint: 'esc back'
   - name: config-search-accepts-help-punctuation
     input: '?'
     wantEditing: 'search: ?▏'
     wantKept: 'search: ?'
-    forbiddenHint: '?: help'
+    forbiddenHint: '? help'
   - name: config-search-accepts-facet-letter
     input: f
     wantEditing: 'search: f▏'

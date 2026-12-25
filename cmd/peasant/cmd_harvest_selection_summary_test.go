@@ -44,10 +44,10 @@ func TestHarvestReportsSessionsExcludedBySelection(t *testing.T) {
 		if err != nil {
 			t.Fatalf("harvest %v: %v\n%s", args, err, output)
 		}
-		if !strings.Contains(output, "   - 0     unchanged") {
+		if strings.Contains(output, "had not changed") {
 			t.Errorf("harvest %v counted unselected sessions as unchanged:\n%s", args, output)
 		}
-		if !strings.Contains(output, "   - 2     excluded by selection") || !strings.Contains(output, "peasant config") {
+		if !strings.Contains(output, "2 sessions are left out") || !strings.Contains(output, "peasant config") {
 			t.Errorf("harvest %v did not report the 2 sessions excluded by selection with a hint:\n%s", args, output)
 		}
 	}
@@ -83,7 +83,7 @@ func TestHarvestDryRunSaysWhatTheRunSays(t *testing.T) {
 	}
 	report := func(args ...string) string {
 		t.Helper()
-		output, err := executeHarvestCmd(t, dir, append([]string{"--config=" + config}, args...))
+		output, err := executeHarvestCmd(t, dir, append([]string{"--config=" + config, "--verbose"}, args...))
 		if err != nil {
 			t.Fatalf("harvest %v: %v\n%s", args, err, output)
 		}

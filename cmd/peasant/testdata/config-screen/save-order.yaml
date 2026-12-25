@@ -5,4 +5,4 @@ cases:
     selectedRetention: 365
     expectWriterCalls: 1
     reorderedInput: [up, space, esc, left, enter]
-    saveInstruction: "ctrl+s saves visible settings"
+    saveInstruction: "save with ctrl+s"

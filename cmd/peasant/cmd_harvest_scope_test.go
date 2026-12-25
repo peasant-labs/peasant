@@ -544,7 +544,7 @@ func (s *scopeSandbox) assertCase(t *testing.T, tc scopeGoldenCase) {
 		if err != nil {
 			t.Fatalf("an unreadable recorded session keeps the stored copy and exits 0: %v\n%s", err, stderr)
 		}
-		if !strings.Contains(stdout, "peasant harvest:") {
+		if strings.TrimSpace(stdout) == "" {
 			t.Errorf("the summary is missing from stdout: %q", stdout)
 		}
 		if strings.Contains(stdout, "was not read again") {
@@ -558,7 +558,7 @@ func (s *scopeSandbox) assertCase(t *testing.T, tc scopeGoldenCase) {
 		if stderr != "" {
 			t.Errorf("a readable index run warned: %q", stderr)
 		}
-		if !strings.Contains(stdout, "peasant harvest:") {
+		if strings.TrimSpace(stdout) == "" {
 			t.Errorf("the summary is missing from stdout: %q", stdout)
 		}
 	case "related_updated":
@@ -568,7 +568,7 @@ func (s *scopeSandbox) assertCase(t *testing.T, tc scopeGoldenCase) {
 		if stderr != "" {
 			t.Errorf("a readable scoped run warned: %q", stderr)
 		}
-		if !strings.Contains(stdout, "   - 1     updated") {
+		if !strings.Contains(stdout, "updated 1 session") {
 			t.Errorf("the changed related session was not updated: %q", stdout)
 		}
 	case "related_excluded":
@@ -578,7 +578,7 @@ func (s *scopeSandbox) assertCase(t *testing.T, tc scopeGoldenCase) {
 		if stderr != "" {
 			t.Errorf("a readable scoped run warned: %q", stderr)
 		}
-		if !strings.Contains(stdout, "   - 0     updated") {
+		if strings.Contains(stdout, "updated") {
 			t.Errorf("--no-related still processed the related session: %q", stdout)
 		}
 	case "open_warning":

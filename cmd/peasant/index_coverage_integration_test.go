@@ -357,7 +357,7 @@ func TestHarvestIndexCoverage_RealStoreThroughSummaryAndJSON(t *testing.T) {
 			}
 
 			var summary strings.Builder
-			printSummary(&summary, result, false, false, spec.OutputDir, "", nil, 0)
+			printSummary(&summary, result, false, spec.OutputDir, "", nil, 0)
 			printed := summary.String()
 			if spec.WantEmpty > 0 {
 				if want := fmt.Sprintf("%d session(s) have no stored entries", spec.WantEmpty); !strings.Contains(printed, want) {

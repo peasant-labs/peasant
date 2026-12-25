@@ -28,7 +28,6 @@ requiredNames:
 ancestorProbe: absent
 miss:
   line: "cannot be searched by id (the id is only in the file header)"
-  clause: "cannot search by id: pi"
 knownGaps:
   - id: newest-copy-wins
     description: a full discovery keeps the newest copy of one header id, while a located build re-reads only the path the store recorded

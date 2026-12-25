@@ -381,7 +381,7 @@ func TestPrintSummary_ExpandsSessionCounts(t *testing.T) {
 	sources := map[ingest.Harness]ingest.SourceConfig{
 		ingest.HarnessClaudeCode: {Enabled: true, Paths: []ingest.ResolvedPath{"/tmp/test"}},
 	}
-	printSummary(&buf, result, false, false, "/tmp/out", "", sources, 0)
+	printSummary(&buf, result, false, "/tmp/out", "", sources, 0)
 	output := buf.String()
 
 	for _, text := range []string{
@@ -431,13 +431,13 @@ func TestPrintSummary_IncludeActiveLabel(t *testing.T) {
 	sources := map[ingest.Harness]ingest.SourceConfig{}
 
 	var buf bytes.Buffer
-	printSummary(&buf, result, false, false, "/out", "", sources, 0)
+	printSummary(&buf, result, false, "/out", "", sources, 0)
 	if !strings.Contains(buf.String(), "(debounced)") {
 		t.Errorf("includeActive=false should show '(debounced)'; got: %s", buf.String())
 	}
 
 	buf.Reset()
-	printSummary(&buf, result, false, true, "/out", "", sources, 0)
+	printSummary(&buf, result, true, "/out", "", sources, 0)
 	if !strings.Contains(buf.String(), "(included)") {
 		t.Errorf("includeActive=true should show '(included)'; got: %s", buf.String())
 	}
@@ -451,7 +451,7 @@ func TestPrintSummary_PrintsExplicitDuration(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	printSummary(&buf, result, false, false, "/out", "", map[ingest.Harness]ingest.SourceConfig{}, 0)
+	printSummary(&buf, result, false, "/out", "", map[ingest.Harness]ingest.SourceConfig{}, 0)
 	if !strings.Contains(buf.String(), "duration: 1.5s") {
 		t.Errorf("summary should print explicit wall-clock duration; got: %s", buf.String())
 	}
@@ -504,12 +504,8 @@ func TestPrintSummary_HidesUnchangedDetailsButKeepsChangedRows(t *testing.T) {
 		},
 	}
 
-	var normal bytes.Buffer
-	printSummary(&normal, result, false, false, "/output", "", map[ingest.Harness]ingest.SourceConfig{}, 0)
-	assertHarvestSummaryShowsOnlyChangedRows(t, normal.String())
-
 	var verbose bytes.Buffer
-	printSummary(&verbose, result, true, false, "/output", "", map[ingest.Harness]ingest.SourceConfig{}, 0)
+	printSummary(&verbose, result, false, "/output", "", map[ingest.Harness]ingest.SourceConfig{}, 0)
 	assertHarvestSummaryShowsOnlyChangedRows(t, verbose.String())
 }
 
@@ -577,51 +573,6 @@ func TestPrintJSON_PreservesUnchangedSessions(t *testing.T) {
 	}
 }
 
-// TestPrintSummary_DefaultShowsProviderAndPath verifies that default mode shows
-// provider and output path, with subagent count suffix for sessions that have subagents.
-func TestPrintSummary_DefaultShowsProviderAndPath(t *testing.T) {
-	t.Parallel()
-	parentID := ingest.SessionID("session-abc123")
-	result := &ingest.PipelineResult{
-		Summary:  ingest.PipelineSummary{New: 1},
-		Duration: 100 * time.Millisecond,
-		Sessions: []ingest.SessionResult{
-			{
-				SessionID:  "session-abc123",
-				Harness:    ingest.HarnessClaudeCode,
-				Status:     ingest.DiffNew,
-				OutputPath: "/output/slug/session-abc123",
-			},
-			{
-				SessionID:  "subagent-001",
-				Harness:    ingest.HarnessClaudeCode,
-				ParentUUID: &parentID,
-				Status:     ingest.DiffNew,
-				OutputPath: "/output/slug/session-abc123/subagents/subagent-001",
-			},
-		},
-	}
-	sources := map[ingest.Harness]ingest.SourceConfig{}
-
-	var buf bytes.Buffer
-	printSummary(&buf, result, false, false, "/output", "", sources, 0)
-	output := buf.String()
-
-	if !strings.Contains(output, string(defaults.HarnessClaudeCode)) {
-		t.Errorf("default mode should show provider column; got: %s", output)
-	}
-	if !strings.Contains(output, "/output/slug/session-abc123") {
-		t.Errorf("default mode should show output path; got: %s", output)
-	}
-	if !strings.Contains(output, "+ 1 subagent(s)") {
-		t.Errorf("default mode should show subagent suffix; got: %s", output)
-	}
-	// Subagent should not appear as its own root row.
-	if strings.Contains(output, "subagent-001  ->") {
-		t.Errorf("default mode should not expand subagents; got: %s", output)
-	}
-}
-
 // TestPrintSummary_VerboseExpandsSubagents verifies that verbose mode expands
 // subagents underneath their parent instead of collapsing them.
 func TestPrintSummary_VerboseExpandsSubagents(t *testing.T) {
@@ -656,7 +607,7 @@ func TestPrintSummary_VerboseExpandsSubagents(t *testing.T) {
 	sources := map[ingest.Harness]ingest.SourceConfig{}
 
 	var buf bytes.Buffer
-	printSummary(&buf, result, true, false, "/output", "", sources, 0)
+	printSummary(&buf, result, false, "/output", "", sources, 0)
 	output := buf.String()
 
 	// Root session should appear.
@@ -673,142 +624,6 @@ func TestPrintSummary_VerboseExpandsSubagents(t *testing.T) {
 	// No "+ N subagent(s)" suffix in verbose mode.
 	if strings.Contains(output, "subagent(s)") {
 		t.Errorf("verbose should not show collapsed subagent suffix; got: %s", output)
-	}
-}
-
-// TestPrintSummary_Truncation verifies that when more than 20 root sessions,
-// output is truncated to first 10 + "... and N more ..." + last 10.
-func TestPrintSummary_Truncation(t *testing.T) {
-	t.Parallel()
-	// Build 25 root sessions.
-	sessions := make([]ingest.SessionResult, 25)
-	for i := range sessions {
-		sessions[i] = ingest.SessionResult{
-			SessionID:  ingest.SessionID(fmt.Sprintf("session-%02d", i)),
-			Harness:    ingest.HarnessClaudeCode,
-			Status:     ingest.DiffNew,
-			OutputPath: fmt.Sprintf("/out/session-%02d", i),
-		}
-	}
-	result := &ingest.PipelineResult{
-		Summary:  ingest.PipelineSummary{New: 25},
-		Duration: 100 * time.Millisecond,
-		Sessions: sessions,
-	}
-	sources := map[ingest.Harness]ingest.SourceConfig{}
-
-	var buf bytes.Buffer
-	printSummary(&buf, result, false, false, "/out", "", sources, 0)
-	output := buf.String()
-
-	// First 10 should appear.
-	if !strings.Contains(output, "session-00") {
-		t.Errorf("truncation: first session should appear; got: %s", output)
-	}
-	if !strings.Contains(output, "session-09") {
-		t.Errorf("truncation: 10th session should appear; got: %s", output)
-	}
-	// Middle sessions (10-14) should NOT appear.
-	if strings.Contains(output, "session-10") {
-		t.Errorf("truncation: session-10 should be hidden; got: %s", output)
-	}
-	// Truncation marker: 25 - 20 = 5 more.
-	if !strings.Contains(output, "... and 5 more ...") {
-		t.Errorf("truncation: should show '... and 5 more ...'; got: %s", output)
-	}
-	// Last 10 should appear.
-	if !strings.Contains(output, "session-24") {
-		t.Errorf("truncation: last session should appear; got: %s", output)
-	}
-	if !strings.Contains(output, "session-15") {
-		t.Errorf("truncation: 16th session should appear in last 10; got: %s", output)
-	}
-}
-
-// TestPrintSummary_TruncationBoundary20 verifies that exactly 20 root sessions
-// are shown without truncation (boundary: truncThreshold = 20).
-func TestPrintSummary_TruncationBoundary20(t *testing.T) {
-	t.Parallel()
-	sessions := make([]ingest.SessionResult, 20)
-	for i := range sessions {
-		id := fmt.Sprintf("session-%03d", i+1)
-		sessions[i] = ingest.SessionResult{
-			SessionID:  ingest.SessionID(id),
-			Harness:    ingest.HarnessClaudeCode,
-			Status:     ingest.DiffNew,
-			OutputPath: fmt.Sprintf("/output/slug/%s", id),
-		}
-	}
-	result := &ingest.PipelineResult{
-		Summary:  ingest.PipelineSummary{New: 20},
-		Duration: 100 * time.Millisecond,
-		Sessions: sessions,
-	}
-	sources := map[ingest.Harness]ingest.SourceConfig{}
-
-	var buf bytes.Buffer
-	printSummary(&buf, result, false, false, "/output", "", sources, 0)
-	output := buf.String()
-
-	// Should NOT truncate at exactly 20.
-	if strings.Contains(output, "... and") {
-		t.Errorf("20 sessions should not be truncated; got: %s", output)
-	}
-	// All 20 session IDs must appear.
-	for i := 1; i <= 20; i++ {
-		id := fmt.Sprintf("session-%03d", i)
-		if !strings.Contains(output, id) {
-			t.Errorf("session %s should appear; got: %s", id, output)
-		}
-	}
-}
-
-// TestPrintSummary_TruncationBoundary21 verifies that exactly 21 root sessions
-// triggers minimum truncation: first 10 + "... and 1 more ..." + last 10.
-func TestPrintSummary_TruncationBoundary21(t *testing.T) {
-	t.Parallel()
-	sessions := make([]ingest.SessionResult, 21)
-	for i := range sessions {
-		id := fmt.Sprintf("session-%03d", i+1)
-		sessions[i] = ingest.SessionResult{
-			SessionID:  ingest.SessionID(id),
-			Harness:    ingest.HarnessClaudeCode,
-			Status:     ingest.DiffNew,
-			OutputPath: fmt.Sprintf("/output/slug/%s", id),
-		}
-	}
-	result := &ingest.PipelineResult{
-		Summary:  ingest.PipelineSummary{New: 21},
-		Duration: 100 * time.Millisecond,
-		Sessions: sessions,
-	}
-	sources := map[ingest.Harness]ingest.SourceConfig{}
-
-	var buf bytes.Buffer
-	printSummary(&buf, result, false, false, "/output", "", sources, 0)
-	output := buf.String()
-
-	// Exactly 1 session truncated (21 - 2*10 = 1).
-	if !strings.Contains(output, "... and 1 more ...") {
-		t.Errorf("21 sessions should show '... and 1 more ...'; got: %s", output)
-	}
-	// First 10 sessions must appear (session-001 through session-010).
-	for i := 1; i <= 10; i++ {
-		id := fmt.Sprintf("session-%03d", i)
-		if !strings.Contains(output, id) {
-			t.Errorf("session %s (first 10) should appear; got: %s", id, output)
-		}
-	}
-	// Last 10 sessions must appear (session-012 through session-021).
-	for i := 12; i <= 21; i++ {
-		id := fmt.Sprintf("session-%03d", i)
-		if !strings.Contains(output, id) {
-			t.Errorf("session %s (last 10) should appear; got: %s", id, output)
-		}
-	}
-	// session-011 must NOT appear (the one truncated).
-	if strings.Contains(output, "session-011") {
-		t.Errorf("session-011 should be truncated (hidden); got: %s", output)
 	}
 }
 
@@ -852,7 +667,7 @@ output:
 
 	output, err := executeHarvestCmd(t, dir, []string{
 		"--config=" + configPath,
-		"--dry-run",
+		"--dry-run", "--verbose",
 	})
 	if err != nil {
 		t.Fatalf("dry-run with custom patterns: unexpected error: %v\noutput: %s", err, output)
@@ -881,6 +696,7 @@ func TestHarvestCmd_AllImpliesIncludeActive(t *testing.T) {
 		"--source-path=" + sourceDir,
 		"--output=" + outputDir,
 		"--dry-run",
+		"--verbose",
 		"--all",
 	})
 	if err != nil {
@@ -944,13 +760,13 @@ func TestHarvestCmd_DryRunWithRetainedArtifactsAndNoDatabase(t *testing.T) {
 		"--source-harness=claude-code",
 		"--source-path=" + sourceDir,
 		"--output=" + outputDir,
-		"--dry-run",
+		"--dry-run", "--verbose",
 	})
 	if err != nil {
 		t.Fatalf("the forecast refused where it must report: %v\noutput: %s", err, output)
 	}
 
-	if !strings.Contains(output, "no analytics database exists yet") {
+	if !strings.Contains(output, "there is no local store yet") {
 		t.Fatalf("the forecast does not say the database is missing, so this case is not in the state it tests; got: %s", output)
 	}
 	// What the forecast actually reports here: the classification comes from the
@@ -975,9 +791,7 @@ func TestHarvestCmd_DryRunWithRetainedArtifactsAndNoDatabase(t *testing.T) {
 	// What it must say instead: how the forecast decides, without predicting the
 	// answer.
 	for _, want := range []string{
-		"This dry run creates none",
-		"compared against the stored artifacts on disk",
-		"reported as new when there are none",
+		"a session counts as new when there is no saved copy of it on disk",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("the notice does not say %q; got: %s", want, output)
@@ -1031,7 +845,7 @@ func TestHarvestCmd_DryRun_DoesNotCreateDB(t *testing.T) {
 		"--source-harness=claude-code",
 		"--source-path=" + sourceDir,
 		"--output=" + outputDir,
-		"--dry-run",
+		"--dry-run", "--verbose",
 	})
 	if err != nil {
 		t.Fatalf("a forecast on a fresh install must report what a harvest would do, not refuse: %v\noutput: %s", err, output)
@@ -1047,7 +861,7 @@ func TestHarvestCmd_DryRun_DoesNotCreateDB(t *testing.T) {
 
 	// The notice: without it, a reader cannot tell a first harvest apart from a
 	// harvest that has already recorded everything and found nothing new.
-	if !strings.Contains(output, "no analytics database exists yet") {
+	if !strings.Contains(output, "there is no local store yet") {
 		t.Errorf("the forecast must say no database exists yet, so 'new' is understood as a first harvest; got: %s", output)
 	}
 	// House style for anything printed to a user: plain punctuation only. An
@@ -1955,7 +1769,7 @@ func runHarvestNoTestConfig(t *testing.T, args ...string) string {
 	var buf bytes.Buffer
 	root.SetOut(&buf)
 	root.SetErr(&buf)
-	root.SetArgs(append([]string{"harvest", "--dry-run"}, args...))
+	root.SetArgs(append([]string{"harvest", "--dry-run", "--verbose"}, args...))
 	if err := root.Execute(); err != nil {
 		t.Fatalf("harvest %v: %v\n%s", args, err, buf.String())
 	}
@@ -1979,7 +1793,7 @@ func TestPrintSummary_RecordKindsRefused(t *testing.T) {
 	sources := map[ingest.Harness]ingest.SourceConfig{}
 
 	var buf bytes.Buffer
-	printSummary(&buf, result, false, false, "/output", "", sources, 0)
+	printSummary(&buf, result, false, "/output", "", sources, 0)
 	output := buf.String()
 
 	if !strings.Contains(output, "refused: codex/world_state x2") {

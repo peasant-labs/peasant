@@ -244,14 +244,19 @@ func countIndexFailures(log []ingest.IndexLogEntry) int {
 
 func runHarvest(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, filesystem ingest.FileSystem) error {
 	err := runHarvestWith(cmd, mode, flags, filesystem, outputHarvest)
-	// A scope miss is a refusal, not a session failure: its labelled block is
-	// the whole output, so it goes to stderr once and nothing is printed
-	// through the summary. Cobra must not repeat it, and the exit is non-zero.
+	// A scope miss is a refusal, not a session failure: its message is the whole
+	// output, so it goes to stderr once and nothing is printed through the
+	// summary. Cobra must not repeat it, and the exit is non-zero. Where the
+	// lookup searched is shown when details were asked for.
 	var scopeErr *ingest.SessionScopeError
 	if errors.As(err, &scopeErr) {
 		cmd.SilenceErrors = true
 		cmd.SilenceUsage = true
-		fmt.Fprintln(cmd.ErrOrStderr(), scopeErr.Error())
+		if flags.verbose || flags.jsonOutput {
+			fmt.Fprintln(cmd.ErrOrStderr(), scopeErr.Error())
+		} else {
+			fmt.Fprintln(cmd.ErrOrStderr(), scopeErr.Short())
+		}
 	}
 	var canceled *harvestCanceledError
 	if errors.As(err, &canceled) {
@@ -318,7 +323,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	// 2. Load config.
 	cfg, err := loadRunConfigForHarnessOnly(cmd, configPath, flags.dryRun, nativeHarness)
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
+		return settingsError(configPath, err)
 	}
 
 	// Refuse before touching anything, including in --dry-run: a dry run that
@@ -343,8 +348,8 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	}
 
 	// Notify the user when no config file exists.
-	if _, statErr := os.Stat(configPath); os.IsNotExist(statErr) {
-		fmt.Fprintf(cmd.ErrOrStderr(), "notice: no config found at %s — using defaults. Run 'peasant kickstart' to configure.\n", configPath)
+	if notice := noSettingsNotice(cmd, configPath); notice != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), notice)
 	}
 
 	// 3. An index selector does not override or discover native source paths.
@@ -506,7 +511,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	// an existing file, a live write-ahead log, and a database that needs
 	// migration all still stop the run rather than guess at stored state.
 	if !skipDB && flags.dryRun {
-		dbPath, absent, err := runStoreIsAbsent(cmd)
+		_, absent, err := runStoreIsAbsent(cmd)
 		if err != nil {
 			cmd.SilenceUsage = true
 			return err
@@ -522,7 +527,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 			// holds an earlier harvest the report says unchanged or updated, and
 			// a notice that promised "new" would contradict the report printed
 			// under it.
-			fmt.Fprintf(cmd.ErrOrStderr(), "notice: no analytics database exists yet at %s. This dry run creates none; each discovered session is compared against the stored artifacts on disk, and is reported as new when there are none. Run 'peasant harvest' to create it.\n", dbPath)
+			fmt.Fprintln(cmd.ErrOrStderr(), "there is no local store yet. a session counts as new when there is no saved copy of it on disk.")
 		}
 	}
 
@@ -545,7 +550,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	// rather than a frozen terminal. The renderer reads progState; every stage,
 	// including RECOVER, reports through it.
 	renderer := newProgressProgram(cmd.ErrOrStderr(), progState, animation.IngestAnimation(), cancelOperation)
-	renderer.cfg = cfg
+	renderer.cfg, renderer.detailed = cfg, flags.verbose
 	if flags.jsonOutput {
 		renderer.isTTY = false
 		renderer.input = nil
@@ -787,14 +792,19 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 	}
 
 	// 10. Output results.
-	for _, diagnostic := range result.Diagnostics {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: %s\n", diagnostic.Location, diagnostic.Message)
-	}
+	short := !options.flags.verbose && !options.flags.jsonOutput
 	if result.Summary.StoreError != nil {
 		fmt.Fprintf(os.Stderr, "warning: %v\n", result.Summary.StoreError)
 	}
-	for _, diagnostic := range result.DiscoveryDiagnostics {
-		fmt.Fprintf(os.Stderr, "warning: %s discovery skipped %s: %s; %s\n", string(diagnostic.Provider), diagnostic.Location, diagnostic.Summary, diagnostic.Detail)
+	if short {
+		printShortWarnings(cmd.ErrOrStderr(), result)
+	} else {
+		for _, diagnostic := range result.Diagnostics {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: %s\n", diagnostic.Location, diagnostic.Message)
+		}
+		for _, diagnostic := range result.DiscoveryDiagnostics {
+			fmt.Fprintf(os.Stderr, "warning: %s discovery skipped %s: %s; %s\n", string(diagnostic.Provider), diagnostic.Location, diagnostic.Summary, diagnostic.Detail)
+		}
 	}
 	if options.printIndexProfile && options.indexProfiler != nil {
 		printIndexProfile(cmd.ErrOrStderr(), options.indexProfiler.Snapshot())
@@ -816,9 +826,13 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 		}
 		return nil
 	}
-	printSummaryWithForecast(cmd.OutOrStdout(), result, options.flags.verbose, options.flags.includeActive, options.outputDir, options.configPath, options.sources, options.customPatternCount, options.flags.dryRun)
-	if remaining := result.Summary.ContentCaptureRemaining; remaining > 0 {
-		fmt.Fprintf(cmd.OutOrStdout(), "%d sessions do not have their full text stored yet. The next harvest continues this. Run `peasant harvest index` to finish it now.\n", remaining)
+	if !short {
+		printSummaryWithForecast(cmd.OutOrStdout(), result, options.flags.includeActive, options.outputDir, options.configPath, options.sources, options.customPatternCount, options.flags.dryRun)
+		if remaining := result.Summary.ContentCaptureRemaining; remaining > 0 {
+			fmt.Fprintf(cmd.OutOrStdout(), "%d sessions do not have their full text stored yet. The next harvest continues this. Run `peasant harvest index` to finish it now.\n", remaining)
+		}
+	} else {
+		printHarvestReport(cmd.OutOrStdout(), result, harvestReportFacts{mode: options.mode, dryRun: options.flags.dryRun, includeActive: options.flags.includeActive})
 	}
 	if options.rebuildAll {
 		skipped := "0 saved copies were damaged or stale and skipped."
@@ -832,21 +846,31 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 		fmt.Fprintf(cmd.OutOrStdout(), "Rebuilt %d sessions from peasant-sync/. %s A rebuild restores transcripts and metadata only. It does not restore annotations, peasant online publication records, session origin attribution, or a session's readiness to be shared: a rebuilt session cannot be shared until the next harvest reads it from its source. Metrics are computed again.\n", result.Summary.RebuiltFromFiles, skipped)
 	}
 
-	// The log path is the summary's last line, on stdout beside it.
-	if runLog := writeHarvestRunLogOrWarn(cmd.ErrOrStderr(), result, options); runLog != "" {
+	// The log path is the last line, on stdout beside the report. The short
+	// report names it only when the log says more than the report does.
+	failed := sessionsFailed(result)
+	if runLog := writeHarvestRunLogOrWarn(cmd.ErrOrStderr(), result, options); runLog != "" && (!short || failed != nil || len(harvestRunWarnings(result, options)) > 0) {
 		fmt.Fprintf(cmd.OutOrStdout(), "harvest log: %s\n", runLog)
 	}
 
 	// 11. Exit code: 1 if any errors occurred during ingestion.
-	return sessionsFailed(result)
+	return failed
 }
 
-// printScopeWarnings prints the stored-but-unreadable block once per unreadable
-// selected session, on stderr and before the summary. The block is not a
+// printScopeWarnings prints the stored-but-unreadable warning once per unreadable
+// selected session, as one line or, when details were asked for, as a block, on stderr and before the summary. The block is not a
 // failure: the run keeps the stored copy, prints the summary for the sessions it
 // did process, and exits 0.
 func printScopeWarnings(w io.Writer, result *ingest.PipelineResult, options harvestOutputOptions) {
 	if !options.scopeRun || result == nil || result.ScopeReport == nil {
+		return
+	}
+	if !options.flags.verbose && !options.flags.jsonOutput {
+		for _, member := range result.ScopeReport.Members {
+			if line := member.UnreadableLine(); line != "" && member.Role == ingest.CohortSelected {
+				fmt.Fprintln(w, line)
+			}
+		}
 		return
 	}
 	for _, block := range result.ScopeReport.UnreadableWarnings(options.command, options.prefix) {
@@ -1621,12 +1645,11 @@ func printRecordKindsReport(w io.Writer, refused []ingest.RecordKindRefusalCount
 	}
 }
 
-// printSummary outputs the human-readable pipeline summary.
-//
-// Default (no --verbose): path header + summary line + changed/error rows with provider and output path.
-// --verbose: same rows but visible subagents are expanded underneath their parent instead of collapsed.
-func printSummary(w io.Writer, result *ingest.PipelineResult, verbose bool, includeActive bool, outputDir string, configPath string, sources map[defaults.Harness]ingest.SourceConfig, customPatternCount int) {
-	printSummaryWithForecast(w, result, verbose, includeActive, outputDir, configPath, sources, customPatternCount, false)
+// printSummary outputs the --verbose report: where the run read and wrote, every
+// count, the versions, and one row for each session it changed or failed, with
+// its subagents underneath.
+func printSummary(w io.Writer, result *ingest.PipelineResult, includeActive bool, outputDir string, configPath string, sources map[defaults.Harness]ingest.SourceConfig, customPatternCount int) {
+	printSummaryWithForecast(w, result, includeActive, outputDir, configPath, sources, customPatternCount, false)
 }
 
 // sessionsInOrder sorts the sessions of a report by harness and id. The run
@@ -1637,7 +1660,7 @@ func sessionsInOrder(sessions []ingest.SessionResult) []ingest.SessionResult {
 	})
 }
 
-func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbose bool, includeActive bool, outputDir string, configPath string, sources map[defaults.Harness]ingest.SourceConfig, customPatternCount int, forecast bool) {
+func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, includeActive bool, outputDir string, configPath string, sources map[defaults.Harness]ingest.SourceConfig, customPatternCount int, forecast bool) {
 	// Path header.
 	fmt.Fprintf(w, "Output:  %s\n", outputDir)
 	if configPath != "" {
@@ -1764,11 +1787,9 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 	sessions := sessionsInOrder(result.Sessions)
 
 	// Build subagent maps using ParentUUID (semantic, not path-based).
-	subagentCount := map[ingest.SessionID]int{}
 	subagentsByParent := map[ingest.SessionID][]ingest.SessionResult{}
 	for _, sr := range sessions {
 		if sr.ParentUUID != nil && shouldPrintSession(sr) {
-			subagentCount[*sr.ParentUUID]++
 			subagentsByParent[*sr.ParentUUID] = append(subagentsByParent[*sr.ParentUUID], sr)
 		}
 	}
@@ -1793,7 +1814,7 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 	}
 	fmt.Fprintln(w)
 
-	// printRoot outputs one root session row and, in verbose mode, expands its subagents.
+	// printRoot outputs one root session row and its subagents.
 	printRoot := func(sr ingest.SessionResult) {
 		statusStr := sr.Status.String()
 		if sr.Failure() != nil {
@@ -1808,83 +1829,36 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, verbos
 			}
 		}
 
-		if verbose {
-			// Verbose mode expands subagents beneath each root session.
-			if sr.OutputPath != "" {
-				fmt.Fprintf(w, "  %-10s %-10s %s  ->  %s\n",
-					strings.ToUpper(statusStr),
-					string(sr.Harness),
-					string(sr.SessionID),
-					sr.OutputPath)
-			} else {
-				fmt.Fprintf(w, "  %-10s %-10s %s\n",
-					strings.ToUpper(statusStr),
-					string(sr.Harness),
-					string(sr.SessionID))
-			}
-			printReason(sr.Failure(), "")
-			// Expand each subagent on its own indented line.
-			for _, sub := range subagentsByParent[sr.SessionID] {
-				if sub.OutputPath != "" {
-					fmt.Fprintf(w, "  %-10s %-10s   %s  ->  %s\n",
-						"", "",
-						string(sub.SessionID),
-						sub.OutputPath)
-				} else {
-					fmt.Fprintf(w, "  %-10s %-10s   %s\n",
-						"", "",
-						string(sub.SessionID))
-				}
-				printReason(sub.Failure(), strings.Repeat(" ", 13))
-			}
+		if sr.OutputPath != "" {
+			fmt.Fprintf(w, "  %-10s %-10s %s  ->  %s\n",
+				strings.ToUpper(statusStr),
+				string(sr.Harness),
+				string(sr.SessionID),
+				sr.OutputPath)
 		} else {
-			// Default mode summarizes subagents beside the provider and output path.
-			suffix := ""
-			if n := subagentCount[sr.SessionID]; n > 0 {
-				suffix = fmt.Sprintf(" + %d subagent(s)", n)
-			}
-			if sr.OutputPath != "" {
-				fmt.Fprintf(w, "  %-10s %-10s %s  ->  %s%s\n",
-					strings.ToUpper(statusStr),
-					string(sr.Harness),
-					string(sr.SessionID),
-					sr.OutputPath,
-					suffix)
+			fmt.Fprintf(w, "  %-10s %-10s %s\n",
+				strings.ToUpper(statusStr),
+				string(sr.Harness),
+				string(sr.SessionID))
+		}
+		printReason(sr.Failure(), "")
+		// Expand each subagent on its own indented line.
+		for _, sub := range subagentsByParent[sr.SessionID] {
+			if sub.OutputPath != "" {
+				fmt.Fprintf(w, "  %-10s %-10s   %s  ->  %s\n",
+					"", "",
+					string(sub.SessionID),
+					sub.OutputPath)
 			} else {
-				fmt.Fprintf(w, "  %-10s %-10s %s%s\n",
-					strings.ToUpper(statusStr),
-					string(sr.Harness),
-					string(sr.SessionID),
-					suffix)
+				fmt.Fprintf(w, "  %-10s %-10s   %s\n",
+					"", "",
+					string(sub.SessionID))
 			}
-			printReason(sr.Failure(), "")
-			// A failed subagent has no row of its own here, so its reason
-			// names it.
-			for _, sub := range subagentsByParent[sr.SessionID] {
-				if failure := sub.Failure(); failure != nil {
-					printReason(fmt.Errorf("subagent %s: %w", sub.SessionID, failure), "")
-				}
-			}
+			printReason(sub.Failure(), strings.Repeat(" ", 13))
 		}
 	}
-
-	// When more than 20 root sessions are present, show the first and last 10.
-	// --verbose disables truncation and shows all sessions.
-	const truncThreshold = 20
-	const truncShow = 10
-	if verbose || len(rootSessions) <= truncThreshold {
-		for _, sr := range rootSessions {
-			printRoot(sr)
-		}
-	} else {
-		skipped := len(rootSessions) - 2*truncShow
-		for _, sr := range rootSessions[:truncShow] {
-			printRoot(sr)
-		}
-		fmt.Fprintf(w, "  ... and %d more ...\n", skipped)
-		for _, sr := range rootSessions[len(rootSessions)-truncShow:] {
-			printRoot(sr)
-		}
+	for _, sr := range rootSessions {
+		printRoot(sr)
 	}
 }
 

@@ -526,7 +526,7 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 
 		cfg, err := loadCommandConfig(cmd, configPath)
 		if err != nil {
-			return nil, fmt.Errorf("load config: %w", err)
+			return nil, settingsError(configPath, err)
 		}
 
 		// The same refusal the harvest command makes. The wizard cannot offer an

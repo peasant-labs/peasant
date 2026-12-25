@@ -60,11 +60,27 @@ func TestRootHelpNamesEveryCommand(t *testing.T) {
 			t.Errorf("`peasant %s` is not on the help page", command.Name())
 		}
 	}
+	assertHelpFits(t, helpOutput(t, "help", "--all"))
 	bare, asked := helpOutput(t), helpOutput(t, "--help")
 	if bare != asked {
 		t.Errorf("`peasant` and `peasant --help` differ:\n%s\n%s", bare, asked)
 	}
 	assertHelpFits(t, asked)
+	// The page leaves a row for the command and one for the next prompt.
+	if rows := strings.Count(asked, "\n"); rows > 22 {
+		t.Errorf("`peasant` prints %d rows, which don't fit a 24-row window:\n%s", rows, asked)
+	}
+	for _, group := range rootHelp().groups {
+		for _, row := range group.rows {
+			words, isCommand := strings.CutPrefix(row.term, "peasant ")
+			if !isCommand || strings.HasPrefix(words, "<") {
+				continue
+			}
+			if command, rest, err := root.Find(helpCommandPath(words)); err != nil || len(rest) != 0 || command == root {
+				t.Errorf("`peasant` names %q, which is not a command (%v)", row.term, err)
+			}
+		}
+	}
 	// Setting the root's help must not replace a subcommand's own.
 	if sub := helpOutput(t, "web", "--help"); !strings.Contains(sub, "Available Commands:") {
 		t.Errorf("`peasant web --help` lost its command list:\n%s", sub)
