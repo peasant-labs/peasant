@@ -214,7 +214,7 @@ func TestProgressModelCancellationRetainsEstimate(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			renderer := newProgressProgram(io.Discard, state, nil, cancel)
-			var model tea.Model = renderer.newModel(ctx, started)
+			var model tea.Model = renderer.newModel(ctx, started, theme.New(theme.ModeDark))
 			if !c.Unavailable || c.Expired {
 				state.Update(ingest.ProgressEvent{Kind: ingest.KindAdvance, Stage: ingest.StageDiscover, Delta: 1, Total: 4})
 			}
@@ -489,7 +489,7 @@ func newControlledHarvestProgram(state *ingest.ProgressState, cancel context.Can
 // with the same source/context as the runner, and serialize all root updates.
 func (p *controlledHarvestProgram) Run(ctx context.Context) {
 	p.runs++
-	var model tea.Model = p.renderer.newModel(ctx, time.Now().Add(-time.Second))
+	var model tea.Model = p.renderer.newModel(ctx, time.Now().Add(-time.Second), theme.New(theme.ModeDark))
 	close(p.ready)
 	defer close(p.exited)
 	for {
@@ -709,7 +709,7 @@ func TestHarvestCommandCanceledBeforeSetup(t *testing.T) {
 			root.SetErr(&diagnostic)
 			originalHandler := slog.Default().Handler()
 			err := root.ExecuteContext(ctx)
-			if !errors.Is(err, context.Canceled) || output.Len() != 0 {
+			if exitCodeFor(err) != defaults.ExitInterrupted || output.Len() != 0 {
 				t.Fatalf("pre-canceled command = %v, output %q", err, output.String())
 			}
 			if strings.Contains(diagnostic.String(), "local import progress") || strings.Contains(diagnostic.String(), "ctrl+c to cancel") {
@@ -1061,8 +1061,7 @@ func TestInlineProgressLayout(t *testing.T) {
 }
 
 // The child executes the production root, not a replacement harvest handler.
-// A distinct exit code proves Execute returned context.Canceled, rather than
-// the OS killing the test process or an unrelated error stopping ingestion.
+// Its exit status is the one a person's shell sees.
 func TestHarvestInterruptProcess(t *testing.T) {
 	if os.Getenv("PEASANT_INTERRUPT_CHILD") != "1" {
 		return
@@ -1072,13 +1071,7 @@ func TestHarvestInterruptProcess(t *testing.T) {
 	root.SetOut(os.Stdout)
 	root.SetErr(os.Stderr)
 	root.SetArgs(strings.Split(os.Getenv("PEASANT_INTERRUPT_ARGS"), "\n"))
-	err := root.Execute()
-	if errors.Is(err, context.Canceled) {
-		fmt.Fprintln(os.Stderr, "harvest returned context.Canceled")
-		os.Exit(23)
-	}
-	fmt.Fprintf(os.Stderr, "unexpected harvest result: %v\n", err)
-	os.Exit(24)
+	os.Exit(exitCodeFor(root.Execute()).Int())
 }
 
 func TestHarvestInterruptMounted(t *testing.T) {
@@ -1239,8 +1232,15 @@ func TestHarvestInterruptMounted(t *testing.T) {
 				t.Fatalf("interrupt did not stop real harvest\n%s\n%s", stdout.String(), stderr.String())
 			}
 			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.ExitCode() != 23 {
-				t.Fatalf("expected normal cancellation exit 23, not success, signal death, or another error: %v\n%s\n%s", err, stdout.String(), stderr.String())
+			wantExit := defaults.ExitInterrupted
+			if c.Interrupt == harvestInterruptTERM {
+				wantExit = defaults.ExitTerminated
+			}
+			if !errors.As(err, &exit) || exit.ExitCode() != wantExit.Int() {
+				t.Fatalf("want exit status %d, not success, signal death, or another error: %v\n%s\n%s", wantExit, err, stdout.String(), stderr.String())
+			}
+			if output := strings.ReplaceAll(stderr.String(), "\r\n", "\n"); !strings.HasSuffix(output, "\nstopped. what was indexed so far is kept. run `peasant harvest` to continue.\n") {
+				t.Fatalf("a stopped harvest does not end by saying what holds: %q", output)
 			}
 			if c.Terminal {
 				after, err := term.GetState(int(terminal.Fd()))

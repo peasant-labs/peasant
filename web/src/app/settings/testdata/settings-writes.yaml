@@ -34,7 +34,7 @@ cases:
     expect:
       request: {key: display.theme, value: light}
       status: failed
-      shown: dark
+      shown: ""
       alert: "config.yaml could not be written: permission denied. Nothing was changed."
   - name: text refusal restores the value and shows the reason
     key: output.stalenessThresholdSec

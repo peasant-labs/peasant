@@ -87,6 +87,8 @@ type Model struct {
 	observations             map[ingest.Stage]observation
 	retainedEstimate         estimate
 	retaining                bool
+	// finished is the stages that had ended when the run was told to stop.
+	finished map[ingest.Stage]bool
 	// waiting is the latest observed reason the run has not started.
 	waiting         string
 	lane            *ingest.WriteLaneProgress
@@ -142,7 +144,7 @@ func (m *Model) applyFinal(at time.Time, snapshot map[ingest.Stage]ingest.StageP
 	m.observations = map[ingest.Stage]observation{}
 	m.now, m.latestAt = at, at
 	for _, stage := range ingest.StageOrder {
-		sp := snapshot[stage]
+		sp := m.reached(stage, snapshot[stage])
 		if !sp.Started {
 			continue
 		}
@@ -169,13 +171,29 @@ func (m *Model) retainEstimate() {
 	}
 	m.retainedEstimate = m.currentEstimate()
 	m.retaining = true
+	m.finished = map[ingest.Stage]bool{}
+	for stage, o := range m.observations {
+		m.finished[stage] = o.progress.Ended
+	}
+}
+
+// reached is a stage's progress as a person should read it. A run that is told
+// to stop ends every stage it leaves, so an ended stage no longer means a
+// finished one. A stage counts as finished only if it had ended before the
+// stop, or if it got through everything it counted. A failed one has its own mark.
+func (m *Model) reached(stage ingest.Stage, sp ingest.StageProgress) ingest.StageProgress {
+	whole := sp.Total > 0 && sp.Done >= sp.Total
+	if m.retaining && sp.Ended && !sp.HasErr && !m.finished[stage] && !whole {
+		sp.Ended = false
+	}
+	return sp
 }
 
 func (m *Model) observe(at time.Time, snapshot map[ingest.Stage]ingest.StageProgress) {
 	m.now, m.latestAt = at, at
 	focus, hasFocus := m.FocusedStage()
 	for _, stage := range ingest.StageOrder {
-		sp := snapshot[stage]
+		sp := m.reached(stage, snapshot[stage])
 		if !sp.Started {
 			continue
 		}

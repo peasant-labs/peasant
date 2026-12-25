@@ -10,5 +10,6 @@ requiredNames:
   - post-step-failure-preserves-the-committed-schema
   - light-config-uses-the-light-palette
   - dark-config-uses-the-dark-palette
-  - absent-config-falls-back-to-dark
-  - malformed-config-falls-back-to-dark
+  - absent-config-uses-the-terminals-colours
+  - config-without-a-theme-uses-the-terminals-colours
+  - malformed-config-uses-the-terminals-colours

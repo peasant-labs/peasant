@@ -176,7 +176,11 @@ export const KEY_COPY: Readonly<Record<string, KeyCopy>> = {
   'push.fields.projectPath': { label: 'project path, if there is no repository label' },
   'push.fields.gitBranch': { label: 'branch name' },
   'push.fields.hostSlug': { label: 'host slug' },
-  'display.theme': { label: 'terminal theme', help: 'the colors peasant uses in the terminal.' },
+  'display.theme': {
+    label: 'terminal theme',
+    help: 'the colors peasant uses in the terminal.',
+    options: { '': 'follow the terminal' },
+  },
   'user.email': { label: 'your email', help: 'empty uses your git email.' },
   'village.url': { label: 'peasant online address', help: 'where peasant publishes. empty uses the default.' },
   'push.method': {

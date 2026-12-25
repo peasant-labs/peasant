@@ -77,10 +77,18 @@ func OpenConfigFile(path string, deadline time.Time) (*ConfigFile, error) {
 				"fix: correct the directory permissions and retry.", path, dir, err)
 	}
 	release, err := filelock.Acquire(path+".lock", deadline)
+	if err != nil && !filelock.IsDeadline(err) {
+		return nil, fmt.Errorf(
+			"open configuration lock for %q: %w.\n"+
+				"what: the lock file beside the configuration could not be opened.\n"+
+				"where: config.OpenConfigFile.\n"+
+				"means: no lock was taken and nothing was changed.\n"+
+				"fix: correct the permissions of %q and retry.", path, err, dir)
+	}
 	if err != nil {
 		return nil, fmt.Errorf(
 			"open configuration lock for %q: %w.\n"+
-				"what: another writer holds the configuration lock, or the lock file could not be opened.\n"+
+				"what: another writer holds the configuration lock.\n"+
 				"where: config.OpenConfigFile.\n"+
 				"means: no lock was taken and nothing was changed.\n"+
 				"fix: wait for the other change to finish, then retry.", path, err)

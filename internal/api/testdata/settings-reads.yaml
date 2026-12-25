@@ -15,7 +15,8 @@ requiredNames:
   - a missing file reads every key unset with the defaults applied
   - a raised level reads the level it applies
   - an unset field that defaults to on reads as on
-  - an empty choice reads its default
+  - a theme nobody picked follows the terminal
+  - a theme set back to the terminal
   - a visibility this version does not publish reads the one it does
   - an unset project path reads as sent
   - a concurrency of 0 reads the CPU-derived default
@@ -88,7 +89,14 @@ cases:
     key: push.fields.gitRemote
     value: 'null'
     effective: 'true'
-  - name: an empty choice reads its default
+  - name: a theme nobody picked follows the terminal
+    file: |
+      version: 1
+    status: 200
+    key: display.theme
+    value: 'null'
+    effective: '""'
+  - name: a theme set back to the terminal
     file: |
       version: 1
       display:
@@ -96,7 +104,7 @@ cases:
     status: 200
     key: display.theme
     value: '""'
-    effective: '"dark"'
+    effective: '""'
   - name: a visibility this version does not publish reads the one it does
     file: |
       version: 1

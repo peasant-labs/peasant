@@ -42,7 +42,11 @@ func Acquire(path string, deadline time.Time) (ReleaseFunc, error) {
 		deadline = time.Now().Add(DefaultWait)
 	}
 	release, err := acquire(path, deadline)
-	if err != nil {
+	switch {
+	case err == nil:
+	case !IsDeadline(err):
+		return nil, fmt.Errorf("filelock: the lock file cannot be used: %w; no lock was taken", err)
+	default:
 		return nil, fmt.Errorf("filelock: acquire exclusive lock on %s before %s: %w; no lock was taken; retry after the holder releases", path, deadline.Format(time.RFC3339), err)
 	}
 	return release, nil

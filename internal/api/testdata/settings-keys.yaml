@@ -144,7 +144,7 @@ choices:
   push.sharePreference: ["", share-later]
   push.license: ["", CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0]
   selection.mode: [all, selected]
-  display.theme: [dark, light]
+  display.theme: ["", dark, light]
 peasantConfig:
   - redaction.level
   - push.visibility

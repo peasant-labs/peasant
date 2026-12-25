@@ -34,6 +34,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/salt"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/tui/termtheme"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/redact"
@@ -581,7 +582,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						wizLicenseCfg, wizLicenseRun = push.CollectiveAudience(cfg, runCfg)
 					}
 					wizardIDs, wizErr := runPushWizard(
-						ctx, db, theme.New(themeModeFor(cfg)),
+						ctx, db, cfg,
 						wizQuery, runCfg.Selection,
 						push.NewPublishedTurns(storedSessionEntries(ctx, db), pushRedactor),
 						func(sessionIDs []string) (int, error) { return push.CountUnreadParts(ctx, db, sessionIDs) },
@@ -2413,7 +2414,7 @@ func pushWizardEnabled(dryRun, jsonOutput, isTTY, nonInteractive, lastGood, expl
 func runPushWizard(
 	ctx context.Context,
 	db publicationWizardStore,
-	th theme.Theme,
+	cfg *config.Config,
 	q push.PushCandidateQuery,
 	selection *push.SessionSelection,
 	turns push.PublishedTurnsFunc,
@@ -2429,14 +2430,15 @@ func runPushWizard(
 		return []string{}, nil
 	}
 
-	model := push.NewPushWizard(th, wizSessions, turns, license).WithUnreadParts(unread)
-	p := tea.NewProgram(model)
+	p := tea.NewProgram(themedModel(cfg, terminalAnswers(), func(th theme.Theme) tea.Model {
+		return push.NewPushWizard(th, wizSessions, turns, license).WithUnreadParts(unread)
+	}))
 	finalModel, err := p.Run()
 	if err != nil {
 		return nil, fmt.Errorf("push wizard: %w", err)
 	}
 
-	result := finalModel.(push.PushWizardModel)
+	result := termtheme.Unwrap(finalModel).(push.PushWizardModel)
 	if result.Quitting() {
 		return nil, nil // user cancelled
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -60,10 +61,20 @@ func BuildLoginCommand() *cobra.Command {
 				}
 			}
 
-			creds, err := auth.LoginWith(cmd.Context(), auth.LoginOptions{
+			ctx, stop := stoppable(cmd.Context())
+			creds, err := auth.LoginWith(ctx, auth.LoginOptions{
 				VillageURL: villageURL, ConfigHome: configDir, StateHome: stateDirOverride(cmd),
 				OnURL: loginURLPrinter(cmd.OutOrStdout()),
 			})
+			stoppedBy := context.Cause(ctx)
+			stop(nil)
+			if errors.Is(err, context.Canceled) {
+				holds := "nothing was changed"
+				if local {
+					holds = "you are logged out"
+				}
+				return stopped(cmd.OutOrStdout(), stoppedBy, holds)
+			}
 			if err != nil {
 				// The reason stands apart from the address above it.
 				fmt.Fprintln(cmd.OutOrStdout())

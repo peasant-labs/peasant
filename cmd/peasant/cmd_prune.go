@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"text/tabwriter"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -376,15 +378,18 @@ func confirmPrune(cmd *cobra.Command, plannedSessions []ingest.PruneSessionRow, 
 // printPrunePreview displays a table of sessions that will be deleted.
 func printPrunePreview(cmd *cobra.Command, sessions []ingest.PruneSessionRow) {
 	fmt.Fprintf(cmd.OutOrStdout(), "Sessions to delete (%d):\n", len(sessions))
-	fmt.Fprintf(cmd.OutOrStdout(), "  %-38s  %-10s  %-20s  %s\n", "SESSION ID", "HARNESS", "PROJECT", "DATE")
+	// The columns are as wide as what is in them, so no harness name pushes a
+	// row out of line, and an ordinary row fits 80 columns.
+	table := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "  SESSION ID\tHARNESS\tPROJECT\tDATE")
 	for _, s := range sessions {
 		date := "unknown"
 		if s.StartMs > 0 {
-			date = time.UnixMilli(s.StartMs).UTC().Format("2006-01-02 15:04")
+			date = time.UnixMilli(s.StartMs).UTC().Format(time.DateOnly)
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "  %-38s  %-10s  %-20s  %s\n",
-			string(s.SessionID), s.Harness.String(), truncate(s.ProjectName, 20), date)
+		fmt.Fprintf(table, "  %s\t%s\t%s\t%s\n", s.SessionID, s.Harness, ansi.Truncate(s.ProjectName, 15, "…"), date)
 	}
+	_ = table.Flush()
 }
 
 // pruneFilesystem removes session directories from the output directory.
@@ -618,12 +623,4 @@ func pruneSessionsToJSON(sessions []ingest.PruneSessionRow) []map[string]any {
 		}
 	}
 	return result
-}
-
-// truncate shortens a string to maxLen, adding "..." if truncated.
-func truncate(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen-3] + "..."
 }

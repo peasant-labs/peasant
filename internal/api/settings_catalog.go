@@ -48,7 +48,8 @@ var settingChoices = map[string]func() []string{
 	"push.sharePreference": func() []string { return stringsOf(config.AllSharePreferences) },
 	"push.license":         func() []string { return append([]string{""}, stringsOf(schema.AllLicenses)...) },
 	"selection.mode":       func() []string { return stringsOf(config.AllSelectionModes) },
-	"display.theme":        func() []string { return stringsOf(config.AllThemes) },
+	// The empty theme is a choice of its own: follow the terminal.
+	"display.theme": func() []string { return append([]string{""}, stringsOf(config.AllThemes)...) },
 }
 
 // settingReadOnly names the keys, or the key prefixes ending in a dot, that

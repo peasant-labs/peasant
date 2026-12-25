@@ -43,15 +43,16 @@ mountedCases:
     wantAbsent: ["the running step was undone", "nothing was changed"]
 
 themeCases:
+  # want is empty where the text takes the terminal's own colours.
   - name: light-config-uses-the-light-palette
     config: "display:\n  theme: light\n"
     want: light
   - name: dark-config-uses-the-dark-palette
     config: "display:\n  theme: dark\n"
     want: dark
-  - name: absent-config-falls-back-to-dark
+  - name: absent-config-uses-the-terminals-colours
     absent: true
-    want: dark
-  - name: malformed-config-falls-back-to-dark
+  - name: config-without-a-theme-uses-the-terminals-colours
+    config: "version: 1\n"
+  - name: malformed-config-uses-the-terminals-colours
     config: "display: [\n"
-    want: dark

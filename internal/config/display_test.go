@@ -67,26 +67,28 @@ func TestTheme_IsValid(t *testing.T) {
 	}
 }
 
-func TestBaseConfig_DisplayThemeDefaultsToDark(t *testing.T) {
+// TestNobodyChoseATheme checks that an unset theme stays unset, through a save
+// too. A theme in the file has to mean a person picked it, because it wins over
+// what the terminal says.
+func TestNobodyChoseATheme(t *testing.T) {
 	t.Parallel()
-	cfg := config.BaseConfig()
-	if cfg.Display.Theme != config.ThemeDark {
-		t.Fatalf("BaseConfig().Display.Theme = %q, want %q", cfg.Display.Theme, config.ThemeDark)
-	}
-}
-
-func TestParse_MissingDisplaySectionKeepsBaseConfigDefault(t *testing.T) {
-	t.Parallel()
-	// A config.yaml written before this feature existed has no "display:"
-	// key at all. Parse starts from BaseConfig() and unmarshals onto it, so
-	// an absent key must leave the preset default untouched rather than
-	// zeroing it.
 	cfg, err := config.Parse([]byte("version: 1\n"))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if cfg.Display.Theme != config.ThemeDark {
-		t.Fatalf("Parse of a config with no display section: Display.Theme = %q, want default %q", cfg.Display.Theme, config.ThemeDark)
+	if cfg.Display.Theme != "" {
+		t.Fatalf("Display.Theme of a file without one = %q, want it unset", cfg.Display.Theme)
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := config.SaveAtomic(path, cfg); err != nil {
+		t.Fatalf("SaveAtomic: %v", err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "display") {
+		t.Errorf("the saved file names a theme nobody picked:\n%s", saved)
 	}
 }
 

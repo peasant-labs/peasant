@@ -1,7 +1,11 @@
 package setup
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +17,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/discovery"
+	"github.com/peasant-labs/peasant/internal/filelock"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/peasant/internal/tui/ingestprogress"
@@ -794,7 +799,15 @@ func (p *Program) doneOptions() []option {
 	} else if p.importErr != nil {
 		rows = append(rows, option{id: chooseImportAgain, label: "try again"})
 	}
-	rows = append(rows, option{id: chooseNext, label: "open your sessions", next: onboarding.NextStepWebStart})
+	finish := option{id: chooseFinish, label: "finish"}
+	// An import that ended early can have brought some.
+	some := p.holdsSessions() || p.stopped || p.importErr != nil
+	if some {
+		rows = append(rows, option{id: chooseNext, label: "open your sessions", next: onboarding.NextStepWebStart})
+	} else {
+		// There is nothing to open, so the way out comes first.
+		rows = append(rows, finish)
+	}
 	if p.connected && p.holdsSessions() {
 		// Without a login, or with nothing imported, the command only fails.
 		rows = append(rows, option{id: chooseNext, label: "publish a session", next: onboarding.NextStepVillagePush})
@@ -802,7 +815,10 @@ func (p *Program) doneOptions() []option {
 	if !p.connected {
 		rows = append(rows, option{id: chooseNext, label: "log in to peasant online", next: onboarding.NextStepVillageLogin})
 	}
-	return append(rows, option{id: chooseFinish, label: "finish"})
+	if some {
+		rows = append(rows, finish)
+	}
+	return rows
 }
 
 // holdsSessions reports whether the local store has any session now.
@@ -874,6 +890,9 @@ func (p *Program) working() string { return p.look.amber.Render(p.workingFrame()
 
 // imported says what a finished import did, or that none ran.
 func (p *Program) imported() string {
+	if p.result == nil && p.holdsSessions() {
+		return "no new sessions were imported. the ones from before are still here."
+	}
 	if p.result == nil {
 		return "no sessions are imported yet. run peasant kickstart when you want some."
 	}
@@ -916,6 +935,27 @@ func (p *Program) small(g geometry) page {
 		}
 	}
 	return out
+}
+
+// saveProblem says why the settings were not saved, in one row: the reason the
+// computer gave, and the folder it is about.
+func saveProblem(err error) string {
+	cause, at := error(nil), ""
+	var path *fs.PathError
+	var link *os.LinkError
+	switch {
+	case ingest.DiskFull(err):
+		return firstLine(err)
+	case filelock.IsDeadline(err):
+		return "another peasant is changing your settings. wait for it, then save again."
+	case errors.As(err, &path):
+		cause, at = path.Err, path.Path
+	case errors.As(err, &link):
+		cause, at = link.Err, link.New
+	default:
+		return firstLine(err)
+	}
+	return fmt.Sprintf("nothing was saved: %v in %s", cause, discovery.ShortenPath(filepath.Dir(at)))
 }
 
 // firstLine is the one sentence of an error a page has room for. A full report

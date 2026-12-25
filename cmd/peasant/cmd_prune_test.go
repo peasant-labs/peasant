@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -262,6 +263,18 @@ func TestPruneCmd_DryRun_HasHARNESSHeader(t *testing.T) {
 	}
 	if strings.Contains(stdout, "PROVIDER") {
 		t.Errorf("preview header must not contain PROVIDER; got:\n%s", stdout)
+	}
+	// Every column starts where its heading does, and a row fits 80 columns.
+	rows := strings.Split(stdout, "\n")
+	at := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, "SESSION ID") })
+	if at < 0 || len(rows) < at+3 {
+		t.Fatalf("no table in\n%s", stdout)
+	}
+	date := strings.Index(rows[at], "DATE")
+	for _, row := range rows[at+1 : at+3] {
+		if len(row) > 80 || len(row) <= date || !strings.HasPrefix(row[date:], "2023-11-") {
+			t.Errorf("a row is out of line with its headings:\n%s\n%s", rows[at], row)
+		}
 	}
 }
 

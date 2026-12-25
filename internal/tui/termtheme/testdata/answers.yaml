@@ -1,0 +1,63 @@
+# What a terminal sends back, and the theme and keys the program ends up with.
+# typed is on its way before the answer. later comes after the program is shown.
+# Every case ends with q.
+requiredNames:
+  - a-light-terminal
+  - a-dark-terminal
+  - a-solarized-light-terminal
+  - the-answer-ends-with-a-string-terminator
+  - the-answer-comes-in-pieces
+  - no-colour-but-the-second-question-is-answered
+  - a-colour-that-cannot-be-read
+  - a-terminal-that-says-nothing
+  - keys-typed-before-the-answer
+  - keys-typed-at-a-terminal-that-says-nothing
+  - an-answer-that-is-late
+cases:
+  - name: a-light-terminal
+    answer: ["\e]11;rgb:ffff/ffff/ffff\a\e[?62;22c"]
+    want: light
+    wantKeys: q
+  - name: a-dark-terminal
+    answer: ["\e]11;rgb:1e1e/1e1e/2e2e\a\e[?62;22c"]
+    want: dark
+    wantKeys: q
+  - name: a-solarized-light-terminal
+    answer: ["\e]11;rgb:fdfd/f6f6/e3e3\a\e[?1;2c"]
+    want: light
+    wantKeys: q
+  - name: the-answer-ends-with-a-string-terminator
+    answer: ["\e]11;rgb:ffff/ffff/ffff\e\\\e[?1;2;4c"]
+    want: light
+    wantKeys: q
+  - name: the-answer-comes-in-pieces
+    answer: ["\e]11;rgb:ff", "ff/ffff/ffff\a", "\e[?62;22c"]
+    want: light
+    wantKeys: q
+  - name: no-colour-but-the-second-question-is-answered
+    answer: ["\e[?6c"]
+    want: dark
+    wantKeys: q
+  - name: a-colour-that-cannot-be-read
+    answer: ["\e]11;bright\a\e[?62;22c"]
+    want: dark
+    wantKeys: q
+  - name: a-terminal-that-says-nothing
+    silent: true
+    want: dark
+    wantKeys: q
+  - name: keys-typed-before-the-answer
+    typed: "jk"
+    answer: ["\e]11;rgb:ffff/ffff/ffff\a\e[?62;22c"]
+    want: light
+    wantKeys: jkq
+  - name: keys-typed-at-a-terminal-that-says-nothing
+    typed: "jk"
+    silent: true
+    want: dark
+    wantKeys: jkq
+  - name: an-answer-that-is-late
+    silent: true
+    later: "j\e]11;rgb:ffff/ffff/ffff\a\e[?62;22ck"
+    want: dark
+    wantKeys: jkq
