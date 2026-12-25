@@ -360,7 +360,7 @@ export function CommandPalette() {
                       className="min-w-0 break-words"
                     >
                       <span className={c.searchAnnotation && 'block text-base font-bold leading-snug text-ink-strong'}>{c.label}</span>
-                      {c.searchAnnotation && <span className="mt-1 line-clamp-2 leading-snug" data-testid="search-detail">{c.searchAnnotation.detail}</span>}
+                      {c.searchAnnotation && <span className="mt-1 line-clamp-2 leading-snug" data-search-detail="true">{c.searchAnnotation.detail}</span>}
                     </span>
                    <span className="flex shrink-0 items-center justify-between gap-3 sm:ml-auto sm:justify-end">
                      {c.searchAnnotation && (

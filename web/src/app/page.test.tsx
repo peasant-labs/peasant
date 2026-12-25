@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { DOCS } from '@/lib/docs';
 import { SELECTION_ROUTE } from '@/lib/kickstart/entry';
+import { IngestTeachLabels } from '@/components/IngestTeach';
 import { render, screen, cleanup, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -375,7 +376,7 @@ describe('HomePage — the changes-first picker', () => {
     // The empty state names what is missing, opens the page that indexes, and links to the docs.
     await openView(PROJECTS_VIEW);
     expect(await screen.findByText('no sessions indexed yet')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'index your sessions' })).toHaveAttribute('href', SELECTION_ROUTE);
+    expect(screen.getByRole('link', { name: IngestTeachLabels.Index })).toHaveAttribute('href', SELECTION_ROUTE);
     expect(screen.getByRole('link', { name: /^how indexing works/ })).toHaveAttribute('href', DOCS.record);
     expect(screen.queryByText('peasant ingest')).not.toBeInTheDocument();
     // No ledger line without sessions.

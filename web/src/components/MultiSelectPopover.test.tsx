@@ -36,7 +36,7 @@ describe('MultiSelectPopover', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 
     // An option can be a name people gave, so it keeps its own capitals.
-    expect(screen.getByText('Codex')).toHaveClass('normal-case');
+    expect(screen.getByText(OPTIONS[1].label)).toHaveClass('normal-case');
 
     // Picking an option while "all" is on switches the filter to just that one.
     await user.click(screen.getByLabelText('Codex'));

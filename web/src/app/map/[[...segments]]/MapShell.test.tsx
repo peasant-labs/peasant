@@ -468,7 +468,7 @@ describe('MapShell — one map without lenses', () => {
       expect(row).toHaveTextContent(testCase.taskTitle);
       expect(row).not.toHaveTextContent(testCase.hiddenLabel);
     }
-    expect(screen.queryByRole('button', { name: /outcome/ })).not.toBeInTheDocument();
+    for (const button of screen.getAllByRole('button')) expect(button).not.toHaveAccessibleName(/outcome/);
   });
 
   // -- Rail to canvas highlight relay -------------------------------------------

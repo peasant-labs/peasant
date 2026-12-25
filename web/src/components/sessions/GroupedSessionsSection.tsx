@@ -101,6 +101,11 @@ type GroupedGroupBy = (typeof GroupedGroupBy)[keyof typeof GroupedGroupBy];
 
 type GroupedRow = { id: string; item: LocalSessionListItem };
 
+export const GroupedSessionsLabels = Object.freeze({
+  LoadFailed: 'the sessions could not be loaded',
+  TryAgain: 'try again',
+} as const);
+
 export function GroupedSessionsSection({
   variant,
   query,
@@ -243,10 +248,10 @@ export function GroupedSessionsSection({
   if (error !== null) {
     return (
       <div className="flex flex-col items-start gap-3">
-        <FeedbackPanel variant="error" title="the sessions could not be loaded" className="w-full">
+        <FeedbackPanel variant="error" title={GroupedSessionsLabels.LoadFailed} className="w-full">
           <span className="[overflow-wrap:anywhere]"><ServerText>{discoveryErrorMessage(error)}</ServerText></span>
         </FeedbackPanel>
-        <Button variant="secondary" size="sm" onClick={refresh}>try again</Button>
+        <Button variant="secondary" size="sm" onClick={refresh}>{GroupedSessionsLabels.TryAgain}</Button>
       </div>
     );
   }

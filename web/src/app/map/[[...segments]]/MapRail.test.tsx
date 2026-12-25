@@ -255,7 +255,8 @@ describe('NodeRail commit-row session list', () => {
       expect(row).toHaveTextContent(testCase.taskTitle);
       expect(row).not.toHaveTextContent(testCase.hiddenLabel);
     }
-    expect(screen.queryByRole('button', { name: /outcome/ })).not.toBeInTheDocument();
+    // The help for outcomes was the only button here.
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('renders canonical Strike identity and navigation in a mounted Map commit row', () => {

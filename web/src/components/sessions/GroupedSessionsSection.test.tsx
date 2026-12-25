@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Harness } from '@peasant-labs/schema';
 import { harnessName } from '@/lib/harnessName';
-import { GroupedSessionsSection } from './GroupedSessionsSection';
+import { GroupedSessionsLabels, GroupedSessionsSection } from './GroupedSessionsSection';
 import type { LocalSessionListPayload } from '@/lib/api/grouped';
 
 const PROJECT_HASH = 'a'.repeat(64);
@@ -23,6 +23,7 @@ function session(id: string) {
 
 // The rendered fixture: one owner with one helper group, whose member page
 // holds one helper session.
+const STORE_LOCKED = 'the store is locked by another process';
 const OWNER = { ...session('agent-a1'), harness: Harness.ClaudeCode };
 const MEMBER = session('agent-b1');
 const GROUP_ID = 'hg_p1';
@@ -84,13 +85,13 @@ describe('GroupedSessionsSection', () => {
   });
 
   it('says what went wrong without the request line, and reads the list again', async () => {
-    fetchMock.mockResolvedValueOnce(Response.json({ error: 'the store is locked by another process' }, { status: 500 }));
+    fetchMock.mockResolvedValueOnce(Response.json({ error: STORE_LOCKED }, { status: 500 }));
     render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
-    expect(await screen.findByText('the sessions could not be loaded')).toBeInTheDocument();
-    expect(screen.getByText('the store is locked by another process')).toBeInTheDocument();
-    expect(document.body).not.toHaveTextContent('/api/v1/');
-    fireEvent.click(screen.getByRole('button', { name: 'try again' }));
-    expect(await screen.findByText('agent-a1')).toBeInTheDocument();
+    expect(await screen.findByText(GroupedSessionsLabels.LoadFailed)).toBeInTheDocument();
+    expect(screen.getByText(STORE_LOCKED)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/view=grouped/);
+    fireEvent.click(screen.getByRole('button', { name: GroupedSessionsLabels.TryAgain }));
+    expect(await screen.findByText(OWNER.id)).toBeInTheDocument();
   });
 
   it('fetches the grouped route and renders its items and counts', async () => {

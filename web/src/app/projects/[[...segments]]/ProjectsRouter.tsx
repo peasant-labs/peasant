@@ -10,7 +10,7 @@ import { SessionNotFound } from '@/components/session-detail/v2/SessionNotFound'
 import { adoptPositionedBootRead, peekPositionedBootRead, sessionIsMissing, startPositionedInitialRead, type PositionedInitialRead } from '@/components/session-detail/v2/lib/positionedTransport';
 import { parseProjectDetailRoute, parseTranscriptRoute, parseTranscriptRouteQuery, sessionsHref, transcriptHref, type ProjectHash, type TranscriptHrefOptions, type TranscriptRouteQuery } from '@/lib/navigation/projectRoutes';
 import { ProjectIdentityPhase, useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
-import { BrokenLinkState } from '@/components/BrokenLinkState';
+import { BrokenLinkLabels, BrokenLinkState } from '@/components/BrokenLinkState';
 import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
 
 /**
@@ -125,7 +125,7 @@ function BrokenSessionLink({ projectHash, sessionId, href }: { projectHash: Proj
   }, [sessionId]);
   if (missing === null) return <ProjectsRouteSkeleton />;
   if (missing) return <SessionNotFound projectHash={projectHash} crumbs={[{ label: 'sessions', href: '/' }, { label: 'session not found' }]} />;
-  return <BrokenLinkState message="part of its address can’t be read." action="open the session from the start" href={href} />;
+  return <BrokenLinkState message="part of its address can’t be read." action={BrokenLinkLabels.OpenSession} href={href} />;
 }
 
 /** Looks the project up first, so an unknown one says so instead of showing an empty session list. */

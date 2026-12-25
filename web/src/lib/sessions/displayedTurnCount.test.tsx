@@ -104,7 +104,7 @@ describe('the turn count a session list prints', () => {
       const facts = [...document.querySelectorAll('[data-thread-id="count-r1"] .helper-thread-facts > span')].map((fact) => fact.textContent?.trim() ?? '');
       expect(facts).toContain(turnsLabel(row.want));
       if (row.notPrinted != null) expect(facts).not.toContain(turnsLabel(row.turnCount));
-      expect(screen.queryByRole('columnheader', { name: 'turns' })).not.toBeInTheDocument();
+      expect(screen.getAllByRole('columnheader').map((header) => header.textContent?.trim())).not.toContain('turns');
     });
 
     it('prints it on a grouped helper row', async () => {

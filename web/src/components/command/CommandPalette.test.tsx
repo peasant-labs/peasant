@@ -231,7 +231,7 @@ describe('CommandPalette', () => {
       const button = hits[index].closest('button') as HTMLButtonElement;
       const label = within(button).getByTestId('command-label');
       expect(label.firstElementChild).toHaveTextContent(shown.title);
-      expect(within(button).getByTestId('search-detail').textContent).toBe(shown.detail);
+      expect(button.querySelector('[data-search-detail]')?.textContent).toBe(shown.detail);
       const time = new Date(entry.results[index].startTime).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
       const about = shown.about.replace('{time}', time).replace(/\s+/g, ' ');
       expect(hits[index].textContent?.replace(/\s+/g, ' ')).toBe(about);

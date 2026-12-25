@@ -24,7 +24,7 @@ const ORIGIN = `http://localhost:${PORT}`
 const CHROME = process.env.CHROME_PATH
 const FIXTURE = join(HERE, 'testdata/search-share.yaml')
 const FEATURE_BYTES = Object.freeze({
-  search: ['data-search-annotation', 'search-detail'],
+  search: ['data-search-annotation', 'data-search-detail'],
   // `share-helper-tree-scroll` is the marker the nested-helper-disclosure fix
   // introduces; an export that predates that fix carries the other share bytes
   // but not this one, so a stale build can no longer satisfy provenance.
@@ -258,7 +258,7 @@ async function runSurface(page, fixture, theme, viewport, kind, gate) {
       })
       return {
         annotationGeometry,
-        titles: options.map((option) => option.querySelector('[data-testid="command-label"]')?.firstElementChild?.textContent?.trim() || ''),
+        titles: options.map((option) => option.querySelector('button > span')?.firstElementChild?.textContent?.trim() || ''),
         active,
         focused,
         focusStyle: { outlineStyle: focusStyle?.outlineStyle, outlineWidth: focusStyle?.outlineWidth, outlineColor: focusStyle?.outlineColor },

@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiscoveryRequestError } from '@/lib/api/errors';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
+import { BrokenLinkLabels } from '@/components/BrokenLinkState';
+import { SessionNotFoundLabels } from '@/components/session-detail/v2/SessionNotFound';
 import { ProjectsRouter } from './ProjectsRouter';
 
 let pathname = '/projects';
@@ -61,7 +63,12 @@ describe('mounted ProjectsRouter fixture', () => {
     if (fixture.resolution === 'ready') fetchProjectResolution.mockResolvedValue({ project: fixture.scenario === 'canonical-viewer' ? fixture.expected : 'team alpha', projectHash: hash });
     if (fixture.resolution === 'missing') fetchProjectResolution.mockRejectedValue(new DiscoveryRequestError('/api/v1/projects/resolve', 404, MISSING_PROJECT_REASON));
     if (fixture.resolution === 'transient') fetchProjectResolution.mockRejectedValueOnce(new Error('temporary provider failure')).mockResolvedValueOnce({ project: 'team', projectHash: hash });
-    if (fixture.session !== 'none') vi.stubGlobal('fetch', vi.fn(async () => { if (fixture.session === 'unreachable') throw new TypeError('Failed to fetch'); return new Response('{}', { status: Number(fixture.session) }); }));
+    // The fixture gives the status the session read answers with; any other word is a read that fails.
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      const status = Number(fixture.session);
+      if (Number.isNaN(status)) throw new TypeError('Failed to fetch');
+      return new Response('{}', { status });
+    }));
     render(<ProjectsRouter />);
 
     switch (fixture.scenario) {
@@ -102,13 +109,13 @@ describe('mounted ProjectsRouter fixture', () => {
       }
       case 'broken-link-missing': {
         expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(fixture.expected);
-        expect(screen.queryByRole('link', { name: 'open the session from the start' })).not.toBeInTheDocument();
-        expect(screen.getByRole('link', { name: 'go to home' })).toHaveAttribute('href', '/');
+        expect(screen.queryByRole('link', { name: BrokenLinkLabels.OpenSession })).not.toBeInTheDocument();
+        expect(screen.getByRole('link', { name: SessionNotFoundLabels.Home })).toHaveAttribute('href', '/');
         break;
       }
       case 'broken-link': {
-        const page = await screen.findByTestId('broken-link');
-        expect(within(page).getByRole('heading', { level: 1 })).toHaveTextContent('this link is broken');
+        const page = await screen.findByRole('alert');
+        expect(within(page).getByRole('heading', { level: 1 })).toHaveTextContent(BrokenLinkLabels.Title);
         expect(within(page).getByRole('link', { name: fixture.expected })).toHaveAttribute('href', fixture.pathname);
         expect(page).not.toHaveTextContent(/malformed|navigation state/i);
         break;

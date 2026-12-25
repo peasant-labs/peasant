@@ -64,6 +64,7 @@ import type { LocalSessionListItem } from '@/lib/api/grouped';
 
 // -- External environment / transport mocks (never mock subjects under test) --
 
+const PALETTE_TITLE = 'Palette session title';
 const envState = vi.hoisted(() => ({
   searchParams: new URLSearchParams(),
   pathname: `/projects/${'a'.repeat(64)}/sess-1`,
@@ -1928,7 +1929,7 @@ const RENDERERS: Record<string, MountRenderer> = {
                   session: {
                     id: 'cmd-sess-1',
                     harness: Harness.Codex,
-                    preview: 'Palette session title',
+                    preview: PALETTE_TITLE,
                     startTime: '2026-08-12T00:00:00Z',
                     durationMins: 1,
                     turnCount: 1,
@@ -1964,7 +1965,7 @@ const RENDERERS: Record<string, MountRenderer> = {
     const input = await screen.findByRole('combobox');
     fireEvent.change(input, { target: { value: 'Palette' } });
     const hit = await screen.findByText(c.expectedText);
-    assertMaskedWithCategory(screen.getByText('Palette session title'), c.category);
+    assertMaskedWithCategory(screen.getByText(PALETTE_TITLE), c.category);
     return hit;
   },
 

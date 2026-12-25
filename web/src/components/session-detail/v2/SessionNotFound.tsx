@@ -7,6 +7,8 @@ import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { sessionsHref, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import type { CrumbItem } from './lib/scopeTurns';
 
+export const SessionNotFoundLabels = Object.freeze({ Home: 'go to home' } as const);
+
 /** What a session address shows when this computer has no such session. Without a project hash it leads home only. */
 export function SessionNotFound({ projectHash, crumbs }: { projectHash: ProjectHash | null; crumbs: CrumbItem[] }) {
   return (
@@ -20,7 +22,7 @@ export function SessionNotFound({ projectHash, crumbs }: { projectHash: ProjectH
         action={(
           <div className="project-problem-actions">
             {projectHash && <Link href={sessionsHref(projectHash)} className="btn btn-sm btn-primary">see this project’s sessions</Link>}
-            <Link href="/" className={`btn btn-sm ${projectHash ? 'btn-secondary' : 'btn-primary'}`}>go to home</Link>
+            <Link href="/" className={`btn btn-sm ${projectHash ? 'btn-secondary' : 'btn-primary'}`}>{SessionNotFoundLabels.Home}</Link>
           </div>
         )}
       />

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiscoveryRequestError } from '@/lib/api/errors';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
+import { BrokenLinkLabels } from '@/components/BrokenLinkState';
 import { ReviewRouter } from './ReviewRouter';
 
 const Resolution = Object.freeze({ Ready: 'ready', Missing: 'missing', Transient: 'transient' } as const);
@@ -198,8 +199,8 @@ describe('mounted ReviewRouter fixture', () => {
         expect(fetchProjectResolution).toHaveBeenCalledTimes(2);
         break;
       case 'broken-link': {
-        const page = await screen.findByTestId('broken-link');
-        expect(within(page).getByRole('heading', { level: 1 })).toHaveTextContent('this link is broken');
+        const page = await screen.findByRole('alert');
+        expect(within(page).getByRole('heading', { level: 1 })).toHaveTextContent(BrokenLinkLabels.Title);
         expect(within(page).getByRole('link', { name: fixture.expected })).toHaveAttribute('href', fixture.pathname);
         expect(page).not.toHaveTextContent(/malformed|navigation state/i);
         break;

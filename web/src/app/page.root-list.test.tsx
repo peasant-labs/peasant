@@ -623,10 +623,11 @@ describe('root page list reads', () => {
 
   for (const testCase of unlistedOwnerCases) {
     it(`says nothing about an owner that is this computer: ${testCase.name}`, async () => {
-      serve([{ id: 's-owned', project: 'alpha', syncStatus: 'new', state: 'unpublished', owner: testCase.identity }]);
+      const row: SessionSpec = { id: 's-owned', project: 'alpha', syncStatus: 'new', state: 'unpublished', owner: testCase.identity };
+      serve([row]);
       render(<HomePage />);
       const list = await screen.findByRole('region', { name: BrowseView.Sessions.label });
-      await within(list).findByRole('link', { name: 's-owned' });
+      await within(list).findByRole('link', { name: row.id });
       expect(within(list).queryByTestId(ArtifactIdentityTestId.Owner.wire)).toBeNull();
     });
   }

@@ -4,6 +4,8 @@ import { Harness } from '@peasant-labs/schema';
 import type { SessionSummary } from '@/types/messages';
 import type { ProjectHash } from '@/lib/navigation/projectRoutes';
 import { AllSessions } from './AllSessions';
+import { BrowseView } from '@/lib/home/viewState';
+import tokenSource from '@/lib/sessions/testdata/token_counts.yaml?raw';
 import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
 import { listedOwnerCases, unlistedOwnerCases } from '@/test/fixtures/localOwner';
 import { readFileSync } from 'node:fs';
@@ -31,7 +33,7 @@ function session(over: Partial<SessionSummary> = {}): SessionSummary {
   } as SessionSummary;
 }
 
-const tokenCases = (parse(readFileSync(resolve('src/lib/sessions/testdata/token_counts.yaml'), 'utf8')) as {
+const tokenCases = (parse(tokenSource) as {
   cases: { name: string; totalTokens: number; cell: string; named: boolean }[];
 }).cases;
 const REQUIRED_TOKEN_CASES = ['a session with tokens', 'a harness that reports none'];
@@ -56,8 +58,9 @@ describe('AllSessions', () => {
   });
 
   it('names a project by its owner and name, and keeps the whole address in the tooltip', () => {
-    render(<AllSessions sessions={[session({ project: 'github.com:example-org/garden-app' })]} />);
-    expect(screen.getByText('example-org/garden-app')).toHaveAttribute('title', 'github.com:example-org/garden-app');
+    const project = 'github.com:example-org/garden-app';
+    render(<AllSessions sessions={[session({ project })]} />);
+    expect(screen.getByTitle(project)).toHaveTextContent(/^example-org\/garden-app$/);
   });
 
   it('filters by project, harness, and the visible short id', () => {
@@ -169,7 +172,7 @@ describe('AllSessions', () => {
     it(`says nothing about an owner that is this computer: ${testCase.name}`, () => {
       render(<AllSessions sessions={[session({ owner: testCase.identity })]} />);
       expect(screen.queryByTestId(ArtifactIdentityTestId.Owner.wire)).not.toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /Open session/ })).not.toHaveAccessibleName(/owner/);
+      expect(screen.getByRole('link')).not.toHaveAccessibleName(/owner/);
     });
   }
 
@@ -177,16 +180,16 @@ describe('AllSessions', () => {
     it(`states a token count only when there is one: ${testCase.name}`, () => {
       render(<AllSessions sessions={[session({ totalTokens: testCase.totalTokens })]} />);
       expect(screen.getAllByRole('cell').at(-1)).toHaveTextContent(testCase.cell);
-      const name = screen.getByRole('link', { name: /Open session/ }).getAttribute('aria-label') ?? '';
+      const name = screen.getByRole('link').getAttribute('aria-label') ?? '';
       expect(name.includes('tokens')).toBe(testCase.named);
     });
   }
 
   it('keeps the heading for screen readers where the page already shows it', () => {
-    const { rerender } = render(<AllSessions sessions={[session()]} title="every session" titleShown={false} />);
-    expect(screen.getByRole('heading', { name: 'every session' })).toHaveClass('sr-only');
+    const { rerender } = render(<AllSessions sessions={[session()]} title={BrowseView.Flat.label} titleShown={false} />);
+    expect(screen.getByRole('heading')).toHaveClass('sr-only');
     rerender(<AllSessions sessions={[session()]} title="sessions" />);
-    expect(screen.getByRole('heading', { name: 'sessions' })).not.toHaveClass('sr-only');
+    expect(screen.getByRole('heading')).not.toHaveClass('sr-only');
   });
 
   it('renders no owner line when the server projected none', () => {
