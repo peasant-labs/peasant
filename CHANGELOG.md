@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.42.1] - 2026-12-25
+
+- follow the terminal background and say what a stopped command did (#1522)
+
 ## [0.42.0] - 2026-12-25
 
 - ask in plain words, keep a log of each store upgrade, and bring setup and the home tip in line with the canvas (#1500)
