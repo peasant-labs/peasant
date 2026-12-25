@@ -835,7 +835,7 @@ cases:
   - name: village-auto-needs-a-sign-in
     driver: village-auto
     signedOut: true
-    expect: {errorContains: [not signed in, nothing was changed], installed: []}
+    expect: {errorContains: [not logged in, nothing was changed], installed: []}
 
   - name: village-auto-keeps-a-foreign-hook
     driver: village-auto
