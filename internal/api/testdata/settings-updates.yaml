@@ -25,6 +25,13 @@ requiredNames:
   - a valid write names the new value in config.yaml
   - a structured write stores the custom patterns
   - a null value unsets the key and the default applies
+  - a theme is saved
+  - following the terminal takes the theme out of the file
+  - saving another setting keeps no theme
+  - saving another setting keeps a dark theme
+  - saving another setting keeps a light theme
+  - saving another setting keeps an empty theme
+  - an unknown theme refuses every save
   - turning off a field that defaults to on
   - a write with no configuration file starts from the defaults
   - an invalid value leaves config.yaml byte-identical
@@ -83,6 +90,81 @@ cases:
     value: '[{"id": "ticket", "category": "project", "pattern": "TICKET-[0-9]+", "replacement": "[TICKET]"}]'
     effective: '[{"id": "ticket", "category": "project", "pattern": "TICKET-[0-9]+", "replacement": "[TICKET]"}]'
     fileContains: ["custom_patterns:", "id: ticket", "pattern: TICKET-[0-9]+"]
+  - name: a theme is saved
+    file: |
+      version: 1
+    body: '{"key": "display.theme", "value": "light"}'
+    status: 200
+    key: display.theme
+    value: '"light"'
+    effective: '"light"'
+    fileContains: ["theme: light"]
+  - name: following the terminal takes the theme out of the file
+    file: |
+      version: 1
+      display:
+        theme: dark
+    body: '{"key": "display.theme", "value": ""}'
+    status: 200
+    key: display.theme
+    value: 'null'
+    effective: '""'
+    fileOmits: ["theme", "dark"]
+  - name: saving another setting keeps no theme
+    file: |
+      version: 1
+    body: '{"key": "push.license", "value": "CC0-1.0"}'
+    status: 200
+    key: push.license
+    value: '"CC0-1.0"'
+    effective: '"CC0-1.0"'
+    fileContains: ["license: CC0-1.0"]
+    fileOmits: ["display", "theme"]
+  - name: saving another setting keeps a dark theme
+    file: |
+      version: 1
+      display:
+        theme: dark
+    body: '{"key": "push.license", "value": "CC0-1.0"}'
+    status: 200
+    key: push.license
+    value: '"CC0-1.0"'
+    effective: '"CC0-1.0"'
+    fileContains: ["theme: dark", "license: CC0-1.0"]
+    fileOmits: ["light"]
+  - name: saving another setting keeps a light theme
+    file: |
+      version: 1
+      display:
+        theme: light
+    body: '{"key": "push.license", "value": "CC0-1.0"}'
+    status: 200
+    key: push.license
+    value: '"CC0-1.0"'
+    effective: '"CC0-1.0"'
+    fileContains: ["theme: light", "license: CC0-1.0"]
+    fileOmits: ["dark"]
+  - name: saving another setting keeps an empty theme
+    file: |
+      version: 1
+      display:
+        theme: ""
+    body: '{"key": "push.license", "value": "CC0-1.0"}'
+    status: 200
+    key: push.license
+    value: '"CC0-1.0"'
+    effective: '"CC0-1.0"'
+    fileContains: ['theme: ""', 'license: CC0-1.0']
+    fileOmits: ["dark", "light"]
+  - name: an unknown theme refuses every save
+    file: |
+      version: 1
+      display:
+        theme: solarized
+    body: '{"key": "push.license", "value": "CC0-1.0"}'
+    status: 500
+    key: push.license
+    errorContains: ['unknown display.theme "solarized"', "Nothing was changed"]
   - name: a null value unsets the key and the default applies
     file: |
       version: 1

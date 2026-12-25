@@ -1,0 +1,25 @@
+# What `peasant config` leaves in the file about the theme when it saves another
+# setting. want is the display section of the saved file. The web settings edit
+# the file in place: see internal/api/testdata/settings-updates.yaml.
+requiredNames:
+  - nobody-chose
+  - dark
+  - light
+  - set-back-to-the-terminal
+  - unknown
+cases:
+  - name: nobody-chose
+    file: "version: 1\n"
+  - name: dark
+    file: "version: 1\ndisplay:\n  theme: dark\n"
+    want: dark
+  - name: light
+    file: "version: 1\ndisplay:\n  theme: light\n"
+    want: light
+  # An empty theme means the same as no line, and is saved as no line.
+  - name: set-back-to-the-terminal
+    file: "version: 1\ndisplay:\n  theme: \"\"\n"
+  # The file is refused before anything can be saved.
+  - name: unknown
+    file: "version: 1\ndisplay:\n  theme: solarized\n"
+    wantError: 'unknown display.theme "solarized"'

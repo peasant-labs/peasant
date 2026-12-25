@@ -228,6 +228,11 @@ func (h *settingsHandler) handleUpdateSetting(w http.ResponseWriter, r *http.Req
 			writeSettingRefusal(w, http.StatusBadRequest, request.Key, fmt.Sprintf("%s cannot hold this value: %v. Nothing was changed.", request.Key, err))
 			return
 		}
+		if spec.key == "display.theme" && replacement.Value == "" {
+			// Following the terminal is the same as never having picked a theme,
+			// so the file keeps no line for it.
+			replacement = nil
+		}
 	}
 
 	h.mu.Lock()

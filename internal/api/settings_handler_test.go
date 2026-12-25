@@ -628,15 +628,20 @@ func TestSettingsEveryOfferedChoiceSaves(t *testing.T) {
 			}
 			handler := newTestSettingsHandler(t, path)
 			body, _ := json.Marshal(map[string]any{"key": key, "value": option})
+			want := strconv.Quote(option)
+			if key == "display.theme" && option == "" {
+				// Following the terminal is saved as no theme.
+				want = "null"
+			}
 			recorder := httptest.NewRecorder()
 			handler.handleUpdateSetting(recorder, httptest.NewRequest(http.MethodPatch, defaults.RouteSettings.String(), bytes.NewReader(body)))
 			var row schema.LocalSetting
-			if err := json.Unmarshal(recorder.Body.Bytes(), &row); recorder.Code != http.StatusOK || err != nil || !sameJSON(t, row.Value, strconv.Quote(option)) {
+			if err := json.Unmarshal(recorder.Body.Bytes(), &row); recorder.Code != http.StatusOK || err != nil || !sameJSON(t, row.Value, want) {
 				t.Errorf("%s = %q: status %d, body %s", key, option, recorder.Code, recorder.Body)
 				continue
 			}
 			listed := getSettings(t, handler).Settings
-			if index := slices.IndexFunc(listed, func(s schema.LocalSetting) bool { return s.Key == key }); index < 0 || !sameJSON(t, listed[index].Value, strconv.Quote(option)) {
+			if index := slices.IndexFunc(listed, func(s schema.LocalSetting) bool { return s.Key == key }); index < 0 || !sameJSON(t, listed[index].Value, want) {
 				t.Errorf("%s = %q does not read back", key, option)
 			}
 			saved++
