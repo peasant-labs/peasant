@@ -90,7 +90,7 @@ func TestWizardWaitsForTheCount(t *testing.T) {
 	m = pressKey(m, keyEsc())
 	m = pressKey(m, keySpace())
 	m, second := pressKeyWithCmd(m, keyEnter())
-	if m = drainWizard(m, first); !m.unread.counting {
+	if m = drainWizard(m, first); !m.review.counting {
 		t.Fatal("an answer for the earlier selection was taken for the current one")
 	}
 	m = drainWizard(m, second)

@@ -80,7 +80,7 @@ func mountWizard(sessions []PushWizardSession) PushWizardModel {
 
 // mountWizardSize mounts the wizard into an exact terminal region.
 func mountWizardSize(sessions []PushWizardSession, width, height int) PushWizardModel {
-	m := NewPushWizard(testTheme(), sessions, testPublishedTurns(), LicenseChoice{})
+	m := NewPushWizard(testTheme(), sessions, testPublishedTurns(), privateRun(LicenseChoice{}))
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: height})
 	return updated.(PushWizardModel)
 }
@@ -761,7 +761,7 @@ func TestWizard_Receipt_CountsThePushAndNotADeletion(t *testing.T) {
 	screen := strings.Join(strings.Fields(ansi.Strip(m.viewString())), " ")
 	for _, want := range []string{
 		"publish 2 sessions now?",
-		"1 session not selected. nothing of them is published.",
+		"1 session not selected, so not published.",
 		"nothing is removed from this computer.",
 	} {
 		if !strings.Contains(screen, want) {

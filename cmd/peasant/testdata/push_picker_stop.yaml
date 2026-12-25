@@ -6,6 +6,10 @@
 #   enter. The case's end follows the last step.
 # theme: the display.theme in the settings. With none, the picker first asks the
 #   terminal for its background, and the terminal here never answers.
+# visibility: push.visibility in the settings, private without one.
+# rule: an auto-publish rule that shares the sessions with a collective whose
+#   name this computer knows (named) or not (unnamed), or a rules file it can't
+#   read (broken). The consent page says who can read this very push.
 # signal: what ends the picker from outside. A closed terminal sends hangup.
 # wantEnd: the last thing the command prints.
 # wantExit: -1 is a process the signal itself ended.
@@ -20,19 +24,23 @@ requiredNames:
   - interrupt-signal-on-the-start-page
   - hangup-on-the-selection-page
   - quit-on-the-selection-page
+  - consent-names-the-rules-collective
+  - consent-without-the-collectives-name
+  - consent-under-a-public-setting
+  - rules-that-cannot-be-read
   - confirm
 cases:
   - name: terminate-on-the-start-page
     theme: dark
     steps:
-      - {wait: "publish 2 sessions to peasant online?"}
+      - {wait: "choose from the 2 sessions that can be published?"}
     signal: terminate
     wantEnd: "\nstopped. nothing was published.\n"
     wantExit: 143
   - name: terminate-on-the-selection-page
     theme: dark
     steps:
-      - {wait: "publish 2 sessions to peasant online?", keys: [h, enter]}
+      - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
       - {wait: "selected 2 of 2"}
     signal: terminate
     wantEnd: "\nstopped. nothing was published.\n"
@@ -40,18 +48,18 @@ cases:
   - name: terminate-on-the-consent-page
     theme: dark
     steps:
-      - {wait: "publish 2 sessions to peasant online?", keys: [h, enter]}
+      - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
       - {wait: "selected 2 of 2", keys: [enter]}
-      - {wait: "best effort"}
+      - {wait: "only you, until you share it."}
     signal: terminate
     wantEnd: "\nstopped. nothing was published.\n"
     wantExit: 143
   - name: terminate-on-the-confirm-page
     theme: dark
     steps:
-      - {wait: "publish 2 sessions to peasant online?", keys: [h, enter]}
+      - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
       - {wait: "selected 2 of 2", keys: [enter]}
-      - {wait: "best effort", keys: [enter]}
+      - {wait: "only you, until you share it.", keys: [enter]}
       - {wait: "publish 2 sessions now?"}
     signal: terminate
     wantEnd: "\nstopped. nothing was published.\n"
@@ -66,30 +74,64 @@ cases:
   - name: interrupt-signal-on-the-start-page
     theme: dark
     steps:
-      - {wait: "publish 2 sessions to peasant online?"}
+      - {wait: "choose from the 2 sessions that can be published?"}
     signal: interrupt
     wantEnd: "\nstopped. nothing was published.\n"
     wantExit: 130
   - name: hangup-on-the-selection-page
     theme: dark
     steps:
-      - {wait: "publish 2 sessions to peasant online?", keys: [h, enter]}
+      - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
       - {wait: "selected 2 of 2"}
     signal: hangup
     wantExit: -1
   - name: quit-on-the-selection-page
     theme: dark
     steps:
-      - {wait: "publish 2 sessions to peasant online?", keys: [h, enter]}
+      - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
       - {wait: "selected 2 of 2", keys: [q]}
     wantExit: 0
+  - name: consent-names-the-rules-collective
+    theme: dark
+    rule: named
+    steps:
+      - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
+      - {wait: "selected 2 of 2", keys: [enter]}
+      - {wait: "you and the members of research, or anyone", keys: [q]}
+    wantExit: 0
+  - name: consent-without-the-collectives-name
+    theme: dark
+    rule: unnamed
+    steps:
+      - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
+      - {wait: "selected 2 of 2", keys: [enter]}
+      - {wait: "you and the members of your auto-publish rule's collective", keys: [q]}
+    wantExit: 0
+  - name: consent-under-a-public-setting
+    theme: dark
+    visibility: public
+    steps:
+      - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
+      - {wait: "selected 2 of 2", keys: [enter]}
+      - {wait: "anyone, for a session published for the first time", keys: [q]}
+    wantExit: 0
+  # Nobody is asked to confirm a push whose readers are unknown.
+  - name: rules-that-cannot-be-read
+    theme: dark
+    rule: broken
+    steps:
+      - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
+      - {wait: "selected 2 of 2", keys: [enter]}
+    wantEnd: "nothing was uploaded\n"
+    # The status of a push that attempted nothing.
+    wantExit: 3
   # The one way to publish. It also proves the other cases could have.
   - name: confirm
     theme: dark
     steps:
-      - {wait: "publish 2 sessions to peasant online?", keys: [h, enter]}
+      - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
       - {wait: "selected 2 of 2", keys: [enter]}
-      - {wait: "best effort", keys: [enter]}
+      - {wait: "only you, until you share it.", keys: [enter]}
       - {wait: "publish 2 sessions now?", keys: [h, enter]}
     wantExit: 0
     wantPublished: 2

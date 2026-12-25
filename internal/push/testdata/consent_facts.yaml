@@ -16,6 +16,7 @@ requiredNames:
   - the-license
   - the-auto-publish-exception
   - an-update-keeps-its-license
+  - who-can-read-it
   - the-privacy-notice
 cases:
   - name: how-many-sessions-and-where
@@ -50,11 +51,15 @@ cases:
   - name: the-license
     short: license CC BY 4.0 for a session published for the first time
     full: a session published for the first time will publish under CC BY 4.0
+  # The page itself says it for a run a rule binds (audience.yaml).
   - name: the-auto-publish-exception
-    short: none if an auto-publish rule shares it with collectives
     full: unless an auto-publish rule shares it with collectives
   - name: an-update-keeps-its-license
-    short: an update keeps the license it has on peasant online
+    short: an update keeps its license
     full: an update keeps the license it has on peasant online
+  - name: who-can-read-it
+    short: who can read it only you, until you share it. an update keeps its readers
+    full: "who can read it: only you, until you share it. an update keeps its readers"
   - name: the-privacy-notice
+    short: privacy notice https://village.peasantlabs.org/privacy
     full: "read the privacy notice: https://village.peasantlabs.org/privacy"

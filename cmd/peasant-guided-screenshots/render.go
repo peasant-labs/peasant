@@ -645,9 +645,12 @@ func renderPushCapture(fixture pushFixture, capture pushCaptureFixture) (string,
 	if err != nil {
 		return "", fmt.Errorf("render push capture %q: %w", capture.Name, err)
 	}
-	// A representative license so the consent screen shows the license line the
-	// real wizard renders; CC BY matches the wizard render goldens.
-	model := push.NewPushWizard(captureThemeValue(capture.Theme), pushWizardSessions(fixture), turns, push.LicenseChoice{License: config.LicenseCCBY}).
+	// A representative private run and license, so the consent screen shows the
+	// lines the real wizard renders; CC BY matches the wizard render goldens.
+	audience := func([]string) (push.Audience, error) {
+		return push.Audience{Visibility: config.VisibilityPrivate, License: push.LicenseChoice{License: config.LicenseCCBY}}, nil
+	}
+	model := push.NewPushWizard(captureThemeValue(capture.Theme), pushWizardSessions(fixture), turns, audience).
 		WithUnreadParts(pushUnreadParts(fixture))
 	current := sendPushMessage(model, tea.WindowSizeMsg{Width: capture.Width, Height: capture.Height})
 	switch capture.State {

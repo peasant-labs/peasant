@@ -31,24 +31,20 @@ func NewLicenseChoice(runCfg PipelineConfig, cfg *config.Config) LicenseChoice {
 	return LicenseChoice{License: cfg.Push.License}
 }
 
-// summary is ConsentLine in short lines, for a page that names the license
-// beside them. It says the same, rule for rule.
-func (c LicenseChoice) summary() []string {
+// summary is the decision in one short text, for a page that names the license
+// beside it.
+func (c LicenseChoice) summary() string {
 	name, named := strings.CutPrefix(config.PublishConsentPhrase(c.License), "publish under ")
 	switch {
 	case c.License == "":
 		name = "none"
 	case !named:
-		return []string{c.ConsentLine()}
+		return c.ConsentLine()
 	}
 	if c.Explicit {
-		return []string{name + ", also for the published sessions this updates."}
+		return name + ", also for the published sessions this updates."
 	}
-	return []string{
-		name + " for a session published for the first time.",
-		"none if an auto-publish rule shares it with collectives.",
-		"an update keeps the license it has on peasant online.",
-	}
+	return name + " for a session published for the first time. an update keeps its license."
 }
 
 // ConsentLine restates the decision for a consent screen, in lowercase chrome.

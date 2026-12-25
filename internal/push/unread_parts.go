@@ -35,11 +35,13 @@ func CountUnreadParts(ctx context.Context, reader ingest.PublicationInputReader,
 // UnreadPartsFunc counts what a publication of the named sessions leaves out.
 type UnreadPartsFunc func(sessionIDs []string) (int, error)
 
-// unreadCount is what the consent page knows about the parts left out of the
-// current selection.
-type unreadCount struct {
-	count UnreadPartsFunc
-	// run names the count in progress, so an answer for a selection the user
+// publishReview is what the consent page has to look up about the current
+// selection: who can read it, and the parts left out of it.
+type publishReview struct {
+	readers  AudienceFunc
+	audience Audience
+	count    UnreadPartsFunc
+	// run names the lookup in progress, so an answer for a selection the user
 	// has since left is dropped.
 	run      int
 	counting bool
@@ -47,36 +49,46 @@ type unreadCount struct {
 	failed   bool
 }
 
-type unreadCountedMsg struct {
-	run   int
-	parts int
-	err   error
+type publishReviewedMsg struct {
+	run         int
+	audience    Audience
+	audienceErr error
+	parts       int
+	countErr    error
 }
 
-// start counts the selection off the UI goroutine.
-func (u *unreadCount) start(sessionIDs []string) tea.Cmd {
-	if u.count == nil || len(sessionIDs) == 0 {
+// start looks the selection up off the UI goroutine.
+func (u *publishReview) start(sessionIDs []string) tea.Cmd {
+	if len(sessionIDs) == 0 {
 		return nil
 	}
 	u.run++
 	u.counting, u.parts, u.failed = true, 0, false
-	run, count := u.run, u.count
+	run, readers, count := u.run, u.readers, u.count
 	return func() tea.Msg {
-		parts, err := count(sessionIDs)
-		return unreadCountedMsg{run: run, parts: parts, err: err}
+		msg := publishReviewedMsg{run: run}
+		if msg.audience, msg.audienceErr = readers(sessionIDs); msg.audienceErr == nil && count != nil {
+			msg.parts, msg.countErr = count(sessionIDs)
+		}
+		return msg
 	}
 }
 
-func (u *unreadCount) finish(msg unreadCountedMsg) {
+// finish takes the answer for the current selection. Its error is one that
+// leaves the readers unknown.
+func (u *publishReview) finish(msg publishReviewedMsg) error {
 	if msg.run != u.run {
-		return
+		return nil
 	}
-	u.counting, u.parts, u.failed = false, msg.parts, msg.err != nil
+	u.counting, u.audience, u.parts, u.failed = false, msg.audience, msg.parts, msg.countErr != nil
+	return msg.audienceErr
 }
 
 // line is the consent page's sentence, or "" when nothing is left out.
-func (u unreadCount) line() string {
+func (u publishReview) line() string {
 	switch {
+	case u.counting && u.count == nil:
+		return ""
 	case u.counting:
 		return "counting the parts peasant can't read..."
 	case u.failed:
@@ -88,7 +100,7 @@ func (u unreadCount) line() string {
 }
 
 // left is line without the part a "left out" heading already says.
-func (u unreadCount) left() string {
+func (u publishReview) left() string {
 	switch {
 	case u.failed:
 		return "parts peasant can't read. it couldn't count them."

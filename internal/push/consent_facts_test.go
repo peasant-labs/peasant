@@ -31,7 +31,7 @@ func TestConsentKeepsEveryFact(t *testing.T) {
 	if err := testutil.DecodeNamedFixtureYAML(consentFactsYAML, &fixture); err != nil {
 		t.Fatal(err)
 	}
-	m := NewPushWizard(testTheme(), testSessions(), testPublishedTurns(), LicenseChoice{License: config.LicenseCCBY}).WithUnreadParts(twoPerSession)
+	m := NewPushWizard(testTheme(), testSessions(), testPublishedTurns(), privateRun(LicenseChoice{License: config.LicenseCCBY})).WithUnreadParts(twoPerSession)
 	updated, _ := m.Update(windowSize(80, 24))
 	m = pressKey(acceptStart(updated.(PushWizardModel)), keyEnter())
 	if m.noticeLineCount() > m.noticeHeight() {

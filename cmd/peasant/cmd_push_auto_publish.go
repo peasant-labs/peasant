@@ -84,6 +84,41 @@ func (p autoPublishPlan) shares() bool {
 	return false
 }
 
+// sharedWith is every collective this push shares a session with, each once and
+// in one order.
+func (p autoPublishPlan) sharedWith() []schema.VillageUUID {
+	var all []schema.VillageUUID
+	for _, collectives := range p.collectives {
+		all = append(all, collectives...)
+	}
+	slices.Sort(all)
+	return slices.Compact(all)
+}
+
+// savedCollectiveNames names collectives from what this computer already knows
+// of them, one entry each, in the given order. It asks nobody: the consent page
+// comes before anything is sent. A name it doesn't know is empty.
+func savedCollectiveNames(ctx context.Context, db *store.Store, configDir string, ids []schema.VillageUUID) []string {
+	names := make([]string, len(ids))
+	if len(ids) == 0 {
+		return names
+	}
+	snapshot, err := auth.CaptureCredentials(ctx, configDir)
+	if err != nil {
+		return names
+	}
+	saved, err := db.ReadCollectiveObservations(ctx, snapshot)
+	if err != nil {
+		return names
+	}
+	for _, collective := range saved.Collectives {
+		if at := slices.Index(ids, collective.ID); at >= 0 {
+			names[at] = collective.Name
+		}
+	}
+	return names
+}
+
 // bound reports whether a rule binds any session of this push.
 func (p autoPublishPlan) bound() bool { return len(p.collectives) > 0 || len(p.held) > 0 }
 

@@ -99,7 +99,7 @@ func TestPushWizard_NoticeNamesLicenseAndNotice(t *testing.T) {
 	for _, c := range loadLicenseConsentCases(t) {
 		t.Run(c.Name, func(t *testing.T) {
 			runCfg, cfg := c.inputs()
-			m := NewPushWizard(testTheme(), testSessions(), testPublishedTurns(), NewLicenseChoice(runCfg, cfg))
+			m := NewPushWizard(testTheme(), testSessions(), testPublishedTurns(), privateRun(NewLicenseChoice(runCfg, cfg)))
 			updated, _ := m.Update(windowSize(120, 60))
 			m = updated.(PushWizardModel)
 			m = pressKey(acceptStart(m), keyEnter())

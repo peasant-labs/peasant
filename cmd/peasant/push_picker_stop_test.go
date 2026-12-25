@@ -15,18 +15,23 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 
+	"github.com/peasant-labs/peasant/internal/auth"
+	"github.com/peasant-labs/peasant/internal/autopublish"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/testkit/testwait"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/schema"
 )
 
 //go:embed testdata/push_picker_stop.yaml
 var pushPickerStopYAML []byte
 
 type pushPickerStopCase struct {
-	Name  string `yaml:"name"`
-	Theme string `yaml:"theme"`
-	Steps []struct {
+	Name       string `yaml:"name"`
+	Theme      string `yaml:"theme"`
+	Visibility string `yaml:"visibility"`
+	Rule       string `yaml:"rule"`
+	Steps      []struct {
 		Wait string   `yaml:"wait"`
 		Keys []string `yaml:"keys"`
 	} `yaml:"steps"`
@@ -59,7 +64,7 @@ func TestPushPickerStopMounted(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			w := newSelectedWorld(t, selectedCase{Seeds: []selectedSeed{
+			w := newSelectedWorld(t, selectedCase{ConfigVisibility: c.Visibility, Seeds: []selectedSeed{
 				{ID: "0a0a0a0a-0000-4000-8000-00000000000a", Kind: "ready"},
 				{ID: "0b0b0b0b-0000-4000-8000-00000000000b", Kind: "ready"},
 			}})
@@ -72,6 +77,8 @@ func TestPushPickerStopMounted(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+
+			writePickerRule(t, w, c.Rule)
 
 			args := []string{"--data-dir", w.dir, "--config-dir", w.dir, "--state-dir", w.dir, "--config", w.cfgPath, "village", "push"}
 			child := exec.Command(os.Args[0], "-test.run=^TestHarvestInterruptProcess$")
@@ -175,5 +182,57 @@ func TestPushPickerStopMounted(t *testing.T) {
 				t.Logf("screen:\n%s", ansi.Strip(output))
 			}
 		})
+	}
+}
+
+// writePickerRule writes the rules file a case asks for: a rule that shares the
+// repository's sessions with the first collective, whose name this computer
+// knows (named) or not (unnamed), or a file that can't be read as rules
+// (broken).
+func writePickerRule(t *testing.T, w *selectedWorld, kind string) {
+	t.Helper()
+	shared := selectedPushCollectives[0]
+	rules := []autopublish.Rule{{
+		ID: "tools", Kind: schema.AutoPublishRuleFolder, Match: autopublish.FolderMatch(w.repo),
+		Events: schema.AllAutoPublishEvents[:1], Collectives: []schema.VillageUUID{shared.ID},
+	}}
+	path := autopublish.Path(defaults.ResolveConfigDirPathWith(w.dir))
+	switch kind {
+	case "":
+		return
+	case "broken":
+		if err := os.WriteFile(path, []byte("version: 1\nautoPublish: soon\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return
+	case "named", "unnamed":
+		if err := autopublish.Update(path, func([]autopublish.Rule) ([]autopublish.Rule, error) { return rules, nil }); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatalf("unknown rule %q", kind)
+	}
+	if kind == "unnamed" {
+		return
+	}
+	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(w.dir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	snapshot, err := auth.CaptureCredentials(t.Context(), w.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, err := db.BeginCollectiveObservation(t.Context(), snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TrackCollectiveObservation(t.Context(), seen, schema.CollectiveObservation{
+		ID: shared.ID, Name: shared.Name, ObservedAt: time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC),
+		State:   schema.CollectiveObservationStateObserved,
+		Reasons: []schema.CollectiveObservationReason{schema.CollectiveObservationReasonExplicit},
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

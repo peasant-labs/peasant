@@ -177,11 +177,6 @@ type PushWizardModel struct {
 	page     wizardPage
 	sessions []PushWizardSession
 
-	// license is the run's license decision, resolved by the caller with
-	// NewLicenseChoice. The notice page restates it, so the consent copy names
-	// the grant the pipeline will actually make.
-	license LicenseChoice
-
 	// tree is held by pointer because the split drives the SAME forest; both
 	// must never work on diverging copies.
 	tree   *kit.Tree
@@ -196,7 +191,9 @@ type PushWizardModel struct {
 	details      bool
 	noticeScroll int
 
-	unread unreadCount
+	review publishReview
+	// err is why the wizard ended without an answer.
+	err error
 
 	width     int
 	height    int
@@ -211,13 +208,16 @@ type PushWizardModel struct {
 // turns is the preview read: it returns the transcript of one session as the
 // push will publish it. The selection page draws it beside the tree, loaded
 // asynchronously per highlighted row.
-func NewPushWizard(th theme.Theme, sessions []PushWizardSession, turns PublishedTurnsFunc, license LicenseChoice) PushWizardModel {
+//
+// audience resolves who can read a push of the picked sessions, for the
+// consent page.
+func NewPushWizard(th theme.Theme, sessions []PushWizardSession, turns PublishedTurnsFunc, audience AudienceFunc) PushWizardModel {
 	tree, leaves := newSelectionTree(th, sessions)
 	m := PushWizardModel{
 		th:       th,
 		page:     pageInitialConfirm,
 		sessions: sessions,
-		license:  license,
+		review:   publishReview{readers: audience},
 		tree:     tree,
 		leaves:   leaves,
 		confirm:  startConfirm(th, sessions),
@@ -234,7 +234,7 @@ func NewPushWizard(th theme.Theme, sessions []PushWizardSession, turns Published
 // sessions peasant can't read and leaves out. The page waits for the count
 // before it lets the user go on.
 func (m PushWizardModel) WithUnreadParts(count UnreadPartsFunc) PushWizardModel {
-	m.unread.count = count
+	m.review.count = count
 	return m
 }
 
@@ -267,6 +267,9 @@ func publishableSessionCount(sessions []PushWizardSession) int {
 	}
 	return count
 }
+
+// Err is why the wizard ended before the person could confirm, or nil.
+func (m PushWizardModel) Err() error { return m.err }
 
 // Confirmed returns true if the user confirmed the push.
 func (m PushWizardModel) Confirmed() bool { return m.confirmed }
@@ -571,8 +574,11 @@ func (m PushWizardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case kit.ConfirmResultMsg:
 		return m.applyConfirmResult(msg)
 
-	case unreadCountedMsg:
-		m.unread.finish(msg)
+	case publishReviewedMsg:
+		if m.err = m.review.finish(msg); m.err != nil {
+			m.quitting = true
+			return m, tea.Quit
+		}
 		m.clampNoticeScroll()
 		return m, nil
 
@@ -645,7 +651,7 @@ func (m PushWizardModel) updateSelection(action keymap.ActionID, msg tea.KeyPres
 	case keymap.ActionConfirm:
 		m.page = pageRedactionPreview
 		m.details, m.noticeScroll = false, 0
-		return m, m.unread.start(m.SelectedSessionIDs())
+		return m, m.review.start(m.SelectedSessionIDs())
 	case keymap.ActionBack:
 		m.page = pageInitialConfirm
 		m.confirm = startConfirm(m.th, m.sessions)
@@ -669,8 +675,8 @@ func (m PushWizardModel) updateNotice(action keymap.ActionID) (tea.Model, tea.Cm
 			// advancing to an empty receipt.
 			return m, nil
 		}
-		if m.unread.counting {
-			// The page still says it is counting what is left out.
+		if m.review.counting {
+			// The page still says it is looking up the readers.
 			return m, nil
 		}
 		m.page = pageFinalConfirm
@@ -842,10 +848,14 @@ func (m PushWizardModel) selectionSummary() string {
 	}
 	summary := fmt.Sprintf("selected %d of %d sessions", len(m.selectedSessions()), len(m.sessions))
 	if withheld > 0 {
-		summary += fmt.Sprintf("  -  %d withheld by a branch conflict", withheld)
+		summary += fmt.Sprintf(", %d withheld by a branch conflict", withheld)
 	}
 	if needsIngest > 0 {
-		summary += fmt.Sprintf("  -  %d need indexing", needsIngest)
+		verb := "need"
+		if needsIngest == 1 {
+			verb = "needs"
+		}
+		summary += fmt.Sprintf(", %d %s indexing", needsIngest, verb)
 	}
 	return summary
 }
@@ -905,11 +915,12 @@ func (m PushWizardModel) noticeView(width int) string {
 }
 
 // summaryColumn is where the summary's facts start.
-const summaryColumn = 13
+const summaryColumn = 17
 
 // summaryPanel says in a few lines what a person has to know before they
 // publish: that redaction can miss something, what is sent as it is, what is
-// left out, and the license. It fits an 80x24 window whole. The details behind
+// left out, who can read it, the license and the privacy notice. It fits an
+// 80x24 window whole. The details behind
 // it say the same at length, so a fact here must be there too.
 func (m PushWizardModel) summaryPanel(width int) kit.Panel {
 	selected := m.selectedSessions()
@@ -936,17 +947,17 @@ func (m PushWizardModel) summaryPanel(width int) kit.Panel {
 	fact(styles.Base, "sent as is", "your repository label (host:owner/repo) and your git remote url. they are not redacted. "+
 		"without a label, your project path is sent, with the folders above the project hidden.")
 	panel.Blank()
-	if line := m.unread.left(); line != "" {
+	if line := m.review.left(); line != "" {
 		fact(styles.Base, "left out", line)
 		panel.Blank()
 	}
-	for i, line := range m.license.summary() {
-		name := ""
-		if i == 0 {
-			name = "license"
-		}
-		fact(styles.Base, name, line)
+	if m.review.counting {
+		fact(styles.Base, "who can read it", "checking your auto-publish rules...")
+		return panel
 	}
+	fact(styles.Base, "who can read it", m.review.audience.Readers())
+	fact(styles.Base, "license", m.review.audience.licenseSummary())
+	fact(styles.Base, "privacy notice", defaults.CommonsNoticeURL())
 	return panel
 }
 
@@ -982,7 +993,7 @@ func (m PushWizardModel) noticePanel(width int) kit.Panel {
 	panel.Wrapped(styles.Base, "peasant redacts "+sessionCount(len(selected))+
 		" before it publishes to peasant online.")
 	panel.Blank()
-	if line := m.unread.line(); line != "" {
+	if line := m.review.line(); line != "" {
 		panel.Wrapped(styles.Base, line)
 		panel.Blank()
 	}
@@ -1053,9 +1064,13 @@ func (m PushWizardModel) noticePanel(width int) kit.Panel {
 	panel.Blank()
 	panel.Wrapped(styles.Base, "if a session holds something you do not want published, deselect it: press esc to go back, then space to toggle it off.")
 	panel.Blank()
-	// The license this push applies, and the notice that states what that
-	// grant is, at the last screen before the confirm.
-	panel.Wrapped(styles.Base, m.license.ConsentLine())
+	// Who can read it, the license this push applies, and the notice that
+	// states what that grant is, at the last screen before the confirm.
+	if !m.review.counting {
+		panel.Wrapped(styles.Base, "who can read it: "+m.review.audience.Readers())
+		panel.Blank()
+		panel.Wrapped(styles.Base, m.review.audience.licenseLine())
+	}
 	panel.Wrapped(styles.Base, "read the privacy notice: "+defaults.CommonsNoticeURL())
 	return panel
 }
@@ -1075,9 +1090,9 @@ func (m PushWizardModel) receiptBody(width, height int) string {
 	// selected sessions went away.
 	var after []string
 	if skipped := len(m.sessions) - len(selected); skipped > 0 {
-		after = append(after, sessionCount(skipped)+" not selected. nothing of them is published.")
+		after = append(after, sessionCount(skipped)+" not selected, so not published.")
 	}
-	if line := m.unread.line(); line != "" {
+	if line := m.review.line(); line != "" {
 		after = append(after, line)
 	}
 	after = append(after, "nothing is removed from this computer.")

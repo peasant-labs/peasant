@@ -621,7 +621,7 @@ pushStates:
   - key: session-preview
     wantContains: ["push-current-0001", "3 parts peasant can't read", "<ANTHROPIC_KEY>", "peasant publishes the redacted form"]
   - key: consent
-    wantContains: ["what leaves this computer", "best effort, not a guarantee", "they are not redacted", "3 parts peasant can't read.", "CC BY 4.0", "enter continue", "d details"]
+    wantContains: ["what leaves this computer", "best effort, not a guarantee", "your git remote", "who can read it", "only you, until you share it.", "privacy notice", "3 parts peasant can't read.", "CC BY 4.0", "enter continue", "d details"]
   - key: consent-details
     wantContains: ["3 parts peasant can't read are left out of what you publish.", "metadata", "known patterns", "before it publishes to peasant online"]
   - key: receipt
