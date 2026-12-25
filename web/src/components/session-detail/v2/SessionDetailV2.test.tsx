@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { SessionDetailV2 } from './SessionDetailV2';
+import { SESSION_DETAIL_ACTIONS, SessionDetailV2 } from './SessionDetailV2';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { PublishProvider } from '@/contexts/PublishContext';
@@ -384,9 +384,9 @@ describe('SessionDetailV2 — the "showing every step" prelude is gone', () => {
 
     const headerActions = screen.getByTestId('package-header-actions');
     const utilities = screen.getByTestId('package-utility-actions');
-    expect(within(headerActions).queryByRole('button', { name: 'copy transcript' })).not.toBeInTheDocument();
     expect(within(headerActions).queryByRole('button', { name: 'more' })).not.toBeInTheDocument();
-    fireEvent.click(within(utilities).getByRole('button', { name: 'copy transcript' }));
+    fireEvent.click(within(utilities).getByRole('button', { name: 'more' }));
+    fireEvent.click(within(utilities).getByRole('menuitem', { name: SESSION_DETAIL_ACTIONS.CopyMarkdown }));
 
     expect(writeText).toHaveBeenCalledTimes(1);
     const md = writeText.mock.calls[0][0] as string;
@@ -406,7 +406,7 @@ describe('SessionDetailV2 — the "showing every step" prelude is gone', () => {
     expect(host?.className).not.toMatch(/metrics/);
 
     fireEvent.click(within(utilities).getByRole('button', { name: 'more' }));
-    expect(within(utilities).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['copy link', 'download json']);
+    expect(within(utilities).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['copy link', SESSION_DETAIL_ACTIONS.CopyMarkdown, SESSION_DETAIL_ACTIONS.DownloadJson]);
     fireEvent.click(within(utilities).getByRole('menuitem', { name: 'copy link' }));
     expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/projects/${PROJECT_HASH}/sess-12345678`);
   });

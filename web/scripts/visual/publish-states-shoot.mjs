@@ -347,7 +347,7 @@ function automaticVisualCase(automatic) {
     const automaticExpect = 'automatic'
     const isAutomatic = automatic.expect === automaticExpect
     entry.expect.request = structuredClone(published.expect.request)
-    entry.expect.bar = isAutomatic ? { state: 'auto-publish', text: `auto-publish on, ${published.expect.request.add.join(', ')}`, action: 'publish' } : structuredClone(published.expect.bar)
+    entry.expect.bar = isAutomatic ? { state: 'auto-publish', text: `automatic publishing on, ${published.expect.request.add.join(', ')}`, action: 'update' } : structuredClone(published.expect.bar)
     entry.expect.popup = isAutomatic ? structuredClone(published.expect.popup) : { heading: base.expect.popup.heading, texts: ['the transcript was published', automatic.expect], primary: null }
   }
   return entry

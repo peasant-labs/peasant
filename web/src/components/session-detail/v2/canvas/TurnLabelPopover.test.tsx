@@ -45,6 +45,7 @@ function renderPopover(
     <TurnLabelPopover
       sessionId="sess-1"
       entryIndex={3}
+      turnLabel="2a"
       types={types}
       savedLabels={opts.savedLabels}
       onSaved={onSaved}
@@ -67,7 +68,7 @@ describe('TurnLabelPopover — restored outcome+flag modal', () => {
     renderPopover(TYPES);
     fireEvent.click(outcomeTrigger());
 
-    expect(screen.getByText(/label turn 3/i)).toBeInTheDocument();
+    expect(screen.getByText('label turn #2a')).toBeInTheDocument();
     for (const outcome of ['good', 'neutral', 'bad']) {
       expect(screen.getByRole('button', { name: outcome })).toBeInTheDocument();
     }
@@ -153,7 +154,7 @@ describe('TurnLabelPopover — restored outcome+flag modal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'cancel' }));
 
     expect(saveTurnLabels).not.toHaveBeenCalled();
-    expect(screen.queryByText(/label turn 3/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('label turn #2a')).not.toBeInTheDocument();
     expect(outcomeTrigger()).toHaveAttribute('aria-expanded', 'false');
   });
 
@@ -170,7 +171,7 @@ describe('TurnLabelPopover — restored outcome+flag modal', () => {
 
     // Retry reopens the modal so the user can attempt the save again.
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
-    expect(screen.getByText(/label turn 3/i)).toBeInTheDocument();
+    expect(screen.getByText('label turn #2a')).toBeInTheDocument();
   });
 });
 

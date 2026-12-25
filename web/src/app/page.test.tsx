@@ -445,7 +445,7 @@ describe('HomePage — the changes-first picker', () => {
     const links = screen.getAllByRole('link', { name: /Open the sessions of/ });
     expect(links[0]).toBe(alpha);
 
-    // Per-row stats: AI-built files · last work · in-progress count.
+    // Per-row stats: files from sessions · last work · in-progress count.
     expect(alpha.textContent).toContain('34 of 37');
     expect(alpha.textContent).toContain('2h ago');
     // Zero total files → coverage unknown, not "0 of 0".

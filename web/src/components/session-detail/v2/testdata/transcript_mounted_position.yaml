@@ -8,7 +8,7 @@ cases:
     applyRouterResult: false
     expectedScrolls: [turn:42]
     expectedRouter: []
-    expectedCallbacks: []
+    expectedCallbacks: [active:42]
     expectedHistory: []
   - name: absent target opens the real viewer at top
     search: turn=42
@@ -30,7 +30,7 @@ cases:
     applyRouterResult: true
     expectedScrolls: [turn:42]
     expectedRouter: [/projects/alpha-project/sess-12345678?turn=42&origin=Map]
-    expectedCallbacks: []
+    expectedCallbacks: [active:42]
     expectedHistory: []
 transitions:
   - name: changing absent target rearms top without remount

@@ -749,8 +749,8 @@ function WorkSection({
           <div className="px-5 py-4">
             <div className="v2-eyebrow mb-1">Updates without a saved conversation</div>
             <p className="mb-2 text-[11px] text-ink-4">
-              Saved updates with no AI conversation captured — likely written by
-              hand, or recorded outside this tool.
+              Saved updates with no indexed session, likely written by hand or
+              made outside peasant.
             </p>
             <ul className="flex flex-col gap-1.5" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
               {payload.unrecordedCommits.map((c) => (
@@ -1056,7 +1056,7 @@ function Footnotes({ payload }: { payload: DecodedChangeDetailPayload }) {
       )}
       {dot}
       <span className="text-xs tabular-nums text-ink-2">
-        AI wrote ≈
+        sessions wrote ≈
         {/* outputTokens is a wire int64 (bigint); token counts never approach
             Number.MAX_SAFE_INTEGER, so a plain Number() conversion is safe
             here — formatTokens does real division/toFixed arithmetic that

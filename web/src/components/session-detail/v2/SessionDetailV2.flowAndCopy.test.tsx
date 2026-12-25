@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ActorOrigin,
@@ -23,13 +24,15 @@ import {
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
+import { TURN_FLAG_TYPE, TURN_OUTCOME_TYPE } from '@/test/fixtures/entry-annotation-types';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord } from '@/test/strictYaml';
+import { LABEL_THIS_TURN } from './canvas/TurnLabelPopover';
 import { READ_AGAIN } from './FlowGraph';
 import { SESSION_DETAIL_ACTIONS, SessionDetailV2 } from './SessionDetailV2';
 
 /**
- * Mounts the real viewer and the real flow engine: the engine redraws only when
- * the number of turns changes, which a stand-in for it would hide.
+ * Mounts the real viewer and the real flow engine: the engine draws the tool
+ * calls that arrive for turns it already shows, which a stand-in would hide.
  */
 const FIXTURE = 'src/components/session-detail/v2/testdata/flow_and_copy.yaml';
 const SESSION_ID = 'sess_flowAndCopy';
@@ -37,23 +40,32 @@ const PROJECT_HASH = 'a'.repeat(64) as ProjectHash;
 
 interface SessionCase { name: string; loaded: number; stored: number; reads: number[] }
 interface FlowCase extends SessionCase { drawn: { turns: number; tools: number; failed: number }; says: string }
+interface LabelCase { name: string; press: { key?: string; boxButton?: string; button?: boolean; elsewhere?: boolean }; returnsFocus: boolean; saves: boolean }
 interface CopyCase extends SessionCase { clipboardItem: boolean; refused?: boolean; copied?: { turns: number; tools: number }; toast: string }
 
-function loadCases(): { flow: FlowCase[]; copy: CopyCase[] } {
+interface Cases { flow: FlowCase[]; copy: CopyCase[]; labels: LabelCase[] }
+
+function loadCases(): Cases {
   const read = (file: string) => requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), file), 'utf8'), file), file);
   const cases = read(FIXTURE);
   const required = read(FIXTURE.replace(/\.yaml$/, '.manifest.yaml'));
-  requireExactRequiredFields(cases, ['flow', 'copy'], FIXTURE);
-  requireExactRequiredFields(required, ['flow', 'copy'], `${FIXTURE} manifest`);
-  const loaded = cases as unknown as { flow: FlowCase[]; copy: CopyCase[] };
+  requireExactRequiredFields(cases, ['flow', 'copy', 'labels'], FIXTURE);
+  requireExactRequiredFields(required, ['flow', 'copy', 'labels'], `${FIXTURE} manifest`);
+  const loaded = cases as unknown as Cases;
   expect(loaded.flow.map((row) => row.name)).toEqual(required.flow);
   expect(loaded.copy.map((row) => row.name)).toEqual(required.copy);
+  expect(loaded.labels.map((row) => row.name)).toEqual(required.labels);
   return loaded;
 }
 const CASES = loadCases();
 
 let mounted: SessionCase;
 let wholeReads = 0;
+let labelled: unknown[] = [];
+/** How far a turn's recorded index is from its place in the read. */
+const RECORDED_OFFSET = 10;
+/** The box names the turn as the page prints it, not by its recorded index. */
+const LABEL_BOX_TITLE = 'label turn #1a';
 
 vi.mock('@/lib/share/publishing', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/share/publishing')>()),
@@ -70,9 +82,11 @@ vi.mock('@/contexts/WebSocketContext', () => ({
     channelFault: null, connectionFault: null, connected: true, error: null, refresh: vi.fn(),
   }),
 }));
-vi.mock('./lib/useEntryLabels', () => ({
-  useEntryLabels: () => ({ entryTypes: [], labelsByEntry: new Map(), addLabel: vi.fn() }),
-}));
+vi.mock('./lib/useEntryLabels', async () => {
+  const { TURN_OUTCOME_TYPE, TURN_FLAG_TYPE } = await import('@/test/fixtures/entry-annotation-types');
+  const labels = { entryTypes: [TURN_OUTCOME_TYPE, TURN_FLAG_TYPE], labelsByEntry: new Map(), addLabel: vi.fn() };
+  return { useEntryLabels: () => labels };
+});
 vi.mock('@/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'dark', setTheme: vi.fn(), toggle: vi.fn() }) }));
 
 function sessionFrame() {
@@ -110,7 +124,7 @@ function answer(path: string): Response | Promise<Response> {
     validation: TranscriptReadValidation.ServedLegacy, nativePresence: TranscriptNativePresence.Absent,
   };
   const placed = (index: number) => ({
-    position: index, recordedIndexState: TranscriptRecordedIndexState.Present, recordedIndex: index, displayNumber: `${Math.floor(index / 2) + 1}${index % 2 === 0 ? '' : 'a'}`,
+    position: index, recordedIndexState: TranscriptRecordedIndexState.Present, recordedIndex: index + RECORDED_OFFSET, displayNumber: `${Math.floor(index / 2) + 1}${index % 2 === 0 ? '' : 'a'}`,
   });
   const id = { id: SESSION_ID };
   switch (path) {
@@ -178,7 +192,14 @@ async function mount(row: SessionCase) {
 
 beforeEach(() => {
   wholeReads = 0;
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => answer(new URL(String(input), 'http://localhost').pathname)));
+  labelled = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    // unstring-allow: endpoint-literal — the pinned schema has no route member for it
+    if (path !== '/api/v1/annotations/batch') return answer(path);
+    labelled = JSON.parse(String(init?.body)).annotations;
+    return Response.json({ ids: labelled.map((_, index) => `saved-${index}`) }, { status: 201 });
+  }));
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('DOMMatrixReadOnly', class { m22 = 1; });
 });
@@ -216,7 +237,7 @@ describe('the flow graph of a mounted session', () => {
   }
 });
 
-describe('copy transcript on a mounted session', () => {
+describe('copy as markdown on a mounted session', () => {
   for (const row of CASES.copy) {
     it(row.name, async () => {
       const kept: string[] = [];
@@ -230,7 +251,9 @@ describe('copy transcript on a mounted session', () => {
       if (row.clipboardItem) vi.stubGlobal('ClipboardItem', class { constructor(readonly data: Record<string, Promise<Blob>>) {} });
 
       await mount(row);
-      fireEvent.click(screen.getByRole('button', { name: SESSION_DETAIL_ACTIONS.CopyTranscript }));
+      // unstring-allow: copy-query-literal — an icon button's name, with no owned member
+      fireEvent.click(screen.getByRole('button', { name: 'more' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: SESSION_DETAIL_ACTIONS.CopyMarkdown }));
       // Safari takes a write only inside the click, so it starts before the session is read
       expect(write).toHaveBeenCalledTimes(row.clipboardItem ? 1 : 0);
       expect(screen.queryByText(row.toast)).not.toBeInTheDocument();
@@ -242,6 +265,38 @@ describe('copy transcript on a mounted session', () => {
       if (!row.copied) return;
       expect(kept[0].match(/^turn \d+ says$/gm)).toHaveLength(row.copied.turns);
       expect(kept[0].match(/^- tool: Bash$/gm)).toHaveLength(row.copied.tools);
+    });
+  }
+});
+
+describe('the label box on a mounted session', () => {
+  for (const row of CASES.labels) {
+    it(row.name, async () => {
+      const user = userEvent.setup();
+      const { container } = await mount({ name: row.name, loaded: 4, stored: 4, reads: [] });
+      const turn = container.querySelector<HTMLElement>('article[data-turn="1"]');
+      if (!turn) throw new Error('the second turn is on the page');
+      const button = within(turn).getByRole('button', { name: LABEL_THIS_TURN });
+      // unstring-allow: copy-query-literal — an icon button's name, with no owned member
+      const elsewhere = screen.getByRole('button', { name: 'more' });
+      await user.click(button);
+      const box = screen.getByRole('dialog', { name: LABEL_BOX_TITLE });
+      // it opens beside its button, over a page that is not dimmed
+      expect(box.parentElement).toBe(document.body);
+
+      if (row.press.key) await user.keyboard(row.press.key);
+      if (row.press.button) await user.click(button);
+      if (row.press.elsewhere) await user.click(elsewhere);
+      if (row.press.boxButton) await user.click(within(box).getByRole('button', { name: row.press.boxButton }));
+
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: LABEL_BOX_TITLE })).not.toBeInTheDocument());
+      if (row.returnsFocus) expect(button).toHaveFocus();
+      else expect(button).not.toHaveFocus();
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      expect(labelled).toEqual(!row.saves ? [] : [
+        expect.objectContaining({ typeId: TURN_OUTCOME_TYPE.typeId, value: 'neutral', targetEntryIndex: 1 + RECORDED_OFFSET }),
+        expect.objectContaining({ typeId: TURN_FLAG_TYPE.typeId, value: 'none', targetEntryIndex: 1 + RECORDED_OFFSET }),
+      ]);
     });
   }
 });

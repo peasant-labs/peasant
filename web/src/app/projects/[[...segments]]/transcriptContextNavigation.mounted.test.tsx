@@ -211,7 +211,7 @@ describe('mounted context and starter navigation on the production transcript ro
 
       const linkedRows = c.expectedRows.filter((row) => row.link !== null);
       const links = contextLinks();
-      expect(links.map((link) => link.textContent)).toEqual(linkedRows.map(() => 'open current session'));
+      expect(links.map((link) => link.textContent)).toEqual(linkedRows.map((row) => row.action));
       expect(
         contextSources().map((source) => source.querySelector('.txn-context-status')?.textContent ?? null),
       ).toEqual(c.expectedRows.map((row) => row.status));

@@ -1,4 +1,4 @@
-# The flow graph and "copy transcript" on a mounted session. Every second turn is
+# The flow graph and "copy as markdown" on a mounted session. Every second turn is
 # the assistant's and makes one tool call; every second call failed.
 # loaded: the turns on the page. stored: the turns of the whole session.
 # reads: what each read of the whole session answers, in order.
@@ -75,3 +75,26 @@ copy:
     clipboardItem: true
     refused: true
     toast: the browser did not allow the copy. try again.
+# The label box, opened on the turn that prints #1a, whose recorded index is 11.
+# press: what closes the box. returnsFocus: the focus is on the button again.
+labels:
+  - name: a second press on the button closes the box
+    press: {button: true}
+    returnsFocus: true
+    saves: false
+  - name: escape closes the box
+    press: {key: "{Escape}"}
+    returnsFocus: true
+    saves: false
+  - name: cancel closes the box
+    press: {boxButton: cancel}
+    returnsFocus: true
+    saves: false
+  - name: a click elsewhere closes the box and keeps the focus there
+    press: {elsewhere: true}
+    returnsFocus: false
+    saves: false
+  - name: a saved label goes to the turn's recorded index
+    press: {boxButton: save label}
+    returnsFocus: true
+    saves: true

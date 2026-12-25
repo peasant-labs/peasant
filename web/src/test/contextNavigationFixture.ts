@@ -34,7 +34,7 @@ const MANIFEST_FIELDS = [
 ] as const;
 const MUTATION_FIELDS = ['name', 'target', 'find', 'replace', 'expectedError'] as const;
 const PRODUCTION_MUTATION_FIELDS = ['name', 'find', 'replace', 'expectedTestFile', 'expectedFailedTestNames', 'expectedFailurePattern'] as const;
-const ROW_FIELDS = ['label', 'link', 'status', 'note'] as const;
+const ROW_FIELDS = ['label', 'link', 'action', 'status', 'note'] as const;
 const RELATIONSHIP_FIELDS = ['kind', 'targetState', 'targetLocalId', 'evidence', 'anchor'] as const;
 const RELATIONSHIP_REQUIRED = ['kind', 'targetState', 'evidence'] as const;
 const NAVIGATION_FIELDS = ['kind', 'status', 'localId'] as const;
@@ -59,6 +59,8 @@ const ROW_STATUSES = [
 export interface ContextNavigationRow {
   label: string;
   link: string | null;
+  /** The words of the link, which say the session it opens. */
+  action: string | null;
   status: string | null;
   note: string | null;
 }
@@ -195,17 +197,19 @@ function loadRow(value: Record<string, unknown>, path: string): ContextNavigatio
   requireExactRequiredFields(value, ROW_FIELDS, path);
   const label = requireMembership(value.label, ROW_LABELS, `${path}.label`);
   const link = requireNullableString(value.link, `${path}.link`);
+  const action = requireNullableString(value.action, `${path}.action`);
   const status = requireNullableString(value.status, `${path}.status`);
   const note = requireNullableString(value.note, `${path}.note`);
   if (link !== null && status !== null) {
     throw new Error(`${path} must render either a link or a status, never both: the mounted viewer shows the control it can follow and the status text otherwise`);
   }
+  if ((link === null) !== (action === null)) throw new Error(`${path} must state the words of its link, and none without a link`);
   if (link === null) {
     if (status === null) throw new Error(`${path} must render a link or an honest status`);
     requireMembership(status, ROW_STATUSES, `${path}.status`);
     if (note !== null) throw new Error(`${path} renders no note without a link`);
   }
-  return { label, link, status, note };
+  return { label, link, action, status, note };
 }
 
 function loadCase(value: Record<string, unknown>, path: string): ContextNavigationCase {
