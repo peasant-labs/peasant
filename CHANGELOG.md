@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.40.0] - 2026-12-25
+
+- leave out the parts peasant can't read, and redact exports by default (#1484)
+
 ## [0.39.0] - 2026-12-25
 
 - plain words, amber progress and working addresses on the changes page and code map (#1485)
