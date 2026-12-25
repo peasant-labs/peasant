@@ -17,8 +17,10 @@ import (
 
 // AnswerWait is the longest a program stays blank for the answer. A terminal
 // that is slow, or never answers, gets the dark theme. Nearly every terminal
-// answers the second question at once, so the full wait is rare.
-const AnswerWait = 500 * time.Millisecond
+// answers the second question at once, so the full wait is rare. It is long
+// enough for a satellite link: an answer that comes after a short program has
+// ended would land on the shell's next line.
+const AnswerWait = time.Second
 
 // Build makes the program's real model in a theme.
 type Build func(theme.Theme) tea.Model

@@ -387,7 +387,7 @@ func printPrunePreview(cmd *cobra.Command, sessions []ingest.PruneSessionRow) {
 		if s.StartMs > 0 {
 			date = time.UnixMilli(s.StartMs).UTC().Format(time.DateOnly)
 		}
-		fmt.Fprintf(table, "  %s\t%s\t%s\t%s\n", s.SessionID, s.Harness, ansi.Truncate(s.ProjectName, 15, "…"), date)
+		fmt.Fprintf(table, "  %s\t%s\t%s\t%s\n", s.SessionID, s.Harness, projectTail(s.ProjectName, 15), date)
 	}
 	_ = table.Flush()
 }
@@ -623,4 +623,13 @@ func pruneSessionsToJSON(sessions []ingest.PruneSessionRow) []map[string]any {
 		}
 	}
 	return result
+}
+
+// projectTail is name in at most width cells. It keeps the end, because a
+// project without a repository is named by its folder and that comes last.
+func projectTail(name string, width int) string {
+	if over := ansi.StringWidth(name) - width; over > 0 {
+		return ansi.TruncateLeft(name, over+1, "…")
+	}
+	return name
 }

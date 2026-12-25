@@ -278,6 +278,14 @@ func TestPruneCmd_DryRun_HasHARNESSHeader(t *testing.T) {
 	}
 }
 
+// TestPruneNamesTheProjectNotItsParents proves a long folder keeps its end.
+func TestPruneNamesTheProjectNotItsParents(t *testing.T) {
+	t.Parallel()
+	if got, want := projectTail("/home/wren/code/field-notes", 15), "…de/field-notes"; got != want {
+		t.Errorf("projectTail = %q, want %q", got, want)
+	}
+}
+
 func TestPruneCmd_Confirm_Delete(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
