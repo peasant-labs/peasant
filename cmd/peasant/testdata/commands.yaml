@@ -299,17 +299,20 @@ commands:
           - { name: last-good, type: bool, default: "false" }
           - { name: json, type: bool, default: "false" }
           - { name: stdout, type: bool, default: "false" }
+          - { name: unredacted, type: bool, default: "false" }
       - use: annotations
         flags:
           - { name: session, type: string, default: "" }
           - { name: session-from-file, type: string, default: "" }
           - { name: output-dir, type: string, default: "." }
+          - { name: unredacted, type: bool, default: "false" }
       - use: schema
         flags:
           - { name: json, type: bool, default: "false" }
           - { name: status, type: string, default: "" }
           - { name: all, type: bool, default: "false" }
           - { name: shape, type: string, default: "eee" }
+          - { name: unredacted, type: bool, default: "false" }
       - use: friction
         flags:
           - { name: json, type: bool, default: "false" }
@@ -317,6 +320,7 @@ commands:
           - { name: session, type: string, default: "" }
           - { name: paired, type: bool, default: "false" }
           - { name: summary, type: bool, default: "false" }
+          - { name: unredacted, type: bool, default: "false" }
 
   - name: Migrate
     use: migrate

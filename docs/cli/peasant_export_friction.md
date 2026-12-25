@@ -2,6 +2,14 @@
 
 Export friction episode annotations as CSV or JSON
 
+### Synopsis
+
+Export friction episode annotations as CSV or JSON.
+
+Peasant hides keys and passwords, emails and phone numbers, and your username
+in file paths, the way it does when you publish. People's names, project names
+and git links stay. --unredacted writes the full text instead.
+
 ```
 peasant export friction [flags]
 ```
@@ -15,6 +23,7 @@ peasant export friction [flags]
       --paired             Pair human and agent annotations per session for agreement analysis
       --session string     Filter to a specific session ID
       --summary            Output per-session summary instead of per-episode detail
+      --unredacted         Write the full text: keep keys, passwords, emails and your username in the export
 ```
 
 ### Options inherited from parent commands

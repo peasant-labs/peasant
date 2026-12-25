@@ -269,7 +269,7 @@ func reclaimExportBytes(t *testing.T, db *store.Store) []byte {
 // must not disturb.
 func reclaimPublishBytes(t *testing.T, db *store.Store, detail *schema.SessionDetailPayload) []byte {
 	t.Helper()
-	content, err := push.BuildPublishTranscriptContent(detail, nil, nil, schema.PushContractVersion("test-contract"), config.PushFieldVisibility{}, sessionorigin.User)
+	content, err := push.BuildPublishTranscriptContent(detail, nil, nil, schema.PushContractVersion("test-contract"), config.PushFieldVisibility{}, sessionorigin.User, 0)
 	if err != nil {
 		t.Fatalf("build publication payload: %v", err)
 	}

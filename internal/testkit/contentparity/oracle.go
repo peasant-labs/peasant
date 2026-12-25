@@ -454,7 +454,7 @@ func Run(ctx context.Context, c Case) (Corpus, error) {
 		}
 	}
 	if err == nil {
-		content, e := push.BuildPublishTranscriptContent(publishDetail, &input.Metadata, input.Entries, schema.PushContractVersion("fixture-contract"), config.PushFieldVisibility{}, sessionorigin.User)
+		content, e := push.BuildPublishTranscriptContent(publishDetail, &input.Metadata, input.Entries, schema.PushContractVersion("fixture-contract"), config.PushFieldVisibility{}, sessionorigin.User, input.UnreadParts)
 		result.Publish = outcome(content, e)
 	} else {
 		result.Publish = outcome(nil, err)

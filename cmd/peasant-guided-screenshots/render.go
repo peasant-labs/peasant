@@ -4,11 +4,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -645,7 +647,8 @@ func renderPushCapture(fixture pushFixture, capture pushCaptureFixture) (string,
 	}
 	// A representative license so the consent screen shows the license line the
 	// real wizard renders; CC BY matches the wizard render goldens.
-	model := push.NewPushWizard(captureThemeValue(capture.Theme), pushWizardSessions(fixture), turns, push.LicenseChoice{License: config.LicenseCCBY})
+	model := push.NewPushWizard(captureThemeValue(capture.Theme), pushWizardSessions(fixture), turns, push.LicenseChoice{License: config.LicenseCCBY}).
+		WithUnreadParts(pushUnreadParts(fixture))
 	current := sendPushMessage(model, tea.WindowSizeMsg{Width: capture.Width, Height: capture.Height})
 	switch capture.State {
 	case pushStateStart:
@@ -744,6 +747,10 @@ func pushPublishedTurns(fixture pushFixture) (push.PublishedTurnsFunc, error) {
 	if err != nil {
 		return nil, fmt.Errorf("build the push preview redactor: %w", err)
 	}
+	unread := make(map[string]int, len(fixture.Sessions))
+	for _, session := range fixture.Sessions {
+		unread[session.SessionID] = session.UnreadParts
+	}
 	stored := make(map[string][]schema.SessionEntry, len(fixture.Transcripts))
 	for sessionID, rows := range fixture.Transcripts {
 		entries := make([]schema.SessionEntry, 0, len(rows))
@@ -757,6 +764,13 @@ func pushPublishedTurns(fixture pushFixture) (push.PublishedTurnsFunc, error) {
 				ContentPreview: &content,
 			})
 		}
+		for part := range unread[sessionID] {
+			entry, err := pushUnreadEntry(sessionID, len(rows)+part)
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, entry)
+		}
 		stored[sessionID] = entries
 	}
 	return push.NewPublishedTurns(func(sessionID string) (push.StoredContent, error) {
@@ -764,6 +778,32 @@ func pushPublishedTurns(fixture pushFixture) (push.PublishedTurnsFunc, error) {
 		// carries the partial-preview line.
 		return push.StoredContent{Entries: stored[sessionID]}, nil
 	}, redactor), nil
+}
+
+// pushUnreadEntry is the row a harvest stores for one source part peasant can't
+// read, built by the production code.
+func pushUnreadEntry(sessionID string, index int) (schema.SessionEntry, error) {
+	record, err := ingest.NewRetainedUnknown(ingest.HarnessClaudeCode, "record", "future-event", ingest.UnknownSourcePosition{
+		Line:   index + 1,
+		Public: &ingest.UnknownPublicPosition{SourceRef: "source-0", RecordIndex: int64(index), Position: int64(index)},
+	}, json.RawMessage(`{"type":"future-event"}`))
+	if err != nil {
+		return schema.SessionEntry{}, fmt.Errorf("build an unread part for push session %q: %w", sessionID, err)
+	}
+	return ingest.RetainedUnknownEntry(ingest.SessionID(sessionID), index, record)
+}
+
+// pushUnreadParts counts the unread parts the fixture gives the sessions.
+func pushUnreadParts(fixture pushFixture) push.UnreadPartsFunc {
+	return func(sessionIDs []string) (int, error) {
+		total := 0
+		for _, session := range fixture.Sessions {
+			if slices.Contains(sessionIDs, session.SessionID) {
+				total += session.UnreadParts
+			}
+		}
+		return total, nil
+	}
 }
 
 // pushCaptureMetadata builds the stored-copy record one redaction state

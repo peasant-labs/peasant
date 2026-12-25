@@ -92,9 +92,11 @@ Vocabulary completeness compares declarations and production censuses in both
 directions without assuming a Go syntax shape. Behavioral fixtures separately
 check classification and previews. These checks are not proof of all source,
 storage, export and receiver paths: those require the harness and publication
-integration suites. Publication requires validated retained evidence, partial
-signaling and the receiver's preservation capability; failed or oversized
-transfer must not silently discard evidence. Schema release/tag precedes pins.
+integration suites. Publication validates the retained evidence and then
+leaves it out, because no review can show it. The review says how many parts
+are left out before anything is sent. The upload still carries the partial
+signal and requires the receiver's preservation capability. An export keeps the
+evidence, redacted. Schema release/tag precedes pins.
 
 ` + strings.TrimRight(r.Markdown(), "\n") + "\n")
 	return out.String()

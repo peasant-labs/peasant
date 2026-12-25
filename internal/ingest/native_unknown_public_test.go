@@ -212,8 +212,8 @@ func TestNativeUnknownSourceToPublication(t *testing.T) {
 			payload := strings.ReplaceAll(strings.ReplaceAll(payloadTemplate, "SECRET_BODY", strings.Repeat("A", 36)), "BODY", strings.Repeat("synthetic-", 1024))
 			expected := strings.ReplaceAll(expectedTemplate, "BODY", strings.Repeat("synthetic-", 1024))
 			// Raw-at-rest + redact-at-egress: stored index Extra
-			// byte-equals the raw source (asserted below); export and upload
-			// both emit the baseline-redacted egress form.
+			// byte-equals the raw source (asserted below); export emits the
+			// baseline-redacted form and an upload leaves the part out.
 			stored := payload
 			sid := schema.SessionID(testutil.TestSessionUUID)
 			var path ingest.ResolvedPath
@@ -430,7 +430,10 @@ func TestNativeUnknownSourceToPublication(t *testing.T) {
 				if err := json.Unmarshal(publisher.Calls[0].TranscriptBody, &envelope); err != nil {
 					t.Fatal(err)
 				}
-				checkNativeUnknownPublic(t, c, expected, envelope.SessionDetail)
+				// The publication leaves out every part peasant can't read.
+				readable := c
+				readable.Positions = nil
+				checkNativeUnknownPublic(t, readable, expected, envelope.SessionDetail)
 				if len(publisher.AuthoritativeCalls) != 1 || publisher.AuthoritativeCalls[0].Diagnostics.Partial == nil || !*publisher.AuthoritativeCalls[0].Diagnostics.Partial {
 					t.Fatal("authoritative partial mirror lost")
 				}

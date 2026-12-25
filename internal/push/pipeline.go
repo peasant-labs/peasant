@@ -1169,7 +1169,7 @@ func (p *Pipeline) pushSession(
 
 	// The committed input already pairs current metadata with its hydrated
 	// detail. Apply publication consent without re-reading the active generation.
-	content, err := BuildPublishTranscriptContent(detail, &meta, entries, emit, p.cfg.Push.Fields, input.SessionOrigin)
+	content, err := BuildPublishTranscriptContent(detail, &meta, entries, emit, p.cfg.Push.Fields, input.SessionOrigin, input.UnreadParts)
 	if err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("build structured content: %w: %w", ErrInvalidPublishBody, err)}
 	}
@@ -1315,6 +1315,7 @@ func (p *Pipeline) pushSession(
 			Title:                title,
 			Status:               status,
 			RequiredCapabilities: scan.Required,
+			UnreadParts:          input.UnreadParts,
 		}
 	}
 	// The freshly fetched receiver must advertise every token this payload
@@ -1546,6 +1547,7 @@ func (p *Pipeline) pushSession(
 		Title:                title,
 		Status:               status,
 		RequiredCapabilities: scan.Required,
+		UnreadParts:          input.UnreadParts,
 	}
 }
 

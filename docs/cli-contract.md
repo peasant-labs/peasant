@@ -295,7 +295,7 @@ resolves the names), or a `--collective` confirmation it cannot ask for. Under
 | `sessions search` | `--json` preserves the ranked search payload alongside `warnings`, `empty_code` and `empty_reason`; `--sessions-from`; invocation refusals exit 2 before the store opens |
 | `redact` | `--sessions-from`, with `warnings` in its `--json` document only when a review document left sessions out |
 | `sessions review` | `--sessions-from`, `--json` with `warnings` |
-| `village push` | `--json` with `warnings`, `empty_code` and `empty_reason`; `-y`; `--sessions-from`, with a per-session `plan` (below) |
+| `village push` | `--json` with `warnings`, `empty_code` and `empty_reason`, and `unread_parts` on a session whose upload leaves out parts Peasant can't read; `-y`; `--sessions-from`, with a per-session `plan` (below) |
 | `village share` | `--json` with `warnings`, `empty_code` and `empty_reason`; `-y`; `--sessions-from`; `--dry-run` |
 | `upgrade` | `-y` |
 
@@ -303,5 +303,9 @@ resolves the names), or a `--collective` confirmation it cannot ask for. Under
 Each row carries `facets`, an array that is `[]` when no workflow facet holds.
 `sessions list` refuses an unknown `--has` value or an impossible turn bound with
 exit status 2 before it opens the store.
+
+Every `export` command redacts what it writes. With `--unredacted` it writes the full text and one
+stderr line that says so.
+
 `export annotations`, `annotate prune` and `annotate sample` still take
 `--session-from-file`, a path only.

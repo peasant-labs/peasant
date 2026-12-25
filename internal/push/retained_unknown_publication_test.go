@@ -29,27 +29,24 @@ type retainedPublicationCase struct {
 	Kind               string `yaml:"kind"`
 	Namespace          string `yaml:"namespace"`
 	ExpectedReason     string `yaml:"expectedReason"`
-	ExpectedKind       string `yaml:"expectedKind"`
-	ExpectedNamespace  string `yaml:"expectedNamespace"`
 	Managed            bool   `yaml:"managed"`
 	Earlier            bool   `yaml:"earlier"`
+	Attached           bool   `yaml:"attached"`
 	Name               string `yaml:"name"`
 	Payload            string `yaml:"payload"`
-	Expected           string `yaml:"expected"`
 	Pointer            string `yaml:"pointer"`
 	Repeat             int    `yaml:"repeat"`
 	Advertised         bool   `yaml:"advertised"`
 	MissingCoordinates bool   `yaml:"missingCoordinates"`
 	Duplicate          bool   `yaml:"duplicate"`
 	WriteError         bool   `yaml:"writeError"`
-	ImageStrip         bool   `yaml:"imageStrip"`
-	NumberText         string `yaml:"numberText"`
 }
 
-func loadRetainedPublicationCases(t *testing.T) []retainedPublicationCase {
+func loadRetainedPublicationCases(t *testing.T) ([]retainedPublicationCase, []string) {
 	t.Helper()
 	var fixture struct {
-		Cases []retainedPublicationCase `yaml:"cases"`
+		LeftOut []string                  `yaml:"leftOut"`
+		Cases   []retainedPublicationCase `yaml:"cases"`
 	}
 	if err := testutil.DecodeFixtureYAML(retainedPublicationYAML, &fixture); err != nil {
 		t.Fatal(err)
@@ -65,12 +62,27 @@ func loadRetainedPublicationCases(t *testing.T) []retainedPublicationCase {
 	if err := testutil.ValidateRequiredNames(manifest, names, "retained publication"); err != nil {
 		t.Fatal(err)
 	}
-	return fixture.Cases
+	if len(fixture.LeftOut) == 0 {
+		t.Fatal("the fixture names no text that must be left out")
+	}
+	return fixture.Cases, fixture.LeftOut
+}
+
+// requireLeftOut fails when any text of an unread part is in what is sent or
+// shown for review.
+func requireLeftOut(t *testing.T, where string, text []byte, leftOut []string) {
+	t.Helper()
+	for _, value := range leftOut {
+		if bytes.Contains(text, []byte(value)) {
+			t.Errorf("%s still holds %q from a part peasant can't read", where, value)
+		}
+	}
 }
 
 func TestRetainedUnknownPublication(t *testing.T) {
 	t.Parallel()
-	for _, c := range loadRetainedPublicationCases(t) {
+	cases, leftOut := loadRetainedPublicationCases(t)
+	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
 			ctx := context.Background()
 			db := storetest.Open(t)
@@ -79,6 +91,10 @@ func TestRetainedUnknownPublication(t *testing.T) {
 			}
 			built := ppeBuild(t, publishedProvenanceEnvelopeCase{Name: c.Name, Harness: "claude-code", Path: "legacy", Entries: "plain", Stats: "zero"})
 			entries := built.legacyEntries
+			// The capture warning quotes the type name the part gave itself.
+			built.meta.Diagnostics.Warnings = append(built.meta.Diagnostics.Warnings, schema.DiagnosticEntry{
+				Location: "source line 2", ErrorType: string(ingest.ContentCaptureUnknownDataRetained), Message: "kept unread-marker-kind",
+			})
 			// A prior good capture must survive any evidence/write refusal.
 			testutil.SeedReadyPublication(t, db, built.meta, entries)
 			before, err := export.ExportSession(ctx, db, nil, string(ppeSessionID))
@@ -86,14 +102,13 @@ func TestRetainedUnknownPublication(t *testing.T) {
 				t.Fatal(err)
 			}
 			payload := strings.ReplaceAll(c.Payload, "BODY", strings.Repeat("x", c.Repeat))
-			expected := strings.ReplaceAll(c.Expected, "BODY", strings.Repeat("x", c.Repeat))
 			position := ingest.UnknownSourcePosition{Line: 2, JSONPointer: c.Pointer}
 			if !c.MissingCoordinates {
 				position.Public = &ingest.UnknownPublicPosition{SourceRef: "source-0", RecordIndex: 1, Position: 3}
 			}
 			kind, namespace := c.Kind, c.Namespace
 			if kind == "" {
-				kind = "future"
+				kind = "unread-marker-kind"
 			}
 			if namespace == "" {
 				namespace = "record"
@@ -106,7 +121,13 @@ func TestRetainedUnknownPublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			entries = append(entries, carrier)
+			if c.Attached {
+				if err := ingest.AttachRetainedUnknown(&entries[0], []ingest.RetainedUnknown{record}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				entries = append(entries, carrier)
+			}
 			if c.Duplicate {
 				duplicate, err := ingest.RetainedUnknownEntry(ppeSessionID, 2, record)
 				if err != nil {
@@ -170,12 +191,14 @@ func TestRetainedUnknownPublication(t *testing.T) {
 				}
 				return
 			}
-			if detail.Diagnostics == nil || !detail.Diagnostics.Partial || len(detail.RetainedUnknown) != wantRecords || detail.RetainedUnknown[0].Payload != payload {
-				t.Fatalf("export lost retained evidence or partial state: %+v", detail.RetainedUnknown)
+			// The copy on this machine keeps every part.
+			if detail.Diagnostics == nil || !detail.Diagnostics.Partial || len(detail.RetainedUnknown) != wantRecords || !strings.Contains(detail.RetainedUnknown[0].Payload, "unread-marker") {
+				t.Fatalf("the local export lost a part peasant can't read: %+v", detail.RetainedUnknown)
 			}
 			if len(detail.Turns) != 2 || detail.Turns[1].Content != closing {
 				t.Fatal("evidence invented a turn or lost known siblings")
 			}
+			opening := detail.Turns[0].Content
 			engine, err := redact.NewRedactor(redact.Standard, []redact.UserPattern{{ID: "unknown-secret", Category: redact.CategorySecrets, Pattern: "custom-secret", Replacement: "[CUSTOM]"}}, redact.XDGPaths{})
 			if err != nil {
 				t.Fatal(err)
@@ -185,7 +208,13 @@ func TestRetainedUnknownPublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			content, err := push.BuildPublishTranscriptContent(selectedDetail, &selected.Metadata, selected.Entries, publisher.SchemaVersionResp.PushContractVersion, baseTestConfig().Push.Fields, selected.SessionOrigin)
+			if selected.UnreadParts != wantRecords {
+				t.Fatalf("unread parts = %d, want %d", selected.UnreadParts, wantRecords)
+			}
+			if counted, err := push.CountUnreadParts(ctx, db, []string{string(ppeSessionID)}); err != nil || counted != wantRecords {
+				t.Fatalf("the review counts %d unread parts (err=%v), want %d", counted, err, wantRecords)
+			}
+			content, err := push.BuildPublishTranscriptContent(selectedDetail, &selected.Metadata, selected.Entries, publisher.SchemaVersionResp.PushContractVersion, baseTestConfig().Push.Fields, selected.SessionOrigin, selected.UnreadParts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -193,9 +222,12 @@ func TestRetainedUnknownPublication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(c.Expected, "[CUSTOM]") && !strings.Contains(review, "custom-secret") {
-				t.Fatal("consent scanner cannot see the decoded secret")
+			requireLeftOut(t, "the review", []byte(review), leftOut)
+			metadata, err := json.Marshal(selected.Metadata)
+			if err != nil {
+				t.Fatal(err)
 			}
+			requireLeftOut(t, "the published metadata", metadata, leftOut)
 			if !c.Advertised {
 				var capabilities []schema.ContentCapability
 				for _, capability := range schema.AllContentCapabilities {
@@ -205,81 +237,69 @@ func TestRetainedUnknownPublication(t *testing.T) {
 				}
 				publisher.SchemaVersionResp.ContentCapabilities = capabilities
 			}
-			pipeline, err := push.NewPipeline(db, publisher, baseCreds(), baseTestConfig(), nil, push.PipelineConfig{Force: true, Concurrency: 1, FilterSessionIDs: []string{string(ppeSessionID)}}, engine, &bytes.Buffer{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			result, err := pipeline.Run(ctx)
-			if err != nil {
-				t.Fatal(err)
+			run := func(dryRun bool) push.SessionPushResult {
+				t.Helper()
+				pipeline, err := push.NewPipeline(db, publisher, baseCreds(), baseTestConfig(), nil, push.PipelineConfig{Force: true, DryRun: dryRun, Concurrency: 1, FilterSessionIDs: []string{string(ppeSessionID)}}, engine, &bytes.Buffer{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				result, err := pipeline.Run(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(result.Sessions) != 1 {
+					t.Fatalf("one session gave %d results: %+v", len(result.Sessions), result)
+				}
+				return result.Sessions[0]
 			}
 			if !c.Advertised {
-				if len(publisher.Calls) != 0 || result.Errors == 0 {
-					t.Fatalf("receiver silently downgraded: %+v", result)
+				refused := run(false)
+				if len(publisher.Calls) != 0 || refused.Error == nil {
+					t.Fatalf("receiver silently downgraded: %+v", refused)
 				}
-				if c.ExpectedReason == "" || len(result.Sessions) != 1 || result.Sessions[0].Error == nil || !strings.Contains(result.Sessions[0].Error.Error(), c.ExpectedReason) || !strings.Contains(result.Sessions[0].Error.Error(), "retained_unknown_v1") {
+				if c.ExpectedReason == "" || !strings.Contains(refused.Error.Error(), c.ExpectedReason) || !strings.Contains(refused.Error.Error(), "retained_unknown_v1") {
 					t.Fatal("refusal did not identify the missing retained evidence capability")
 				}
 				return
 			}
-			if len(publisher.Calls) != 1 || result.Errors != 0 {
-				t.Fatalf("publish failed: %+v", result)
+			forecast := run(true)
+			if len(publisher.Calls) != 0 || forecast.Error != nil || forecast.UnreadParts != wantRecords {
+				t.Fatalf("the dry run names %d unread parts, want %d: %+v", forecast.UnreadParts, wantRecords, forecast)
 			}
-			if bytes.Contains(publisher.Calls[0].TranscriptBody, []byte("custom-secret")) {
-				t.Fatal("configured secret survived actual uploaded transcript")
-			}
-			private, err := push.RedactEntries(engine, entries)
-			if err != nil {
-				t.Fatal(err)
-			}
-			privateBytes, err := json.Marshal(private)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if bytes.Contains(privateBytes, []byte("custom-secret")) {
-				t.Fatal("private evidence restoration bypassed label redaction")
-			}
-			var envelope schema.TranscriptContent
-			if err := json.Unmarshal(publisher.Calls[0].TranscriptBody, &envelope); err != nil {
-				t.Fatal(err)
-			}
-			uploaded := envelope.SessionDetail.RetainedUnknown[0].Payload
-			if uploaded != expected {
-				t.Fatalf("payload changed or escaped secret leaked: %q", uploaded)
-			}
-			if c.ImageStrip {
-				if len(envelope.SessionDetail.RetainedUnknown) != wantRecords {
-					t.Fatalf("uploaded retained records = %d, want %d", len(envelope.SessionDetail.RetainedUnknown), wantRecords)
+			// The second upload is an update of the session the first published.
+			for upload := range 2 {
+				sent := run(false)
+				if len(publisher.Calls) != upload+1 || len(publisher.AuthoritativeCalls) != upload+1 || sent.Error != nil {
+					t.Fatalf("upload %d failed: %+v", upload, sent)
 				}
-				for i, record := range envelope.SessionDetail.RetainedUnknown {
-					if record.Payload != expected {
-						t.Fatalf("uploaded retained[%d] = %q, want the stripped document %q", i, record.Payload, expected)
-					}
-					if c.NumberText == "" || !strings.Contains(record.Payload, c.NumberText) {
-						t.Fatalf("uploaded retained[%d] %q lost the exact number %q", i, record.Payload, c.NumberText)
-					}
-					for _, token := range []string{`"data"`, `"ref"`, `"mediaType"`, `"media_type"`, "IMAGEBYTES"} {
-						if strings.Contains(record.Payload, token) {
-							t.Fatalf("uploaded retained[%d] still carries %s: %s", i, token, record.Payload)
-						}
-					}
+				if sent.UnreadParts != wantRecords {
+					t.Fatalf("upload %d reports %d unread parts, want %d", upload, sent.UnreadParts, wantRecords)
 				}
-			}
-			last := envelope.SessionDetail.RetainedUnknown[wantRecords-1]
-			if c.ExpectedKind != "" && (last.Kind != c.ExpectedKind || last.Namespace != c.ExpectedNamespace) {
-				t.Fatal("native labels were stripped or changed instead of applying the configured rule")
-			}
-			if last.Pointer != c.Pointer || last.Position != 3 || last.RecordIndex != 1 {
-				t.Fatal("source coordinates changed")
-			}
-			if c.Earlier && (envelope.SessionDetail.RetainedUnknown[0].Position != 0 || len(envelope.SessionDetail.EarlierHistory) != 1) {
-				t.Fatal("earlier history occurrence was lost or reordered")
-			}
-			if len(publisher.AuthoritativeCalls) != 1 {
-				t.Fatal("no authoritative publication")
-			}
-			if publisher.AuthoritativeCalls[0].Diagnostics.Partial == nil || !*publisher.AuthoritativeCalls[0].Diagnostics.Partial {
-				t.Fatal("authoritative metadata lost partial mirror")
+				request, err := json.Marshal(publisher.AuthoritativeCalls[upload])
+				if err != nil {
+					t.Fatal(err)
+				}
+				call := publisher.Calls[upload]
+				requireLeftOut(t, "the uploaded transcript", call.TranscriptBody, leftOut)
+				requireLeftOut(t, "the uploaded metadata", call.MetadataJSON, leftOut)
+				requireLeftOut(t, "the publish request", request, leftOut)
+				var envelope schema.TranscriptContent
+				if err := json.Unmarshal(call.TranscriptBody, &envelope); err != nil {
+					t.Fatal(err)
+				}
+				uploaded := envelope.SessionDetail
+				if len(uploaded.Turns) != 2 || uploaded.Turns[0].Content != opening || uploaded.Turns[1].Content != closing {
+					t.Fatalf("the readable turns changed: %+v", uploaded.Turns)
+				}
+				if c.Earlier && len(uploaded.EarlierHistory) != 1 {
+					t.Fatal("the earlier history section was lost")
+				}
+				if uploaded.Diagnostics == nil || !uploaded.Diagnostics.Partial {
+					t.Fatal("the uploaded transcript does not say it is partial")
+				}
+				if partial := publisher.AuthoritativeCalls[upload].Diagnostics.Partial; partial == nil || !*partial {
+					t.Fatal("authoritative metadata lost partial mirror")
+				}
 			}
 		})
 	}

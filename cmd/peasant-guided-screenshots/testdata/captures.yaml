@@ -612,11 +612,11 @@ pushStates:
   - key: selection
     wantContains: ["selected", "withheld by a branch conflict", "needs ingest", "tab", "project: peasant", "sessions: 2"]
   - key: session-preview
-    wantContains: ["push-current-0001", "<ANTHROPIC_KEY>", "peasant publishes the redacted form"]
+    wantContains: ["push-current-0001", "3 parts peasant can't read", "<ANTHROPIC_KEY>", "peasant publishes the redacted form"]
   - key: consent
-    wantContains: ["metadata", "known patterns", "before it publishes them to peasant online"]
+    wantContains: ["3 parts peasant can't read are left out of what you publish.", "metadata", "known patterns", "before it publishes them to peasant online"]
   - key: receipt
-    wantContains: ["to peasant online.", "nothing is removed from this machine.", "sessions to publish"]
+    wantContains: ["to peasant online.", "3 parts peasant can't read", "nothing is removed from this machine.", "sessions to publish"]
   - key: help
     wantContains: ["keyboard shortcuts", "navigation", "actions", "press ? or esc to close"]
 
@@ -627,6 +627,7 @@ push:
       project: peasant
       startMs: 1700000000000
       redaction: current
+      unreadParts: 3
     - sessionId: push-stale-0002
       harness: opencode
       project: village

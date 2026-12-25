@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { guardReviewMatches, reviewMatches } from '@/lib/share/reviewMatches';
 import { RedactionReview } from '@/lib/ft-ui';
-import { LoaderIcon } from 'lucide-react';
+import { Info, LoaderIcon } from 'lucide-react';
 import type { ShareSession } from '@/lib/share/types';
 import {
   isSelectableRedactionLevel,
@@ -15,6 +15,7 @@ import {
   type RedactionCache,
   type RedactionCacheUpdate,
 } from '@/lib/share/redactionScan';
+import { unreadPartsLine } from '@/lib/share/unreadParts';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
@@ -96,6 +97,8 @@ export function RedactionStep({
     scannedCount,
     failureCount,
     sessionRedactions,
+    sessionUnreadParts,
+    counting,
     scanError,
     runScan,
     isReviewReady,
@@ -128,6 +131,7 @@ export function RedactionStep({
     reviewMatches(session.id, sessionRedactions.get(session.id) ?? []).map((match) => ({ ...match, kept: kept.has(match.id) })),
   ));
   const { matches } = adaptation;
+  const leftOut = unreadPartsLine([...sessionUnreadParts.values()]);
   // A failed scan shows the popup's line, and a reason the line does not say
   // waits behind details, as it does in the popup. A failure no scan can
   // change, such as a session over the size limit, offers no re-scan.
@@ -153,7 +157,7 @@ export function RedactionStep({
   const sessionCount = selectedSessions.length;
   const hasScanFailure = failureCount > 0 || reviewError !== null;
   const hasOnlyFailedEmptyResults = isReady && hasScanFailure && matches.length === 0;
-  const continueDisabled = !isReady || selectedSessions.length === 0 || hasScanFailure;
+  const continueDisabled = !isReady || counting || selectedSessions.length === 0 || hasScanFailure;
   const actionRef = useRef({ continueDisabled, isReviewReady, onNext });
   actionRef.current = { continueDisabled, isReviewReady, onNext };
   const continueReview = useCallback(() => {
@@ -172,14 +176,14 @@ export function RedactionStep({
           ? 'Scanning in progress…'
           : hasScanFailure
             ? canRescan ? 'Re-scan the failed sessions before continuing' : 'Go back and leave out the session that cannot be published'
-            : undefined,
+            : counting ? 'Counting the parts peasant can’t read…' : undefined,
       },
       secondary: isReady && canRescan
         ? { label: 'Re-scan', onClick: () => runScan(true), title: 'Re-run the scan at this level' }
         : undefined,
     });
     return () => onFooterActionsChange(null);
-  }, [canRescan, continueDisabled, continueReview, hasScanFailure, isReady, isScanning, onFooterActionsChange, runScan]);
+  }, [canRescan, continueDisabled, continueReview, counting, hasScanFailure, isReady, isScanning, onFooterActionsChange, runScan]);
 
   return (
     <div className="flex flex-col gap-5">
@@ -237,6 +241,7 @@ export function RedactionStep({
         </section>
       ) : (
         <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>
+          {leftOut && <p className="share-send-fact"><Info aria-hidden="true" /><span>{leftOut}</span></p>}
           <RedactionReview
             className="w-full"
             level={redactionLevel}

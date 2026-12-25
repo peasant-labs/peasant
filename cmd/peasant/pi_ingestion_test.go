@@ -209,7 +209,7 @@ func TestPiHarvestCommonModes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			exported, err := export.ExportSession(context.Background(), db, &ingest.OSFileSystem{}, session.ID.String())
+			exported, err := export.ExportSessionWithOptions(context.Background(), db, &ingest.OSFileSystem{}, session.ID.String(), export.Options{FullText: true})
 			if err != nil {
 				t.Fatal(err)
 			}

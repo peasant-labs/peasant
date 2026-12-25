@@ -1,0 +1,31 @@
+# What the review says about the parts of a session peasant can't read.
+#
+# `sessions` are the answers of GET /api/v1/sessions/{id}: `unread` is how many
+# parts the answer names. A session that cannot be read has no count, so the
+# line says that and never says zero.
+requiredNames: [nothing-unread, one-part, several-parts, parts-over-two-sessions, thousands, answer-refused, answer-not-a-list, one-of-two-refused]
+cases:
+  - name: nothing-unread
+    sessions: [{ status: 200, unread: 0 }]
+    line: null
+  - name: one-part
+    sessions: [{ status: 200, unread: 1 }]
+    line: 1 part peasant can’t read is left out of what you publish.
+  - name: several-parts
+    sessions: [{ status: 200, unread: 3 }]
+    line: 3 parts peasant can’t read are left out of what you publish.
+  - name: parts-over-two-sessions
+    sessions: [{ status: 200, unread: 2 }, { status: 200, unread: 1 }]
+    line: 3 parts peasant can’t read are left out of what you publish.
+  - name: thousands
+    sessions: [{ status: 200, unread: 1200 }]
+    line: 1,200 parts peasant can’t read are left out of what you publish.
+  - name: answer-refused
+    sessions: [{ status: 500, unread: 0 }]
+    line: peasant couldn’t count the parts it can’t read. they are left out of what you publish.
+  - name: answer-not-a-list
+    sessions: [{ status: 200, unread: many }]
+    line: peasant couldn’t count the parts it can’t read. they are left out of what you publish.
+  - name: one-of-two-refused
+    sessions: [{ status: 200, unread: 2 }, { status: 500, unread: 0 }]
+    line: peasant couldn’t count the parts it can’t read. they are left out of what you publish.

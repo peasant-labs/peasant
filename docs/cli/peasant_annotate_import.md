@@ -9,6 +9,10 @@ Import annotations from JSONL files produced by 'peasant export annotations'.
 Each line in the JSONL file must be a valid ExportedAnnotation record.
 Invalid records are skipped with a warning; valid records are imported.
 
+An export hides secrets, emails and username paths, and an import can't
+restore them. To move your own annotations to another machine, export them
+with 'peasant export annotations --unredacted'.
+
 ```
 peasant annotate import [flags]
 ```

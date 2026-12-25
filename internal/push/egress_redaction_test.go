@@ -48,7 +48,7 @@ func TestPushNilRedactorRefusesWithRetained(t *testing.T) {
 	} else if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "ghp_") {
 		t.Fatalf("nil-refusal error carries raw secret bytes: %v", err)
 	}
-	// RedactEntries with nil must refuse when retained carriers are present.
+	// RedactEntries leaves the unread part out, whatever the redactor is.
 	carrier, err := ingest.RetainedUnknownEntry(
 		schema.SessionID("11111111-2222-3333-4444-555555555555"), 1,
 		mustRetainedUnknownPayload(t, `{"type":"future","token":"`+secret+`"}`),
@@ -56,11 +56,12 @@ func TestPushNilRedactorRefusesWithRetained(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := []schema.SessionEntry{carrier}
-	if _, err := push.RedactEntries(nil, entries); err == nil {
-		t.Fatal("RedactEntries(nil) with retained records succeeded; want fail-closed refusal")
-	} else if strings.Contains(err.Error(), secret) {
-		t.Fatalf("RedactEntries nil-refusal error carries raw bytes: %v", err)
+	readable, err := push.RedactEntries(nil, []schema.SessionEntry{carrier})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(readable) != 0 {
+		t.Fatalf("RedactEntries kept a part peasant can't read: %+v", readable)
 	}
 	// Empty retained set with nil still succeeds (nothing to protect).
 	empty := schema.TranscriptContent{
@@ -143,25 +144,15 @@ func TestPushRawNeverUploadsUnredacted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The review exposes the redacted upload to the scanner: any raw-secret
-	// presence is a leak, even alongside the placeholder.
-	if strings.Contains(review, secret) {
-		t.Fatal("review exposes raw secret without redacted upload validation")
+	// The part is left out, not redacted: neither the secret nor its
+	// placeholder is in what the review shows.
+	for _, absent := range []string{secret, "[CUSTOM]"} {
+		if strings.Contains(review, absent) {
+			t.Fatalf("the review still holds %q from a part peasant can't read", absent)
+		}
 	}
-	// Independently redacted expectation: hand-written, never derived from the
-	// production egress path.
-	const want = `{"type":"future","secret":"[CUSTOM]"}`
-	// The upload bytes must not carry the raw secret: marshal through the
-	// production path and assert absence plus exact expectation presence.
-	// BuildPublishTranscriptContent is the committed-input path; here the
-	// validated content already carries redacted entries, so assert on it.
-	for _, record := range content.SessionDetail.RetainedUnknown {
-		if strings.Contains(record.Payload, secret) {
-			t.Fatalf("upload content carries raw secret: %q", record.Payload)
-		}
-		if record.Payload != want {
-			t.Fatalf("upload payload = %q, want independently-redacted %q", record.Payload, want)
-		}
+	if len(content.SessionDetail.RetainedUnknown) != 0 || !strings.Contains(review, closing) {
+		t.Fatal("the review must hold the readable text and no unread part")
 	}
 }
 
