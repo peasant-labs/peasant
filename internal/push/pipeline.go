@@ -569,7 +569,7 @@ func orderForBudget(ctx context.Context, sessions []ingest.PushSessionRow) []ing
 // hook firing in one repository must not report branch conflicts belonging
 // to another one on every commit.
 func NarrowCandidates(sessions []ingest.PushSessionRow, runCfg PipelineConfig) (kept, withheld []ingest.PushSessionRow) {
-	if len(runCfg.FilterSessionIDs) > 0 {
+	if runCfg.FilterSessionIDs != nil {
 		chosen := make(map[string]bool, len(runCfg.FilterSessionIDs))
 		for _, id := range runCfg.FilterSessionIDs {
 			chosen[id] = true
