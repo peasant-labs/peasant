@@ -10,4 +10,5 @@ requiredNames:
   - a project's own page
   - a project's latest prompts only
   - a project whose files could not be read
-  - a project with no sessions
+  - a project whose commits could not be read
+  - a project this computer does not know

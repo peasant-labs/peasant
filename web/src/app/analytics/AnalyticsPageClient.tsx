@@ -75,7 +75,8 @@ export function AnalyticsPageClient() {
     );
   }
 
-  const label = projectHash ? sessions.find((session) => session.projectKey === projectHash)?.projectLabel || projectHash.slice(0, 8) : null;
+  const known = projectHash ? sessions.find((session) => session.projectKey === projectHash) : undefined;
+  const label = projectHash ? known?.projectLabel || projectHash.slice(0, 8) : null;
 
   return (
     <div className="asb-page animate-fade-up" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
@@ -99,7 +100,8 @@ export function AnalyticsPageClient() {
             promptsCut={promptsCut}
             empty={<IngestTeach headline="no sessions indexed for this project yet" />}
           />
-          {promptsFailed && (
+          {/* the server refuses this read for a project it does not know, and the empty page already says that */}
+          {known && promptsFailed && (
             <div className="mt-6 flex flex-col items-start gap-3">
               <FeedbackPanel variant="error">the files edited in this project could not be read.</FeedbackPanel>
               <Button variant="secondary" size="sm" onClick={retry}>try again</Button>

@@ -23,6 +23,7 @@ interface PageCase {
   prompts?: number;
   commits?: number;
   failed?: boolean;
+  commitsFailed?: boolean;
 }
 
 const FIXTURE = 'src/app/analytics/testdata/metrics_page.yaml';
@@ -39,7 +40,10 @@ vi.mock('@/lib/api/map', () => ({
     if (row.failed) throw new Error('refused');
     return { tasks: Array.from({ length: row.prompts ?? 0 }, () => ({ sessionId: 'metrics-0', editedFiles: ['src/api.ts'] })) };
   },
-  fetchReviewChanges: async () => ({ sessions: Array.from({ length: row.sessions ?? 0 }, (_, index) => ({ sessionId: `metrics-${index}`, hasCommitBinding: index < (row.commits ?? 0) })) }),
+  fetchReviewChanges: async () => {
+    if (row.commitsFailed) throw new Error('refused');
+    return { sessions: Array.from({ length: row.sessions ?? 0 }, (_, index) => ({ sessionId: `metrics-${index}`, hasCommitBinding: index < (row.commits ?? 0) })) };
+  },
 }));
 
 const session = (index: number): SessionSummary => ({
