@@ -123,8 +123,8 @@ function PhoneLabel({ children }: { children: string }) {
   return <span className="v2-eyebrow picker-phone-label" aria-hidden>{children}</span>;
 }
 
-/** Coverage cell: the "N of M" count plus a monochrome micro-bar of the
- *  recorded/total ratio — a per-row glance at how much was built on record.
+/** Coverage cell: the "N of M" count plus an amber micro-bar of the
+ *  same ratio: a per-row glance at how much was edited in indexed sessions.
  *  While `pending` (per-project stats still loading), it shows a sized skeleton
  *  rather than "—", so the count + bar never flash empty→value. */
 function CoverageCell({ row, pending }: { row: PickerRow; pending: boolean }) {
@@ -148,9 +148,9 @@ function CoverageCell({ row, pending }: { row: PickerRow; pending: boolean }) {
         <span
           className="block h-1 w-16 border border-rule bg-surface-hover overflow-hidden"
           aria-hidden
-          title={`${pct}% of measured files have an edit captured in a saved AI conversation`}
+          title={`${pct}% of measured files were edited in an indexed session`}
         >
-          <span className="block h-full bg-ink" style={{ width: `${pct}%` }} />
+          <span className="block h-full bg-amber" style={{ width: `${pct}%` }} />
         </span>
       )}
     </span>
@@ -159,13 +159,13 @@ function CoverageCell({ row, pending }: { row: PickerRow; pending: boolean }) {
 
 function CoverageHeader() {
   return (
-    <Tooltip content="recorded files have an edit captured in a saved AI conversation. total files are all files measured in this project.">
+    <Tooltip content="how many of a project's files were edited in an indexed session.">
       <button
         type="button"
-        aria-label="recorded files out of total project files"
+        aria-label="files from sessions, out of all files in the project"
         className="v2-eyebrow flex min-h-6 w-full cursor-help items-center justify-end border-b border-dotted border-ink-4 bg-transparent p-0 text-right focus-mono"
       >
-        recorded files / total files
+        files from sessions
       </button>
     </Tooltip>
   );
@@ -188,8 +188,8 @@ const DEST = {
 
 function coverageAccessibleName(row: PickerRow): string {
   return row.recordedFiles !== null && row.totalFiles !== null && row.totalFiles > 0
-    ? `${row.recordedFiles} recorded ${row.recordedFiles === 1 ? "file" : "files"} out of ${row.totalFiles} total ${row.totalFiles === 1 ? "file" : "files"}`
-    : "recorded and total file counts unavailable";
+    ? `${row.recordedFiles} of ${row.totalFiles} ${row.totalFiles === 1 ? "file" : "files"} from sessions`
+    : "file counts unavailable";
 }
 
 export function ProjectPicker({
@@ -246,7 +246,7 @@ export function ProjectPicker({
             <CoverageHeader />
             <span
               className="v2-eyebrow text-right"
-              title="When this project was last worked on in a recorded AI conversation."
+              title="When this project was last worked on in an indexed session."
             >
               last worked
             </span>
@@ -289,7 +289,7 @@ export function ProjectPicker({
                     )}
                   </span>
                   <span className={STAT_CELL} aria-label={coverageAccessibleName(row)}>
-                    <PhoneLabel>recorded</PhoneLabel>
+                    <PhoneLabel>from sessions</PhoneLabel>
                     <CoverageCell row={row} pending={statsPending} />
                   </span>
                   <span className={STAT_CELL}>
@@ -327,7 +327,7 @@ export function ProjectPicker({
                     <span className="block font-mono text-[length:var(--fs-label)] text-ink-3">project identity unavailable</span>
                   </span>
                   <span className={STAT_CELL} aria-label={coverageAccessibleName(row)}>
-                    <PhoneLabel>recorded</PhoneLabel>
+                    <PhoneLabel>from sessions</PhoneLabel>
                     <CoverageCell row={row} pending={statsPending} />
                   </span>
                   <span className={STAT_CELL}>

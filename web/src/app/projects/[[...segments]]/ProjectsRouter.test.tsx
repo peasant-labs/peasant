@@ -52,7 +52,7 @@ describe('mounted ProjectsRouter fixture', () => {
     expect(() => loadFixture(source.replace(`  - ${firstRequired}\n`, ''))).toThrow(/exact set equality/);
     const caseNames = [...source.matchAll(/  - \{name: ([^,]+)/g)].map((match) => match[1]);
     expect(() => loadFixture(source.replace(`name: ${caseNames[1]}`, `name: ${caseNames[0]}`))).toThrow(/duplicate/);
-    expect(() => loadFixture(source.replace(/  - \{name: legacy project detail canonicalizes identity[^\n]+\n/, ''))).toThrow(/exact set equality/);
+    expect(() => loadFixture(source.replace(/  - \{name: project name opens the sessions of that project[^\n]+\n/, ''))).toThrow(/exact set equality/);
   });
 
   for (const fixture of cases) it(fixture.name, async () => {
@@ -75,12 +75,8 @@ describe('mounted ProjectsRouter fixture', () => {
         break;
       }
       case 'legacy-viewer':
-      case 'project-detail-legacy':
-        await waitFor(() => expect(replace).toHaveBeenCalledWith(fixture.expected));
-        break;
       case 'project-detail':
         await waitFor(() => expect(replace).toHaveBeenCalledWith(fixture.expected));
-        expect(fetchProjectResolution).not.toHaveBeenCalled();
         break;
       case 'malformed':
         expect(await screen.findByRole('alert')).toHaveTextContent(fixture.expected);

@@ -181,7 +181,7 @@ async function runStrikeFlow(browser, theme) {
     if (mapResponse?.status() !== 200) throw strikeError('opening the Map project rail', `HTTP status was ${mapResponse?.status() ?? 0}`)
     await waitForStrikeSelector(page, '.gmp-root', 'opening the Map project rail')
     const mapConversationReady = await page.waitForFunction(({ sessionId, title }) => {
-      const link = [...document.querySelectorAll('a')].find((candidate) => candidate.getAttribute('aria-label') === `Open the conversation ${sessionId}`)
+      const link = [...document.querySelectorAll('a')].find((candidate) => candidate.getAttribute('aria-label') === `Open the session ${sessionId}`)
       if (link) link.scrollIntoView({ block: 'center' })
       return !!link && link.textContent?.includes(title)
     }, { timeout: 15000 }, { sessionId: STRIKE.sessionId, title: STRIKE.mapConversationTitle }).catch(() => null)
@@ -189,7 +189,7 @@ async function runStrikeFlow(browser, theme) {
     captures.push(await captureStrikeSurface(page, theme, 'map-conversation', '.gmp-root'))
 
     const clickedMapConversation = await page.evaluate((sessionId) => {
-      const link = [...document.querySelectorAll('a')].find((candidate) => candidate.getAttribute('aria-label') === `Open the conversation ${sessionId}`)
+      const link = [...document.querySelectorAll('a')].find((candidate) => candidate.getAttribute('aria-label') === `Open the session ${sessionId}`)
       if (!link) return false
       link.click()
       return true
@@ -238,7 +238,7 @@ async function runStrikeFlow(browser, theme) {
     if (!selectedNode) throw strikeError('selecting a Map code area', 'the internal navigator row was unavailable')
     await waitForStrikeSelector(page, '[aria-label="Clear node selection"]', 'selecting a Map code area')
     const commitIdentity = await page.waitForFunction(({ hash, subject, sessionId, title, markPath }) => {
-      const group = [...document.querySelectorAll('ul')].find((candidate) => candidate.getAttribute('aria-label') === `Conversations behind commit ${subject}`)
+      const group = [...document.querySelectorAll('ul')].find((candidate) => candidate.getAttribute('aria-label') === `Sessions behind commit ${subject}`)
       const link = [...(group?.querySelectorAll('a') ?? [])].find((candidate) => candidate.getAttribute('href')?.includes(sessionId))
       const mark = link?.querySelector('.brand[data-brand="strike"]')
       if (link) link.scrollIntoView({ block: 'center' })

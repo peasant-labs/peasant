@@ -14,6 +14,7 @@ import { PublishProvider } from '@/contexts/PublishContext';
 import { WebSocketProvider } from '@/contexts/WebSocketContext';
 import { ConnectionFaultNotice } from '@/components/ConnectionFaultNotice';
 import { SessionDetailV2 } from './SessionDetailV2';
+import unknownSessionSource from './testdata/unknown_session.yaml?raw';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { MAX_FRAME_BYTES } from '@/lib/faults';
 import { parseStrictYAML, requireRecord } from '@/test/strictYaml';
@@ -111,7 +112,34 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   globalThis.WebSocket = originalWebSocket;
+});
+
+type UnknownSessionCase = { name: string; status: number; shows: string[]; hides: string[]; links: Record<string, string> };
+const unknownSession = parseStrictYAML(
+  unknownSessionSource,
+  'unknown session',
+) as { requiredNames: string[]; channelMessage: string; cases: UnknownSessionCase[] };
+
+describe('a session address whose detail never arrives', () => {
+  it('runs every required case', () => {
+    expect(unknownSession.cases.map((entry) => entry.name)).toEqual(unknownSession.requiredNames);
+  });
+
+  it.each(unknownSession.cases)('$name', async ({ status, shows, hides, links }) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status })));
+    render(transcriptSurface());
+    const ws = MockWebSocket.latest();
+    await act(async () => ws.simulateOpen());
+    await act(async () => {
+      ws.simulateMessage({ type: 'error', topic: 'session_detail', id: SESSION_ID, message: unknownSession.channelMessage });
+    });
+    await screen.findByText(shows[0]);
+    for (const text of shows) expect(document.body).toHaveTextContent(text);
+    for (const text of hides) expect(document.body).not.toHaveTextContent(text);
+    for (const [name, href] of Object.entries(links)) expect(screen.getByRole('link', { name })).toHaveAttribute('href', href);
+  });
 });
 
 describe('transcript surface fault placement', () => {
@@ -140,6 +168,7 @@ describe('transcript surface fault placement', () => {
   });
 
   it('session_detail channel fault shows transcript unavailable with its message and a retry', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })));
     render(transcriptSurface());
 
     const ws = MockWebSocket.latest();
@@ -154,7 +183,7 @@ describe('transcript surface fault placement', () => {
       });
     });
 
-    expect(screen.getByText('transcript unavailable')).toBeInTheDocument();
+    expect(await screen.findByText('transcript unavailable')).toBeInTheDocument();
     expect(screen.getByText(/session detail is unavailable/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'try again' })).toBeInTheDocument();
     // A channel fault is local; the provider-wide banner stays silent.

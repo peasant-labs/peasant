@@ -142,7 +142,7 @@ describe('the turn count a session list prints', () => {
           nowMs={Date.parse('2026-08-12T15:00:00.000Z')}
         />,
       );
-      const link = screen.getByRole('link', { name: 'Open the conversation count-r1' });
+      const link = screen.getByRole('link', { name: 'Open the session count-r1' });
       const facts = [...link.querySelectorAll('span > span')].map((fact) => fact.textContent?.trim() ?? '');
       expect(facts).toContain(turnsLabel(row.want));
       if (row.notPrinted != null) expect(facts).not.toContain(turnsLabel(row.turnCount));

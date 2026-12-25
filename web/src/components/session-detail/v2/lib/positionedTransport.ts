@@ -279,6 +279,20 @@ if (typeof window !== 'undefined') {
   primePositionedBootRead(window.location.pathname, window.location.search);
 }
 
+/** The query keys an opening read sends with fixed values. */
+const OPENING_KEYS: ReadonlySet<string> = new Set(['v', 'partition', 'page']);
+
+/**
+ * An opening read names nothing but the session, so a 400 refuses the id
+ * itself: no session here can have it. That is the same answer as a session
+ * this computer does not hold, which the reader knows as 404. A read that names
+ * a turn or a revision keeps its own answer.
+ */
+function refusedIdAsMissing(response: PositionedHostResponse, query: URLSearchParams | undefined): PositionedHostResponse {
+  const opening = [...(query?.keys() ?? [])].every((key) => OPENING_KEYS.has(key));
+  return response.status === 400 && opening ? { ...response, status: 404 } : response;
+}
+
 /**
  * HTTP-only positioned read transport for Peasant's local v=2 transcript API.
  * Response validation, status interpretation (200/400/404/409/410/503), and
@@ -329,8 +343,8 @@ export function peasantPositionedTransport(
 
   let prefetchedSegment0: Promise<PositionedHostResponse> | null = null;
 
-  function request(path: string, method: string, signal: AbortSignal, query?: URLSearchParams): Promise<PositionedHostResponse> {
-    return fetchPositioned(fetchFn, apiBase, now, path, method, signal, query);
+  async function request(path: string, method: string, signal: AbortSignal, query?: URLSearchParams): Promise<PositionedHostResponse> {
+    return refusedIdAsMissing(await fetchPositioned(fetchFn, apiBase, now, path, method, signal, query), query);
   }
 
   function notifyRowStubs(res: PositionedHostResponse): PositionedHostResponse {

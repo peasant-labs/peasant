@@ -20,6 +20,7 @@ import {
   encodeFilterIntent,
   usePositionedTranscript,
   PositionedLanding,
+  PositionedReadFailureKind,
   PositionedReadStatus,
   TranscriptScrollCause,
   type AdaptTranscriptOptions,
@@ -75,6 +76,7 @@ import { downloadSessionJson } from './lib/downloadSessionJson';
 import { TurnLabelPopover } from './canvas/TurnLabelPopover';
 import { DetectedPullRequests } from './panels/DetectedPullRequests';
 import { useTranscriptPublish } from './publish/useTranscriptPublish';
+import { SessionNotFound } from './SessionNotFound';
 import { SessionNotIndexed } from './SessionNotIndexed';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
@@ -886,7 +888,13 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     && directoryTotalSegments === 0,
   );
 
-  if (!detail && detailFault && !hasPositionedRows) {
+  if (!detail && !hasPositionedRows && positionedFailure?.kind === PositionedReadFailureKind.Denied) {
+    return <SessionNotFound projectHash={projectHash} crumbs={breadcrumb} />;
+  }
+
+  // The transcript read tells a missing session from a failed one, so the
+  // channel's error waits for that answer.
+  if (!detail && detailFault && !hasPositionedRows && positionedStatus !== PositionedReadStatus.Loading) {
     return (
       <div className="asb-page">
         <FeedbackPanel variant="error" title="transcript unavailable">
