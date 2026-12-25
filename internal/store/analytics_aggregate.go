@@ -104,7 +104,11 @@ func ComputeProjectAnalytics(sessions []AnalyticsSession) schema.ProjectAnalytic
 		weekDuration[week] += session.DurationMinutes
 
 		durationValues = append(durationValues, session.DurationMinutes)
-		tokenValues = append(tokenValues, float64(session.TotalTokens))
+		// A session without a stored count reads as 0 here. It must not lower
+		// the usual figure.
+		if session.TotalTokens > 0 {
+			tokenValues = append(tokenValues, float64(session.TotalTokens))
+		}
 		turnValues = append(turnValues, float64(session.TurnCount))
 		toolValues = append(toolValues, float64(session.ToolCalls))
 
@@ -192,6 +196,8 @@ type analyticsGroup struct {
 	lastMs        int64
 	totalCount    int
 	totalProjects int
+	// tokenCount is how many sessions of the whole read have a token count.
+	tokenCount int
 
 	durationLo, durationHi       *float64
 	tokenLo, tokenHi             *float64
@@ -234,7 +240,8 @@ ranked AS (
         b.*,
         COUNT(*) OVER () AS total_count,
         ROW_NUMBER() OVER (ORDER BY b.duration_mins) AS duration_rank,
-        ROW_NUMBER() OVER (ORDER BY b.total_tokens) AS token_rank,
+        SUM(b.total_tokens > 0) OVER () AS token_count,
+        CASE WHEN b.total_tokens > 0 THEN ROW_NUMBER() OVER (PARTITION BY b.total_tokens > 0 ORDER BY b.total_tokens) END AS token_rank,
         ROW_NUMBER() OVER (ORDER BY b.turn_count) AS turn_rank,
         ROW_NUMBER() OVER (ORDER BY b.tool_call_count) AS tool_call_rank
     FROM base b
@@ -252,21 +259,22 @@ SELECT
     MAX(b.total_count) AS total_count,
     MAX(CASE WHEN b.duration_rank = ((b.total_count - 1) * 5 / 10) + 1 THEN b.duration_mins END) AS duration_lo,
     MAX(CASE WHEN b.duration_rank = (((b.total_count - 1) * 5 + 5) / 10) + 1 THEN b.duration_mins END) AS duration_hi,
-    MAX(CASE WHEN b.token_rank = ((b.total_count - 1) * 5 / 10) + 1 THEN b.total_tokens END) AS token_lo,
-    MAX(CASE WHEN b.token_rank = (((b.total_count - 1) * 5 + 5) / 10) + 1 THEN b.total_tokens END) AS token_hi,
+    MAX(CASE WHEN b.token_rank = ((b.token_count - 1) * 5 / 10) + 1 THEN b.total_tokens END) AS token_lo,
+    MAX(CASE WHEN b.token_rank = (((b.token_count - 1) * 5 + 5) / 10) + 1 THEN b.total_tokens END) AS token_hi,
     MAX(CASE WHEN b.turn_rank = ((b.total_count - 1) * 5 / 10) + 1 THEN b.turn_count END) AS turn_lo,
     MAX(CASE WHEN b.turn_rank = (((b.total_count - 1) * 5 + 5) / 10) + 1 THEN b.turn_count END) AS turn_hi,
     MAX(CASE WHEN b.tool_call_rank = ((b.total_count - 1) * 5 / 10) + 1 THEN b.tool_call_count END) AS tool_lo,
     MAX(CASE WHEN b.tool_call_rank = (((b.total_count - 1) * 5 + 5) / 10) + 1 THEN b.tool_call_count END) AS tool_hi,
     MAX(CASE WHEN b.duration_rank = ((b.total_count - 1) * 9 / 10) + 1 THEN b.duration_mins END) AS duration_p90_lo,
     MAX(CASE WHEN b.duration_rank = (((b.total_count - 1) * 9 + 9) / 10) + 1 THEN b.duration_mins END) AS duration_p90_hi,
-    MAX(CASE WHEN b.token_rank = ((b.total_count - 1) * 9 / 10) + 1 THEN b.total_tokens END) AS token_p90_lo,
-    MAX(CASE WHEN b.token_rank = (((b.total_count - 1) * 9 + 9) / 10) + 1 THEN b.total_tokens END) AS token_p90_hi,
+    MAX(CASE WHEN b.token_rank = ((b.token_count - 1) * 9 / 10) + 1 THEN b.total_tokens END) AS token_p90_lo,
+    MAX(CASE WHEN b.token_rank = (((b.token_count - 1) * 9 + 9) / 10) + 1 THEN b.total_tokens END) AS token_p90_hi,
     MAX(CASE WHEN b.turn_rank = ((b.total_count - 1) * 9 / 10) + 1 THEN b.turn_count END) AS turn_p90_lo,
     MAX(CASE WHEN b.turn_rank = (((b.total_count - 1) * 9 + 9) / 10) + 1 THEN b.turn_count END) AS turn_p90_hi,
     MAX(CASE WHEN b.tool_call_rank = ((b.total_count - 1) * 9 / 10) + 1 THEN b.tool_call_count END) AS tool_p90_lo,
     MAX(CASE WHEN b.tool_call_rank = (((b.total_count - 1) * 9 + 9) / 10) + 1 THEN b.tool_call_count END) AS tool_p90_hi,
-    (SELECT COUNT(DISTINCT project_hash) FROM base) AS total_projects
+    (SELECT COUNT(DISTINCT project_hash) FROM base) AS total_projects,
+    MAX(b.token_count) AS token_count
 FROM ranked b
 GROUP BY week, b.outcome`
 
@@ -303,6 +311,7 @@ GROUP BY week, b.outcome`
 			toolP90Lo:     nullableFloat(stmt, 24),
 			toolP90Hi:     nullableFloat(stmt, 25),
 			totalProjects: stmt.ColumnInt(26),
+			tokenCount:    stmt.ColumnInt(27),
 		})
 		return nil
 	}})
@@ -326,7 +335,7 @@ func foldAnalyticsGroups(groups []analyticsGroup) schema.ProjectAnalytics {
 	weeks := map[string]*weekAccumulator{}
 	var firstMs, lastMs int64
 	firstSet := false
-	var totalCount, totalProjects int
+	var totalCount, totalProjects, tokenCount int
 	var outcome schema.OutcomeDistribution
 	var tokenLo, tokenHi, durationLo, durationHi, turnLo, turnHi, toolLo, toolHi *float64
 	var tokenP90Lo, tokenP90Hi, durationP90Lo, durationP90Hi, turnP90Lo, turnP90Hi, toolP90Lo, toolP90Hi *float64
@@ -336,6 +345,7 @@ func foldAnalyticsGroups(groups []analyticsGroup) schema.ProjectAnalytics {
 	for _, group := range groups {
 		totalCount = group.totalCount
 		totalProjects = group.totalProjects
+		tokenCount = group.tokenCount
 		if !firstSet || group.firstMs < firstMs {
 			firstMs = group.firstMs
 		}
@@ -389,7 +399,7 @@ func foldAnalyticsGroups(groups []analyticsGroup) schema.ProjectAnalytics {
 	analytics.OutcomeDistribution = outcome
 	analytics.SessionStats = schema.AnalyticsSessionStats{
 		DurationMins:  schema.MedianP90{Count: totalCount, Median: percentileCandidate(durationLo, durationHi, totalCount, 0.5), P90: percentileCandidate(durationP90Lo, durationP90Hi, totalCount, 0.9)},
-		TotalTokens:   schema.MedianP90{Count: totalCount, Median: percentileCandidate(tokenLo, tokenHi, totalCount, 0.5), P90: percentileCandidate(tokenP90Lo, tokenP90Hi, totalCount, 0.9)},
+		TotalTokens:   schema.MedianP90{Count: tokenCount, Median: percentileCandidate(tokenLo, tokenHi, tokenCount, 0.5), P90: percentileCandidate(tokenP90Lo, tokenP90Hi, tokenCount, 0.9)},
 		TurnCount:     schema.MedianP90{Count: totalCount, Median: percentileCandidate(turnLo, turnHi, totalCount, 0.5), P90: percentileCandidate(turnP90Lo, turnP90Hi, totalCount, 0.9)},
 		ToolCallCount: schema.MedianP90{Count: totalCount, Median: percentileCandidate(toolLo, toolHi, totalCount, 0.5), P90: percentileCandidate(toolP90Lo, toolP90Hi, totalCount, 0.9)},
 	}
