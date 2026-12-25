@@ -613,11 +613,11 @@ selectionCaptures:
 
 pushStates:
   - key: needs-ingest
-    wantContains: ["push-incomplete-0004", "needs ingest", "run peasant ingest", "not selected:"]
+    wantContains: ["push-incomplete-0004", "needs indexing", "run `peasant harvest`", "not selected:"]
   - key: start
     wantContains: ["publish to peasant online", "sessions that can be published?", "yes"]
   - key: selection
-    wantContains: ["selected", "withheld by a branch conflict", "needs ingest", "space", "project: peasant", "sessions: 2"]
+    wantContains: ["selected", "withheld by a branch conflict", "needs index", "space", "project: peasant", "sessions: 2"]
   - key: session-preview
     wantContains: ["push-current-0001", "3 parts peasant can't read", "<ANTHROPIC_KEY>", "peasant publishes the redacted form"]
   - key: consent

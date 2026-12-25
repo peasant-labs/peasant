@@ -365,7 +365,7 @@ func leafState(s PushWizardSession) kit.TriState {
 // and the start of its id.
 func sessionRowLabel(s PushWizardSession) string {
 	if s.NeedsIngest {
-		return fmt.Sprintf("needs ingest  %s", shortSessionID(s.Row.SessionID))
+		return fmt.Sprintf("needs indexing  %s", shortSessionID(s.Row.SessionID))
 	}
 	return fmt.Sprintf("%s  %s  %s",
 		sessionStartText(s.Row), s.Row.ModelHarness, shortSessionID(s.Row.SessionID))
@@ -845,7 +845,7 @@ func (m PushWizardModel) selectionSummary() string {
 		summary += fmt.Sprintf("  -  %d withheld by a branch conflict", withheld)
 	}
 	if needsIngest > 0 {
-		summary += fmt.Sprintf("  -  %d need ingest", needsIngest)
+		summary += fmt.Sprintf("  -  %d need indexing", needsIngest)
 	}
 	return summary
 }
