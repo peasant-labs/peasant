@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Harness } from '@peasant-labs/schema';
@@ -81,6 +81,16 @@ describe('GroupedSessionsSection', () => {
     render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
     expect(await screen.findByRole('cell', { name: new RegExp(`^${harnessName(OWNER.harness)}$`, 'i') })).toBeInTheDocument();
     expect(screen.queryByRole('cell', { name: OWNER.harness })).not.toBeInTheDocument();
+  });
+
+  it('says what went wrong without the request line, and reads the list again', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ error: 'the store is locked by another process' }, { status: 500 }));
+    render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
+    expect(await screen.findByText('the sessions could not be loaded')).toBeInTheDocument();
+    expect(screen.getByText('the store is locked by another process')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('/api/v1/');
+    fireEvent.click(screen.getByRole('button', { name: 'try again' }));
+    expect(await screen.findByText('agent-a1')).toBeInTheDocument();
   });
 
   it('fetches the grouped route and renders its items and counts', async () => {

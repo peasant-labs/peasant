@@ -28,6 +28,7 @@ import { helperGroupStateKey, type ListGeneration } from '@/lib/sessions/listGen
 import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
 import { ArtifactIdentityRole, listedOwner } from '@/lib/identity/artifactIdentity';
 import { ServerText } from '@/components/ServerText';
+import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 
 /**
  * Explicit, host-owned per-member selection.
@@ -299,7 +300,7 @@ function MountedHelperGroup({
       />
       {error !== null && (
         <p role="alert" className="px-3 py-2 text-xs text-danger">
-          <ServerText>{error instanceof Error ? error.message : String(error)}</ServerText>
+          <ServerText>{discoveryErrorMessage(error)}</ServerText>
         </p>
       )}
     </>

@@ -8,6 +8,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { visibleNavSections } from '@/lib/nav/sections';
 import { useServerCapabilities } from '@/contexts/ServerCapabilitiesContext';
 import { fetchGroupedSearchMatches, type SearchHit } from '@/lib/api/grouped';
+import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 import { groupedRowTitle } from '@/components/sessions/GroupedSessionRows';
 import { displayProject } from '@/lib/quality/utils';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
@@ -313,7 +314,7 @@ export function CommandPalette() {
         <ul id={listId} role="listbox" className="max-h-[50vh] overflow-y-auto py-1">
            {searchError !== null && (
              <li role="alert" className="px-3 py-3 text-base leading-relaxed text-danger">
-               <p><ServerText>{searchError instanceof Error ? searchError.message : String(searchError)}</ServerText></p>
+               <p><ServerText>{discoveryErrorMessage(searchError)}</ServerText></p>
                <button
                 type="button"
                 className="mt-3 border border-rule px-3 py-2 font-mono text-sm text-ink focus-mono"

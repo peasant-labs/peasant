@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  Button,
   ColumnAlign,
   FeedbackPanel,
   groupKeysFor,
@@ -28,6 +29,7 @@ import {
 } from '@/lib/api/grouped';
 import { GroupedItemCell, itemKey, itemProjectKeys, type GroupedSelection } from './GroupedSessionRows';
 import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
+import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 import { hasTokenCount, NotRecorded } from '@/lib/sessions/columns';
 import { ServerText } from '@/components/ServerText';
 
@@ -240,9 +242,12 @@ export function GroupedSessionsSection({
 
   if (error !== null) {
     return (
-      <FeedbackPanel variant="error">
-        <ServerText>{error instanceof Error ? error.message : String(error)}</ServerText>
-      </FeedbackPanel>
+      <div className="flex flex-col items-start gap-3">
+        <FeedbackPanel variant="error" title="the sessions could not be loaded" className="w-full">
+          <span className="[overflow-wrap:anywhere]"><ServerText>{discoveryErrorMessage(error)}</ServerText></span>
+        </FeedbackPanel>
+        <Button variant="secondary" size="sm" onClick={refresh}>try again</Button>
+      </div>
     );
   }
 

@@ -190,12 +190,13 @@ describe('CommandPalette', () => {
     let searches = 0;
     fetchMock.mockImplementation(async () => {
       searches += 1;
-      if (searches === 1) throw new Error('the search could not be read');
+      if (searches === 1) return Response.json({ error: 'the search could not be read' }, { status: 500 });
       return Response.json(groupedEnvelope(TEXT_CASE.results));
     });
     open();
     fireEvent.change(screen.getByRole('combobox'), { target: { value: TEXT_CASE.query } });
     expect(await screen.findByRole('alert')).toHaveTextContent('the search could not be read');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('/api/v1/');
     fireEvent.click(screen.getByRole('button', { name: 'try again' }));
     expect(await screen.findByText(TEXT_CASE.shows[0].title)).toBeInTheDocument();
     expect(searches).toBe(2);
