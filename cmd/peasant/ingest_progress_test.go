@@ -1071,7 +1071,10 @@ func TestHarvestInterruptProcess(t *testing.T) {
 	root.SetOut(os.Stdout)
 	root.SetErr(os.Stderr)
 	root.SetArgs(strings.Split(os.Getenv("PEASANT_INTERRUPT_ARGS"), "\n"))
-	os.Exit(exitCodeFor(root.Execute()).Int())
+	if err := root.Execute(); err != nil {
+		os.Exit(exitCodeFor(err).Int())
+	}
+	os.Exit(defaults.ExitOK.Int())
 }
 
 func TestHarvestInterruptMounted(t *testing.T) {

@@ -9,6 +9,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/peasant-labs/peasant/internal/ask"
 )
 
@@ -28,6 +30,19 @@ func stoppable(parent context.Context) (context.Context, context.CancelCauseFunc
 		}
 	}()
 	return ctx, cancel
+}
+
+// runProgram runs a program on the terminal until it ends itself. When ctrl+c
+// from outside or a terminate signal ends it, the error is an
+// *ask.InterruptedError and the model holds no answer.
+func runProgram(ctx context.Context, model tea.Model) (tea.Model, error) {
+	ctx, end := stoppable(ctx)
+	defer end(nil)
+	final, err := tea.NewProgram(model, tea.WithContext(ctx), tea.WithoutSignalHandler()).Run()
+	if cause := context.Cause(ctx); ask.Interrupted(cause) {
+		return final, cause
+	}
+	return final, err
 }
 
 // stopped ends the output of a command a person stopped: one line that says

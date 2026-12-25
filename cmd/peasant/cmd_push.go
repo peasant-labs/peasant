@@ -22,6 +22,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/peasant-labs/peasant/internal/animation"
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/clicontract"
@@ -588,6 +589,9 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						func(sessionIDs []string) (int, error) { return push.CountUnreadParts(ctx, db, sessionIDs) },
 						push.NewLicenseChoice(wizLicenseRun, wizLicenseCfg),
 					)
+					if ask.Interrupted(wizErr) {
+						return stopped(cmd.ErrOrStderr(), wizErr, "nothing was published")
+					}
 					if wizErr != nil {
 						return wizErr
 					}
@@ -2409,8 +2413,10 @@ func pushWizardEnabled(dryRun, jsonOutput, isTTY, nonInteractive, lastGood, expl
 
 // runPushWizard is a thin TTY wrapper over buildPushWizardSessions: it builds the
 // selection-aware session list, runs the interactive BubbleTea program, and
-// returns the session IDs the user confirmed for push (nil if cancelled, empty
-// slice if there was nothing to show).
+// returns the session IDs the user confirmed for push (nil if they did not, empty
+// slice if there was nothing to show). Every session starts out selected, so a
+// selection counts only once the user confirmed it. A picker a signal ended
+// returns an *ask.InterruptedError.
 func runPushWizard(
 	ctx context.Context,
 	db publicationWizardStore,
@@ -2430,17 +2436,16 @@ func runPushWizard(
 		return []string{}, nil
 	}
 
-	p := tea.NewProgram(themedModel(cfg, terminalAnswers(), func(th theme.Theme) tea.Model {
+	finalModel, err := runProgram(ctx, themedModel(cfg, terminalAnswers(), func(th theme.Theme) tea.Model {
 		return push.NewPushWizard(th, wizSessions, turns, license).WithUnreadParts(unread)
 	}))
-	finalModel, err := p.Run()
 	if err != nil {
 		return nil, fmt.Errorf("push wizard: %w", err)
 	}
 
 	result := termtheme.Unwrap(finalModel).(push.PushWizardModel)
-	if result.Quitting() {
-		return nil, nil // user cancelled
+	if !result.Confirmed() {
+		return nil, nil
 	}
 
 	return result.SelectedSessionIDs(), nil
