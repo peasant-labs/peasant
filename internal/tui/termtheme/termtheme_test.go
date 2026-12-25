@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/internal/tui/keymap"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 )
 
@@ -33,13 +34,14 @@ func (r recorder) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		r.size = msg
 	case tea.KeyPressMsg:
 		r.keys += msg.String()
-		if msg.String() == "q" {
+		if action, ok := keymap.Match(keymap.Default(), msg, r); ok && action == keymap.ActionQuit {
 			return r, tea.Quit
 		}
 	}
 	return r, nil
 }
-func (r recorder) View() tea.View { return tea.NewView("the page") }
+func (r recorder) AvailableActions() []keymap.ActionID { return []keymap.ActionID{keymap.ActionQuit} }
+func (r recorder) View() tea.View                      { return tea.NewView("the page") }
 
 // asked is the terminal's side: it reports once that the question arrived.
 type asked struct {
