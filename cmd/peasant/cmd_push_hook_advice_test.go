@@ -230,7 +230,7 @@ func TestPushRun_AScopeTimeoutStaysInTheScopePhase(t *testing.T) {
 
 	// And the narrative that phase selects has to be the scope one.
 	budgetErr := uploadBudgetExceededError(time.Second, run)
-	if !strings.Contains(budgetErr.Error(), "resolving which recorded sessions belong to this repository") {
+	if !strings.Contains(budgetErr.Error(), "resolving which indexed sessions belong to this repository") {
 		t.Errorf("the budget error does not use the scope-phase narrative; got: %v", budgetErr)
 	}
 	if !strings.Contains(budgetErr.Error(), "--repository "+clicommand.ShellQuote(repo)) {

@@ -149,7 +149,7 @@ var _ RecordedDirectories = (*store.Store)(nil)
 func Recorded(ctx context.Context, reader RecordedDirectories, git RepositoryGit) ([]Repository, error) {
 	dirs, err := reader.RecordedDirectories(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read the directories Peasant recorded sessions in: %w", err)
+		return nil, fmt.Errorf("read the directories Peasant has indexed sessions in: %w", err)
 	}
 	// Many sessions share a repository, so the remotes are read once per root.
 	roots := map[string]struct{}{}
@@ -198,7 +198,7 @@ func coveredTarget(rule Rule, path string, recorded []Repository) (Repository, e
 			return repo, nil
 		}
 	}
-	return Repository{}, fmt.Errorf("%s is %w %q; Peasant installs a hook only in a repository it has recorded sessions in", path, ErrNotCovered, rule.ID)
+	return Repository{}, fmt.Errorf("%s is %w %q; Peasant installs a hook only in a repository it has indexed sessions in", path, ErrNotCovered, rule.ID)
 }
 
 // Hooks reads and installs the hooks of a rule's events in one repository.

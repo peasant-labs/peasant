@@ -1633,7 +1633,7 @@ func budgetPhaseNarrative(run pushRun, uploaded, failed, annotationChanges, anno
 	}
 	switch run.phase {
 	case pushPhaseScope:
-		return "the budget expired during local work, before the upload sent anything: resolving which recorded sessions belong to this repository. The waiting-request lookup runs ahead of this budget and cannot draw on it, so peasant online is not where this budget went",
+		return "the budget expired during local work, before the upload sent anything: resolving which indexed sessions belong to this repository. The waiting-request lookup runs ahead of this budget and cannot draw on it, so peasant online is not where this budget went",
 			"while resolving the repository scope",
 			"nothing was sent and nothing was published; nothing local was changed or lost."
 	default:

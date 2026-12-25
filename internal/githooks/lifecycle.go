@@ -869,7 +869,7 @@ func slotWarnings(slot Slot, repo Repository, binding Binding) []Warning {
 			Detail: fmt.Sprintf(
 				"%s also has %d linked worktree(s) (%s), and git runs THIS same hook file for all of them. "+
 					"Committing in any of them triggers an upload, and every one of those uploads is the one pinned here: "+
-					"only %s's own recorded sessions are ever sent, never another worktree's. "+
+					"only %s's own indexed sessions are ever sent, never another worktree's. "+
 					"List them with 'git worktree list'; remove the hook for all of them at once with: %s",
 				repo.Root, len(shared), strings.Join(shared, ", "), repo.Root,
 				UninstallCommandWithBinding(slot.Event, repo.Root, binding)),

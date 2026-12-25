@@ -125,7 +125,7 @@ func TestLifecycle_InstallDisclosesLinkedWorktreesThatShareTheHook(t *testing.T)
 			t.Fatalf("installing from the main worktree must disclose that linked worktrees run it too; warnings: %v",
 				report.Results[0].Warnings)
 		}
-		for _, want := range []string{filepath.Base(linked), "1 linked worktree(s)", "only " + main + "'s own recorded sessions"} {
+		for _, want := range []string{filepath.Base(linked), "1 linked worktree(s)", "only " + main + "'s own indexed sessions"} {
 			if !strings.Contains(warning.Detail, want) {
 				t.Errorf("the disclosure must state %q; got: %s", want, warning.Detail)
 			}
