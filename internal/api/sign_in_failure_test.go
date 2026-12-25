@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/config"
@@ -27,12 +28,20 @@ const (
 	stepNoReason = "no-reason"
 )
 
+const (
+	// credentialsHeld is how long a hold step keeps the credentials lock.
+	credentialsHeld = 10 * time.Millisecond
+	// loginEnds outlasts the longest wait for that lock, on the test's own clock.
+	loginEnds = time.Minute
+)
+
 type signInFailureStep struct {
 	Start  string `yaml:"start"`
 	End    string `yaml:"end"`
 	With   string `yaml:"with"`
 	Before string `yaml:"before"`
 	Read   string `yaml:"read"`
+	Hold   bool   `yaml:"hold"`
 }
 
 // TestSignInFailureIsReportedToTheWaitingPage drives the two mounted handlers
@@ -102,6 +111,20 @@ func (l *endedLogins) run(step signInFailureStep) {
 		}
 	case step.End != "":
 		l.running[step.End] <- step.With
+		// A login that finds the credentials locked retries on a timer. Wait alone
+		// returns at that timer, before the login has ended, so let the time pass.
+		time.Sleep(loginEnds)
+		synctest.Wait()
+	case step.Hold:
+		saved, err := auth.CaptureCredentials(l.t.Context(), l.hs.Config)
+		if err != nil {
+			l.t.Fatal(err)
+		}
+		go func() {
+			if err := saved.WithCurrent(context.Background(), func() error { time.Sleep(credentialsHeld); return nil }); err != nil {
+				l.t.Errorf("hold the credentials lock: %v", err)
+			}
+		}()
 		synctest.Wait()
 	case step.Before != "":
 		l.handler.login = func(context.Context, auth.LoginOptions) (*auth.Credentials, error) {
