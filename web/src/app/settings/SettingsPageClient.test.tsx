@@ -693,6 +693,8 @@ describe('auto-publish rules', () => {
   it('saves a rule with no collective and says only the owner can read what it publishes', async () => {
     const { group, collective, save } = await newRuleForm();
     expect(collective).not.toBeChecked();
+    // the shared checkbox writes its label in small letters; a name people gave keeps theirs
+    expect(within(group).getByText('Acme Platform')).toHaveClass('normal-case');
     expect(group).toHaveTextContent('with none, a new one is private to you, and an update keeps its readers.');
     await save();
     expect(mutations().map(({ body }) => body)).toEqual([{ kind: 'folder', match: '~/work/acme/**', events: ['pre-push'], collectives: [] }]);
