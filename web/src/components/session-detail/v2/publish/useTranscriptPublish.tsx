@@ -71,7 +71,7 @@ type SignIn = 'unknown' | 'signed-in' | 'signed-out' | 'waiting';
 
 /** The sign-in step that failed, as the stopped line names it. */
 const SignInStep = Object.freeze({
-  Check: 'checking whether this computer is signed in',
+  Check: 'checking whether this computer is logged in',
   Start: 'starting the github login',
   Finish: 'finishing the github login',
 } as const);

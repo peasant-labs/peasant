@@ -435,7 +435,7 @@ export function createPublishWorld(fixture, entry, { sessionId, turns }) {
         return { status: 200, json: { publications: [publicationRow(include === 'audience')] } }
       }
       case 'GET /api/v1/village/collectives':
-        if (!signedIn) return refuse(401, 'The Village collectives could not be listed because this computer is not signed in to Village.', 'village_signed_out')
+        if (!signedIn) return refuse(401, 'The Village collectives could not be listed because this computer is not logged in to Village.', 'village_signed_out')
         if (query.get('sessionId') !== sessionId) return refuse(400, 'the collectives read names no session to suggest collectives for')
         if (entry.village === 'unreachable') return refuse(502, 'The Village collectives could not be listed because Village could not be read: connection refused.', 'village_unreachable')
         return {

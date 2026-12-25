@@ -330,11 +330,11 @@ describe('settings page village and projects', () => {
 
   it('keeps the sign-in when logging out fails, and shows why', async () => {
     mountServer({ settings: loadSettingsResponse(), auth: { authenticated: true, username: 'alice-dev' } });
-    serve('POST', '/api/v1/sync/logout', () => answer(500, { error: 'Village sign-out could not remove the stored credential. This computer is still signed in.', code: 'sync_logout_failed' }));
+    serve('POST', '/api/v1/sync/logout', () => answer(500, { error: 'Village logout could not remove the stored credential. This computer is still logged in.', code: 'sync_logout_failed' }));
     await mountPage();
     const row = rowOf('village.connected');
     fireEvent.click(await within(row).findByRole('button', { name: 'log out' }));
-    expect(await within(rowOf('village.connected')).findByRole('alert')).toHaveTextContent('This computer is still signed in.');
+    expect(await within(rowOf('village.connected')).findByRole('alert')).toHaveTextContent('This computer is still logged in.');
     expect(within(rowOf('village.connected')).getByText('@alice-dev')).toBeInTheDocument();
   });
 

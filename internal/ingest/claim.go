@@ -51,7 +51,7 @@ func (p *Pipeline) claimRunSessions(ctx context.Context, logPrefix string, sessi
 		p.reportDiagnostic(DiagnosticEntry{
 			ErrorType:   "local_ownership_claim_failed",
 			Location:    "local ownership claim",
-			Message:     fmt.Sprintf("claiming %d session(s) for the signed-in account failed: %v; the harvested sessions were kept", len(ids), err),
+			Message:     fmt.Sprintf("claiming %d session(s) for the logged-in account failed: %v; the harvested sessions were kept", len(ids), err),
 			Remediation: "Run `peasant user claim` to assign local ownership; re-harvesting stored sessions does not claim them.",
 		})
 	}

@@ -175,10 +175,10 @@ cases:
     audience: with none ticked, only you can read them.
     button: publish
     expectedAdd: []
-    response: {new: 1, errors: 1, sessions: [{status: new}, {status: error, error: the upload was refused; sign in again}]}
+    response: {new: 1, errors: 1, sessions: [{status: new}, {status: error, error: the upload was refused; log in again}]}
     headline: 1 published, 1 failed
     rows: [published, failed]
-    notes: [the upload was refused; sign in again.]
+    notes: [the upload was refused; log in again.]
     online: [{}, null]
     afterwards: 1 of 2 is online. only you can read it until you add a collective.
   - name: held-session-was-not-sent

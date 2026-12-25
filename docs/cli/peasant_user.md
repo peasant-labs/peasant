@@ -7,7 +7,7 @@ Inspect the local owner and claim local sessions
 Inspect this data directory's permanent local owner and its append-only
 claim log.
 
-A claim assigns local sessions and annotations to the signed-in peasant online
+A claim assigns local sessions and annotations to the logged-in peasant online
 account. Claims append a new entry; they never rewrite earlier entries. Pulled
 transcripts and pulled annotations are foreign and are never claimed.
 
@@ -41,6 +41,6 @@ peasant user [flags]
 ### SEE ALSO
 
 * [peasant](peasant.md)	 - Developer observability for AI coding agent sessions
-* [peasant user claim](peasant_user_claim.md)	 - Claim local sessions and annotations for the signed-in account
+* [peasant user claim](peasant_user_claim.md)	 - Claim local sessions and annotations for the logged-in account
 * [peasant user show](peasant_user_show.md)	 - Show the local owner, claim log, and ownership counts
 

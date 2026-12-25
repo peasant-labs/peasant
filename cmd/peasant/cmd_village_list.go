@@ -65,7 +65,7 @@ With --local, --user filters stored owner usernames without credentials or netwo
 --collective instead selects saved per-row viewer disclosures in the selected
 account scope, still offline. Collective values are ORed, then --user intersects.
 Missing or invalidated disclosures never match; stale disclosures keep their
-original date. Signed-out collective filtering explains how to use accountless
+original date. Logged-out collective filtering explains how to use accountless
 inventory instead. Both remote listings show the first page by default; --all
 pages to the end. --limit sets the remote page size only.`,
 		Args: cobra.NoArgs,

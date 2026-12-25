@@ -323,7 +323,7 @@ the server serves the newly built assets before you trust a screenshot or a comp
   alone; the name is its accessible name), the registry's nav sections, then the shortcuts near
   the footer (search on ⌘K, the docs opened in a new tab, then a `collectives` link that opens
   online, the local app's one link to online), and the footer with the account row while this
-  computer is signed in, the settings gear (fairtrade turns the registry's `settings` entry into
+  computer is logged in, the settings gear (fairtrade turns the registry's `settings` entry into
   it) and the theme toggle. Community is hidden; the switcher never lists online or local. A
   settings page keeps that same nav, the gear current; its sections are fairtrade's in-page section bar
   (`SettingsLayout`) in the page body, never sidebar groups. Every page that is not full-bleed

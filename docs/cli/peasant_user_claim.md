@@ -1,10 +1,10 @@
 ## peasant user claim
 
-Claim local sessions and annotations for the signed-in account
+Claim local sessions and annotations for the logged-in account
 
 ### Synopsis
 
-Claim this data directory's local sessions and annotations for the signed-in
+Claim this data directory's local sessions and annotations for the logged-in
 peasant online account.
 
 By default only unclaimed artifacts are claimed. --all is an explicit

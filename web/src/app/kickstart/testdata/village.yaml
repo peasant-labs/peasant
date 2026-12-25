@@ -27,7 +27,7 @@ cases:
       - expectText: [connect to peasant online now?, peasant online]
       - click: "yes"
       - expectCalls: {route: "POST /api/v1/sync/login", count: 1}
-      - expectText: [finish signing in on the page that opened in your browser]
+      - expectText: [finish logging in on the page that opened in your browser]
       # Nothing is recorded while the sign-in is open.
       - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 0}
       - advance: 2100
@@ -95,7 +95,7 @@ cases:
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
       "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: boundary-offer}}}
-      "POST /api/v1/sync/login": {status: 500, body: {error: could not open the browser to sign in}}
+      "POST /api/v1/sync/login": {status: 500, body: {error: could not open the browser to log in}}
     steps:
       - click: "no"
       - click: continue
@@ -104,7 +104,7 @@ cases:
       - click: continue
       - expectText: [log in now to choose a default sharing visibility?]
       - click: "yes"
-      - expectText: [could not open the browser to sign in]
+      - expectText: [could not open the browser to log in]
       # The failed sign-in recorded nothing, so the offer is still the page.
       - expectText: [log in now to choose a default sharing visibility?]
       - expectControl: {role: button, name: "yes", disabled: false}

@@ -1679,9 +1679,9 @@ func (p *OAuthPage) View(width, height int) string {
 		if p.browserErr != nil {
 			b.WriteString(OptionSelected.Render("Could not open your browser automatically."))
 			b.WriteString(TextBg.Render("\n\n"))
-			b.WriteString(DescriptionStyle.Render(fmt.Sprintf("%s\n\nOpen this URL manually to sign out: https://github.com/logout", p.browserErr)))
+			b.WriteString(DescriptionStyle.Render(fmt.Sprintf("%s\n\nOpen this URL manually to log out: https://github.com/logout", p.browserErr)))
 		} else {
-			b.WriteString(OptionSelected.Render("GitHub sign-out page opened in your browser."))
+			b.WriteString(OptionSelected.Render("GitHub logout page opened in your browser."))
 			b.WriteString(TextBg.Render("\n\n"))
 			b.WriteString(DescriptionStyle.Render("Click \"Sign out\" on that page, then press Enter here to continue."))
 		}

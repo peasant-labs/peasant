@@ -8,7 +8,7 @@ Show this data directory's permanent local owner, its newest-first claim
 log, and how many local sessions and annotations carry an owner.
 
 This reads local state only. It needs no peasant online login and makes no
-network request, so a signed-out report is still a successful report. Pass
+network request, so a logged-out report is still a successful report. Pass
 --before with a previous nextBefore value to read an older page.
 
 ```

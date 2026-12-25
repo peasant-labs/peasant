@@ -21,7 +21,7 @@ export function ConnectOffer({ connect, signIn }: { connect: KickstartConnect; s
       <h2 className="ks-title" id={CONNECT_OFFER_PROMPT_ID}>
         {connect.prompt ?? 'connect to peasant online now?'}
       </h2>
-      <p className="ks-help">connecting signs this computer in. it publishes nothing.</p>
+      <p className="ks-help">connecting logs this computer in. it publishes nothing.</p>
       <SignInState signIn={signIn} />
     </section>
   );

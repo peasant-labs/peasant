@@ -62,7 +62,7 @@ func promptSignInClaim(ctx context.Context, creds *auth.Credentials, deps signIn
 	case claimprompt.Unclaimed, claimprompt.All:
 		snapshot, err := deps.capture(ctx)
 		if err != nil {
-			return fmt.Errorf("capture the signed-in account before claiming: %w", err)
+			return fmt.Errorf("capture the logged-in account before claiming: %w", err)
 		}
 		result, err := deps.claim(ctx, snapshot, choice == claimprompt.All)
 		if err != nil {

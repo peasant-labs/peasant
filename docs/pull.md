@@ -481,7 +481,7 @@ per-transcript viewer disclosures for the selected account and normalized Villag
 installation, without network access. Multiple collectives are ORed, then
 `--user` intersects the result. Missing or invalidated disclosures never match;
 stale disclosures retain their original date. Unfiltered `--local` and
-`--local --user` remain accountless. Signed-out collective filtering explains
+`--local --user` remain accountless. Logged-out collective filtering explains
 those alternatives instead of selecting another account's observations.
 
 After independently authorized content succeeds, association metadata is

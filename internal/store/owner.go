@@ -365,7 +365,7 @@ func (s *Store) ClaimArtifacts(ctx context.Context, snapshot auth.CredentialSnap
 	}
 	base, user, err := observationCredentialScope(snapshot)
 	if err != nil {
-		return ClaimResult{}, fmt.Errorf("claim local artifacts: resolve the signed-in account scope: %w", err)
+		return ClaimResult{}, fmt.Errorf("claim local artifacts: resolve the logged-in account scope: %w", err)
 	}
 	username := snapshot.Credentials().Username
 	account := &OwnershipAccount{VillageURL: base, UserID: user}
@@ -487,7 +487,7 @@ func (s *Store) ClaimSessionIDs(ctx context.Context, snapshot auth.CredentialSna
 	}
 	base, user, err := observationCredentialScope(snapshot)
 	if err != nil {
-		return ClaimResult{}, fmt.Errorf("claim harvest sessions: resolve the signed-in account scope: %w", err)
+		return ClaimResult{}, fmt.Errorf("claim harvest sessions: resolve the logged-in account scope: %w", err)
 	}
 	username := snapshot.Credentials().Username
 	account := &OwnershipAccount{VillageURL: base, UserID: user}
@@ -570,7 +570,7 @@ func (s *Store) ClaimAnnotationIDs(ctx context.Context, snapshot auth.Credential
 	}
 	base, user, err := observationCredentialScope(snapshot)
 	if err != nil {
-		return ClaimResult{}, fmt.Errorf("claim local annotations: resolve the signed-in account scope: %w", err)
+		return ClaimResult{}, fmt.Errorf("claim local annotations: resolve the logged-in account scope: %w", err)
 	}
 	username := snapshot.Credentials().Username
 	account := &OwnershipAccount{VillageURL: base, UserID: user}

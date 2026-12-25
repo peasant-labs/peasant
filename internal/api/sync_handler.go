@@ -275,7 +275,7 @@ func (h *syncHandler) handleSyncLogout(w http.ResponseWriter, _ *http.Request) {
 	held := creds != nil || loadErr != nil
 	if err := auth.ClearCredentialsFrom(h.configHome); err != nil {
 		writeAPIError(w, http.StatusInternalServerError,
-			"Village sign-out could not remove the stored credential in internal/api.handleSyncLogout: "+err.Error()+". This computer is still signed in. Fix the permissions of the Peasant config directory, then sign out again.",
+			"Village logout could not remove the stored credential in internal/api.handleSyncLogout: "+err.Error()+". This computer is still logged in. Fix the permissions of the Peasant config directory, then log out again.",
 			"sync_logout_failed")
 		return
 	}

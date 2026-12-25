@@ -468,7 +468,7 @@ sequenceDiagram
 
 ### Log in to Village
 
-Village runs the GitHub sign-in in the browser. Peasant never calls the GitHub API for login.
+Village runs the GitHub login in the browser. Peasant never calls the GitHub API for login.
 Steps 2 and 3 happen in the developer's browser.
 
 ```mermaid
@@ -480,7 +480,7 @@ sequenceDiagram
   participant settings as settings files
   dev->>bin: runs peasant village login (terminal)
   bin->>village: opens the login page (browser)
-  dev->>village: signs in with GitHub (browser)
+  dev->>village: logs in with GitHub (browser)
   village->>bin: redirects to the 127.0.0.1 callback (HTTP)
   bin->>village: exchanges the code for an API key (HTTPS)
   bin->>settings: saves credentials.json (file, mode 0600)
