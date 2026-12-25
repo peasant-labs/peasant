@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Button, FeedbackPanel, ProviderIcon, Skeleton } from '@/lib/ft-ui';
+import { HarnessList } from '@/components/HarnessList';
+import { Button, FeedbackPanel, Skeleton } from '@/lib/ft-ui';
 import { ConflictPane } from '@/components/kickstart/ConflictPane';
 import { StaleNotice } from '@/components/kickstart/StaleNotice';
 import { ScanNotice, ScanProgress, useFinishedScans } from '@/components/kickstart/SelectionStep';
@@ -9,8 +10,6 @@ import { fetchSyncIngestStatus } from '@/lib/kickstart/client';
 import { formatCount } from '@/lib/setup/format';
 import { SETUP_COPY } from '@/lib/setup/copy';
 import { sessionRows, type ForestNode } from '@/lib/setup/forest';
-import { harnessName } from '@/lib/harnessName';
-import { SETUP_HARNESSES } from '@/lib/setup/harnesses';
 import { FIRST_SESSIONS_RAIL_STEP, FIRST_SESSIONS_STEP, SAVED_STEPS } from '@/lib/setup/steps';
 import { kickstartCopy } from '@/lib/kickstart/copy';
 import type { KickstartField } from '@/lib/kickstart/model';
@@ -219,13 +218,7 @@ function NothingFound({ rescan }: { rescan: () => void }) {
       <div className="setup-hero-text">
         <h2 className="setup-h-step">{SETUP_COPY.noSessionsTitle}</h2>
         <p className="setup-lede">{SETUP_COPY.noSessionsBody}</p>
-        <ul className="setup-harnesses">
-          {SETUP_HARNESSES.map((harness) => (
-            <li key={harness}>
-              <ProviderIcon harness={harness} accent /> {harnessName(harness)}
-            </li>
-          ))}
-        </ul>
+        <HarnessList />
         <Button variant="secondary" className="setup-btn" onClick={rescan}>
           scan again
         </Button>

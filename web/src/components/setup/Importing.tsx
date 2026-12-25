@@ -110,6 +110,7 @@ export function Importing({
               aria-valuemin={0}
               aria-valuemax={progress?.total ?? 100}
               aria-valuenow={done ? (progress?.total ?? 100) : progress?.done}
+              data-done={done || undefined}
               data-looking={running && progress === null ? true : undefined}
             >
               <span style={{ transform: `scaleX(${percent / 100})` }} />

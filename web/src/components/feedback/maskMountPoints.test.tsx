@@ -206,6 +206,7 @@ import { TimeStrip } from '@/components/map/TimeStrip';
 import { AnalyticsPageClient } from '@/app/analytics/AnalyticsPageClient';
 import { ChangeTreemap } from '@/app/review/[[...segments]]/ChangeTreemap';
 import { ShareWizardClient } from '@/app/share/ShareWizardClient';
+import { freshVillageAuthReader } from '@/test/freshVillageAuth';
 import VillagePageClient from '@/app/village/VillagePageClient';
 import SettingsPageClient from '@/app/settings/SettingsPageClient';
 import { SettingKeyRow } from '@/components/settings/SettingKeyRow';
@@ -395,10 +396,11 @@ async function renderVillage(collective: string): Promise<HTMLElement> {
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost');
-      if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: false });
+      if (url.pathname === LocalRoute.GetSyncAuth.pattern) return jsonResponse({ authenticated: true });
       return jsonResponse(catalog);
     }),
   );
+  freshVillageAuthReader();
   const { container } = render(<VillagePageClient />);
   await screen.findAllByText(collective);
   return container;

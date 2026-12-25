@@ -13,6 +13,36 @@
   flex: 1;
   min-height: 0;
 }
+/* Logged out: one line and the log in, at the page's own left edge. */
+.village-signed-out {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-4);
+}
+.village-signed-out p {
+  margin: 0;
+  max-width: var(--measure-prose);
+  font-size: var(--fs-body);
+  color: var(--ink-2);
+}
+.village-log-in {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3);
+}
+.village-log-in-failed {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+.village-log-in-failed svg {
+  flex: none;
+  width: var(--ic-md);
+  height: var(--ic-md);
+  margin-top: var(--sp-1);
+  color: var(--danger);
+}
 .village-page-tools {
   display: flex;
   flex-wrap: wrap;

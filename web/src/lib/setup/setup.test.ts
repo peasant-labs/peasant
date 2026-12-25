@@ -5,8 +5,11 @@ import YAML from 'yaml';
 import type { KickstartTree } from '@/lib/kickstart/model';
 import { loadCases, loadModels, loadTrees } from '@/test/fixtures/kickstart';
 import { SETUP_COPY } from './copy';
-import { viewForest, type ForestView } from './forest';
-import { formatElapsed, formatTimeLeft } from './format';
+import { PROVIDER_ACCENT, resolveBrand } from '@/lib/ft-ui';
+import { describeRows, foldedAtFirst, viewForest, type ForestNode } from './forest';
+import { formatAge, formatElapsed, formatTimeLeft } from './format';
+import { markProperty } from './harnessMarks';
+import { LastActive } from './lastActive';
 import { opensFirstSessions, SAVED_STEPS } from './steps';
 
 const PATH = 'src/lib/setup/testdata/setup.yaml';
@@ -14,15 +17,25 @@ const fixture = YAML.parse(readFileSync(resolve(process.cwd(), PATH), 'utf8')) a
   elapsed: { seconds: number; says: string }[];
   timeLeft: { read: number; seconds: number; left: number; says: string | null }[];
   shared: Record<string, keyof typeof SETUP_COPY>;
+  facts: Record<string, string>;
+  ages: { then: string; now: string; says: string }[];
+  folding: { projects: number[]; folded: string[] }[];
   addresses: { raw: string; opens: boolean }[];
 };
+const NOW = new Date('2026-03-10T12:00:00Z');
 const trees = loadTrees() as unknown as Record<string, KickstartTree>;
+
+/** A case that says nothing about the last activity means any time. */
+function viewOf(raw: unknown) {
+  const { lastActive = LastActive.AnyTime.value, ...rest } = raw as { query: string; harness: string | null; byBranch: boolean; lastActive?: string };
+  return { ...rest, lastActive: LastActive.parse(lastActive) };
+}
 
 describe('the rows the first-sessions step draws', () => {
   for (const entry of loadCases(PATH, 'forest')) {
     it(entry.name, () => {
       const { nodes } = trees[entry.tree as string];
-      const drawn = viewForest(nodes, entry.view as unknown as ForestView);
+      const drawn = viewForest(nodes, viewOf(entry.view), NOW);
       if (entry.same === true) {
         expect(drawn).toBe(nodes);
         return;
@@ -46,6 +59,34 @@ describe('the words setup shares with the terminal', () => {
 it('names the saved steps as the server does', () => {
   const setup = loadModels().setup as unknown as { stops: { key: string; title: string }[] };
   expect(SAVED_STEPS.map(({ id, label }) => ({ id, label }))).toEqual(setup.stops.map(({ key, title }) => ({ id: key, label: title })));
+});
+
+it('says what each row holds and when it was last active', () => {
+  const said = describeRows(trees.aged.nodes, NOW).flatMap((node) => (node.facts === undefined ? [] : [[node.id, node.facts]]));
+  expect(Object.fromEntries(said)).toEqual(fixture.facts);
+});
+
+it.each(fixture.ages)('$then read at $now is $says', ({ then, now, says }) => {
+  expect(formatAge(new Date(then), new Date(now))).toBe(says);
+});
+
+it.each(fixture.folding)('projects of $projects sessions open with $folded closed', ({ projects, folded }) => {
+  const nodes = projects.flatMap((held, project) => [
+    { id: `p-${project}`, kind: 'project', state: 'none', label: `p-${project}` },
+    ...Array.from({ length: held }, (_, row) => ({ id: `s-${project}-${row}`, parentId: `p-${project}`, kind: 'session', state: 'none', label: 'a session' })),
+  ]) as unknown as ForestNode[];
+  expect(foldedAtFirst(nodes)).toEqual(folded);
+});
+
+it('refuses a last-active value it does not define', () => {
+  expect(() => LastActive.parse('14')).toThrow('14');
+});
+
+it('colours the mark of every harness fairtrade has a colour for', () => {
+  const css = readFileSync(resolve(process.cwd(), 'src/components/setup/setup.css'), 'utf8');
+  const brands = new Set(Object.keys(PROVIDER_ACCENT).flatMap((harness) => resolveBrand(harness) ?? []));
+  expect(brands.size).toBeGreaterThan(0);
+  for (const brand of brands) expect(css).toContain(`[data-brand='${brand}'] { color: var(${markProperty(brand)}, currentColor); }`);
 });
 
 it.each(fixture.elapsed)('$seconds seconds is $says', ({ seconds, says }) => {

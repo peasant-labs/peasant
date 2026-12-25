@@ -21,8 +21,8 @@ cases:
     guard: 'Object.freeze({id:"village",label:"online",inNav:!0})'
   - name: literal-body-mutation
     mutation: village-body-missing
-    source: 'function body(){return x.jsx("div",{className:"village-page",children:[]})}'
-    guard: '("section",{className:"village-page",hidden:!0,children:['
+    source: 'function out(){return(0,a.jsxs)("div",{className:"village-page",children:[(0,a.jsx)("h1",{children:"x"})]})}function body(){return(0,a.jsxs)("div",{className:"village-page",children:[(0,a.jsx)("div",{className:"village-page-context",children:1})]})}'
+    guard: 'function body(){return(0,a.jsxs)("section",{className:"village-page",hidden:!0,children:[(0,a.jsx)("div",{className:"village-page-context"'
   # The mutant must still parse, or the app fails on a syntax error instead of on the removed behaviour.
   - name: unparsable-mutant-refused
     source: 'async function f(t){let a=await (0,c.yT)(u,{method:"POST",signal:t});if(!o.rHE.safeParse(a.body).success)throw Error("invalid");return a'

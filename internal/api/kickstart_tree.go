@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/schema"
@@ -38,16 +39,23 @@ func kickstartTreeWire(forest onboarding.Forest) (schema.LocalKickstartTree, err
 		if label == "" {
 			label = node.ID
 		}
+		// Group rows and sessions the scan has no time for carry none.
+		var lastActive *time.Time
+		if node.Kind == onboarding.NodeKindSession && !node.Date.IsZero() {
+			at := node.Date.UTC()
+			lastActive = &at
+		}
 		tree.Nodes = append(tree.Nodes, schema.LocalKickstartNode{
-			ID:         node.ID,
-			ParentID:   node.ParentID,
-			Kind:       kind,
-			State:      state,
-			Label:      label,
-			SessionID:  node.SessionID,
-			Harness:    string(node.Harness),
-			ChildCount: node.ChildCount,
-			Locked:     node.Locked,
+			ID:           node.ID,
+			ParentID:     node.ParentID,
+			Kind:         kind,
+			State:        state,
+			Label:        label,
+			SessionID:    node.SessionID,
+			Harness:      string(node.Harness),
+			ChildCount:   node.ChildCount,
+			Locked:       node.Locked,
+			LastActiveAt: lastActive,
 		})
 	}
 	return tree, nil

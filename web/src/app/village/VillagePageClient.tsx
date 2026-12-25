@@ -3,26 +3,46 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { zLocalContributionEvidenceKind, type LocalContributionEvidenceKind } from '@peasant-labs/schema';
 import { VillageObservations } from '@peasant-labs/fairtrade/ui';
-import { Button, Input } from '@/lib/ft-ui';
+import { Button, Input, Skeleton } from '@/lib/ft-ui';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
-import { villageAuthFocusReader } from '@/lib/api/villageAuthFocus';
+import { fetchVillageAuth } from '@/lib/api/settings';
+import { villageAuthFocusReader, type VillageAuthReading } from '@/lib/api/villageAuthFocus';
 import { ObservationController } from '@/lib/village/observations';
 import { presentObservations } from '@/lib/village/presentation';
+import { SignedOut } from './SignedOut';
 import './village.css';
 
+/**
+ * The page of peasant online on this computer. Logged out, it is the way to log in.
+ * While the login is being read nothing is claimed either way. A read that failed
+ * keeps the last answer; with none, the saved observations say what is wrong.
+ */
 export default function VillagePageClient() {
+  const [auth, setAuth] = useState<VillageAuthReading | undefined>(undefined);
+  // The sign-in is read through the one reader the sidebar shares, so one
+  // window focus is at most one read of it however many are mounted.
+  useEffect(() => villageAuthFocusReader().subscribe(reading => setAuth(held => reading ?? held ?? null)), []);
+  const signedOut = auth !== undefined && auth !== null && !auth.authenticated;
+  if (auth !== undefined && !signedOut) return <Observations handle={auth?.username || null} />;
+  return <div className="asb-page"><div className="village-page">
+    <h1 className="iu-page-title page-title">peasant online</h1>
+    {signedOut
+      ? <SignedOut onSignedIn={() => { fetchVillageAuth().then(setAuth, () => setAuth(null)); }} />
+      : <Skeleton label="checking whether you're logged in" avatar={false} lines={2} />}
+  </div></div>;
+}
+
+function Observations({ handle }: {
+  /** The logged-in account's name, so the page names it instead of its id. */
+  handle: string | null;
+}) {
   const [controller] = useState(() => new ObservationController());
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const [view, setView] = useState<'catalog' | 'history'>('catalog');
   const [category, setCategory] = useState<LocalContributionEvidenceKind>('remote-attempts');
   const [filter, setFilter] = useState('');
   const [limit, setLimit] = useState('50');
-  // The signed-in account's name, so the page names it instead of its id.
-  const [handle, setHandle] = useState<string | null>(null);
-  // The sign-in is read through the one reader the sidebar shares, so one
-  // window focus is at most one read of it however many are mounted.
-  useEffect(() => villageAuthFocusReader().subscribe(auth => setHandle(auth?.authenticated && auth.username ? auth.username : null)), []);
   useEffect(() => {
     void controller.load();
     // A return from login/logout elsewhere re-reads only the selected LOCAL projection.

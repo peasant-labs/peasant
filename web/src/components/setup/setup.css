@@ -27,9 +27,9 @@
   padding-block: var(--sp-6) var(--sp-5);
 }
 .setup-mark {
-  font-family: var(--font-display);
-  font-size: var(--fs-body);
-  font-weight: 700;
+  flex: none;
+  width: calc(var(--ic-lg) * 22 / 18);
+  height: calc(var(--ic-lg) * 22 / 18);
   color: var(--amber);
 }
 .setup-exit {
@@ -236,24 +236,6 @@
   aspect-ratio: 13 / 9;
   background-image: url('./pictures/done.webp');
 }
-.setup-harnesses {
-  display: grid;
-  grid-template-columns: repeat(3, auto);
-  justify-content: start;
-  gap: var(--sp-3) var(--sp-5);
-  margin: var(--sp-3) 0 0;
-  padding: 0;
-  list-style: none;
-  font-family: var(--font-mono);
-  font-size: var(--fs-label);
-  color: var(--ink-2);
-}
-.setup-harnesses li {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
 /* Step 1. */
 .setup-opts,
 .setup-rows,
@@ -430,6 +412,7 @@
 /* First sessions. */
 .setup-tools {
   display: flex;
+  align-items: flex-start;
   gap: var(--sp-3);
 }
 .setup-search {
@@ -507,6 +490,49 @@
 .setup-nothing {
   padding-block: var(--sp-5);
 }
+/* The harness of a row in its own colour. The colours come from fairtrade, by name. */
+.setup-tree .brand[data-brand='claude'] { color: var(--setup-mark-claude, currentColor); }
+.setup-tree .brand[data-brand='openai'] { color: var(--setup-mark-openai, currentColor); }
+.setup-tree .brand[data-brand='gemini'] { color: var(--setup-mark-gemini, currentColor); }
+.setup-tree .brand[data-brand='cursor'] { color: var(--setup-mark-cursor, currentColor); }
+.setup-tree .brand[data-brand='opencode'] { color: var(--setup-mark-opencode, currentColor); }
+.setup-tree .brand[data-brand='strike'] { color: var(--setup-mark-strike, currentColor); }
+.setup-tree .brand[data-brand='antigravity'] { color: var(--setup-mark-antigravity, currentColor); }
+.setup-tree .brand[data-brand='pi'] { color: var(--setup-mark-pi, currentColor); }
+.setup-tree .brand[data-brand='grok'] { color: var(--setup-mark-grok, currentColor); }
+.setup-tree .brand[data-brand='devin'] { color: var(--setup-mark-devin, currentColor); }
+.setup-tree .brand[data-brand='cline'] { color: var(--setup-mark-cline, currentColor); }
+.setup-tree .brand[data-brand='kiro'] { color: var(--setup-mark-kiro, currentColor); }
+/* A session's title is its preview button, named so for a screen reader. The box at
+   the end of it says so on screen. */
+.setup-tree .st-node[data-kind='session'] > .st-row .st-title {
+  justify-self: stretch;
+  gap: var(--sp-3);
+}
+.setup-tree .st-node[data-kind='session'] > .st-row .st-title::after {
+  content: 'preview';
+  flex: none;
+  margin-inline-start: auto;
+  padding: 0 var(--sp-3);
+  border: var(--bd-strong);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  line-height: calc(var(--target-min) - 2px);
+  color: var(--ink);
+}
+/* Where a row is one line, what follows the button is as wide in every row, so the buttons line up. */
+@container st (width >= 36rem) {
+  .setup-tree .st-node[data-kind='session'] > .st-row .st-facts {
+    min-width: 17rem;
+  }
+}
+.setup-tree .st-node[data-kind='session'] > .st-row .st-title:hover::after {
+  background: var(--surface-2);
+}
+.setup-tree .st-node[data-kind='session'] > .st-row .st-title[aria-pressed='true']::after {
+  border-color: var(--amber);
+  color: var(--amber);
+}
 .setup-preview {
   position: relative;
   isolation: isolate;
@@ -583,6 +609,9 @@
   background: var(--amber-fill);
   transform-origin: left;
 }
+.setup-bar[data-done] > span {
+  background: var(--success);
+}
 @media (prefers-reduced-motion: no-preference) {
   .setup-bar > span {
     transition: transform var(--dur-3) var(--ease-out);
@@ -644,9 +673,6 @@
   .setup-hero > .setup-picture {
     max-width: 60vw;
   }
-  .setup-harnesses {
-    grid-template-columns: repeat(2, auto);
-  }
   .setup-done-head > .setup-picture {
     display: none;
   }
@@ -702,5 +728,6 @@
   }
   .setup-tools {
     flex-direction: column;
+    align-items: stretch;
   }
 }
