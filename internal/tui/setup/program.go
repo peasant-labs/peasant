@@ -211,7 +211,9 @@ type Program struct {
 	loginURL    string
 	loginCancel context.CancelFunc
 	loginErr    error
-	copied      bool
+	// loginStarted is when the running login began.
+	loginStarted time.Time
+	copied       bool
 
 	scan       onboarding.ScanState
 	scanEpoch  int
@@ -736,6 +738,7 @@ func (p *Program) answerUse(token string) {
 func (p *Program) startLogin() tea.Cmd {
 	ctx, cancel := context.WithCancel(p.deps.Context)
 	p.loginEpoch++
+	p.loginStarted = p.deps.Clock.Now()
 	p.login, p.loginURL, p.loginErr, p.loginCancel, p.copied = true, "", nil, cancel, false
 	epoch, login := p.loginEpoch, p.deps.Login
 	urls := make(chan string, 1)

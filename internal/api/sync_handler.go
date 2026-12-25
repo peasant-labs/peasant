@@ -76,6 +76,12 @@ type syncHandler struct {
 	// too-large refusal without a session of that size.
 	reviewInputCapBytes int
 
+	// signIn is how the last login started here ended.
+	signIn signInFailure
+	// login runs one browser login. Nil runs auth.LoginWith. A test replaces it,
+	// because the real one opens a browser.
+	login func(context.Context, auth.LoginOptions) (*auth.Credentials, error)
+
 	// Ingest state (protected by mu).
 	mu             sync.Mutex
 	ingestStatus   string // "idle", "running", "done", "error"
@@ -240,7 +246,7 @@ func (h *syncHandler) handleSyncAuth(w http.ResponseWriter, _ *http.Request) {
 
 	creds, err := h.credentials()
 	if err != nil || creds == nil || !creds.IsValid() {
-		_ = json.NewEncoder(w).Encode(schema.SyncAuthResponse{Authenticated: false})
+		_ = json.NewEncoder(w).Encode(schema.SyncAuthResponse{LoginFailure: h.signIn.read()})
 		return
 	}
 
@@ -1179,15 +1185,24 @@ func (h *syncHandler) handleSyncLogin(w http.ResponseWriter, _ *http.Request) {
 	// one that could not start is reported here, not to a page that polls until
 	// its own wait ends.
 	started, failed := make(chan struct{}), make(chan error, 1)
+	login, run := h.signIn.begin(), h.login
+	if run == nil {
+		run = auth.LoginWith
+	}
 	go func() {
 		// The login carries its own wait, and its error log goes to this
 		// server's state directory.
-		if _, loginErr := auth.LoginWith(context.Background(), auth.LoginOptions{
+		ready := false
+		if _, loginErr := run(context.Background(), auth.LoginOptions{
 			VillageURL: villageURL, ConfigHome: h.configHome, StateHome: h.stateHome,
-			OnReady: func() { close(started) },
+			OnReady: func() { ready = true; close(started) },
 		}); loginErr != nil {
 			slog.Error("village login failed", "err", loginErr)
-			failed <- loginErr
+			if !ready {
+				failed <- loginErr
+				return
+			}
+			h.signIn.end(login, loginErr)
 		}
 	}()
 	select {

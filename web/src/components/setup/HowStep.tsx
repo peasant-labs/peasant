@@ -63,7 +63,7 @@ export function HowStep({
                       <CircleAlert aria-hidden="true" /> {SETUP_COPY.logInUnfinished} <ServerText>{signIn.failure}</ServerText>
                     </span>
                   ) : online && signIn.waiting ? (
-                    <span role="status">finish logging in on the page that opened in your browser.</span>
+                    <span role="status">finish logging in on the page that opened in your browser.{signIn.slow && ` ${SETUP_COPY.logInSlow}`}</span>
                   ) : !online && selected && connected ? (
                     SETUP_COPY.stillLoggedIn
                   ) : (

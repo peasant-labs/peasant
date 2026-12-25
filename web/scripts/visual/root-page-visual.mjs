@@ -289,7 +289,7 @@ async function installRoutes(page, { answers, summary, diagnostics }) {
       const ids = (url.searchParams.get('sessionIds') ?? '').split(',').filter(Boolean)
       const rows = ids.map((id) => answers.publications.get(id)).filter(Boolean).map(({ audience: count, ...row }) => (
         audience && row.state === 'published'
-          ? { ...row, audience: Array.from({ length: count }, (_, n) => ({ collectiveId: `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`, name: `collective ${n + 1}`, status: 'approved' })) }
+          ? { ...row, public: false, audience: Array.from({ length: count }, (_, n) => ({ collectiveId: `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`, name: `collective ${n + 1}`, status: 'approved' })) }
           : row
       ))
       return respond(json({ publications: rows }))

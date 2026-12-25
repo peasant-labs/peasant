@@ -12,6 +12,7 @@
 #                   shared with platform
 #   villageShares   shares the transcript's owner made on Village since, by
 #                   collective alias and status
+#   villagePublic   the transcript's owner made it public on Village since
 #   failedAttempt   sessions with a failed publish attempt recorded after the
 #                   publish
 #   signedOut       the computer holds no Village credential when it reads
@@ -21,7 +22,8 @@
 #   expect          the status and error code, or each returned row in order:
 #                   its state, outsideSelection, whether it names its
 #                   transcript and a failed attempt, and its audience
-#                   (omitted when not requested; {} for none)
+#                   (omitted when not requested; {} for none) with whether it
+#                   is public
 requiredNames:
   - outside-selection-is-returned
   - inside-selection-unpublished
@@ -30,6 +32,8 @@ requiredNames:
   - failed-attempt-is-reported
   - audience-lists-live-shares-only
   - audience-is-an-empty-list
+  - a-public-transcript-in-no-collective
+  - a-public-transcript-in-a-collective
   - audience-of-a-deleted-transcript
   - audience-needs-village
   - session-ids-required
@@ -87,7 +91,7 @@ cases:
     expect:
       status: 200
       rows:
-        - {session: inside, state: published, outsideSelection: false, transcript: true, audience: {platform: approved, review: pending}}
+        - {session: inside, state: published, outsideSelection: false, transcript: true, audience: {platform: approved, review: pending}, public: false}
         - {session: outside, state: unpublished, outsideSelection: true}
 
   - name: audience-is-an-empty-list
@@ -97,7 +101,26 @@ cases:
     expect:
       status: 200
       rows:
-        - {session: inside, state: published, outsideSelection: false, transcript: true, audience: {}}
+        - {session: inside, state: published, outsideSelection: false, transcript: true, audience: {}, public: false}
+
+  - name: a-public-transcript-in-no-collective
+    published: [inside]
+    villageShares: {platform: retracted}
+    villagePublic: true
+    query: {sessionIds: "inside", include: audience}
+    expect:
+      status: 200
+      rows:
+        - {session: inside, state: published, outsideSelection: false, transcript: true, audience: {}, public: true}
+
+  - name: a-public-transcript-in-a-collective
+    published: [inside]
+    villagePublic: true
+    query: {sessionIds: "inside", include: audience}
+    expect:
+      status: 200
+      rows:
+        - {session: inside, state: published, outsideSelection: false, transcript: true, audience: {platform: approved}, public: true}
 
   - name: audience-of-a-deleted-transcript
     published: [inside]

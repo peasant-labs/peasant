@@ -5,7 +5,8 @@
 # online is what peasant online then holds: per session its collectives and their
 # share status, or null for a session that is not online. readers is what "who can
 # read it" lists from that, as "collective: line", and afterwards its one line when
-# it lists none; with neither, nothing is online and the part is gone. retry is the
+# it lists none, or its line under them; with neither, nothing is online and the part
+# is gone. public says which sessions peasant online has as public. retry is the
 # refusal the second try gets.
 requiredNames:
   - none-ticked-is-private
@@ -21,6 +22,9 @@ requiredNames:
   - failure-names-its-reason
   - held-session-was-not-sent
   - nothing-new
+  - an-update-of-a-public-session
+  - public-and-in-a-collective
+  - only-some-are-public
   - refused-request
   - lost-connection
 collectives:
@@ -195,7 +199,44 @@ cases:
     headline: 1 already up to date
     rows: [already up to date]
     online: [{}]
-    afterwards: it is in no collective. who else can read it isn't known here.
+    afterwards: only you can read it until you add a collective.
+  - name: an-update-of-a-public-session
+    statuses: [updated]
+    tick: []
+    audience: who can read it now stays the same.
+    button: publish
+    expectedAdd: []
+    response: {updated: 1, sessions: [{status: updated}]}
+    headline: 1 published
+    rows: [updated]
+    online: [{}]
+    public: [true]
+    afterwards: it is public, so anyone can read it.
+  - name: public-and-in-a-collective
+    statuses: [updated]
+    tick: []
+    audience: who can read it now stays the same.
+    button: publish
+    expectedAdd: []
+    response: {updated: 1, sessions: [{status: updated}]}
+    headline: 1 published
+    rows: [updated]
+    online: [{Acme Platform: approved}]
+    public: [true]
+    readers: ['Acme Platform: can read']
+    afterwards: it is public, so anyone can read it.
+  - name: only-some-are-public
+    statuses: [updated, new]
+    tick: []
+    audience: with none ticked, only you can read the new ones. an update keeps its readers.
+    button: publish
+    expectedAdd: []
+    response: {new: 1, updated: 1, sessions: [{status: updated}, {status: new}]}
+    headline: 2 published
+    rows: [updated, published]
+    online: [{}, {}]
+    public: [true, false]
+    afterwards: 1 of 2 is public, so anyone can read it. only you can read the rest.
   - name: refused-request
     statuses: [new]
     tick: []

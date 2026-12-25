@@ -3,15 +3,16 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { fetchVillageAuth } from './publishing';
-import { watchVillageSignIn, type SignInWatch } from './villageSignIn';
+import { AllSyncLoginFailures } from '@peasant-labs/schema';
+import { SIGN_IN_FAILURE_WORDS, watchVillageSignIn } from './villageSignIn';
 
 vi.mock('./publishing', () => ({ fetchVillageAuth: vi.fn() }));
 
-interface Step { advance?: number; stop?: true; checks: number; outcome?: SignInWatch }
+interface Step { advance?: number; stop?: true; checks: number; outcome?: string }
 interface Case {
   name: string;
   options: { pollMs?: number; timeoutMs?: number; checkNow?: boolean };
-  answers: ({ authenticated: boolean } | { fail: true })[];
+  answers: ({ authenticated: boolean; loginFailure?: string } | { fail: true })[];
   steps: Step[];
 }
 
@@ -35,6 +36,12 @@ describe('waiting for the browser sign-in', () => {
     expect(fixture.cases.map((row) => row.name).sort()).toEqual([...fixture.requiredNames].sort());
   });
 
+  it('ends with every reason the server can give, each in its own words', () => {
+    const ends = fixture.cases.flatMap((row) => row.steps.map((step) => step.outcome));
+    for (const reason of AllSyncLoginFailures) expect(ends).toContain(reason);
+    expect(new Set(Object.values(SIGN_IN_FAILURE_WORDS)).size).toBe(AllSyncLoginFailures.length);
+  });
+
   for (const row of fixture.cases) {
     it(row.name, async () => {
       let asked = 0;
@@ -42,12 +49,12 @@ describe('waiting for the browser sign-in', () => {
         const answer = row.answers[Math.min(asked, row.answers.length - 1)];
         asked += 1;
         if ('fail' in answer) throw new Error('the check could not be made');
-        return { authenticated: answer.authenticated } as Awaited<ReturnType<typeof fetchVillageAuth>>;
+        return answer as Awaited<ReturnType<typeof fetchVillageAuth>>;
       });
       const stop = new AbortController();
-      let outcome: SignInWatch | undefined;
+      let outcome: string | undefined;
       void watchVillageSignIn({ ...row.options, signal: stop.signal }).then((result) => {
-        outcome = result;
+        outcome = result.signedIn ? 'signed-in' : result.failure ?? 'stopped';
       });
       for (const [position, step] of row.steps.entries()) {
         if (step.stop) stop.abort();

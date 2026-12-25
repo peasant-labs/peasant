@@ -89,6 +89,13 @@ export interface BarModel {
   collectives?: number;
   newTurns?: number;
   collective?: string;
+  visibility?: 'public' | 'private';
+}
+
+/** Whether a published transcript is public, or undefined when it was not read. */
+export function visibilityOf(publication: LocalPublication | null): 'public' | 'private' | undefined {
+  if (publication?.public === undefined) return undefined;
+  return publication.public ? 'public' : 'private';
 }
 
 /**
@@ -109,9 +116,7 @@ export function barModel(options: {
   const { publication, audienceKnown, newTurns, publishingTo } = options;
   if (publishingTo !== undefined) return { state: 'publishing', collectives: publishingTo };
   const readers = approvedReaders(publication);
-  // No collective is not "nobody": a transcript published without one can
-  // still be public, which this read does not report, so the count is left
-  // out rather than shown as 0.
+  // No collective is said as public or private, never as a count of 0.
   const collectives = audienceKnown && readers.length > 0 ? readers.length : undefined;
   if (publication.state !== SchemaLocalPublicationState.Published) {
     if (publication.autoPublish) return { state: 'auto-publish' };
@@ -121,7 +126,7 @@ export function barModel(options: {
     return { state: 'auto-publish', collective: readers.length ? readers.map((reader) => reader.name).join(', ') : undefined };
   }
   if (newTurns !== undefined && newTurns > 0) return { state: 'new-turns', collectives, newTurns };
-  return { state: 'published', collectives };
+  return { state: 'published', collectives, visibility: visibilityOf(publication) };
 }
 
 // ---------------------------------------------------------------------------

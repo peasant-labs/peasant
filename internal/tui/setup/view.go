@@ -229,6 +229,9 @@ func (p *Program) loginWait(b *body, g geometry) {
 		p.unbroken(b, g, p.loginURL, p.look.link.Hyperlink(p.loginURL))
 	}
 	b.gap()
+	if p.deps.Clock.Now().Sub(p.loginStarted) >= onboarding.SetupLogInSlowAfter {
+		b.text(p.look.ink, indent, onboarding.SetupLogInSlow)
+	}
 	wait := "stops waiting after " + p.deps.LoginWait + "."
 	if p.copied {
 		wait = "copied, if your terminal lets programs copy. " + wait

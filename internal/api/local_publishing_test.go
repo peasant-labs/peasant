@@ -248,6 +248,7 @@ type publicationsCase struct {
 	SignedOut      bool                                 `yaml:"signedOut"`
 	VillageDown    bool                                 `yaml:"villageDown"`
 	TranscriptGone bool                                 `yaml:"transcriptGone"`
+	VillagePublic  bool                                 `yaml:"villagePublic"`
 	Query          struct {
 		SessionIDs string `yaml:"sessionIds"`
 		Include    string `yaml:"include"`
@@ -262,6 +263,7 @@ type publicationsCase struct {
 			Transcript       bool                                 `yaml:"transcript"`
 			LastAttempt      bool                                 `yaml:"lastAttempt"`
 			Audience         map[string]schema.VillageShareStatus `yaml:"audience"`
+			Public           *bool                                `yaml:"public"`
 		} `yaml:"rows"`
 	} `yaml:"expect"`
 }
@@ -309,6 +311,9 @@ func runPublicationsCase(t *testing.T, c publicationsCase) {
 			t.Fatal(err)
 		}
 	}
+	if c.VillagePublic {
+		world.village.SetPublic(schema.TranscriptID(insideSessionID), true)
+	}
 	if c.TranscriptGone {
 		world.village.DeleteTranscript(schema.TranscriptID(insideSessionID))
 	}
@@ -340,6 +345,9 @@ func runPublicationsCase(t *testing.T, c publicationsCase) {
 		got := response.Publications[i]
 		if got.SessionID != publishingSessions[want.Session] || got.State != want.State || got.OutsideSelection != want.OutsideSelection || (got.TranscriptURL != "") != want.Transcript || (got.LastAttempt != nil) != want.LastAttempt || got.AutoPublish {
 			t.Errorf("rows[%d] = %+v, want %+v", i, got, want)
+		}
+		if (got.Public == nil) != (want.Public == nil) || (got.Public != nil && *got.Public != *want.Public) {
+			t.Errorf("rows[%d] public = %v, want %v", i, got.Public, want.Public)
 		}
 		if want.Audience == nil {
 			if got.Audience != nil {

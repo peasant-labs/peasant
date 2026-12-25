@@ -3,7 +3,7 @@
  * machine, the import and the finish. What the server serves (step titles, field
  * labels, options, refusals) is drawn as served and is not here.
  *
- * The first six are the terminal's words too. They are declared in
+ * The first seven are the terminal's words too. They are declared in
  * internal/onboarding/setup.go, and setup.test.ts fails when the two differ.
  */
 export const SETUP_COPY = Object.freeze({
@@ -13,6 +13,7 @@ export const SETUP_COPY = Object.freeze({
   noSessionsTitle: "didn't find any sessions",
   noSessionsBody: "scan again once you've used any of these harnesses.",
   leftOut: 'what you leave out stays out. choose it any time in settings.',
+  logInSlow: 'if your browser says the log in failed, stop waiting and try again.',
   logInUnfinished: "log in didn't finish:",
   stillLoggedIn: 'you stay logged in. log out from settings.',
   ownPatterns: 'your own patterns',

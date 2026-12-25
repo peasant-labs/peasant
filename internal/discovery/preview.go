@@ -26,7 +26,8 @@ const (
 )
 
 // PreviewContext is the resolved repository metadata shown for a project, group
-// or branch row. Project is the name of a group when the row is one. It is built from the same forest the selection tree renders.
+// or branch row. Project is the name of a group when the row is one. It is built
+// from the same forest the selection tree renders.
 type PreviewContext struct {
 	Kind           PreviewKind
 	Project        string

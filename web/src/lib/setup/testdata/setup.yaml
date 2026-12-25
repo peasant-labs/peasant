@@ -55,6 +55,7 @@ shared:
   SetupNoSessionsTitle: noSessionsTitle
   SetupNoSessionsBody: noSessionsBody
   SetupLeftOut: leftOut
+  SetupLogInSlow: logInSlow
 addresses:
   - {raw: first-sessions, opens: true}
   - {raw: First-Sessions, opens: false}

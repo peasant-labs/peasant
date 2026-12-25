@@ -228,6 +228,7 @@ function publicationRow(spec: SessionSpec, index: number, withAudience: boolean)
       : {}),
     ...(published && withAudience
       ? {
+          public: false,
           audience: Array.from({ length: spec.audience ?? 0 }, (_, member) => ({
             collectiveId: uuid('10000000', member),
             name: `collective ${member + 1}`,

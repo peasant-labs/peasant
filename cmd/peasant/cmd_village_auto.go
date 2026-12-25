@@ -227,12 +227,12 @@ func lastPublishedCollectives(ctx context.Context, db *store.Store, client *vill
 	if latest == nil {
 		return nil, fmt.Errorf("village auto: you have not published a session from this computer yet, so there is no choice of readers to repeat; nothing was changed; publish one session, with or without a collective, then retry")
 	}
-	shares, err := client.TranscriptShares(ctx, latest.Receipt.TranscriptID)
+	access, err := client.TranscriptAccess(ctx, latest.Receipt.TranscriptID)
 	if err != nil {
 		return nil, fmt.Errorf("village auto: the collectives of the transcript you published last could not be read from peasant online: %v; nothing was changed; check the connection and your sign-in, then retry", err)
 	}
 	var collectives []village.TranscriptShare
-	for _, share := range shares {
+	for _, share := range access.Shares {
 		if share.Status == schema.VillageShareStatusApproved || share.Status == schema.VillageShareStatusPending {
 			collectives = append(collectives, share)
 		}

@@ -79,10 +79,10 @@ func TestUnshareTranscriptTakesTheTranscriptBack(t *testing.T) {
 	}
 }
 
-// TestTranscriptSharesReadsEachRowStatus checks that an approved row takes its
+// TestTranscriptAccessReadsEachRowStatus checks that an approved row takes its
 // status from the transcript read, which reports only approved rows, and any
 // other current row from the latest event of its share history.
-func TestTranscriptSharesReadsEachRowStatus(t *testing.T) {
+func TestTranscriptAccessReadsEachRowStatus(t *testing.T) {
 	t.Parallel()
 	const (
 		approved = schema.VillageUUID("22222222-2222-4222-8222-222222222222")
@@ -91,7 +91,7 @@ func TestTranscriptSharesReadsEachRowStatus(t *testing.T) {
 	client, requests := collectiveVillage(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/transcripts/" + testTranscript.String():
-			_, _ = w.Write([]byte(`{"shares":[{"group_id":"` + approved.String() + `","group_name":"platform","shared_at":"2026-01-01T00:00:00Z"},{"group_id":"` + curated.String() + `","group_name":"review","shared_at":"2026-01-01T00:00:00Z"}],` +
+			_, _ = w.Write([]byte(`{"transcript":{"visibility":"shared"},"shares":[{"group_id":"` + approved.String() + `","group_name":"platform","shared_at":"2026-01-01T00:00:00Z"},{"group_id":"` + curated.String() + `","group_name":"review","shared_at":"2026-01-01T00:00:00Z"}],` +
 				`"enriched_shares":[{"transcript_id":"` + testTranscript.String() + `","group_id":"` + approved.String() + `","group_name":"platform","acceptance_mode":"open","status":"approved","shared_at":"2026-01-01T00:00:00Z"}]}`))
 		case "/api/v1/users/me/collectives/" + curated.String() + "/transcripts/" + testTranscript.String() + "/events":
 			// The older rejection predates decision-time capture, so its
@@ -103,10 +103,14 @@ func TestTranscriptSharesReadsEachRowStatus(t *testing.T) {
 			http.Error(w, `{"error":"unexpected"}`, http.StatusNotFound)
 		}
 	})
-	shares, err := client.TranscriptShares(t.Context(), testTranscript)
+	access, err := client.TranscriptAccess(t.Context(), testTranscript)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if access.Visibility != schema.VillageTranscriptVisibilityShared {
+		t.Errorf("visibility = %q, want shared", access.Visibility)
+	}
+	shares := access.Shares
 	want := []village.TranscriptShare{{CollectiveID: approved, Name: "platform", Status: schema.VillageShareStatusApproved}, {CollectiveID: curated, Name: "review", Status: schema.VillageShareStatusPending}}
 	if len(shares) != len(want) || shares[0] != want[0] || shares[1] != want[1] {
 		t.Fatalf("shares = %+v, want %+v", shares, want)

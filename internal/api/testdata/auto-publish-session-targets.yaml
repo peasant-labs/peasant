@@ -1,4 +1,10 @@
+# PUT /api/v1/settings/auto-publish/{id} with a session. directory is where the
+# session was recorded. The stored ones are written to the store as recorded in a
+# worktree. The imported ones come from a harness file through a real import,
+# which records a worktree only for a linked one.
 requiredNames:
+  - a-session-imported-from-an-ordinary-checkout-saves-its-rule
+  - a-session-imported-from-a-linked-worktree-saves-the-main-repository-rule
   - a-stored-root-saves-an-exact-folder-rule
   - a-stored-subdirectory-resolves-the-git-root
   - a-stored-symlink-resolves-the-physical-root
@@ -10,6 +16,8 @@ requiredNames:
   - a-session-and-pattern-target-refuses-before-replacing-a-rule
   - a-server-without-a-store-refuses-the-session-target
 cases:
+  - {name: a-session-imported-from-an-ordinary-checkout-saves-its-rule, directory: root, imported: true, status: 200}
+  - {name: a-session-imported-from-a-linked-worktree-saves-the-main-repository-rule, directory: linked, imported: true, status: 200}
   - {name: a-stored-root-saves-an-exact-folder-rule, directory: root, status: 200}
   - {name: a-stored-subdirectory-resolves-the-git-root, directory: subdirectory, status: 200}
   - {name: a-stored-symlink-resolves-the-physical-root, directory: symlink, status: 200}
