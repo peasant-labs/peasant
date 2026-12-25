@@ -48,7 +48,8 @@ type PreparedSessionListing struct {
 // PrepareSessionListings resolves every non-empty working directory, then
 // annotates every listing from the complete cohort. A listing with unresolved
 // path evidence remains in the cohort so an explicit session ID can still
-// match, but it cannot become a project row.
+// match. It cannot become a project row: the forest lists it in a group for
+// sessions without a folder.
 func PrepareSessionListings(sessions []SessionListing, resolver ingest.PathIdentityResolver) []PreparedSessionListing {
 	return PrepareSessionListingsWith(context.Background(), sessions, resolver, ingest.NewGitRepositoryIdentityResolver())
 }

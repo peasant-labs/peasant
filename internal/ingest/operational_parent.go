@@ -17,7 +17,9 @@ import (
 
 // IndependentAdmissionHarness reports whether a harness uses independent child
 // admission. Codex and OpenCode children are admitted on their own selection
-// evidence; every other harness keeps its existing parent-inheritance path.
+// evidence, once the session that started them is admitted
+// (SelectionMatcher.SubagentDecision); every other harness keeps its existing
+// parent-inheritance path.
 func IndependentAdmissionHarness(h Harness) bool {
 	return h == HarnessCodex || h == HarnessOpenCode
 }

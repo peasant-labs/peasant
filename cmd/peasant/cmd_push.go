@@ -141,10 +141,11 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 			"     or a failed share. A session that is not ready, left out or unchanged is not a\n" +
 			"     failure.\n" +
 			"  3  the run failed BEFORE it sent peasant online anything to write — a missing or expired\n" +
-			"     login, an unreadable config, a store that would not open, a repository scope that\n" +
-			"     would not resolve, a named session the store does not hold, an unknown collective\n" +
-			"     (found by the one read that resolves --collective names), or a confirmation that\n" +
-			"     could not be asked. Nothing was published and nothing was recorded as published.",
+			"     login, a flag it does not know or cannot read, an unreadable config, a store that\n" +
+			"     would not open, a repository scope that would not resolve, a named session the\n" +
+			"     store does not hold, an unknown collective (found by the one read that resolves\n" +
+			"     --collective names), or a confirmation that could not be asked. Nothing was\n" +
+			"     published and nothing was recorded as published.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Past argument validation, every failure here is a RUNTIME error
 			// (auth gate, unreachable village, pipeline) — not a usage error. Cobra
@@ -164,7 +165,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 			// so a bad combination is reported at once rather than after a run
 			// that can exhaust the command's --timeout budget.
 			if lastGood && (autoPublishEvent != "" || requireAutoPublishRule) {
-				return fmt.Errorf("village push: --last-good cannot be combined with --auto-publish-event or --require-auto-publish-rule; the hook flags exist so a managed hook publishes automatically, and an automatic publication must never send the last-good transcript in place of a newer incomplete attempt; nothing was uploaded; drop --last-good, or publish the last-good by hand without the hook flags")
+				return &pushNothingAttemptedError{cause: errors.New("village push: --last-good cannot be combined with --auto-publish-event or --require-auto-publish-rule; the hook flags exist so a managed hook publishes automatically, and an automatic publication must never send the last-good transcript in place of a newer incomplete attempt; nothing was uploaded; drop --last-good, or publish the last-good by hand without the hook flags")}
 			}
 
 			ctx := cmd.Context()
@@ -175,7 +176,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 
 			level, levelErr := resolveOutputLevel(quiet, verbose)
 			if levelErr != nil {
-				return levelErr
+				return &pushNothingAttemptedError{cause: levelErr}
 			}
 
 			// Profile output paths are validated before any push work: a
@@ -187,14 +188,14 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				"Nothing was uploaded and no profile file was written.",
 				profileOutput, profileTrace,
 				cmd.Flags().Changed("profile-output"), cmd.Flags().Changed("profile-trace")); err != nil {
-				return err
+				return &pushNothingAttemptedError{cause: err}
 			}
 			var traceFile *profileTraceFile
 			if profileTrace != "" {
 				var err error
 				traceFile, err = openProfileTraceFile("village push", "nothing was uploaded", profileTrace)
 				if err != nil {
-					return err
+					return &pushNothingAttemptedError{cause: err}
 				}
 				defer traceFile.discard()
 			}
@@ -242,9 +243,9 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 			// minutes with no bound. Unset (the default) keeps a manual push
 			// unbounded exactly as before; a git hook always passes one.
 			if timeout < 0 {
-				return fmt.Errorf(
+				return &pushNothingAttemptedError{cause: fmt.Errorf(
 					"village push: --timeout must not be negative (got %s); it is the overall budget for the whole upload, and a negative budget has no meaning; nothing was uploaded; pass a positive duration such as --timeout 5s, or omit the flag to run without a budget",
-					timeout)
+					timeout)}
 			}
 			// The waiting-request lookup runs HERE, before the upload's clock
 			// starts, and that placement is the whole reason it can be trusted in
@@ -1155,6 +1156,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 	cmd.Flags().DurationVar(&timeout, "timeout", 0, "Overall time budget for the whole upload (e.g. 5s). The per-request client timeout does not bound a push, which issues several requests in sequence, so a peasant online server that accepts a connection and never answers can stall for minutes. On expiry the push gives up and reports what did and did not reach peasant online. Default: no budget. Git hooks always pass one.")
 
 	setHelpScreen(cmd, villagePushHelp, func() bool { return verbose })
+	flagErrorsSentNothing(cmd)
 	return cmd
 }
 
@@ -1563,6 +1565,16 @@ type pushNothingAttemptedError struct{ cause error }
 
 func (e *pushNothingAttemptedError) Error() string { return e.cause.Error() }
 func (e *pushNothingAttemptedError) Unwrap() error { return e.cause }
+
+// flagErrorsSentNothing makes a flag that cmd does not know or can't read exit
+// as nothing attempted: the command line is read before any request. The
+// message points to the help instead of printing every flag.
+func flagErrorsSentNothing(cmd *cobra.Command) {
+	cmd.SetFlagErrorFunc(func(asked *cobra.Command, err error) error {
+		asked.SilenceUsage = true
+		return &pushNothingAttemptedError{cause: fmt.Errorf("%w\nrun '%s --help' to see its flags", err, asked.CommandPath())}
+	})
+}
 
 // uploadBudgetExceededError explains a push that ran out of its overall time
 // budget, and says exactly what did and did not reach the village.

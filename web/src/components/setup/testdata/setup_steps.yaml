@@ -10,6 +10,8 @@ requiredNames:
   - online-needs-a-log-in-before-next
   - a-log-in-that-fails-goes-back-to-local-and-says-why
   - a-log-in-that-times-out-says-so-and-can-be-tried-again
+  - a-log-in-refused-in-the-browser-says-so-at-once
+  - a-log-in-that-takes-long-says-to-stop-and-try-again
   - stopping-the-wait-goes-back-to-local
   - choosing-local-while-logged-in-says-the-log-in-stays
   - a-refused-answer-keeps-the-first-step
@@ -102,6 +104,37 @@ cases:
       - click: try again
       - expectCalls: {route: "POST /api/v1/sync/login", count: 2}
       - expectControl: {role: radio, name: online, checked: true}
+
+  - name: a-log-in-refused-in-the-browser-says-so-at-once
+    fakeTimers: true
+    server:
+      "POST /api/v1/sync/login": {body: {status: pending}}
+      "GET /api/v1/sync/auth": [{body: {authenticated: false}}, {body: {authenticated: false, loginFailure: refused-on-provider}}]
+    steps:
+      - click: start setup
+      - choose: online
+      - click: log in with github
+      - expectNoText: ["log in didn't finish:"]
+      - advance: 2100
+      - expectText: ["log in didn't finish:", it was refused on github.]
+      - expectControl: {role: radio, name: local, checked: true}
+      - expectControl: {role: button, name: try again}
+
+  - name: a-log-in-that-takes-long-says-to-stop-and-try-again
+    fakeTimers: true
+    server:
+      "POST /api/v1/sync/login": {body: {status: pending}}
+    steps:
+      - click: start setup
+      - choose: online
+      - click: log in with github
+      - advance: 29000
+      - expectNoText: ["if your browser says the log in failed, stop waiting and try again."]
+      - advance: 1100
+      - expectText: ["if your browser says the log in failed, stop waiting and try again."]
+      - expectControl: {role: button, name: stop waiting}
+      - click: stop waiting
+      - expectNoText: ["if your browser says the log in failed, stop waiting and try again."]
 
   - name: stopping-the-wait-goes-back-to-local
     server:

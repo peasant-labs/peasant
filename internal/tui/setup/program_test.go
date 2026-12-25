@@ -64,9 +64,8 @@ const (
 	// importInterrupted is a stopped import that fails in its own words, as a
 	// database read does.
 	importInterrupted outcome = "interrupted"
-	// importStops is a stopped import that ends without an error, as the
-	// pipeline does: what the stop cut short is counted as failed.
-	importStops outcome = "stops-quietly"
+	// importWasDone is an import whose last session was in when the stop landed.
+	importWasDone outcome = "was-done"
 )
 
 // journey is one way through setup. Its outside world is a few words: what the
@@ -89,11 +88,15 @@ type journey struct {
 	ClaudeAbsent bool `yaml:"claudeAbsent"`
 	// Finds keeps only one harness's sessions.
 	Finds defaults.Harness `yaml:"finds"`
+	// Gone are project folders that are no longer on this computer.
+	Gone []string `yaml:"gone"`
 	// The counts below are presses: after so many, the login is saved by
 	// someone else, a scan that waits ends, and the window shrinks to 52x16.
 	ConnectsAfter int `yaml:"connectsAfter"`
 	FoundAfter    int `yaml:"foundAfter"`
 	ShrinkAfter   int `yaml:"shrinkAfter"`
+	// Later is how long nothing happens after the last press.
+	Later time.Duration `yaml:"later"`
 	// Hurried is how many of the last presses come at once, before a person can
 	// have read what the one before them brought.
 	Hurried int `yaml:"hurried"`
@@ -209,6 +212,7 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 	t.Helper()
 	source, retention := testSource(t, test.Config)
 	source.ClaudeInstalled = func() bool { return !test.ClaudeAbsent }
+	source.Paths = plainPaths(test.Gone)
 	w := &world{t: t, retention: retention, now: time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC)}
 	w.connected.Store(test.LoggedIn)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -268,9 +272,9 @@ func newWorld(t *testing.T, test journey) (*world, Source) {
 				case importInterrupted:
 					_ = w.Park(ctx)
 					return nil, errors.New("read the stored sessions: interrupted (9)")
-				case importStops:
+				case importWasDone:
 					_ = w.Park(ctx)
-					return &ftue.IngestResult{Unchanged: 3, Errors: 2, Diagnostics: []ingest.DiagnosticEntry{{}, {}}}, nil
+					return &ftue.IngestResult{New: len(listings)}, nil
 				case importMore:
 					return &ftue.IngestResult{New: len(listings) + 2}, nil
 				case importFull:
@@ -344,6 +348,7 @@ func TestJourneys(t *testing.T) {
 						w.send(tea.WindowSizeMsg{Width: width, Height: height})
 					}
 				}
+				w.now = w.now.Add(test.Later)
 				if w.p.importing {
 					w.p.observe(w.now.Add(12 * time.Second))
 				}

@@ -37,6 +37,8 @@ type choice struct {
 	// stored is how many sessions the local store already holds.
 	stored   int
 	contexts map[string]discovery.PreviewContext
+	// folderless are the sessions whose project folder can't be resolved.
+	folderless map[string]bool
 
 	resolutions onboarding.Resolutions
 }
@@ -64,19 +66,24 @@ func openChoice(ctx context.Context, source Source, found Found) (*choice, error
 	if err != nil {
 		return nil, fmt.Errorf("read the saved choice of sessions: %w", err)
 	}
+	folderless := map[string]bool{}
+	for _, id := range onboarding.FolderlessSessionIDs(forest) {
+		folderless[id] = true
+	}
 	restored, residual, err := onboarding.RestoreSelection(forest, baseline.Selection)
 	if err != nil {
 		return nil, fmt.Errorf("show the saved choice of sessions: %w", err)
 	}
 	if loaded.Selection.Mode == config.SelectionModeAll && len(stored) == 0 {
 		// Nothing was chosen or imported before. The list starts with every
-		// session in, and the person leaves out what they don't want.
-		restored = onboarding.ApplyTreeAnswer(restored, sessionIDs(restored)).Forest
+		// session of a project in, and the person leaves out what they don't
+		// want. A session without a folder starts out, and is chosen by hand.
+		restored = onboarding.ApplyTreeAnswer(restored, sessionIDs(restored, folderless)).Forest
 	}
 	return &choice{
 		source: source, loaded: loaded, selection: baseline.Selection,
 		forest: restored, residual: residual, found: found, stored: len(stored),
-		contexts: discovery.PreviewContexts(restored), resolutions: onboarding.Resolutions{},
+		contexts: discovery.PreviewContexts(restored), resolutions: onboarding.Resolutions{}, folderless: folderless,
 	}, nil
 }
 
@@ -97,6 +104,22 @@ func (c *choice) sessions() []onboarding.Node {
 	return rows
 }
 
+// offered are the sessions "import all" takes, and apart is how many it does
+// not: the ones without a project folder, which are chosen from the list. When
+// there are no others, they are what is offered.
+func (c *choice) offered() (rows []onboarding.Node, apart int) {
+	all := c.sessions()
+	for _, node := range all {
+		if !c.folderless[node.ID] {
+			rows = append(rows, node)
+		}
+	}
+	if len(rows) == 0 {
+		return all, 0
+	}
+	return rows, len(all) - len(rows)
+}
+
 // contradicts reports whether two saved choices disagree about some of the
 // sessions found. Nothing can be saved over them until the file is corrected.
 func (c *choice) contradicts() bool { return onboarding.LockedRows(c.forest) > 0 }
@@ -112,11 +135,11 @@ func (c *choice) chosen() []string {
 	return ids
 }
 
-// sessionIDs lists every session row of a forest.
-func sessionIDs(forest onboarding.Forest) []string {
-	var ids []string
+// sessionIDs lists the session rows of a forest that are not in without.
+func sessionIDs(forest onboarding.Forest, without map[string]bool) []string {
+	ids := []string{}
 	for _, node := range forest.Nodes {
-		if node.Kind == onboarding.NodeKindSession {
+		if node.Kind == onboarding.NodeKindSession && !without[node.ID] {
 			ids = append(ids, node.ID)
 		}
 	}

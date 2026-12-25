@@ -1,4 +1,5 @@
-# An import that is stopped while sessions are being indexed, then run again.
+# An import that is stopped while sessions are being indexed, then run again and
+# stopped while it cleans up, when every session is in.
 #   damage        what happens in between to one session the stop left half done
 #   wantWarnings  the exact warnings of the second run; each is about that session
 requiredNames:

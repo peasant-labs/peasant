@@ -1,4 +1,4 @@
-# Fixtures for the "Conversations that built this" commit-row session list
+# Fixtures for the "Sessions that built this" commit-row session list
 # (MapRail.tsx NodeRail): a commit's `sessionIds` (schema.CommitRef) resolved
 # against the live `sessions` channel into a per-session harness + display
 # name + transcript link. See MapRail.test.tsx.
@@ -9,7 +9,7 @@
 #     resolve a commitSessionIds entry (id/harness/preview only; the fields
 #     NodeRail actually reads)
 #   - expectedFallbackText: non-null only when the row has no session list
-#     (mirrors the existing "no ai conversation captured" line)
+#     (mirrors the existing "no indexed session" line)
 #   - expectedRows: one entry per commitSessionIds id, in the same order,
 #     naming what should render: the resolved display name and, only when
 #     the session resolves, the harness name the DS ProviderName puts in the
@@ -36,7 +36,7 @@ cases:
   - name: zero-session-commit-falls-back-to-the-existing-boolean-copy
     commitSessionIds: []
     knownSessions: []
-    expectedFallbackText: "no ai conversation captured"
+    expectedFallbackText: "no indexed session"
     expectedRows: []
 
   - name: session-id-absent-from-the-sessions-channel-renders-name-only

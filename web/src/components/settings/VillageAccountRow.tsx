@@ -53,15 +53,15 @@ export function VillageAccountRow({ auth, readError, onRetry, onLoggedOut }: {
   };
 
   const label = auth === null
-    ? 'sign-in'
+    ? 'login'
     : signedIn
       ? <>connected as <strong className="stg-strong" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>@{auth.username}</strong></>
       : 'not connected';
   const help = auth === null
-    ? readError ? 'the sign-in could not be read.' : 'reading the sign-in on this computer.'
+    ? readError ? 'the login could not be read.' : 'reading the login on this computer.'
     : signedIn
-      ? <>signed in to peasant online with github. log out removes the key from this computer only. <DocsLink topic="signIn" variant="inline">revoke it everywhere</DocsLink>{otherServer && <span className="stg-muted stg-server"> server: <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{otherServer}</span></span>}</>
-      : <>sign in from the publish popup. <DocsLink topic="signIn" variant="inline">other ways to sign in</DocsLink></>;
+      ? <>logged in to peasant online with github. log out removes the key from this computer only. <DocsLink topic="signIn" variant="inline">revoke it everywhere</DocsLink>{otherServer && <span className="stg-muted stg-server"> server: <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{otherServer}</span></span>}</>
+      : <>log in from the publish popup. <DocsLink topic="signIn" variant="inline">other ways to log in</DocsLink></>;
 
   return (
     <div className={`srow srow-${status}`} data-status={status} data-setting-keys="village.connected">
@@ -71,7 +71,7 @@ export function VillageAccountRow({ auth, readError, onRetry, onLoggedOut }: {
         {readError && <span className="srow-error" role="alert" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{readError}</span>}
         {status === 'failed' && <span className="srow-error" role="alert" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{error}</span>}
       </span>
-      {readError && onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>retry sign-in</Button>}
+      {readError && onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>retry login</Button>}
       {signedIn && (
         <span className="srow-control">
           <Button variant="secondary" size="sm" onClick={logOut} disabled={status === 'pending'}>log out</Button>

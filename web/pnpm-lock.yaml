@@ -17,8 +17,8 @@ importers:
         specifier: 0.12.0
         version: 0.12.0(@types/react@19.2.17)(@xyflow/react@12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-is@18.3.1)(react@19.2.7)(redux@5.0.1)(supports-color@7.2.0)
       '@peasant-labs/schema':
-        specifier: 0.73.0
-        version: 0.73.0
+        specifier: 0.74.0
+        version: 0.74.0
       '@xyflow/react':
         specifier: ^12.10.1
         version: 12.11.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(immer@11.1.8)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
@@ -751,8 +751,8 @@ packages:
     resolution: {integrity: sha512-AfeuTBX6HKGdnQneGpBLlMN5STguKeBbJPFddIj0B/g6aCNKluV0nlBxpeC9WhWchNkr7zNReX1ZLQOuPmm7Cw==}
     engines: {node: '>=26'}
 
-  '@peasant-labs/schema@0.73.0':
-    resolution: {integrity: sha512-hqkQEdfPllQ3bOrEBkfRe/xVRqOPEEcI3IpVGV6yHpUibw8b0kUXbViVQPzdRD+Cc+SsR37pQ19Kch05JK1zbg==}
+  '@peasant-labs/schema@0.74.0':
+    resolution: {integrity: sha512-EEMfYfIO1dFG2WQc7JlYDRUbX/0vjByFYbB7DkSZx1RJnYmdKHd2LWajwT8RVyyHJvsmps7h+lQ/e8kSt0CksA==}
     engines: {node: '>=26'}
 
   '@playwright/test@1.63.0':
@@ -3600,7 +3600,7 @@ snapshots:
       yaml: 2.9.0
       zod: 4.6.7
 
-  '@peasant-labs/schema@0.73.0':
+  '@peasant-labs/schema@0.74.0':
     dependencies:
       yaml: 2.9.0
       zod: 4.6.7

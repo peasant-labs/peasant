@@ -235,7 +235,7 @@ describe('MapShell — one map without lenses', () => {
     expect(await screen.findByTestId('map-canvas')).toBeInTheDocument();
     expect(screen.queryByText(/needs a newer version of the Peasant app/)).not.toBeInTheDocument();
     // A hash-less liveness row is not widened into the canonical project.
-    expect(screen.queryByRole('link', { name: 'Open the conversation s1' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open the session s1' })).not.toBeInTheDocument();
   });
 
   it('keeps canonical graph data independent when session rows lack a hash', async () => {
@@ -256,7 +256,7 @@ describe('MapShell — one map without lenses', () => {
     stubFetch();
     render(<MapShell projectHash={PROJECT_HASH} projectName={UNASSIGNED_PROJECT} />);
     expect(await screen.findByTestId('map-canvas')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Open the conversation s-un' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open the session s-un' })).not.toBeInTheDocument();
   });
 
   it('cold disconnected: keeps the REST graph and explains missing liveness', async () => {
@@ -380,18 +380,18 @@ describe('MapShell — one map without lenses', () => {
 
   // -- Rail: project panel ------------------------------------------------------
 
-  it('unselected rail: coverage sentence, Recent AI conversations stories, full session list — no KPI tiles', async () => {
+  it('unselected rail: coverage sentence, Recent sessions stories, full session list — no KPI tiles', async () => {
     render(<MapShell projectHash={PROJECT_HASH} projectName={PROJECT} />);
     await screen.findByTestId('map-canvas');
 
     // Coverage summed from ROOT nodes: 8 of 12 — one plain sentence.
-    const coverage = await screen.findAllByText(/files have a saved/);
+    const coverage = await screen.findAllByText(/files were edited in an indexed session/);
     expect(coverage[0].textContent).toContain('8');
     expect(coverage[0].textContent).toContain('12');
 
-    // Recent AI conversations: the project's recorded tasks, title + relative time, each
+    // Recent sessions: the project's recorded tasks, title + relative time, each
     // linking into the task-scoped viewer with origin=Map (no node context).
-    expect(screen.getAllByText('Recent AI conversations').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Recent sessions').length).toBeGreaterThan(0);
     expect((await screen.findAllByText('fix ingest retry loop'))[0]).toBeInTheDocument();
     expect(screen.getAllByText('tweak web styles')[0]).toBeInTheDocument();
     const taskLink = screen.getAllByRole('link', {
@@ -413,7 +413,7 @@ describe('MapShell — one map without lenses', () => {
     })[0];
     expect(webTaskLink.textContent).toContain('web/src');
 
-    // Label chips are GONE from Recent AI conversations (the node panel keeps them) —
+    // Label chips are GONE from Recent sessions (the node panel keeps them) —
     // TASK_INGEST carries the 'bug' label, which must not render here.
     expect(screen.queryByText('bug')).not.toBeInTheDocument();
 
@@ -423,15 +423,15 @@ describe('MapShell — one map without lenses', () => {
     expect(screen.queryByText("Totals")).not.toBeInTheDocument();
 
     // Reverse-chron session list — EVERY session, zero-touch included.
-    const links = screen.getAllByRole('link', { name: /Open the conversation/ });
-    expect(links[0]).toHaveAccessibleName('Open the conversation sess-new');
+    const links = screen.getAllByRole('link', { name: /Open the session/ });
+    expect(links[0]).toHaveAccessibleName('Open the session sess-new');
     expect(links[0]).toHaveAttribute('href', `/projects/${PROJECT_HASH}/sess-new?origin=Map`);
-    expect(links[1]).toHaveAccessibleName('Open the conversation sess-old');
+    expect(links[1]).toHaveAccessibleName('Open the session sess-old');
     // The other project's session does not appear.
-    expect(screen.queryByRole('link', { name: 'Open the conversation sess-beta' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open the session sess-beta' })).not.toBeInTheDocument();
   });
 
-  it('Recent AI conversations states a failed tasks call plainly', async () => {
+  it('Recent sessions states a failed tasks call plainly', async () => {
     stubFetch({ tasks: 'error' });
     render(<MapShell projectHash={PROJECT_HASH} projectName={PROJECT} />);
     await screen.findByTestId('map-canvas');
@@ -477,13 +477,12 @@ describe('MapShell — one map without lenses', () => {
     for (const testCase of localReviewClarityFixture.outcomeCases) {
       expect(tooltip).toHaveTextContent(testCase.definition);
     }
-    expect(tooltip).toHaveTextContent(localReviewClarityFixture.copy.outcomeLimit);
     expect(help).toHaveAttribute('aria-describedby', tooltip.id);
   });
 
   // -- Rail to canvas highlight relay -------------------------------------------
 
-  it('hovering a Recent AI conversations row highlights the nodes it edited; leaving clears', async () => {
+  it('hovering a Recent sessions row highlights the nodes it edited; leaving clears', async () => {
     const user = userEvent.setup();
     render(<MapShell projectHash={PROJECT_HASH} projectName={PROJECT} />);
     await screen.findByTestId('map-canvas');
@@ -504,7 +503,7 @@ describe('MapShell — one map without lenses', () => {
     expect(lastCodeMapProps().highlightedIds).toBeUndefined();
   });
 
-  it('keyboard parity: focusing a Recent AI conversations row highlights, blurring clears', async () => {
+  it('keyboard parity: focusing a Recent sessions row highlights, blurring clears', async () => {
     render(<MapShell projectHash={PROJECT_HASH} projectName={PROJECT} />);
     await screen.findByTestId('map-canvas');
 
@@ -548,7 +547,7 @@ describe('MapShell — one map without lenses', () => {
 
     // Identity + traceability from the node-detail payload.
     expect((await screen.findAllByText('internal/ingest'))[0]).toBeInTheDocument();
-    const coverage = screen.getAllByText(/files have a saved/);
+    const coverage = screen.getAllByText(/files were edited in an indexed session/);
     expect(coverage[0].textContent).toContain('6');
     expect(coverage[0].textContent).toContain('7');
 
@@ -564,15 +563,15 @@ describe('MapShell — one map without lenses', () => {
     // Label chips render as plain chips in the node panel; the project panel's
     // recent-conversation rows omit them.
     expect(screen.getAllByText('bug')[0]).toBeInTheDocument();
-    // Shaped-by rows carry the same "touched" modules line as Recent AI conversations.
+    // Shaped-by rows carry the same "touched" modules line as Recent sessions.
     expect(taskLink.textContent).toContain('internal/ingest');
 
     // Interleaved commits — the unrecorded one is marked plainly.
     expect(screen.getAllByText('manual hotfix')[0]).toBeInTheDocument();
-    expect(screen.getAllByText('no ai conversation captured')[0]).toBeInTheDocument();
+    expect(screen.getAllByText('no indexed session')[0]).toBeInTheDocument();
 
     // Footnotes: retry loops /"files re-edited"/ files / cost-when-known.
-    expect(screen.getAllByText("times the AI retried")[0]).toBeInTheDocument();
+    expect(screen.getAllByText("retries")[0]).toBeInTheDocument();
     expect(screen.getAllByText("files re-edited")[0]).toBeInTheDocument();
     expect(screen.getAllByText('$4.10')[0]).toBeInTheDocument();
 
@@ -583,8 +582,8 @@ describe('MapShell — one map without lenses', () => {
 
     // Clearing the selection returns to the project panel.
     await user.click(screen.getAllByRole('button', { name: 'Clear node selection' })[0]);
-    expect(screen.getAllByText("AI-built files").length).toBeGreaterThan(0);
-    expect(screen.queryByText("times the AI retried")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Files from sessions").length).toBeGreaterThan(0);
+    expect(screen.queryByText("retries")).not.toBeInTheDocument();
   });
 
   it('node panel: "Usually changed alongside" rows from the graph payload; clicking one selects that node', async () => {
@@ -619,7 +618,7 @@ describe('MapShell — one map without lenses', () => {
     await screen.findByTestId('map-canvas');
 
     await user.click(screen.getByTestId('canvas-select-node')); // internal/ingest
-    await screen.findAllByText("times the AI retried");
+    await screen.findAllByText("retries");
     expect(screen.queryByText("Usually changed alongside")).not.toBeInTheDocument();
   });
 
@@ -668,11 +667,11 @@ describe('MapShell — one map without lenses', () => {
     await screen.findByTestId('map-canvas');
 
     await user.click(screen.getByTestId('canvas-select-node'));
-    await screen.findAllByText('times the AI retried'); // detail loaded
+    await screen.findAllByText('retries'); // detail loaded
     expect(screen.queryByText('What this area connects to')).not.toBeInTheDocument();
   });
 
-  it('states the dark-matter case plainly (no AI conversation captureds)', async () => {
+  it('states the dark-matter case plainly (no indexed session)', async () => {
     stubFetch({
       node: { ...NODE_DETAIL, sessionCount: 0, shapedBy: [], recentCommits: [] },
     });
@@ -682,7 +681,7 @@ describe('MapShell — one map without lenses', () => {
 
     await user.click(screen.getByTestId('canvas-select-node'));
     expect(
-      (await screen.findAllByText('no indexed conversations touch this code.'))[0],
+      (await screen.findAllByText('no indexed session touches this code.'))[0],
     ).toBeInTheDocument();
   });
 
@@ -696,7 +695,7 @@ describe('MapShell — one map without lenses', () => {
     await user.click(await screen.findByRole('button', { name: 'spatial map' }));
     const node = await screen.findByTestId('map-canvas');
     await waitFor(() => expect(node).toHaveAttribute('data-selected', 'internal/ingest'));
-    expect((await screen.findAllByText("times the AI retried"))[0]).toBeInTheDocument();
+    expect((await screen.findAllByText("retries"))[0]).toBeInTheDocument();
   });
 
   // -- Time strip --------------------------------------------------------------
@@ -746,10 +745,10 @@ describe('MapShell — one map without lenses', () => {
   it('keeps the way back on /map/{project} and carries no ledger sentence', async () => {
     window.history.replaceState({}, '', `/map/${PROJECT_HASH}?grain=file&scale=1.4&panX=12&panY=0`);
     render(<MapShell projectHash={PROJECT_HASH} projectName={PROJECT} showLedger />);
-    await screen.findAllByRole('link', { name: 'Open the conversation sess-new' });
+    await screen.findAllByRole('link', { name: 'Open the session sess-new' });
     expect(screen.queryByText(/Nothing has left it/)).not.toBeInTheDocument();
     const canonicalMapLocation = `${window.location.pathname}${window.location.search}`;
-    expect((await screen.findAllByRole('link', { name: 'Open the conversation sess-new' }))[0])
+    expect((await screen.findAllByRole('link', { name: 'Open the session sess-new' }))[0])
       .toHaveAttribute(
         'href',
     `/projects/${PROJECT_HASH}/sess-new?origin=Map&returnTo=${encodeURIComponent(`v1.${canonicalMapLocation}`)}`,
@@ -763,7 +762,7 @@ describe('MapShell — one map without lenses', () => {
   render(<MapShell projectHash={PROJECT_HASH} projectName={PROJECT} showLedger />);
   const canonicalMapLocation = `${window.location.pathname}${window.location.search}`;
   const returnTo = encodeURIComponent(canonicalMapLocation);
-  expect((await screen.findAllByRole('link', { name: 'Open the conversation sess-new' }))[0]).toHaveAttribute(
+  expect((await screen.findAllByRole('link', { name: 'Open the session sess-new' }))[0]).toHaveAttribute(
     'href',
     `/projects/${PROJECT_HASH}/sess-new?origin=Map&returnTo=${encodeURIComponent(`v1.${canonicalMapLocation}`)}`,
   );
@@ -802,7 +801,7 @@ describe('MapShell — one map without lenses', () => {
     await user.click(await screen.findByRole('button', { name: 'spatial map' }));
     await screen.findByTestId('map-canvas');
 
-    // Tasks fetch fires eagerly for project A (the Recent AI conversations block), and a
+    // Tasks fetch fires eagerly for project A (the Recent sessions block), and a
     // node gets selected.
     await waitFor(() => expect(tasksCalls()).toHaveLength(1));
     expect(tasksCalls()[0]).toContain(PROJECT_HASH);

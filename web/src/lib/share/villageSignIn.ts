@@ -1,3 +1,4 @@
+import { SyncLoginFailure } from '@peasant-labs/schema';
 import { fetchVillageAuth } from './publishing';
 
 /**
@@ -11,8 +12,26 @@ import { fetchVillageAuth } from './publishing';
 /** How often the sign-in is checked. */
 export const SIGN_IN_POLL_MS = 2000;
 
-/** How a wait ended. */
-export type SignInWatch = 'signed-in' | 'timed-out' | 'stopped';
+const SIGN_IN_MINUTES = 5;
+/** How long a sign-in is given: never less than the server waits (`defaults.LoginTimeout`). */
+export const SIGN_IN_TIMEOUT_MS = SIGN_IN_MINUTES * 60_000;
+
+/** How a wait ended. With neither, it was stopped here. */
+export interface SignInWatch {
+  readonly signedIn: boolean;
+  readonly failure: SyncLoginFailure | null;
+}
+
+const STOPPED: SignInWatch = Object.freeze({ signedIn: false, failure: null });
+
+/** Why a sign-in that started did not finish, for the person who waits for it. */
+export const SIGN_IN_FAILURE_WORDS: Readonly<Record<SyncLoginFailure, string>> = Object.freeze({
+  [SyncLoginFailure.NoAnswer]: `no answer from your browser after ${SIGN_IN_MINUTES} minutes.`,
+  [SyncLoginFailure.RefusedOnProvider]: 'it was refused on github.',
+  [SyncLoginFailure.OnlineFailed]: 'peasant online had a problem with it. try again in a few minutes.',
+  [SyncLoginFailure.OnlineUnreachable]: 'this computer could not reach peasant online. check your connection.',
+  [SyncLoginFailure.NotSaved]: 'it could not be saved on this computer.',
+});
 
 export interface SignInWatchOptions {
   /** Aborting ends the wait and no more checks are made. */
@@ -44,23 +63,25 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
 
 /**
  * Ask whether this computer is signed in, every `pollMs`, until it is, the wait
- * is stopped, or `timeoutMs` has passed. A check that fails is not a failed
- * sign-in (the browser flow still runs), so it is asked again.
+ * is stopped, the server says why it failed, or `timeoutMs` has passed. A check
+ * that fails is not a failed sign-in (the browser flow still runs), so it is
+ * asked again.
  */
 export async function watchVillageSignIn({ signal, pollMs = SIGN_IN_POLL_MS, timeoutMs, checkNow = false }: SignInWatchOptions): Promise<SignInWatch> {
   const deadline = timeoutMs === undefined ? Number.POSITIVE_INFINITY : Date.now() + timeoutMs;
   let wait = !checkNow;
   for (;;) {
     if (wait) await pause(pollMs, signal);
-    if (signal.aborted) return 'stopped';
+    if (signal.aborted) return STOPPED;
     wait = true;
     try {
       const auth = await fetchVillageAuth();
-      if (signal.aborted) return 'stopped';
-      if (auth.authenticated) return 'signed-in';
+      if (signal.aborted) return STOPPED;
+      if (auth.authenticated) return { signedIn: true, failure: null };
+      if (auth.loginFailure) return { signedIn: false, failure: auth.loginFailure };
     } catch {
       // A missed check is not a failed sign-in: the browser flow still runs.
     }
-    if (Date.now() >= deadline) return 'timed-out';
+    if (Date.now() >= deadline) return { signedIn: false, failure: SyncLoginFailure.NoAnswer };
   }
 }

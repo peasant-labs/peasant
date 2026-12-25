@@ -19,7 +19,7 @@ import { assertCommitRowLink, loadCommitRowManifest, proveCommitRowMutation } fr
 import { localReviewClarityFixture } from '@/test/fixtures/localReviewClarity';
 
 /**
- * The "Conversations that built this" commit-row section (`MapRail.tsx`
+ * The "Sessions that built this" commit-row section (`MapRail.tsx`
  * `NodeRail`) previously read only `row.commit.hasSession` (a boolean); this
  * proves the production `NodeRail` component now reads `row.commit.sessionIds`
  * and renders a per-session name + DS harness mark + transcript link, sourced
@@ -146,7 +146,7 @@ describe('NodeRail commit-row session list', () => {
         expect(within(row).getByText(testCase.expectedFallbackText)).toBeInTheDocument();
         expect(within(row).queryByRole('list')).not.toBeInTheDocument();
       } else {
-        expect(within(row).queryByText('no ai conversation captured')).not.toBeInTheDocument();
+        expect(within(row).queryByText('no indexed session')).not.toBeInTheDocument();
       }
 
       for (const expected of testCase.expectedRows) {
@@ -210,7 +210,7 @@ describe('NodeRail commit-row session list', () => {
     );
 
     const link = screen.getByRole('link', {
-      name: `Open the conversation ${strikeMountedWebFixture.sessionDetail.id}`,
+      name: `Open the session ${strikeMountedWebFixture.sessionDetail.id}`,
     });
     const destination = new URL(link.getAttribute('href') ?? '', 'https://peasant.invalid');
     expect(link).toHaveTextContent(strikeMountedWebFixture.expected.mapConversationTitle);
@@ -264,7 +264,6 @@ describe('NodeRail commit-row session list', () => {
     for (const testCase of localReviewClarityFixture.outcomeCases) {
       expect(tooltip).toHaveTextContent(testCase.definition);
     }
-    expect(tooltip).toHaveTextContent(localReviewClarityFixture.copy.outcomeLimit);
     expect(help).toHaveAttribute('aria-describedby', tooltip.id);
   });
 

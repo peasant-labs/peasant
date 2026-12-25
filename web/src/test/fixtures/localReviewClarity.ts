@@ -27,7 +27,6 @@ const COPY_FIELDS = [
   'coverageHelpText',
   'outcomeHelpName',
   'outcomeSource',
-  'outcomeLimit',
 ] as const;
 
 const PICKER_FIELDS = [

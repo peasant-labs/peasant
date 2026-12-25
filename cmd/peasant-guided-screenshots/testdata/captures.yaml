@@ -55,12 +55,12 @@ sheets:
     kind: setup
     title: "terminal setup: first page, three steps, sessions, list, import and last page, dark theme"
     theme: dark
-    viewport: {width: 1800, height: 11400}
+    viewport: {width: 1800, height: 13100}
   - name: setup-light
     kind: setup
     title: "terminal setup: first page, three steps, sessions, list, import and last page, light theme"
     theme: light
-    viewport: {width: 1800, height: 11400}
+    viewport: {width: 1800, height: 13100}
 
 # Every state is captured in both themes and at 80x24 and 120x40.
 setup:
@@ -69,6 +69,7 @@ setup:
     - browser
     - how-youll-use
     - logging-in
+    - logging-in-for-long
     - login-refused
     - import-and-privacy
     - review
@@ -76,8 +77,10 @@ setup:
     - looking
     - sessions-found
     - sessions-found-after-waiting
+    - sessions-found-folder-gone
     - none-found
     - list
+    - list-folder-gone
     - list-session
     - list-search
     - list-filtered
@@ -98,6 +101,11 @@ setup:
       login: waits
       press: [down, enter, down, enter]
       wantContains: ["› online", "logging in", "https://api.village.example.org", "stops waiting after 5 minutes.", "c copy the address"]
+    - key: logging-in-for-long
+      login: waits
+      press: [down, enter, down, enter]
+      later: 40s
+      wantContains: ["› online", "if your browser says the log in failed", "esc stop waiting"]
     - key: login-refused
       login: fails
       press: [down, enter, down, enter]
@@ -123,6 +131,10 @@ setup:
       press: [down, enter, enter, down, down, enter, enter]
       wantContains: ["sessions found on this computer", "› import all", "choose which ones", "skip for now"]
       wantAbsent: ["› skip for now", "looking for sessions"]
+    - key: sessions-found-folder-gone
+      gone: [/fixtures/worktrees/pasture-b, /fixtures/projects/notes]
+      press: [down, enter, enter, down, down, enter, enter]
+      wantContains: ["2 more have no project folder", "› import all"]
     - key: none-found
       scan: empty
       press: [down, enter, enter, down, down, enter, enter]
@@ -130,6 +142,10 @@ setup:
     - key: list
       press: [down, enter, enter, down, down, enter, enter, down, enter]
       wantContains: ["search sessions", "f filter by harness", "▾ "]
+    - key: list-folder-gone
+      gone: [/fixtures/worktrees/pasture-b, /fixtures/projects/notes]
+      press: [down, enter, enter, down, down, enter, enter, down, enter, G]
+      wantContains: ["folder no longer on this computer", "cursor session"]
     - key: list-session
       press: [down, enter, enter, down, down, enter, enter, down, enter, /, parent, enter, down, down]
       wantContains: ["› parent session"]

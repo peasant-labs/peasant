@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { AlertTriangle, ArrowLeft, ArrowRight, Copy, Crosshair, Download, ExternalLink, Eye, EyeOff, RotateCcw, Trash2, X } from 'lucide-react';
 import { Button, Input, Segmented, Spinner, Textarea } from '@/lib/ft-ui';
 import { copyPngToClipboard, downloadPngBlob } from '@/lib/feedback/capture';
@@ -38,15 +38,17 @@ type ViewProps = Omit<FeedbackPanelProps, 'onClose'>;
 
 function Screenshot({ item, imageNumber }: { item: FeedbackAttachment; imageNumber: number }) {
   const { blob } = item.image;
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    const next = URL.createObjectURL(blob);
-    setUrl(next);
-    return () => URL.revokeObjectURL(next);
+  const [drawn, setDrawn] = useState<{ readonly blob: Blob; readonly url: string } | null>(null);
+  // Before the browser paints, so changing the picture shows no gap.
+  useLayoutEffect(() => {
+    const url = URL.createObjectURL(blob);
+    setDrawn({ blob, url });
+    return () => URL.revokeObjectURL(url);
   }, [blob]);
-  if (url === null) return <span className="fbp-shot" />;
+  // The address of another blob is already released, and its picture is not what the label says.
+  if (drawn?.blob !== blob) return <span className="fbp-shot" />;
   return (
-    <img className="fbp-shot" src={url} alt={`${screenshotLabel(imageNumber)}: ${nameOf(item)}, ${item.image.maskMode === MaskMode.Masked ? COPY.hidden : COPY.shown}`} />
+    <img className="fbp-shot" src={drawn.url} alt={`${screenshotLabel(imageNumber)}: ${nameOf(item)}, ${item.image.maskMode === MaskMode.Masked ? COPY.hidden : COPY.shown}`} />
   );
 }
 

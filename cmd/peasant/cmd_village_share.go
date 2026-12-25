@@ -74,6 +74,7 @@ live, rejected or taken back, is skipped and not asked again.`,
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Print the plan: read each transcript's visibility and share history, ask nothing and send no change")
 	cmd.Flags().BoolVar(&opts.jsonOutput, defaults.JSONFlagName, false, "Print one JSON document on stdout")
 	clicontract.AddYesFlag(cmd, &opts.yes, "Share without asking")
+	flagErrorsSentNothing(cmd)
 	return cmd
 }
 

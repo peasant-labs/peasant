@@ -872,6 +872,19 @@ func (m SelectionMatcher) MatchDiscoveryCandidateDecision(candidate DiscoveryCan
 	return m.decideCandidate(candidate, branchPolicy{autoAdmitNewBranches: autoNewBranches})
 }
 
+// SubagentDecision is the decision for a subagent session, from the decision
+// its own evidence gives and the one the session that started it got. A list
+// shows only the starting session, so leaving that one out leaves out what it
+// started. A subagent session that a rule names by its own ID keeps its own
+// decision. It never changes the decision of the session that started it.
+func (m SelectionMatcher) SubagentDecision(candidate DiscoveryCandidate, own, parent DiscoveryDecision) DiscoveryDecision {
+	named := m.harnesses[candidate.Harness.String()].sessions[string(candidate.SessionID)]
+	if own.Match != BranchMatchYes || parent.Match == BranchMatchYes || named {
+		return own
+	}
+	return DiscoveryDecision{Match: BranchMatchNo}
+}
+
 // branchPolicy names the two axes on which stored-row matching and
 // discovery matching differ, so the call sites read as intent rather than as a
 // pair of positional booleans with more combinations than legal states.

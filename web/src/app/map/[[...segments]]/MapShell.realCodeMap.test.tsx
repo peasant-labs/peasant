@@ -459,7 +459,7 @@ describe('MapShell - REAL CodeMap composition + interaction', () => {
     });
   }
 
-  it('hover-relay: hovering a Recent AI conversations row highlights the REAL node; leaving clears it', async () => {
+  it('hover-relay: hovering a Recent sessions row highlights the REAL node; leaving clears it', async () => {
     const user = userEvent.setup();
     render(<MapShell projectHash={PROJECT_HASH} projectName={PROJECT} />);
     await screen.findByRole('application', { name: `Code map of ${PROJECT}` });
@@ -479,7 +479,7 @@ describe('MapShell - REAL CodeMap composition + interaction', () => {
     await waitFor(() => expect(ingestNode).not.toHaveAttribute('data-highlighted'));
   });
 
-  it('keyboard parity: focusing a Recent AI conversations row highlights the REAL node; blurring clears it', async () => {
+  it('keyboard parity: focusing a Recent sessions row highlights the REAL node; blurring clears it', async () => {
     render(<MapShell projectHash={PROJECT_HASH} projectName={PROJECT} />);
     await screen.findByRole('application', { name: `Code map of ${PROJECT}` });
 

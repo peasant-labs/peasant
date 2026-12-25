@@ -13,7 +13,7 @@ import { claimingLine, countPhrase, LOCAL_CLAIM_DECLINE_LABEL, LOCAL_CLAIM_PRIMA
 export const LOCAL_CLAIM_ALL_LABEL = 'claim everything';
 export const LOCAL_OWNERSHIP_LABEL = 'local ownership';
 /** What a signed-out reader sees instead of the claim controls. */
-export const LOCAL_OWNERSHIP_SIGN_IN_HINT = 'sign in to claim them for your peasant online account.';
+export const LOCAL_OWNERSHIP_SIGN_IN_HINT = 'log in to claim them for your peasant online account.';
 /** The read-failure line and the retry control, defined once for the row and
  * its tests. */
 export const LOCAL_OWNERSHIP_READ_FAILED_COPY = 'the local ownership could not be read.';

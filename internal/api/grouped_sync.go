@@ -288,6 +288,7 @@ func (h *syncHandler) serveGroupedSyncSessions(w http.ResponseWriter, r *http.Re
 	}
 	payload, err := buildGroupedListPayload(filters, candidates, page, perPage, revision, h.groupedReads)
 	if err != nil {
+		logProviderFailure("grouped sync sessions: a request failed", err)
 		writeAPIError(w, http.StatusInternalServerError,
 			"Grouped sync sessions could not be assembled because the grouped projection failed in internal/api.serveGroupedSyncSessions after the sync rows were read. No grouped response was returned, because a partial list would misstate the counts. Refresh the share chooser; if the failure repeats, inspect the Peasant server logs.",
 			"grouped_projection_failure")

@@ -18,7 +18,7 @@ import {
   PublishingRequestError,
   startVillageSignIn,
 } from '@/lib/share/publishing';
-import { watchVillageSignIn } from '@/lib/share/villageSignIn';
+import { SIGN_IN_FAILURE_WORDS, watchVillageSignIn } from '@/lib/share/villageSignIn';
 import { useRedactionPipeline, type HeldSession, type RedactionScanTarget } from '@/lib/share/redactionScan';
 import { DEFAULT_REDACTION_LEVEL } from '@/lib/share/redactions';
 import { guardReviewMatches } from '@/lib/share/reviewMatches';
@@ -41,6 +41,7 @@ import {
   collectiveNames,
   compareLoadedTurns,
   scanVersion,
+  visibilityOf,
   currentReaderIds,
   initialDraft,
   oneLine,
@@ -67,8 +68,13 @@ type PublicationRead =
 /** Whether this computer is signed in to village, as far as the popup knows. */
 type SignIn = 'unknown' | 'signed-in' | 'signed-out' | 'waiting';
 
-/** A sign-in step that failed: checking the stored sign-in, or starting a new one. */
-type SignInFailure = { step: 'check' | 'start'; message: string };
+/** The sign-in step that failed, as the stopped line names it. */
+const SignInStep = Object.freeze({
+  Check: 'checking whether this computer is signed in',
+  Start: 'starting the github sign-in',
+  Finish: 'finishing the github sign-in',
+} as const);
+type SignInFailure = { step: (typeof SignInStep)[keyof typeof SignInStep]; message: string };
 
 type CollectivesRead =
   | { status: 'idle' }
@@ -292,7 +298,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
         setSignIn(auth.authenticated ? 'signed-in' : 'signed-out');
       })
       .catch((error: unknown) => {
-        if (live) setSignInFailure({ step: 'check', message: messageOf(error) });
+        if (live) setSignInFailure({ step: SignInStep.Check, message: messageOf(error) });
       });
     return () => {
       live = false;
@@ -319,7 +325,10 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     if (!open || signIn !== 'waiting') return;
     const stop = new AbortController();
     void watchVillageSignIn({ signal: stop.signal }).then((outcome) => {
-      if (outcome === 'signed-in') setSignIn('signed-in');
+      if (outcome.signedIn) setSignIn('signed-in');
+      if (outcome.failure === null) return;
+      setSignIn('signed-out');
+      setSignInFailure({ step: SignInStep.Finish, message: SIGN_IN_FAILURE_WORDS[outcome.failure] });
     });
     return () => stop.abort();
   }, [open, signIn]);
@@ -336,7 +345,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       .catch((error: unknown) => {
         if (generation !== openGeneration.current) return;
         setSignIn('signed-out');
-        setSignInFailure({ step: 'start', message: messageOf(error) });
+        setSignInFailure({ step: SignInStep.Start, message: messageOf(error) });
       });
   }, []);
 
@@ -507,9 +516,9 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     ? automaticFailure
     : signInFailure != null
     ? {
-      stoppedAt: stepWithReason(signInFailure.step === 'check' ? 'checking whether this computer is signed in' : 'starting the github sign-in', signInFailure.message),
+      stoppedAt: stepWithReason(signInFailure.step, signInFailure.message),
       detail: signInFailure.message,
-      retry: signInFailure.step === 'start' ? connect : () => { setSignInFailure(null); setSignIn('unknown'); },
+      retry: signInFailure.step !== SignInStep.Check ? connect : () => { setSignInFailure(null); setSignIn('unknown'); },
     }
     : read.status === 'error'
       ? {
@@ -764,6 +773,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       onRescan={retryHelps ? rescan : undefined}
       changes={mode === 'update' ? { summary: comparison.comparable ? changesSummary(comparison.newTurns) : comparison.reason } : undefined}
       collectives={choices}
+      visibility={visibilityOf(publication)}
       onToggleCollective={(id, checked) => setDraft((current) => (checked
         ? addToDraft(current ?? activeDraft, id)
         : removeFromDraft(current ?? activeDraft, id, readers)))}

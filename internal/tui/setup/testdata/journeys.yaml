@@ -15,6 +15,7 @@ requiredNames:
   - waiting-for-the-login-keeps-the-cursor
   - the-address-can-be-copied
   - waiting-for-the-login-can-stop
+  - a-login-that-takes-long-can-be-tried-again
   - a-login-that-is-refused
   - a-failed-login-names-its-log-on-one-row
   - a-login-that-works
@@ -52,6 +53,13 @@ requiredNames:
   - importing-the-saved-choice-again
   - a-saved-choice-that-contradicts-itself
   - one-session-found
+  - some-project-folders-are-gone
+  - a-saved-choice-holds-some-without-a-folder
+  - importing-all-leaves-out-what-has-no-folder
+  - one-session-has-a-folder
+  - every-project-folder-is-gone
+  - importing-all-when-no-folder-is-left
+  - choosing-one-without-a-folder
   - no-sessions-found
   - scanning-again
   - a-scan-that-fails
@@ -71,7 +79,7 @@ requiredNames:
   - importing
   - stopping-an-import
   - an-interrupted-read-is-a-stopped-import
-  - an-import-that-ends-quietly-is-a-stopped-import
+  - an-import-that-was-done-when-the-stop-landed-is-done
   - an-import-that-works
   - publishing-is-offered-when-logged-in
   - an-import-that-brings-more-than-was-chosen
@@ -160,6 +168,7 @@ cases:
       - stops waiting after 5 minutes.
       - esc stop waiting
       - c copy the address
+    wantHidden: [if your browser says]
   - name: waiting-for-the-login-keeps-the-cursor
     login: waits
     press: [down, enter, down, enter, up]
@@ -173,6 +182,14 @@ cases:
     press: [down, enter, down, enter, esc]
     wantShown: ["1. how you'll use", "› online", esc back]
     wantHidden: [logging in, didn't finish]
+  - name: a-login-that-takes-long-can-be-tried-again
+    login: waits
+    press: [down, enter, down, enter]
+    later: 30s
+    wantShown:
+      - if your browser says the log in failed, stop waiting and try again.
+      - stops waiting after 5 minutes.
+      - esc stop waiting
   - name: a-login-that-is-refused
     login: refused
     press: [down, enter, down, enter]
@@ -399,6 +416,50 @@ cases:
     press: [down, enter, enter, down, down, enter, enter]
     wantShown: [1 session found on this computer, "from claude code, in 1 project.", "› import it", skip for now]
     wantHidden: [choose which ones]
+  - name: some-project-folders-are-gone
+    gone: [/home/wren/code/web-dashboard]
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown:
+      - 10 sessions found on this computer
+      - "in 3 projects."
+      - "2 more have no project folder on this computer. choose them in the list, or they stay out."
+      - "› import all 10"
+      - choose which ones
+  - name: a-saved-choice-holds-some-without-a-folder
+    config: "version: 1\nselection:\n  mode: selected\n  autoIngestNewBranches: false\n  harnesses:\n    codex: {sessions: [ses_ledgerNotes, ses_notesIndex]}\n"
+    gone: [/home/wren/code/notes]
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown: ["1 more has no project folder on this computer.", "› import the 2 you chose before", import all 11]
+    wantHidden: [stays out]
+  - name: importing-all-leaves-out-what-has-no-folder
+    gone: [/home/wren/code/web-dashboard, /home/wren/code/notes, /home/wren/code/cli]
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantAdmitted: [ses_ledgerExplain, ses_ledgerNotes, ses_ledgerRetry, ses_ledgerSdk, ses_refundsDraft, ses_refundsRetry, ses_roundingFlaky, ses_roundingNames]
+    wantImports: 1
+  - name: one-session-has-a-folder
+    gone: [/home/wren/code/billing-api, /home/wren/code/web-dashboard, /home/wren/code/notes]
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown: [1 session found on this computer, 11 more have no project folder on this computer., "› import it", choose which ones]
+  - name: every-project-folder-is-gone
+    gone: [/home/wren/code/billing-api, /home/wren/code/web-dashboard, /home/wren/code/cli, /home/wren/code/notes]
+    press: [down, enter, enter, down, down, enter, enter]
+    wantShown:
+      - 12 sessions found on this computer
+      - "from claude code, codex, opencode and cursor, with no project folder on this computer."
+      - "› import all 12"
+      - choose which ones
+    wantHidden: [didn't find any sessions, " more "]
+  - name: importing-all-when-no-folder-is-left
+    gone: [/home/wren/code/billing-api, /home/wren/code/web-dashboard, /home/wren/code/cli, /home/wren/code/notes]
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantAdmitted: [ses_boardCharts, ses_boardKeys, ses_cliUpload, ses_ledgerExplain, ses_ledgerNotes, ses_ledgerRetry, ses_ledgerSdk, ses_notesIndex, ses_refundsDraft, ses_refundsRetry, ses_roundingFlaky, ses_roundingNames]
+    wantImports: 1
+  - name: choosing-one-without-a-folder
+    gone: [/home/wren/code/billing-api, /home/wren/code/web-dashboard, /home/wren/code/cli]
+    # The search leaves the one session without a folder that is wanted.
+    press: [down, enter, enter, down, down, enter, enter, down, enter, "/", charts, enter, a, esc, G, down, enter]
+    wantAdmitted: [ses_boardCharts, ses_notesIndex]
+    wantImports: 1
   - name: no-sessions-found
     scan: empty
     press: [down, enter, enter, down, down, enter, enter]
@@ -489,16 +550,15 @@ cases:
     import: interrupted
     press: [down, enter, enter, down, down, enter, enter, enter, ctrl+c]
     wantImports: 1
+    wantNothingToReport: true
     wantShown: [import stopped]
-    wantHidden: ["the import didn't finish"]
-  # What the stop cut short is no failure to report, here or after setup.
-  - name: an-import-that-ends-quietly-is-a-stopped-import
-    import: stops-quietly
+    wantHidden: ["you're set up", "the import didn't finish"]
+  - name: an-import-that-was-done-when-the-stop-landed-is-done
+    import: was-done
     press: [down, enter, enter, down, down, enter, enter, enter, ctrl+c]
     wantImports: 1
-    wantNothingToReport: true
-    wantShown: [import stopped, "what was already imported stays. nothing is published.", "› import the rest"]
-    wantHidden: ["you're set up", your sessions were already imported, couldn't be imported, warning]
+    wantShown: ["you're set up", 12 sessions imported. nothing is published.]
+    wantHidden: [import stopped, import the rest]
   - name: an-import-that-works
     press: [down, enter, enter, down, down, enter, enter, enter]
     wantImports: 1

@@ -381,10 +381,10 @@ func TestLoginSavesSuccessfulCallbackIntoSelectedStore(t *testing.T) {
 			StateHome:  t.TempDir(),
 			OnURL:      func(url string) { reportedURL = url },
 		},
-		func(_ context.Context, attempt *loginAttempt, onURL func(string)) (*Credentials, error) {
+		func(_ context.Context, attempt *loginAttempt, opts LoginOptions) (*Credentials, error) {
 			callbackCalls++
-			if onURL != nil {
-				onURL(attempt.villageURL + "/reported")
+			if opts.OnURL != nil {
+				opts.OnURL(attempt.villageURL + "/reported")
 			}
 			return &Credentials{
 				APIKey: "custom-key", KeyID: "custom-key-id", UserID: "custom-user-id", Username: "custom-user",

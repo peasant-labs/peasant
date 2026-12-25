@@ -1,12 +1,11 @@
 copy:
   searchPlaceholder: "search projects…"
   searchAccessibleName: search projects
-  coverageVisibleLabel: recorded files / total files
-  coverageHelpName: recorded files out of total project files
-  coverageHelpText: recorded files have an edit captured in a saved AI conversation. total files are all files measured in this project.
+  coverageVisibleLabel: files from sessions
+  coverageHelpName: files from sessions, out of all files in the project
+  coverageHelpText: how many of a project's files were edited in an indexed session.
   outcomeHelpName: how session outcomes are estimated
-  outcomeSource: computed at ingest time from recorded error patterns, not a verified result.
-  outcomeLimit: the current data includes the label, not a reason for an individual result.
+  outcomeSource: an estimate from errors on messages. failed tool calls count only for cursor.
 pickerCases:
   - name: shared Home picker explains coverage and search
     surface: home
@@ -17,7 +16,7 @@ pickerCases:
     recordedFiles: 34
     totalFiles: 37
     searchQuery: alpha
-    expectedCoverageLabel: 34 recorded files out of 37 total files
+    expectedCoverageLabel: 34 of 37 files from sessions
     expectedLinkName: Open the sessions of alpha-project
     expectedHref: /sessions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   - name: shared Map picker explains coverage and search
@@ -29,7 +28,7 @@ pickerCases:
     recordedFiles: 34
     totalFiles: 37
     searchQuery: alpha
-    expectedCoverageLabel: 34 recorded files out of 37 total files
+    expectedCoverageLabel: 34 of 37 files from sessions
     expectedLinkName: Open the map of alpha-project
     expectedHref: /map/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 outcomeCases:
@@ -39,21 +38,21 @@ outcomeCases:
     mapLabel: resolved
     taskTitle: resolved fixture task
     entryIndex: 1
-    definition: "resolved: no notable recorded error pattern."
+    definition: "resolved: almost none."
   - name: mounted partial outcome exposes heuristic help
     outcome: partial
     sessionId: clarity-partial
     mapLabel: partial
     taskTitle: partial fixture task
     entryIndex: 2
-    definition: "partial: some errors, an ending error, or a moderate error cluster."
+    definition: "partial: some, or the last message."
   - name: mounted failed outcome exposes heuristic help
     outcome: failed
     sessionId: clarity-failed
     mapLabel: not resolved
     taskTitle: failed fixture task
     entryIndex: 3
-    definition: "failed: a high or concentrated error pattern."
+    definition: "failed: many, or most of the last ones."
 noOutcomeCase:
   name: mounted task list without outcomes omits heuristic help
   sessionId: clarity-no-outcome

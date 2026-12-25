@@ -52,7 +52,7 @@ type SectionRoute = Omit<NavSection, 'id' | 'label' | 'icon'>;
 const ROUTES: Record<LocalSectionId, SectionRoute | null> = {
   home: {
     href: '/',
-    title: 'Your projects and the sessions recorded in them.',
+    title: 'Your projects and the sessions indexed in them.',
   },
   village: {
     href: '/village',
@@ -60,7 +60,7 @@ const ROUTES: Record<LocalSectionId, SectionRoute | null> = {
   },
   settings: {
     href: '/settings',
-    title: 'Manage recording, redaction, online sign-in, and automatic publishing.',
+    title: 'Manage indexing, redaction, the peasant online login, and automatic publishing.',
   },
   analytics: {
     href: '/analytics',

@@ -74,6 +74,7 @@ cases:
       autoPublish: false
       outsideSelection: false
       audience: []
+      public: false
       publishedAt: "2026-07-15T08:00:00Z"
     expectedNewTurns: 2
     expectedSummary: "2 new turns since you published"

@@ -1,0 +1,44 @@
+# GET /api/v1/sync/auth while logins that started end without one. Each step
+# starts a login (by alias), ends one the way peasant's own login does, or reads
+# the route. A login ends with a cause from the login log's closed set, with
+# "no-cause" for an error that is in no such set, or with "signed-in". `before` is a
+# login that fails before a browser opens: the login route refuses it itself.
+#
+# neverAfterStart: causes a login that started cannot end with.
+requiredNames:
+  - nothing-was-started
+  - a-login-that-waits-has-no-reason
+  - no-answer
+  - another-attempt-answered
+  - refused-on-github
+  - online-failed
+  - online-refused-the-code
+  - no-login-code
+  - unreadable-answer
+  - online-went-away
+  - not-saved
+  - not-started
+  - an-error-without-a-cause
+  - the-next-login-clears-it
+  - an-older-login-does-not-speak-for-the-newest
+  - a-login-that-could-not-start-is-not-reported
+  - a-login-that-works-has-no-reason
+neverAfterStart: [no-local-port]
+cases:
+  - {name: nothing-was-started, steps: [{read: no-reason}]}
+  - {name: a-login-that-waits-has-no-reason, steps: [{start: a}, {read: no-reason}]}
+  - {name: no-answer, steps: [{start: a}, {end: a, with: no-answer}, {read: no-answer}]}
+  - {name: another-attempt-answered, steps: [{start: a}, {end: a, with: other-attempt}, {read: no-answer}]}
+  - {name: refused-on-github, steps: [{start: a}, {end: a, with: refused-on-provider}, {read: refused-on-provider}, {read: refused-on-provider}]}
+  - {name: online-failed, steps: [{start: a}, {end: a, with: online-failed}, {read: online-failed}]}
+  - {name: online-refused-the-code, steps: [{start: a}, {end: a, with: online-refused}, {read: online-failed}]}
+  - {name: no-login-code, steps: [{start: a}, {end: a, with: no-login-code}, {read: online-failed}]}
+  - {name: unreadable-answer, steps: [{start: a}, {end: a, with: unreadable-answer}, {read: online-failed}]}
+  - {name: online-went-away, steps: [{start: a}, {end: a, with: online-unreachable}, {read: online-unreachable}]}
+  - {name: not-saved, steps: [{start: a}, {end: a, with: not-saved}, {read: not-saved}]}
+  - {name: not-started, steps: [{start: a}, {end: a, with: not-started}, {read: online-failed}]}
+  - {name: an-error-without-a-cause, steps: [{start: a}, {end: a, with: no-cause}, {read: online-failed}]}
+  - {name: the-next-login-clears-it, steps: [{start: a}, {end: a, with: no-answer}, {start: b}, {read: no-reason}]}
+  - {name: an-older-login-does-not-speak-for-the-newest, steps: [{start: a}, {start: b}, {end: a, with: no-answer}, {read: no-reason}, {end: b, with: refused-on-provider}, {read: refused-on-provider}]}
+  - {name: a-login-that-could-not-start-is-not-reported, steps: [{before: no-local-port}, {read: no-reason}]}
+  - {name: a-login-that-works-has-no-reason, steps: [{start: a}, {end: a, with: no-answer}, {start: b}, {end: b, with: signed-in}, {read: signed-in}]}
