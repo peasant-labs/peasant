@@ -24,6 +24,9 @@ type Audience struct {
 	// this computer knows a name. Unnamed counts the others.
 	Collectives []string
 	Unnamed     int
+	// Held are the picked sessions a paused auto-publish rule keeps out of the
+	// run.
+	Held []string
 	// License is the run's license decision.
 	License LicenseChoice
 }
@@ -57,6 +60,14 @@ func NewRuleAudience(runCfg PipelineConfig, cfg *config.Config, names []string) 
 		audience.Collectives = append(audience.Collectives, name)
 	}
 	return audience
+}
+
+// heldLine says how many picked sessions the run leaves out, or "".
+func (a Audience) heldLine() string {
+	if len(a.Held) == 0 {
+		return ""
+	}
+	return sessionCount(len(a.Held)) + " held by a paused auto-publish rule, not published."
 }
 
 // Readers says who can read what the run publishes. It says "only you" for a

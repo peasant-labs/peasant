@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -594,7 +596,9 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						if !plan.bound() {
 							return push.NewAudience(picked, cfg), nil
 						}
-						return push.NewRuleAudience(picked, cfg, savedCollectiveNames(ctx, db, configDirOverride(cmd), plan.sharedWith())), nil
+						readers := push.NewRuleAudience(picked, cfg, savedCollectiveNames(ctx, db, configDirOverride(cmd), plan.sharedWith()))
+						readers.Held = slices.Sorted(maps.Keys(plan.held))
+						return readers, nil
 					}
 					wizardIDs, wizErr := runPushWizard(
 						ctx, db, cfg,

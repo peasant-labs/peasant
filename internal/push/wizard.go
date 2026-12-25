@@ -3,6 +3,7 @@ package push
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -287,6 +288,14 @@ func (m PushWizardModel) SelectedSessionIDs() []string {
 		}
 	}
 	return ids
+}
+
+// publishedSessions are the selected sessions this run publishes: all of them
+// but the ones a paused auto-publish rule holds.
+func (m PushWizardModel) publishedSessions() []PushWizardSession {
+	return slices.DeleteFunc(m.selectedSessions(), func(s PushWizardSession) bool {
+		return slices.Contains(m.review.audience.Held, s.Row.SessionID)
+	})
 }
 
 // selectedSessions returns the sessions the user approved, in display order.
@@ -670,7 +679,7 @@ func (m PushWizardModel) updateNotice(action keymap.ActionID) (tea.Model, tea.Cm
 	page := m.noticeHeight()
 	switch action {
 	case keymap.ActionConfirm:
-		if len(m.selectedSessions()) == 0 {
+		if len(m.publishedSessions()) == 0 {
 			// Nothing to confirm. The page keeps saying so rather than
 			// advancing to an empty receipt.
 			return m, nil
@@ -680,7 +689,7 @@ func (m PushWizardModel) updateNotice(action keymap.ActionID) (tea.Model, tea.Cm
 			return m, nil
 		}
 		m.page = pageFinalConfirm
-		m.confirm = kit.NewConfirm(m.th, finalPrompt(len(m.selectedSessions())))
+		m.confirm = kit.NewConfirm(m.th, finalPrompt(len(m.publishedSessions())))
 		m.confirm.Focus()
 		m.setSize(m.width, m.height)
 		return m, nil
@@ -920,11 +929,11 @@ const summaryColumn = 17
 // summaryPanel says in a few lines what a person has to know before they
 // publish: that redaction can miss something, what is sent as it is, what is
 // left out, who can read it, the license and the privacy notice. It fits an
-// 80x24 window whole. The details behind
-// it say the same at length, so a fact here must be there too.
+// 80x24 window whole. The details behind it say the same at length, so a fact
+// here must be there too.
 func (m PushWizardModel) summaryPanel(width int) kit.Panel {
-	selected := m.selectedSessions()
-	if len(selected) == 0 {
+	published := m.publishedSessions()
+	if len(published) == 0 {
 		return m.noticePanel(width)
 	}
 	styles := m.th.Styles()
@@ -938,7 +947,7 @@ func (m PushWizardModel) summaryPanel(width int) kit.Panel {
 			panel.Rendered(styles.Muted.Render(kit.FitCell(name, summaryColumn)) + style.Render(line))
 		}
 	}
-	panel.Wrapped(styles.Base, "peasant sends a redacted copy of "+sessionCount(len(selected))+
+	panel.Wrapped(styles.Base, "peasant sends a redacted copy of "+sessionCount(len(published))+
 		" to peasant online. nothing is sent before you confirm on the next page.")
 	panel.Blank()
 	fact(styles.Base, "redacted", "secrets, personal data and identifying paths, where they match a known pattern.")
@@ -947,8 +956,14 @@ func (m PushWizardModel) summaryPanel(width int) kit.Panel {
 	fact(styles.Base, "sent as is", "your repository label (host:owner/repo) and your git remote url. they are not redacted. "+
 		"without a label, your project path is sent, with the folders above the project hidden.")
 	panel.Blank()
-	if line := m.review.left(); line != "" {
-		fact(styles.Base, "left out", line)
+	name := "left out"
+	for _, line := range []string{m.review.left(), m.review.audience.heldLine()} {
+		if line != "" {
+			fact(styles.Base, name, line)
+			name = ""
+		}
+	}
+	if name == "" {
 		panel.Blank()
 	}
 	if m.review.counting {
@@ -968,9 +983,13 @@ func (m PushWizardModel) noticePanel(width int) kit.Panel {
 	panel := kit.NewPanel(m.th)
 	panel.SetSize(width, 0)
 
-	selected := m.selectedSessions()
-	if len(selected) == 0 {
-		panel.Wrapped(styles.Base, "no sessions are selected to publish.")
+	published := m.publishedSessions()
+	if len(published) == 0 {
+		nothing := "no sessions are selected to publish."
+		if line := m.review.audience.heldLine(); line != "" {
+			nothing = line + " there is nothing else to publish."
+		}
+		panel.Wrapped(styles.Base, nothing)
 		panel.Blank()
 		panel.Wrapped(styles.Muted, "press esc to go back and select sessions.")
 		return panel
@@ -990,12 +1009,14 @@ func (m PushWizardModel) noticePanel(width int) kit.Panel {
 	// The reassurance below is what the push actually does, and the pointer after
 	// it is the one action that answers the question the counts provoked: look at
 	// the transcript the push will send.
-	panel.Wrapped(styles.Base, "peasant redacts "+sessionCount(len(selected))+
+	panel.Wrapped(styles.Base, "peasant redacts "+sessionCount(len(published))+
 		" before it publishes to peasant online.")
 	panel.Blank()
-	if line := m.review.line(); line != "" {
-		panel.Wrapped(styles.Base, line)
-		panel.Blank()
+	for _, line := range []string{m.review.line(), m.review.audience.heldLine()} {
+		if line != "" {
+			panel.Wrapped(styles.Base, line)
+			panel.Blank()
+		}
 	}
 	panel.Wrapped(styles.Muted,
 		"the preview on the selection page shows each transcript as it will be published. go back with esc to review one.")
@@ -1079,7 +1100,7 @@ func (m PushWizardModel) noticePanel(width int) kit.Panel {
 // then the question.
 func (m PushWizardModel) receiptBody(width, height int) string {
 	styles := m.th.Styles()
-	selected := m.selectedSessions()
+	published := m.publishedSessions()
 	panel := kit.NewPanel(m.th)
 	// The panel measures its own lines, so the receipt can count the rows it has
 	// already used before it decides how many details fit. The frame pads the
@@ -1089,31 +1110,33 @@ func (m PushWizardModel) receiptBody(width, height int) string {
 	// moves nothing and it deletes nothing, so no line may read as if the
 	// selected sessions went away.
 	var after []string
-	if skipped := len(m.sessions) - len(selected); skipped > 0 {
+	if skipped := len(m.sessions) - len(m.selectedSessions()); skipped > 0 {
 		after = append(after, sessionCount(skipped)+" not selected, so not published.")
 	}
-	if line := m.review.line(); line != "" {
-		after = append(after, line)
+	for _, line := range []string{m.review.audience.heldLine(), m.review.line()} {
+		if line != "" {
+			after = append(after, line)
+		}
 	}
 	after = append(after, "nothing is removed from this computer.")
 
 	// It lists what it can and says how much it left out, rather than running
 	// past the bottom of the page where the reader cannot see it.
 	rows := max(height-len(after)-kit.ConfirmMinSize.Height-2, 0)
-	shown := len(selected)
+	shown := len(published)
 	if shown > rows {
 		shown = max(rows-1, 0)
 	}
 	project, harness := 0, 0
-	for _, s := range selected[:shown] {
+	for _, s := range published[:shown] {
 		project = min(max(project, ansi.StringWidth(projectLabelOf(s))), 30)
 		harness = max(harness, ansi.StringWidth(s.Row.ModelHarness))
 	}
-	for _, s := range selected[:shown] {
+	for _, s := range published[:shown] {
 		panel.Line(styles.Base, fmt.Sprintf("%s  %s  %s  %s", kit.FitCell(projectLabelOf(s), project),
 			kit.FitCell(s.Row.ModelHarness, harness), sessionStartText(s.Row), shortSessionID(s.Row.SessionID)))
 	}
-	if remaining := len(selected) - shown; remaining > 0 {
+	if remaining := len(published) - shown; remaining > 0 {
 		panel.Line(styles.Muted, fmt.Sprintf("and %d more.", remaining))
 	}
 	panel.Blank()

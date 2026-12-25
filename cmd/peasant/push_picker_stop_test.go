@@ -195,8 +195,8 @@ func TestPushPickerStopMounted(t *testing.T) {
 
 // writePickerRule writes the rules file a case asks for: a rule that shares the
 // repository's sessions with the first collective, whose name this computer
-// knows (named) or not (unnamed), or a file that can't be read as rules
-// (broken).
+// knows (named) or not (unnamed), the same rule without an event (paused), or a
+// file that can't be read as rules (broken).
 func writePickerRule(t *testing.T, w *selectedWorld, kind string) {
 	t.Helper()
 	shared := selectedPushCollectives[0]
@@ -213,14 +213,17 @@ func writePickerRule(t *testing.T, w *selectedWorld, kind string) {
 			t.Fatal(err)
 		}
 		return
-	case "named", "unnamed":
+	case "named", "unnamed", "paused":
+		if kind == "paused" {
+			rules[0].Events = []schema.AutoPublishEvent{}
+		}
 		if err := autopublish.Update(path, func([]autopublish.Rule) ([]autopublish.Rule, error) { return rules, nil }); err != nil {
 			t.Fatal(err)
 		}
 	default:
 		t.Fatalf("unknown rule %q", kind)
 	}
-	if kind == "unnamed" {
+	if kind != "named" {
 		return
 	}
 	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(w.dir)))

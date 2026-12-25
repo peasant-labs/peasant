@@ -10,8 +10,8 @@
 #   terminal for its background, and the terminal here never answers.
 # visibility: push.visibility in the settings, private without one.
 # rule: an auto-publish rule that shares the sessions with a collective whose
-#   name this computer knows (named) or not (unnamed), or a rules file it can't
-#   read (broken). The consent page says who can read this very push.
+#   name this computer knows (named) or not (unnamed), the same rule without a
+#   hook event (paused), or a rules file it can't read (broken). The consent page says who can read this very push.
 # signal: what ends the picker from outside. A closed terminal sends hangup.
 # wantEnd: the last thing the command prints.
 # wantExit: -1 is a process the signal itself ended.
@@ -29,6 +29,7 @@ requiredNames:
   - consent-names-the-rules-collective
   - consent-without-the-collectives-name
   - consent-under-a-public-setting
+  - consent-under-a-paused-rule
   - rules-that-cannot-be-read
   - confirm
   - terminate-config
@@ -130,6 +131,15 @@ cases:
       - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
       - {wait: "selected 2 of 2", keys: [enter]}
       - {wait: "anyone, for a session published for the first time", keys: [q]}
+    wantExit: 0
+  - name: consent-under-a-paused-rule
+    command: [village, push]
+    theme: dark
+    rule: paused
+    steps:
+      - {wait: "choose from the 2 sessions that can be published?", keys: [enter]}
+      - {wait: "selected 2 of 2", keys: [enter]}
+      - {wait: "2 sessions held by a paused auto-publish rule, not published.", keys: [enter, q]}
     wantExit: 0
   # Nobody is asked to confirm a push whose readers are unknown.
   - name: rules-that-cannot-be-read

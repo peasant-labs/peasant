@@ -38,6 +38,9 @@ func TestConsentSaysWhoCanRead(t *testing.T) {
 			Collectives []string `yaml:"collectives"`
 			Readers     string   `yaml:"readers"`
 			License     string   `yaml:"license"`
+			Held        int      `yaml:"held"`
+			HeldLine    string   `yaml:"heldLine"`
+			Published   int      `yaml:"published"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(audienceYAML, &fixture); err != nil {
@@ -53,6 +56,9 @@ func TestConsentSaysWhoCanRead(t *testing.T) {
 			if c.Rule {
 				audience = NewRuleAudience(run, cfg, c.Collectives)
 			}
+			for _, session := range testSessions()[:c.Held] {
+				audience.Held = append(audience.Held, session.Row.SessionID)
+			}
 			var asked []string
 			m := NewPushWizard(testTheme(), testSessions(), testPublishedTurns(), func(ids []string) (Audience, error) {
 				asked = ids
@@ -67,6 +73,12 @@ func TestConsentSaysWhoCanRead(t *testing.T) {
 				t.Errorf("the page has %d lines and room for %d", m.noticeLineCount(), m.noticeHeight())
 			}
 			page := wizardScreen(m)
+			if c.Held > 0 {
+				checkHeld(t, m, c.HeldLine, c.Published)
+				if c.Published == 0 {
+					return
+				}
+			}
 			if want := "who can read it " + c.Readers + " license " + c.License; !strings.Contains(page, want) {
 				t.Errorf("the consent page does not say %q:\n%s", want, page)
 			}
@@ -81,6 +93,37 @@ func TestConsentSaysWhoCanRead(t *testing.T) {
 				t.Errorf("the full text does not say %q:\n%s", c.Readers, full)
 			}
 		})
+	}
+}
+
+// checkHeld reads the consent page, its details and the last page of a push that
+// leaves held sessions out, and requires that they count only what is published.
+func checkHeld(t *testing.T, m PushWizardModel, line string, published int) {
+	t.Helper()
+	pages := []string{wizardScreen(m), wizardScreen(pressKey(m, keyRune('d')))}
+	last := pressKey(m, keyEnter())
+	if published == 0 {
+		if last.page != pageRedactionPreview {
+			t.Errorf("enter opens %s with nothing to publish", last.page)
+		}
+	} else {
+		pages = append(pages, wizardScreen(last))
+		for i, want := range []string{"a redacted copy of ", "peasant redacts ", "publish "} {
+			if want += sessionCount(published); !strings.Contains(pages[i], want) {
+				t.Errorf("page %d does not say %q:\n%s", i, want, pages[i])
+			}
+		}
+		if want := UnreadPartsText(2 * published); !strings.Contains(pages[0], want) {
+			t.Errorf("the left out parts are not %q, those of the published sessions:\n%s", want, pages[0])
+		}
+		if strings.Contains(pages[2], shortSessionID(testSessions()[0].Row.SessionID)) {
+			t.Errorf("the last page lists a held session:\n%s", pages[2])
+		}
+	}
+	for i, page := range pages {
+		if !strings.Contains(page, line) {
+			t.Errorf("page %d does not say %q:\n%s", i, line, page)
+		}
 	}
 }
 

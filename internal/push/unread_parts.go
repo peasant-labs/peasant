@@ -3,6 +3,7 @@ package push
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -63,12 +64,14 @@ func (u *publishReview) start(sessionIDs []string) tea.Cmd {
 		return nil
 	}
 	u.run++
-	u.counting, u.parts, u.failed = true, 0, false
+	u.counting, u.audience, u.parts, u.failed = true, Audience{}, 0, false
 	run, readers, count := u.run, u.readers, u.count
 	return func() tea.Msg {
 		msg := publishReviewedMsg{run: run}
 		if msg.audience, msg.audienceErr = readers(sessionIDs); msg.audienceErr == nil && count != nil {
-			msg.parts, msg.countErr = count(sessionIDs)
+			msg.parts, msg.countErr = count(slices.DeleteFunc(slices.Clone(sessionIDs), func(id string) bool {
+				return slices.Contains(msg.audience.Held, id)
+			}))
 		}
 		return msg
 	}

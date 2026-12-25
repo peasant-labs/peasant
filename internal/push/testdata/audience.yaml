@@ -4,6 +4,9 @@
 # configured is cfg.Push.Visibility, flag is --visibility. rule says an
 # auto-publish rule binds a picked session, and collectives are the names of
 # the collectives it shares with ("" for one this computer has no name for).
+# held is how many of the 3 picked sessions a paused rule keeps out, and
+# published how many are left. Every count of what is published leaves the held
+# ones out, and heldLine says so. With none left, the last page never opens.
 # readers and license are the page's text. The full text behind d has the
 # readers word for word.
 requiredNames:
@@ -20,6 +23,8 @@ requiredNames:
   - a-rule-without-a-collective
   - a-rule-over-a-public-setting
   - a-collective-name-with-an-escape
+  - a-paused-rule-holds-one
+  - a-paused-rule-holds-everything
 cases:
   - name: private-by-default
     readers: "only you, until you share it. an update keeps its readers."
@@ -80,3 +85,15 @@ cases:
     collectives: ["Seed\e[2J\nKeepers"]
     readers: "you and the members of Seed Keepers, or anyone if it is a public collective. an update keeps its other readers."
     license: "none, because an auto-publish rule applies. an update keeps its license."
+  - name: a-paused-rule-holds-one
+    rule: true
+    collectives: ["Seed Keepers"]
+    held: 1
+    published: 2
+    heldLine: "1 session held by a paused auto-publish rule, not published."
+    readers: "you and the members of Seed Keepers, or anyone if it is a public collective. an update keeps its other readers."
+    license: "none, because an auto-publish rule applies. an update keeps its license."
+  - name: a-paused-rule-holds-everything
+    rule: true
+    held: 3
+    heldLine: "3 sessions held by a paused auto-publish rule, not published. there is nothing else to publish."
