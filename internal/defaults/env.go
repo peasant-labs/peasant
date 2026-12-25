@@ -9,7 +9,13 @@ const (
 	EnvXDGConfigHome EnvVar = "XDG_CONFIG_HOME"
 	EnvXDGDataHome   EnvVar = "XDG_DATA_HOME"
 	EnvXDGStateHome  EnvVar = "XDG_STATE_HOME"
-	EnvGoPrivate     EnvVar = "GOPRIVATE"
+	// The next four hold the calling harness's own session id. The harness sets
+	// each one for the commands it runs; peasant only reads them.
+	EnvClaudeCodeSessionID EnvVar = "CLAUDE_CODE_SESSION_ID"
+	EnvCodexThreadID       EnvVar = "CODEX_THREAD_ID"
+	EnvOpenCodeSessionID   EnvVar = "OPENCODE_SESSION_ID"
+	EnvPiSessionID         EnvVar = "PI_SESSION_ID"
+	EnvGoPrivate           EnvVar = "GOPRIVATE"
 
 	// EnvPeasantBin names the seam that supplies a prebuilt peasant binary
 	// (plus optional arguments) in place of building one. Shared by the e2e

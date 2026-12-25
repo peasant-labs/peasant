@@ -261,6 +261,11 @@ type PipelineConfig struct {
 	// Progress receives ProgressEvents from each pipeline stage.
 	// Nil means no progress reporting.
 	Progress *ProgressState
+	// KnownSources names where a selected session's source is, for a caller
+	// that already found it. A session-scoped run then reads that source instead
+	// of searching each harness by id, which some formats cannot answer. A
+	// stored session still reads its recorded source first.
+	KnownSources map[SessionID]KnownSource
 	// AllowedSessionIDs restricts which sessions the run may touch.
 	// nil means all sessions pass the filter (backward compatible).
 	// Non-nil means every discovery-driven session must be in the map.

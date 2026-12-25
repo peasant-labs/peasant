@@ -1,0 +1,184 @@
+# open-current.yaml - which session `peasant open` opens when --session names
+# none.
+#
+# Each case writes made-up sessions in the real layout of their harness, by
+# internal/testutil/harnesshome, under one configured home. It then runs the
+# command through the production harvest, store and output path, from the folder
+# in `in` and with the variables in `environment`. Only the web server fork and
+# stop, the browser and the logger mute are replaced.
+#
+# Every case also asserts that nothing was published, that exactly the sessions
+# in `indexed` are in the store afterwards, and that the browser was opened with
+# the transcript of `want`, or not at all.
+#
+# The folders: repo is a Git repository, worktree is a linked worktree of it, and
+# plain and elsewhere are outside every repository.
+#
+# Case fields:
+#   sessions     name, harness, folder, minutes_ago since the last write, and
+#                optionally parent (a name)
+#   in           the folder the command runs in
+#   environment  a variable name to a session name, or to a literal value that
+#                starts with "="
+#   arguments    extra command arguments; {id:<name>} is a session's id
+#   indexed      the sessions the store holds after the run
+#   want         the session that opens; failures set line instead
+#   line_contains  part of the failure line, when the rest is not this contract
+#   line         the one failure line. {folder} is the folder in `in`, and
+#                {peasant} the peasant command with this run's directories
+requiredNames:
+  - id-from-environment
+  - id-from-environment-of-each-harness-codex
+  - id-from-environment-of-each-harness-opencode
+  - id-from-environment-of-each-harness-pi
+  - subagent-id-from-environment
+  - subagent-id-without-related
+  - harness-inside-a-harness
+  - unknown-id-from-environment
+  - invalid-id-from-environment
+  - blank-variable-is-not-an-id
+  - two-harnesses-in-one-folder
+  - worktree
+  - codex-session-older-than-the-lookup-window
+  - pi-session-not-indexed
+  - named-session-wins
+  - empty-session-flag
+  - hook
+  - no-session
+
+cases:
+  - name: id-from-environment
+    sessions:
+      - {name: mine, harness: claude-code, folder: elsewhere, minutes_ago: 9}
+      - {name: newer, harness: claude-code, folder: plain, minutes_ago: 1}
+    in: plain
+    environment: {CLAUDE_CODE_SESSION_ID: mine}
+    indexed: [mine]
+    want: mine
+  - name: id-from-environment-of-each-harness-codex
+    sessions:
+      - {name: mine, harness: codex, folder: elsewhere, minutes_ago: 9}
+      - {name: newer, harness: codex, folder: plain, minutes_ago: 1}
+    in: plain
+    environment: {CODEX_THREAD_ID: mine}
+    indexed: [mine]
+    want: mine
+  - name: id-from-environment-of-each-harness-opencode
+    sessions:
+      - {name: mine, harness: opencode, folder: elsewhere, minutes_ago: 9}
+      - {name: newer, harness: opencode, folder: plain, minutes_ago: 1}
+    in: plain
+    environment: {OPENCODE_SESSION_ID: mine}
+    indexed: [mine]
+    want: mine
+  - name: id-from-environment-of-each-harness-pi
+    sessions:
+      - {name: mine, harness: pi, folder: elsewhere, minutes_ago: 9}
+      - {name: newer, harness: pi, folder: plain, minutes_ago: 1}
+    in: plain
+    environment: {PI_SESSION_ID: mine}
+    indexed: [mine]
+    want: mine
+  - name: subagent-id-from-environment
+    sessions:
+      - {name: main, harness: codex, folder: plain, minutes_ago: 9}
+      - {name: helper, harness: codex, folder: plain, minutes_ago: 1, parent: main}
+    in: plain
+    environment: {CODEX_THREAD_ID: helper}
+    indexed: [main]
+    want: main
+  - name: subagent-id-without-related
+    sessions:
+      - {name: main, harness: opencode, folder: plain, minutes_ago: 9}
+      - {name: helper, harness: opencode, folder: plain, minutes_ago: 1, parent: main}
+    in: plain
+    environment: {OPENCODE_SESSION_ID: helper}
+    arguments: [--no-related]
+    indexed: [main]
+    want: main
+  - name: harness-inside-a-harness
+    sessions:
+      - {name: outer, harness: claude-code, folder: plain, minutes_ago: 5}
+      - {name: inner, harness: codex, folder: plain, minutes_ago: 1}
+    in: plain
+    environment: {CLAUDE_CODE_SESSION_ID: outer, CODEX_THREAD_ID: inner}
+    indexed: [inner]
+    want: inner
+  - name: unknown-id-from-environment
+    sessions:
+      - {name: other, harness: opencode, folder: plain, minutes_ago: 1}
+    in: plain
+    environment: {OPENCODE_SESSION_ID: "=ses_neverwritten"}
+    indexed: []
+    line_contains: was not found, so nothing was recorded; searched store
+  - name: invalid-id-from-environment
+    sessions:
+      - {name: newer, harness: claude-code, folder: plain, minutes_ago: 1}
+    in: plain
+    environment: {CLAUDE_CODE_SESSION_ID: "=not/a-session"}
+    indexed: []
+    line: 'peasant: session check failed: CLAUDE_CODE_SESSION_ID is set, but "not/a-session" is not a session id: contains path separator or traversal; fix: pass the session to open as `{peasant} open --session <id>`, or unset CLAUDE_CODE_SESSION_ID to open the newest session of this folder'
+  - name: blank-variable-is-not-an-id
+    sessions:
+      - {name: newer, harness: claude-code, folder: plain, minutes_ago: 1}
+    in: plain
+    environment: {CLAUDE_CODE_SESSION_ID: "= "}
+    indexed: [newer]
+    want: newer
+  - name: two-harnesses-in-one-folder
+    sessions:
+      - {name: claude, harness: claude-code, folder: plain, minutes_ago: 5}
+      - {name: codex, harness: codex, folder: plain, minutes_ago: 2}
+      - {name: other, harness: opencode, folder: elsewhere, minutes_ago: 1}
+    in: plain
+    indexed: [codex]
+    want: codex
+  - name: worktree
+    sessions:
+      - {name: there, harness: claude-code, folder: worktree, minutes_ago: 5}
+      - {name: unrelated, harness: claude-code, folder: plain, minutes_ago: 1}
+    in: repo
+    indexed: [there]
+    want: there
+  - name: codex-session-older-than-the-lookup-window
+    sessions:
+      - {name: resumed, harness: codex, folder: plain, minutes_ago: 20000}
+    in: plain
+    indexed: [resumed]
+    want: resumed
+  - name: pi-session-not-indexed
+    sessions:
+      - {name: running, harness: pi, folder: plain, minutes_ago: 1}
+    in: plain
+    indexed: [running]
+    want: running
+  - name: named-session-wins
+    sessions:
+      - {name: asked, harness: claude-code, folder: elsewhere, minutes_ago: 9}
+      - {name: mine, harness: claude-code, folder: plain, minutes_ago: 1}
+    in: plain
+    environment: {CLAUDE_CODE_SESSION_ID: mine}
+    arguments: [--session, "{id:asked}"]
+    indexed: [asked]
+    want: asked
+  - name: empty-session-flag
+    sessions:
+      - {name: newer, harness: claude-code, folder: plain, minutes_ago: 1}
+    in: plain
+    arguments: [--session, ""]
+    indexed: []
+    line: 'peasant: session check failed: no session id was given; fix: pass the session to open as `{peasant} open --session <id>`'
+  - name: hook
+    sessions:
+      - {name: newer, harness: claude-code, folder: plain, minutes_ago: 1}
+    in: plain
+    arguments: [--hook]
+    indexed: [newer]
+    want: newer
+  - name: no-session
+    sessions:
+      - {name: other, harness: claude-code, folder: elsewhere, minutes_ago: 1}
+      - {name: another, harness: codex, folder: elsewhere, minutes_ago: 1}
+    in: plain
+    indexed: []
+    line: 'peasant: session check failed: no session was found for {folder}; fix: find the session with `{peasant} sessions list` and open it with `{peasant} open --session <id>`, or browse every session with `{peasant} web start`'

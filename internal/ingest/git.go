@@ -511,14 +511,15 @@ func (g *ExecGitResolver) Branch(ctx context.Context, dir string) (string, error
 	return runGit(ctx, "git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD")
 }
 
-func (g *ExecGitResolver) Worktree(ctx context.Context, dir string) (string, error) {
+// listWorktrees returns the top level of every worktree of the repository dir is
+// in. The first is always the main worktree. A worktree whose directory was
+// deleted stays listed until Git prunes it.
+func listWorktrees(ctx context.Context, dir string) ([]string, error) {
 	out, err := runGit(ctx, "git", "-C", dir, "worktree", "list", "--porcelain")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-
-	// Parse worktree blocks. Each starts with "worktree {path}".
-	// The first block is always the main worktree.
+	// Each block starts with "worktree {path}".
 	var worktrees []string
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, "worktree ") {
@@ -526,6 +527,14 @@ func (g *ExecGitResolver) Worktree(ctx context.Context, dir string) (string, err
 			// leading or trailing spaces, which TrimSpace would corrupt.
 			worktrees = append(worktrees, strings.TrimRight(strings.TrimPrefix(line, "worktree "), "\r\n"))
 		}
+	}
+	return worktrees, nil
+}
+
+func (g *ExecGitResolver) Worktree(ctx context.Context, dir string) (string, error) {
+	worktrees, err := listWorktrees(ctx, dir)
+	if err != nil {
+		return "", err
 	}
 
 	if len(worktrees) <= 1 {

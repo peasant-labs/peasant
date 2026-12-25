@@ -426,8 +426,12 @@ func (l *scopeLocator) locateByName(ctx context.Context, id SessionID, storedRow
 	seenPaths := make(map[ResolvedPath]struct{})
 	var readFailure error
 	found := false
+	known, isKnown := l.p.config.KnownSources[id]
 
 	for _, harness := range l.harnessOrder() {
+		if isKnown && known.Harness != harness {
+			continue
+		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
@@ -446,7 +450,10 @@ func (l *scopeLocator) locateByName(ctx context.Context, id SessionID, storedRow
 			// guards a partial registry.
 			continue
 		}
-		lookup, err := locator.LookupSessionSources(ctx, cfg, id)
+		lookup, err := SourceLookup{Sources: []ResolvedPath{known.Path}}, error(nil)
+		if !isKnown {
+			lookup, err = locator.LookupSessionSources(ctx, cfg, id)
+		}
 		searched = append(searched, lookup.Searched...)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
