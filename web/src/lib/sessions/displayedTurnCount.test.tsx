@@ -100,9 +100,11 @@ describe('the turn count a session list prints', () => {
       vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: async () => payload } as Response)));
       render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
       await screen.findByText('count-r1');
-      const cells = cellTexts();
-      expect(cells).toContain(row.printed);
-      if (row.notPrinted != null) expect(cells).not.toContain(row.notPrinted);
+      // The row states its turns once, in its own facts. No column repeats them.
+      const facts = [...document.querySelectorAll('[data-thread-id="count-r1"] .helper-thread-facts > span')].map((fact) => fact.textContent?.trim() ?? '');
+      expect(facts).toContain(turnsLabel(row.want));
+      if (row.notPrinted != null) expect(facts).not.toContain(turnsLabel(row.turnCount));
+      expect(screen.queryByRole('columnheader', { name: 'turns' })).not.toBeInTheDocument();
     });
 
     it('prints it on a grouped helper row', async () => {

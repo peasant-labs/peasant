@@ -55,6 +55,15 @@ export function formatArtifactIdentity(
   }
 }
 
+/**
+ * The owner a session list names. Nearly every row belongs to this computer, so
+ * a list says so by naming nobody: only another account's session, or an owner
+ * the server withheld, is worth a line.
+ */
+export function listedOwner(identity: LocalArtifactIdentity | undefined | null): LocalArtifactIdentity | undefined {
+  return identity == null || identity.kind === LocalArtifactIdentityKind.Local ? undefined : identity;
+}
+
 /** The producer line for a session's adapter version, or null when absent. */
 export function formatAdapterVersion(
   adapterVersion: number | undefined | null,

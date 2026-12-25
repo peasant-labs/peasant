@@ -38,6 +38,7 @@ import {
   type RootSessionRow,
 } from '@/lib/home/publishState';
 import { formatMinutes } from '@/lib/home/rootStats';
+import { hasTokenCount } from '@/lib/sessions/columns';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
 import { displayProject } from '@/lib/quality/utils';
 import { groupLabelOf, isGroupIn, qualifiedGroupId } from '@/lib/table/groupIds';
@@ -45,7 +46,7 @@ import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
-import { ArtifactIdentityRole } from '@/lib/identity/artifactIdentity';
+import { ArtifactIdentityRole, listedOwner } from '@/lib/identity/artifactIdentity';
 
 const tokenFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
@@ -276,8 +277,8 @@ export function RootSessionList({
         const meta = (
           // The harness's mark leads the line, so a child row's mark sits under its parent's chevron.
           <span className="home-session-meta">
-            <ProviderName harness={row.sync.harness} accent className="home-session-agent" />,{' '}
-            <span className="tabular-nums">{tokenFormat.format(row.sync.totalTokens).toLowerCase()}</span> tokens
+            <ProviderName harness={row.sync.harness} accent className="home-session-agent" />
+            {hasTokenCount(row.sync.totalTokens) && <>, <span className="tabular-nums">{tokenFormat.format(row.sync.totalTokens).toLowerCase()}</span> tokens</>}
             {title.untitled ? ', untitled' : ''}
             {/* A subagent may run in another project than the group it is listed under. */}
             {grouped && projectKeyOf(row) !== row.groupKey && <>, in <span className="home-session-project" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{displayProject(row.sync.projectName)}</span></>}
@@ -298,12 +299,12 @@ export function RootSessionList({
             teammate {row.sync.teammate.name} · {row.sync.teammate.team}
           </span>
         ) : null;
-        // The projected owner rides beside the teammate line. Absent owner
-        // renders nothing: the server did not project one for this row.
+        // The projected owner rides beside the teammate line, when it is not
+        // this computer.
         const owner = (
           <ArtifactIdentityLine
             role={ArtifactIdentityRole.Owner}
-            identity={row.sync.owner}
+            identity={listedOwner(row.sync.owner)}
             className="home-session-owner"
             maskProps={feedbackMaskProps(MaskCategory.TranscriptContent)}
           />

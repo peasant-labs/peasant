@@ -13,6 +13,7 @@ import { decodeProjectPath, displayProject } from '@/lib/quality/utils';
 import { sessionPreviewTitle } from '@/lib/share/sessionLabel';
 import { HelperGroupTree, type HelperMembersPage } from '@/components/share/HelperGroupTree';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
+import { hasTokenCount } from '@/lib/sessions/columns';
 import type { ListGeneration } from '@/lib/sessions/listGeneration';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
@@ -309,7 +310,7 @@ export function SessionPicker({
         />
         {/* A phone keeps the count and the action on one row: the token total waits for a wider screen. */}
         <div className="share-choose-tally">
-          <div className="gms-tally min-w-0 truncate font-mono text-sm tabular-nums" role="status">{selectedCount} selected{selectedCount > 0 && <span className="max-[40rem]:hidden">, {selectedTokensLabel} tokens</span>}</div>
+          <div className="gms-tally min-w-0 truncate font-mono text-sm tabular-nums" role="status">{selectedCount} selected{hasTokenCount(selectedTokens) && <span className="max-[40rem]:hidden">, {selectedTokensLabel} tokens</span>}</div>
           <Button className="shrink-0" size="sm" variant="ghost" disabled={listedIds.length === 0} pressed={allListedSelected} onClick={toggleListed}>
             {allListedSelected ? SessionPickerLabels.DeselectAll : SessionPickerLabels.SelectAll}
           </Button>

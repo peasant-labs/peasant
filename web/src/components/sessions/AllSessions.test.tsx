@@ -5,7 +5,7 @@ import type { SessionSummary } from '@/types/messages';
 import type { ProjectHash } from '@/lib/navigation/projectRoutes';
 import { AllSessions } from './AllSessions';
 import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
-import { artifactIdentityCases } from '@/test/fixtures/localOwner';
+import { listedOwnerCases, unlistedOwnerCases } from '@/test/fixtures/localOwner';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
@@ -31,7 +31,16 @@ function session(over: Partial<SessionSummary> = {}): SessionSummary {
   } as SessionSummary;
 }
 
+const tokenCases = (parse(readFileSync(resolve('src/lib/sessions/testdata/token_counts.yaml'), 'utf8')) as {
+  cases: { name: string; totalTokens: number; cell: string; named: boolean }[];
+}).cases;
+const REQUIRED_TOKEN_CASES = ['a session with tokens', 'a harness that reports none'];
+
 describe('AllSessions', () => {
+  it('reads every token case', () => {
+    expect(tokenCases.map((entry) => entry.name)).toEqual(REQUIRED_TOKEN_CASES);
+  });
+
   afterEach(cleanup);
 
   it('opens the session viewer for a row with a project hash', () => {
@@ -142,7 +151,7 @@ describe('AllSessions', () => {
     expect(screen.getByText(/1 session of 2/)).toBeInTheDocument();
   });
 
-  for (const testCase of artifactIdentityCases) {
+  for (const testCase of listedOwnerCases) {
     it(`renders the projected owner: ${testCase.name}`, () => {
       render(<AllSessions sessions={[session({ owner: testCase.identity })]} />);
       const line = screen.getByTestId(ArtifactIdentityTestId.Owner.wire);
@@ -150,6 +159,30 @@ describe('AllSessions', () => {
       expect(line).toHaveAttribute('data-owner', testCase.ownerText);
     });
   }
+
+  for (const testCase of unlistedOwnerCases) {
+    it(`says nothing about an owner that is this computer: ${testCase.name}`, () => {
+      render(<AllSessions sessions={[session({ owner: testCase.identity })]} />);
+      expect(screen.queryByTestId(ArtifactIdentityTestId.Owner.wire)).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /Open session/ })).not.toHaveAccessibleName(/owner/);
+    });
+  }
+
+  for (const testCase of tokenCases) {
+    it(`states a token count only when there is one: ${testCase.name}`, () => {
+      render(<AllSessions sessions={[session({ totalTokens: testCase.totalTokens })]} />);
+      expect(screen.getAllByRole('cell').at(-1)).toHaveTextContent(testCase.cell);
+      const name = screen.getByRole('link', { name: /Open session/ }).getAttribute('aria-label') ?? '';
+      expect(name.includes('tokens')).toBe(testCase.named);
+    });
+  }
+
+  it('keeps the heading for screen readers where the page already shows it', () => {
+    const { rerender } = render(<AllSessions sessions={[session()]} title="every session" titleShown={false} />);
+    expect(screen.getByRole('heading', { name: 'every session' })).toHaveClass('sr-only');
+    rerender(<AllSessions sessions={[session()]} title="sessions" />);
+    expect(screen.getByRole('heading', { name: 'sessions' })).not.toHaveClass('sr-only');
+  });
 
   it('renders no owner line when the server projected none', () => {
     render(<AllSessions sessions={[session()]} />);

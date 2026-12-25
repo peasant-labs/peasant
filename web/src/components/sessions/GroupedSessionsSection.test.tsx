@@ -79,7 +79,7 @@ describe('GroupedSessionsSection', () => {
 
   it('names the harness in its column the way people write it, not by its id', async () => {
     render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
-    expect(await screen.findByRole('cell', { name: harnessName(OWNER.harness) })).toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: new RegExp(`^${harnessName(OWNER.harness)}$`, 'i') })).toBeInTheDocument();
     expect(screen.queryByRole('cell', { name: OWNER.harness })).not.toBeInTheDocument();
   });
 

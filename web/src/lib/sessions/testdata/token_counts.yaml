@@ -1,0 +1,4 @@
+# A harness that reports no token count is stored as 0. A list leaves that out.
+cases:
+  - {name: a session with tokens, totalTokens: 28600, cell: 28.6K, named: true}
+  - {name: a harness that reports none, totalTokens: 0, cell: —, named: false}

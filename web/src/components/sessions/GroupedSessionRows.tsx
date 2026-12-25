@@ -26,7 +26,7 @@ import {
 } from '@/lib/sessions/helperGroups';
 import { helperGroupStateKey, type ListGeneration } from '@/lib/sessions/listGeneration';
 import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
-import { ArtifactIdentityRole } from '@/lib/identity/artifactIdentity';
+import { ArtifactIdentityRole, listedOwner } from '@/lib/identity/artifactIdentity';
 import { ServerText } from '@/components/ServerText';
 
 /**
@@ -81,14 +81,14 @@ export function itemProjectKeys(item: LocalSessionListItem): readonly string[] {
   return hash ? [hash] : [];
 }
 
+/** The row's own facts. The table names the harness in its column, so the row leaves it out. */
 function rowPresentation(
   row: LocalSessionRow,
-): Pick<HelperThreadRowProps, 'id' | 'title' | 'provider' | 'inputSubmissionCount' | 'turnCount' | 'href'> {
+): Pick<HelperThreadRowProps, 'id' | 'title' | 'inputSubmissionCount' | 'turnCount' | 'href'> {
   const projectHash = parseProjectHash(row.session.projectHash);
   return {
     id: row.session.id,
     title: groupedRowTitle(row),
-    provider: row.session.harness,
     inputSubmissionCount: row.session.inputSubmissionCount,
     turnCount: displayedTurnCount(row.session),
     href: projectHash ? transcriptHref(projectHash, row.session.id) : undefined,
@@ -126,7 +126,7 @@ function SessionRow({
       >
         <ArtifactIdentityLine
           role={ArtifactIdentityRole.Owner}
-          identity={row.session.owner}
+          identity={listedOwner(row.session.owner)}
           className="block font-mono text-xs text-ink-3"
         />
         {rowDetail?.(row)}

@@ -114,7 +114,7 @@ describe('grouped rows through the shared table', () => {
     expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'))).toHaveLength(1);
   });
 
-  it('renders each row projected owner and no line for a row without one', async () => {
+  it('names the owner of a row unless it is this computer or none was projected', async () => {
     const byName = new Map(artifactIdentityCases.map((entry) => [entry.name, entry]));
     const payload = {
       page: 1,
@@ -138,9 +138,10 @@ describe('grouped rows through the shared table', () => {
     });
     render(<GroupedSessionsSection variant="sessions" />);
     expect(await screen.findByText(byName.get('village-with-username')!.ownerText)).toBeInTheDocument();
-    expect(screen.getByText(byName.get('local-without-username')!.ownerText)).toBeInTheDocument();
+    // This computer is the usual owner, so its rows say nothing.
+    expect(screen.queryByText(byName.get('local-without-username')!.ownerText)).not.toBeInTheDocument();
     expect(screen.getByText(byName.get('unknown-withheld')!.ownerText)).toBeInTheDocument();
-    expect(screen.getAllByTestId(ArtifactIdentityTestId.Owner.wire)).toHaveLength(3);
+    expect(screen.getAllByTestId(ArtifactIdentityTestId.Owner.wire)).toHaveLength(2);
     expect(screen.getAllByTestId(ArtifactIdentityTestId.Owner.wire)[0]).toHaveAttribute('data-owner', byName.get('village-with-username')!.ownerText);
   });
 

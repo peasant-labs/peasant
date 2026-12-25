@@ -1,12 +1,12 @@
 'use client';
 
-import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ColumnAlign,
   FeedbackPanel,
   groupKeysFor,
   NO_DATA_ATTRIBUTES,
+  ProviderName,
   TranscriptLibraryTable,
   type TranscriptLibraryColumn,
 } from '@/lib/ft-ui';
@@ -14,7 +14,7 @@ import { SkeletonList } from '@/lib/skeleton';
 import { PageSize } from '@peasant-labs/schema';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { displayProject } from '@/lib/quality/utils';
-import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { groupLabelOf, isGroupIn, qualifiedGroupId } from '@/lib/table/groupIds';
 import {
@@ -28,7 +28,7 @@ import {
 } from '@/lib/api/grouped';
 import { GroupedItemCell, itemKey, itemProjectKeys, type GroupedSelection } from './GroupedSessionRows';
 import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
-import { harnessName } from '@/lib/harnessName';
+import { hasTokenCount } from '@/lib/sessions/columns';
 import { ServerText } from '@/components/ServerText';
 
 export interface GroupedSessionsSectionProps {
@@ -54,6 +54,8 @@ export interface GroupedSessionsSectionProps {
   selection?: GroupedSelection;
   /** Heading above the list. */
   heading?: string;
+  /** False where the page already shows the heading: it is then for screen readers only. */
+  headingShown?: boolean;
   /** Shown when the route returns no items. */
   emptyState?: ReactNode;
   /**
@@ -81,11 +83,11 @@ export interface GroupedSessionsSectionProps {
  */
 const GROUPED_PAGE_SIZE = PageSize.P25;
 
+// The row states its own turns, and the group header names the project, so
+// neither is a column as well.
 const GroupedColumn = Object.freeze({
   Session: closed('session', 'session'),
-  Project: closed('project', 'project'),
   Harness: closed('harness', 'harness'),
-  Turns: closed('turns', 'turns'),
   Tokens: closed('tokens', 'tokens'),
 } as const);
 type GroupedColumn = (typeof GroupedColumn)[keyof typeof GroupedColumn];
@@ -97,10 +99,6 @@ type GroupedGroupBy = (typeof GroupedGroupBy)[keyof typeof GroupedGroupBy];
 
 type GroupedRow = { id: string; item: LocalSessionListItem };
 
-function tokenLabel(value: number): string {
-  return value.toLocaleString('en-US');
-}
-
 export function GroupedSessionsSection({
   variant,
   query,
@@ -108,6 +106,7 @@ export function GroupedSessionsSection({
   invalidationKey,
   selection,
   heading,
+  headingShown = true,
   emptyState,
   onScopeUnavailable,
   rowDetail,
@@ -214,37 +213,22 @@ export function GroupedSessionsSection({
       ),
     },
     {
-      id: GroupedColumn.Project,
-      label: 'project',
-      align: ColumnAlign.Start,
-      render: (row) => {
-        const project = row.item.transcript?.session.project;
-        return (
-          <span className="home-project" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(project))}>
-            {project ? displayProject(project) : '—'}
-          </span>
-        );
-      },
-    },
-    {
       id: GroupedColumn.Harness,
       label: 'harness',
       align: ColumnAlign.Start,
-      render: (row) => row.item.transcript ? harnessName(row.item.transcript.session.harness) : '—',
-    },
-    {
-      id: GroupedColumn.Turns,
-      label: 'turns',
-      align: ColumnAlign.End,
-      numeric: true,
-      render: (row) => row.item.transcript ? tokenLabel(displayedTurnCount(row.item.transcript.session)) : '—',
+      render: (row) => row.item.transcript
+        ? <span className="whitespace-nowrap"><ProviderName harness={row.item.transcript.session.harness} /></span>
+        : '—',
     },
     {
       id: GroupedColumn.Tokens,
       label: 'tokens',
       align: ColumnAlign.End,
       numeric: true,
-      render: (row) => row.item.transcript ? tokenLabel(row.item.transcript.session.totalTokens) : '—',
+      render: (row) => {
+        const tokens = row.item.transcript?.session.totalTokens ?? 0;
+        return hasTokenCount(tokens) ? tokens.toLocaleString('en-US') : '—';
+      },
     },
   ], [listGeneration, selection, refresh, rowDetail]);
 
@@ -267,10 +251,10 @@ export function GroupedSessionsSection({
   const groupBy: GroupedGroupBy = GroupedGroupBy.Project;
 
   return (
-    <section className="flex flex-col gap-2 w-full max-w-none mx-0 px-0" data-grouped-sessions-section="true">
+    <section className="flex flex-col gap-2 w-full max-w-none mx-0 px-0 [&_.tbl-caption]:sr-only" data-grouped-sessions-section="true">
       {heading && (
         <div className="flex items-baseline justify-between gap-4">
-          <h2 className="font-[family-name:var(--font-display)] text-lg font-semibold text-ink">
+          <h2 className={headingShown ? 'font-[family-name:var(--font-display)] text-lg font-semibold text-ink' : 'sr-only'}>
             {heading}
           </h2>
           <span className="shrink-0 font-mono text-xs text-ink-3 tabular-nums" aria-live="polite">

@@ -12,7 +12,7 @@ import { ALPHA_HASH, BETA_HASH, makeSession } from '@/app/review/[[...segments]]
 import { formatMinutes } from '@/lib/home/rootStats';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { choiceRows } from '@/test/homeMenus';
-import { artifactIdentityCases } from '@/test/fixtures/localOwner';
+import { listedOwnerCases, unlistedOwnerCases } from '@/test/fixtures/localOwner';
 import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
 import { BrowseView } from '@/lib/home/viewState';
 import type { LocalArtifactIdentity } from '@peasant-labs/schema';
@@ -69,6 +69,7 @@ const FILTER_KEYS: Record<string, CountKey> = {
 interface SessionSpec {
   id: string;
   count?: number;
+  totalTokens?: number;
   chainLength?: number;
   project: ProjectKey;
   syncStatus: 'new' | 'updated' | 'synced';
@@ -200,7 +201,7 @@ function syncRow(spec: SessionSpec, index: number) {
     hostSlug: 'fixture-host',
     startTime: spec.startTime ?? new Date(Date.UTC(2026, 5, 1) - index * 3_600_000).toISOString(),
     durationMs: spec.durationMs ?? 25 * 60_000,
-    totalTokens: 12_000,
+    totalTokens: spec.totalTokens ?? 12_000,
     turnCount: spec.turnCount ?? 8,
     model: 'fixture-model',
     syncStatus: spec.syncStatus,
@@ -609,9 +610,7 @@ describe('root page list reads', () => {
     expect(link.closest('header')?.querySelector('h1')).not.toBeNull();
   });
 
-  for (const testCase of artifactIdentityCases.filter((entry) =>
-    ['local-without-username', 'village-with-username', 'foreign-with-username', 'unknown-withheld'].includes(entry.name),
-  )) {
+  for (const testCase of listedOwnerCases) {
     it(`renders the projected owner: ${testCase.name}`, async () => {
       serve([{ id: 's-owned', project: 'alpha', syncStatus: 'new', state: 'unpublished', owner: testCase.identity }]);
       render(<HomePage />);
@@ -621,6 +620,27 @@ describe('root page list reads', () => {
       expect(line).toHaveAttribute('data-owner', testCase.ownerText);
     });
   }
+
+  for (const testCase of unlistedOwnerCases) {
+    it(`says nothing about an owner that is this computer: ${testCase.name}`, async () => {
+      serve([{ id: 's-owned', project: 'alpha', syncStatus: 'new', state: 'unpublished', owner: testCase.identity }]);
+      render(<HomePage />);
+      const list = await screen.findByRole('region', { name: BrowseView.Sessions.label });
+      await within(list).findByRole('link', { name: 's-owned' });
+      expect(within(list).queryByTestId(ArtifactIdentityTestId.Owner.wire)).toBeNull();
+    });
+  }
+
+  it('states tokens on a row that has a count, and leaves out a zero', async () => {
+    serve([
+      { id: 's-1', title: 'a counted session', project: 'alpha', syncStatus: 'new', state: 'unpublished' },
+      { id: 's-2', title: 'an uncounted session', project: 'alpha', syncStatus: 'new', state: 'unpublished', totalTokens: 0 },
+    ]);
+    render(<HomePage />);
+    const facts = async (title: string) => (await screen.findByRole('link', { name: title })).closest('.home-session')?.textContent;
+    expect(await facts('a counted session')).toMatch(/12k tokens/);
+    expect(await facts('an uncounted session')).not.toMatch(/token/);
+  });
 
   it('renders no owner line when the server projected none', async () => {
     serve(SPECS);
