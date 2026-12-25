@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -235,18 +235,20 @@ func confirmMigrate(cmd *cobra.Command) (bool, error) {
 	if !isFile || !term.IsTerminal(int(file.Fd())) {
 		return false, fmt.Errorf("non-interactive terminal: `peasant migrate` refused to prompt for consent to convert sessions in place because its standard input is not a terminal; nothing was converted; re-run with --confirm to proceed without a prompt, or run the command from an interactive shell")
 	}
-	return readMigrateConsent(file, cmd.ErrOrStderr())
+	return readMigrateConsent(cmd.Context(), file, cmd.ErrOrStderr())
 }
 
-func readMigrateConsent(in io.Reader, out io.Writer) (bool, error) {
+func readMigrateConsent(ctx context.Context, in io.Reader, out io.Writer) (bool, error) {
 	const (
 		consentYes = "yes"
 		consentNo  = "no"
 	)
-	reader := bufio.NewReader(in)
-	fmt.Fprint(out, "convert them now? [y/N]: ")
+	question := "convert them now? [y/N]: "
 	for {
-		line, err := reader.ReadString('\n')
+		line, err := ask.Line(ctx, in, out, question, "nothing was converted")
+		if ask.Interrupted(err) {
+			return false, err
+		}
 		if err != nil {
 			return false, fmt.Errorf("read migration consent: %w; nothing was converted; re-run `peasant migrate --confirm` to proceed without a prompt", err)
 		}
@@ -256,7 +258,7 @@ func readMigrateConsent(in io.Reader, out io.Writer) (bool, error) {
 		case "", "n", consentNo:
 			return false, nil
 		default:
-			fmt.Fprint(out, "answer y or n: ")
+			question = "answer y or n: "
 		}
 	}
 }

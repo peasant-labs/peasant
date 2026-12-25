@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -644,7 +643,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 							return fmt.Errorf("village push: read the sessions to confirm: %w; nothing was uploaded", queryErr)
 						}
 						kept, _ := push.NarrowCandidates(candidates, runCfg)
-						confirmed, promptErr := promptCollectiveConfirmation(cmd.InOrStdin(), cmd.ErrOrStderr(), len(kept), collectiveNames)
+						confirmed, promptErr := promptCollectiveConfirmation(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), len(kept), collectiveNames)
 						if promptErr != nil {
 							return promptErr
 						}
@@ -750,7 +749,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					return errors.New("village push: " + publicConsentJSONRefusal)
 				}
 				if !dryRun && !jsonOutput && effectiveVisibility == config.VisibilityPublic {
-					consented, promptErr := promptPublicConsent(cmd.InOrStdin(), cmd.ErrOrStderr(), nonInteractive, isTTY, push.NewLicenseChoice(runCfg, cfg))
+					consented, promptErr := promptPublicConsent(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), nonInteractive, isTTY, push.NewLicenseChoice(runCfg, cfg))
 					if promptErr != nil {
 						return fmt.Errorf("consent prompt: %w", promptErr)
 					}
@@ -2688,7 +2687,7 @@ func printRedactionReport(w io.Writer, record redactionRecord) {
 // Returns (false, nil) when the user declines or the environment is non-TTY
 // without autoConfirm.
 // Returns (false, err) only on unexpected I/O errors.
-func promptPublicConsent(r io.Reader, w io.Writer, autoConfirm bool, isTTY bool, license push.LicenseChoice) (bool, error) {
+func promptPublicConsent(ctx context.Context, r io.Reader, w io.Writer, autoConfirm bool, isTTY bool, license push.LicenseChoice) (bool, error) {
 	if autoConfirm {
 		return true, nil
 	}
@@ -2703,15 +2702,5 @@ func promptPublicConsent(r io.Reader, w io.Writer, autoConfirm bool, isTTY bool,
 	line := license.ConsentLine()
 	fmt.Fprintf(w, "%s%s\n", strings.ToUpper(line[:1]), line[1:])
 	fmt.Fprintf(w, "Read the privacy notice at %s before you continue.\n", defaults.CommonsNoticeURL())
-	fmt.Fprint(w, "Continue? [y/N] ")
-	scanner := bufio.NewScanner(r)
-	if !scanner.Scan() {
-		if err := scanner.Err(); err != nil {
-			return false, fmt.Errorf("read consent response: %w", err)
-		}
-		// EOF without input — treat as "no".
-		return false, nil
-	}
-	response := strings.TrimSpace(scanner.Text())
-	return response == "y" || response == "Y", nil
+	return readConfirmation(ctx, r, w, "Continue? [y/N] ", "nothing was published")
 }

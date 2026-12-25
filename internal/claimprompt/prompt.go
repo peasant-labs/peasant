@@ -1,12 +1,13 @@
 package claimprompt
 
 import (
-	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/defaults"
 )
 
@@ -45,8 +46,9 @@ const promptAnswerNo = "no"
 
 // Prompt asks the three-way question on out and reads the answer from in. It
 // repeats on an answer outside the closed set. An EOF before any answer means
-// the person dismissed the prompt, so it returns NotNow.
-func Prompt(in io.Reader, out io.Writer, username string) (Choice, error) {
+// the person dismissed the prompt, so it returns NotNow. ctrl+c or a terminate
+// signal is an *ask.InterruptedError and no choice, so the question comes back.
+func Prompt(ctx context.Context, in io.Reader, out io.Writer, username string) (Choice, error) {
 	if in == nil {
 		return "", fmt.Errorf("ask the local ownership question: no input reader; nothing was claimed")
 	}
@@ -59,17 +61,16 @@ func Prompt(in io.Reader, out io.Writer, username string) (Choice, error) {
 	} else {
 		who = "peasant online account " + who
 	}
-	reader := bufio.NewReader(in)
+	question := fmt.Sprintf(
+		"\nClaim your local sessions and annotations for %s?\n"+
+			"  1. Claim only unclaimed artifacts (default)\n"+
+			"  2. Claim all local sessions and annotations (reassigns existing claims)\n"+
+			"  3. Not now\n"+
+			"Choice [1/2/3]: ",
+		who,
+	)
 	for {
-		fmt.Fprintf(out,
-			"\nClaim your local sessions and annotations for %s?\n"+
-				"  1. Claim only unclaimed artifacts (default)\n"+
-				"  2. Claim all local sessions and annotations (reassigns existing claims)\n"+
-				"  3. Not now\n"+
-				"Choice [1/2/3]: ",
-			who,
-		)
-		line, err := reader.ReadString('\n')
+		line, err := ask.Line(ctx, in, out, question, "you are logged in, and nothing was claimed")
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", fmt.Errorf("read the local ownership answer: %w; nothing was claimed", err)
 		}

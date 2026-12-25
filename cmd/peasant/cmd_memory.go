@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/clicontract"
 	"github.com/peasant-labs/peasant/internal/memory"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -287,9 +288,11 @@ func runMemoryEmbed(cmd *cobra.Command, embeddingModel string, skipConfirm bool)
 	fmt.Fprintln(cmd.OutOrStdout())
 
 	if !skipConfirm {
-		fmt.Fprint(cmd.OutOrStdout(), "Proceed with embedding? (requires OPENAI_API_KEY) [y/N]: ")
-		scanner := bufio.NewScanner(cmd.InOrStdin())
-		if !scanner.Scan() || !strings.EqualFold(strings.TrimSpace(scanner.Text()), "y") {
+		answer, err := ask.Line(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), "Proceed with embedding? (requires OPENAI_API_KEY) [y/N]: ", "nothing was embedded")
+		if ask.Interrupted(err) {
+			return err
+		}
+		if !strings.EqualFold(strings.TrimSpace(answer), "y") {
 			fmt.Fprintln(cmd.OutOrStdout(), "aborted")
 			return nil
 		}

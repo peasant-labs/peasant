@@ -2,7 +2,6 @@ package main
 
 import (
 	"archive/tar"
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -22,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/clicontract"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/proc"
@@ -329,7 +329,7 @@ func runUpgradeCommand(ctx context.Context, out io.Writer, in io.Reader, opts up
 		fmt.Fprintln(out, "dry run: no files were changed")
 		return nil
 	}
-	confirmed, err := confirmRawUpgradePlan(in, out, opts, deps)
+	confirmed, err := confirmRawUpgradePlan(ctx, in, out, opts, deps)
 	if err != nil {
 		return err
 	}
@@ -421,7 +421,7 @@ func printRawUpgradePlan(out io.Writer, opts upgradeOptions, deps upgradeDeps, r
 	fmt.Fprintf(out, "  current binary to replace: %s\n", resolvedPath)
 }
 
-func confirmRawUpgradePlan(in io.Reader, out io.Writer, opts upgradeOptions, deps upgradeDeps) (bool, error) {
+func confirmRawUpgradePlan(ctx context.Context, in io.Reader, out io.Writer, opts upgradeOptions, deps upgradeDeps) (bool, error) {
 	if opts.Yes {
 		fmt.Fprintln(out, "confirmation: --yes set; continuing without prompt")
 		return true, nil
@@ -429,9 +429,11 @@ func confirmRawUpgradePlan(in io.Reader, out io.Writer, opts upgradeOptions, dep
 	if in == nil || !deps.StdinIsTerminal(in) {
 		return false, nonInteractiveUpgradeConfirmationError()
 	}
-	fmt.Fprint(out, "continue? [y/N] ")
-	response, err := bufio.NewReader(in).ReadString('\n')
-	if err != nil && err != io.EOF {
+	response, err := ask.Line(ctx, in, out, "continue? [y/N] ", "no files were changed")
+	if ask.Interrupted(err) {
+		return false, err
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
 		return false, upgradeActionableError(
 			"the upgrade confirmation response could not be read",
 			err.Error(),

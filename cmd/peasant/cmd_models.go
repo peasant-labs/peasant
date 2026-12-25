@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
 	"github.com/dayvidpham/bestiary"
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/spf13/cobra"
 )
@@ -75,13 +77,15 @@ func buildModelsCommand(fetcher ModelFetcher) *cobra.Command {
 			// --dry-run writes nothing and --yes is the scripted consent, so
 			// only an interactive write asks.
 			if !dryRun && !assumeYes {
-				fmt.Fprintf(cmd.OutOrStdout(), "\nContinue? [y/N] ")
-				var response string
-				if _, err := fmt.Fscan(cmd.InOrStdin(), &response); err != nil {
+				response, err := readFirstWord(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), "\nContinue? [y/N] ", "nothing was synced")
+				if ask.Interrupted(err) {
+					return err
+				}
+				if err != nil {
 					cmd.SilenceUsage = true
 					return fmt.Errorf("read confirmation: %w; pass --yes to sync without a prompt", err)
 				}
-				response = strings.ToLower(strings.TrimSpace(response))
+				response = strings.ToLower(response)
 				if response != "y" && response != "yes" {
 					fmt.Fprintln(cmd.OutOrStdout(), "Sync cancelled.")
 					return nil
@@ -172,4 +176,19 @@ func fetchModels(ctx context.Context, fetcher ModelFetcher, p bestiary.Provider,
 		return fetcher.FetchModelsByProvider(ctx, p)
 	}
 	return fetcher.FetchModels(ctx)
+}
+
+// readFirstWord asks question and returns the first word of the reply. An empty
+// line is not a reply: it waits for the next one.
+func readFirstWord(ctx context.Context, in io.Reader, out io.Writer, question, unchanged string) (string, error) {
+	for {
+		line, err := ask.Line(ctx, in, out, question, unchanged)
+		if words := strings.Fields(line); len(words) > 0 {
+			return words[0], nil
+		}
+		if err != nil {
+			return "", err
+		}
+		question = ""
+	}
 }

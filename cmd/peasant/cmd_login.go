@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/claimprompt"
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -104,6 +105,9 @@ func BuildLoginCommand() *cobra.Command {
 				return db.ClaimArtifacts(ctx, snapshot, all, store.ClaimSourceSignInPrompt, time.Now().UnixMilli())
 			}
 			if err := promptSignInClaim(cmd.Context(), creds, claimDeps); err != nil {
+				if ask.Interrupted(err) {
+					return err
+				}
 				fmt.Fprintln(cmd.ErrOrStderr(), claimPromptWarning(err))
 			}
 			return nil

@@ -1,11 +1,14 @@
 package store
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/peasant-labs/peasant/internal/ask"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
@@ -42,15 +45,16 @@ var ErrMigrationRefused = fmt.Errorf("store: migration refused by consent callba
 // PromptMigrationConsentOnTTY returns a MigrationConsent that prompts on stderr
 // and reads a y/N answer from stdin. If stdin is not a TTY, it returns true
 // without prompting (so non-interactive contexts proceed silently — pair with
-// stricter consent in scripts that need it).
-func PromptMigrationConsentOnTTY() MigrationConsent {
+// stricter consent in scripts that need it). ctrl+c, a terminate signal or a
+// cancelled ctx ends the prompt with an *ask.InterruptedError.
+func PromptMigrationConsentOnTTY(ctx context.Context) MigrationConsent {
 	// Detect the TTY here (it needs the concrete *os.File), then delegate the
 	// prompt/parse logic to newConsentPrompter so it stays unit-testable.
 	interactive := false
 	if fi, err := os.Stdin.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
 		interactive = true
 	}
-	return newConsentPrompter(os.Stdin, os.Stderr, interactive)
+	return newConsentPrompter(ctx, os.Stdin, os.Stderr, interactive)
 }
 
 // newConsentPrompter builds a MigrationConsent that writes the migration prompt
@@ -58,14 +62,14 @@ func PromptMigrationConsentOnTTY() MigrationConsent {
 // is not a TTY) it proceeds without prompting. Extracted from
 // PromptMigrationConsentOnTTY so the prompt/parse logic is testable with an
 // injected reader and writer (no real TTY required).
-func newConsentPrompter(in io.Reader, out io.Writer, interactive bool) MigrationConsent {
-	return func(ctx MigrationConsentContext) (bool, error) {
+func newConsentPrompter(ctx context.Context, in io.Reader, out io.Writer, interactive bool) MigrationConsent {
+	return func(migration MigrationConsentContext) (bool, error) {
 		// Non-interactive: skip the prompt, proceed.
 		if !interactive {
 			return true, nil
 		}
 
-		fmt.Fprintf(out,
+		question := fmt.Sprintf(
 			"\npeasant will run a one-time database migration (v%d → v%d).\n"+
 				"  What changes: harness identifiers in sessions are renamed\n"+
 				"    'claude'  → 'claude-code'\n"+
@@ -74,12 +78,14 @@ func newConsentPrompter(in io.Reader, out io.Writer, interactive bool) Migration
 				"  Backup:      %s  (created before migration)\n"+
 				"\n"+
 				"Proceed? [y/N] ",
-			ctx.CurrentVersion, ctx.TargetVersion,
-			ctx.DBPath, ctx.SessionsCount, ctx.BackupPath,
+			migration.CurrentVersion, migration.TargetVersion,
+			migration.DBPath, migration.SessionsCount, migration.BackupPath,
 		)
-		var line string
-		if _, err := fmt.Fscanln(in, &line); err != nil {
-			// Empty input (just Enter) → treat as N.
+		line, err := ask.Line(ctx, in, out, question, "nothing was changed")
+		if ask.Interrupted(err) {
+			return false, err
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
 			return false, nil
 		}
 		switch strings.ToLower(strings.TrimSpace(line)) {

@@ -42,6 +42,11 @@ const (
 	// ExitFindings means the review ran to the end and found residue. It is 4:
 	// 2 is a usage error and 3 is ExitNothingAttempted.
 	ExitFindings ExitCode = 4
+	// ExitInterrupted and ExitTerminated are a question that ctrl+c or a
+	// terminate signal ended before it was answered. They are the values a
+	// shell gives a command that ended by that signal: 128 plus its number.
+	ExitInterrupted ExitCode = 130
+	ExitTerminated  ExitCode = 143
 )
 
 // Int returns the status in the form os.Exit takes.

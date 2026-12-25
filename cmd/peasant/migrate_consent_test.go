@@ -42,7 +42,7 @@ func TestMigrateConsentReader(t *testing.T) {
 		present[c.Name] = true
 		t.Run(c.Name, func(t *testing.T) {
 			var out bytes.Buffer
-			got, err := readMigrateConsent(strings.NewReader(c.Input), &out)
+			got, err := readMigrateConsent(t.Context(), strings.NewReader(c.Input), &out)
 			if got != c.Consent || (err != nil) != c.Error {
 				t.Fatalf("consent = %v, error = %v", got, err)
 			}
@@ -69,7 +69,7 @@ var _ io.Reader = consentErrorReader{}
 
 func TestMigrateConsentReadFailure(t *testing.T) {
 	var out bytes.Buffer
-	agreed, err := readMigrateConsent(consentErrorReader{}, &out)
+	agreed, err := readMigrateConsent(t.Context(), consentErrorReader{}, &out)
 	if agreed || err == nil || !strings.Contains(err.Error(), "terminal read failed") || !strings.Contains(err.Error(), "--confirm") {
 		t.Fatalf("consent = %v, error = %v; want actionable read failure", agreed, err)
 	}
