@@ -1,16 +1,32 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PageSize, newProjectHash } from '@peasant-labs/schema';
 import { HomeGroupBy } from '@/components/home/homeColumns';
 import {
   ALL_BROWSE_VIEWS,
+  ALL_HOME_SHOWS,
   BrowseView,
   decodeHomeViewState,
   encodeHomeViewState,
   homeCacheKey,
+  homeShowOf,
+  homeShowView,
   parseBrowseView,
   type HomeViewState,
 } from './viewState';
-import { clearHomeCollapsedGroups, readHomeDeviceView, writeHomeDeviceView } from './deviceView';
+import { clearHomeCollapsedGroups, HOME_DEVICE_KEY, readHomeDeviceView, writeHomeDeviceView } from './deviceView';
+import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
+
+function loadCases(file: string, fields: readonly string[]): Record<string, unknown>[] {
+  const root = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/lib/home/testdata', file), 'utf8'), file), file);
+  requireExactRequiredFields(root, ['requiredNames', 'cases'], file);
+  const cases = (root.cases as unknown[]).map((row, index) => requireRecord(row, `${file} cases[${index}]`));
+  for (const row of cases) requireExactRequiredFields(row, fields, `${file} ${String(row.name)}`);
+  requireUniqueNames(cases, file);
+  if (JSON.stringify(cases.map((row) => row.name)) !== JSON.stringify(root.requiredNames)) throw new Error(`${file} cases differ from their required names`);
+  return cases;
+}
 
 const PROJECT = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
 
@@ -41,6 +57,26 @@ describe('BrowseView', () => {
 
   it('labels the four views as the menu does', () => {
     expect(ALL_BROWSE_VIEWS.map(member => member.label)).toEqual(['sessions', 'project', 'helper threads', 'every session']);
+  });
+});
+
+describe('what the view menu shows', () => {
+  const cases = loadCases('home-show.yaml', ['name', 'wire', 'search']);
+
+  it('offers exactly the named choices, in order', () => {
+    expect(ALL_HOME_SHOWS.map((show) => [show.wire, show.label])).toEqual(cases.map((row) => [row.wire, row.name]));
+  });
+
+  for (const row of cases) {
+    it(`${String(row.name)}: opens its address, and its address shows it`, () => {
+      const show = homeShowOf(decodeHomeViewState(String(row.search)));
+      expect(show.wire).toBe(row.wire);
+      expect(encodeHomeViewState({ ...decodeHomeViewState(''), ...homeShowView(show) })).toBe(row.search);
+    });
+  }
+
+  it('every browse view can be reached', () => {
+    expect(new Set(ALL_HOME_SHOWS.map((show) => homeShowView(show).browse))).toEqual(new Set(ALL_BROWSE_VIEWS));
   });
 });
 
@@ -129,6 +165,18 @@ describe('device view storage', () => {
     writeHomeDeviceView({ visibleColumns: ['session', 'state'], collapsed: ['project:alpha'] }, store);
     expect(readHomeDeviceView(store)).toEqual({ visibleColumns: ['session', 'state'], collapsed: ['project:alpha'] });
   });
+
+  for (const row of loadCases('device-columns.yaml', ['name', 'stored', 'columns'])) {
+    it(`columns: ${String(row.name)}`, () => {
+      const store = storage();
+      if (row.stored !== null) store.setItem(HOME_DEVICE_KEY, JSON.stringify(row.stored));
+      const view = readHomeDeviceView(store);
+      expect(view.visibleColumns).toEqual(row.columns);
+      // Written back, as closing a group does, it still says the same.
+      writeHomeDeviceView({ ...view, collapsed: ['project:beta'] }, store);
+      expect(readHomeDeviceView(store)).toEqual({ visibleColumns: row.columns, collapsed: ['project:beta'] });
+    });
+  }
 
   it('a group-by change clears the collapsed set and keeps the columns', () => {
     const store = storage();

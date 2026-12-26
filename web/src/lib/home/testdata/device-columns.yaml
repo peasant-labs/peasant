@@ -1,0 +1,21 @@
+# What a browser has saved for home, and the columns the reader then sees.
+#   stored   the value of `peasant.home`, or null when nothing is saved.
+#   columns  the columns the reader chose, or null when they never chose. Home then shows its own set.
+requiredNames:
+  - never touched
+  - every column saved by closing a group, before the choice was recorded
+  - another set saved before the choice was recorded
+  - one column saved before the choice was recorded
+  - every column of the earlier versions, chosen in the view menu
+  - every column, chosen in the view menu
+  - a group closed without choosing columns
+  - a column this version does not know
+cases:
+  - {name: never touched, stored: null, columns: null}
+  - {name: "every column saved by closing a group, before the choice was recorded", stored: {visibleColumns: [session, project, turns, duration, when, state], collapsed: ["project:alpha"]}, columns: null}
+  - {name: another set saved before the choice was recorded, stored: {visibleColumns: [session, turns, state], collapsed: null}, columns: [session, turns, state]}
+  - {name: one column saved before the choice was recorded, stored: {visibleColumns: [session], collapsed: []}, columns: [session]}
+  - {name: "every column of the earlier versions, chosen in the view menu", stored: {visibleColumns: [session, project, turns, duration, when, state], columnsChosen: true, collapsed: []}, columns: [session, project, turns, duration, when, state]}
+  - {name: "every column, chosen in the view menu", stored: {visibleColumns: [session, project, turns, duration, when, state, tokens], columnsChosen: true, collapsed: []}, columns: [session, project, turns, duration, when, state, tokens]}
+  - {name: a group closed without choosing columns, stored: {visibleColumns: null, columnsChosen: false, collapsed: ["project:alpha"]}, columns: null}
+  - {name: a column this version does not know, stored: {visibleColumns: [session, mood], columnsChosen: true, collapsed: []}, columns: null}

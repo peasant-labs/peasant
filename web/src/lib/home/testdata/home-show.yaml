@@ -1,0 +1,14 @@
+# The view menu's "show" choices, and the address each one opens. `search` is the address without its
+# question mark. The addresses are the ones home already had, so a saved link keeps its view.
+requiredNames:
+  - sessions, by project
+  - sessions, newest first
+  - projects
+  - sessions with helper threads
+  - every session and subagent
+cases:
+  - {name: "sessions, by project", wire: by-project, search: ""}
+  - {name: "sessions, newest first", wire: newest, search: groupBy=none}
+  - {name: projects, wire: projects, search: browse=projects}
+  - {name: sessions with helper threads, wire: grouped, search: browse=grouped}
+  - {name: every session and subagent, wire: flat, search: browse=flat}
