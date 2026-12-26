@@ -341,15 +341,16 @@ ingestProgressStates:
     bytesTotal: 8388608
     bytesDone: 2097152
     lane: {queued: 3, busyMs: 1000, elapsedMs: 1000}
-    wantContains: ["_|||_", "█", "read 1 of 4 sessions, about 6s left", ctrl+c stop]
+    wantContains: ["_|||_", "█", "read 1 of 4 sessions, about 20s left", ctrl+c stop]
     wantAbsent: [local import progress, extract+write, "writer lane", "estimate"]
   - key: harvest-canceling
     wantContains: ["_|||_", "stopping, looking for sessions"]
     wantAbsent: [ctrl+c stop, "✗ discover"]
+  # Only the detailed progress of a stopped harvest stays on the screen.
   - key: harvest-canceled
     lane: {queued: 3, busyMs: 1000, elapsedMs: 1000}
-    wantContains: ["_|||_", looking for sessions]
-    wantAbsent: [ctrl+c stop, stopping, "writer lane:"]
+    wantContains: [harvest progress, "✗ discover", "total elapsed: 12s", stopped]
+    wantAbsent: [ctrl+c stop, stopping]
   - key: candidates
     candidates: 1
     lane: {queued: 0, busyMs: 0, elapsedMs: 1000}

@@ -93,7 +93,8 @@ inline:
     - one-row-keeps-the-key
     - a-narrow-window-cuts-the-sentence
     - stopping-says-so
-    - stopped-keeps-the-count
+    - stopped-leaves-nothing-behind
+    - stopped-at-80x24-leaves-nothing-behind
     - one-row-stopping
     - dark-standard
     - light-wide
@@ -108,19 +109,19 @@ inline:
       theme: dark
       width: 80
       height: 24
-      contains: ["_|||_", "█", "indexed 4 of 10 sessions, 8s so far", "ctrl+c stop"]
-      absent: ["4/10", "harvest progress", "estimate unavailable"]
+      contains: ["_|||_", "█", "indexed 4 of 10 sessions", "ctrl+c stop"]
+      absent: ["4/10", "harvest progress", "estimate unavailable", "so far", "left"]
     - name: one-bar-on-a-wide-light-screen
       theme: light
       width: 120
       height: 40
-      contains: ["_|||_", "indexed 4 of 10 sessions, 8s so far", "ctrl+c stop"]
-      absent: ["4/10"]
+      contains: ["_|||_", "indexed 4 of 10 sessions", "ctrl+c stop"]
+      absent: ["4/10", "so far", "left"]
     - name: a-short-window-drops-the-picture
       theme: dark
       width: 80
       height: 6
-      contains: ["indexed 4 of 10 sessions, 8s so far", "ctrl+c stop"]
+      contains: ["indexed 4 of 10 sessions", "ctrl+c stop"]
       absent: ["_|||_"]
     - name: one-row-keeps-the-key
       theme: light
@@ -141,14 +142,20 @@ inline:
       cancel: true
       contains: ["stopping, indexed 4 of 10 sessions"]
       absent: ["ctrl+c stop", "so far"]
-    - name: stopped-keeps-the-count
+    - name: stopped-leaves-nothing-behind
       theme: light
       width: 120
       height: 40
       cancel: true
       stop: true
-      contains: ["indexed 4 of 10 sessions"]
-      absent: ["ctrl+c stop", "stopping"]
+      gone: true
+    - name: stopped-at-80x24-leaves-nothing-behind
+      theme: dark
+      width: 80
+      height: 24
+      cancel: true
+      stop: true
+      gone: true
     - name: one-row-stopping
       theme: light
       width: 80

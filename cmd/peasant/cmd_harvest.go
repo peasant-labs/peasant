@@ -560,6 +560,9 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		orig := slog.Default().Handler()
 		slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 		restoreLogger = func() { slog.SetDefault(slog.New(orig)) }
+	} else if flags.verbose {
+		// The full report also has what a run repairs on its way.
+		defer slog.SetLogLoggerLevel(slog.SetLogLoggerLevel(slog.LevelDebug))
 	}
 	stopProgress := func() {
 		// Early store/rebuild failures return before executeHarvest can finish
@@ -593,6 +596,8 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	// The store, when this run opens one, is what the saved selection reads to
 	// place an already-stored session on the branch the setup tree lists it under.
 	var storedSessions ingest.KnownSessionIndex
+	// What the store holds with a transcript before the run writes anything.
+	var heldBefore map[string]bool
 	if !skipDB {
 		db, err := openRunStore(cmd, flags.dryRun, string(resolvedOutput), cfg.Write, storeUpgradeProgressMounted)
 		if err != nil {
@@ -618,6 +623,13 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 			}
 		}
 		storedSessions = loadKnownSessionsFrom(ctx, db)
+		if !flags.dryRun {
+			// Only the counts of the report need it, so a failure keeps the
+			// run's own counts.
+			if heldBefore, err = db.ReadableSessionIDs(ctx); err != nil {
+				heldBefore = nil
+			}
+		}
 		pipelineCfg.Validator = db
 		pipelineOpts = append(pipelineOpts, db.PipelineOptions()...)
 		pipelineOpts = append(pipelineOpts,
@@ -713,6 +725,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		mode:       mode,
 		startedAt:  startedAt,
 		stateDir:   stateDirOverride(cmd),
+		heldBefore: heldBefore,
 	})
 }
 
@@ -742,6 +755,9 @@ type harvestOutputOptions struct {
 	startedAt time.Time
 	// stateDir is the --state-dir override the run log is written under.
 	stateDir string
+	// heldBefore names the sessions the store held before the run. Nil means
+	// not known.
+	heldBefore map[string]bool
 }
 
 // errSessionsFailed ends a harvest that finished but failed at least one
@@ -828,12 +844,12 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 		return nil
 	}
 	if !short {
-		printSummaryWithForecast(cmd.OutOrStdout(), result, options.flags.includeActive, options.outputDir, options.configPath, options.sources, options.customPatternCount, options.flags.dryRun)
+		printSummaryWithForecast(cmd.OutOrStdout(), countedByStore(result, options.heldBefore), options.flags.includeActive, options.outputDir, options.configPath, options.sources, options.customPatternCount, options.flags.dryRun)
 		if remaining := result.Summary.ContentCaptureRemaining; remaining > 0 {
 			fmt.Fprintf(cmd.OutOrStdout(), "%d sessions do not have their full text stored yet. The next harvest continues this. Run `peasant harvest index` to finish it now.\n", remaining)
 		}
 	} else {
-		printHarvestReport(cmd.OutOrStdout(), result, facts)
+		printHarvestReport(cmd.OutOrStdout(), countedByStore(result, options.heldBefore), facts)
 	}
 	if options.rebuildAll {
 		skipped := "0 saved copies were damaged or stale and skipped."

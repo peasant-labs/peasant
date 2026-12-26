@@ -2,9 +2,15 @@
 # stopped while it cleans up, when every session is in.
 #   damage        what happens in between to one session the stop left half done
 #   wantWarnings  the exact warnings of the second run; each is about that session
+#   wantPrinted   what the run prints about that session; empty means nothing
+#                 about any session
+#   wantNew       how many sessions the second run counts as new; a session whose
+#                 original file is gone is indexed, but not counted
 requiredNames:
   - the-next-run-repairs-every-session
+  - the-saved-copy-is-enough-when-the-original-is-gone
   - a-session-that-stays-unreadable-is-still-reported
+  - stored-entries-that-do-not-match-still-warn
 sessions:
   - 5c000000-0000-4000-8000-000000000001
   - 5c000000-0000-4000-8000-000000000002
@@ -14,6 +20,17 @@ cases:
   - name: the-next-run-repairs-every-session
     damage: none
     wantWarnings: []
+    wantNew: 3
+  - name: the-saved-copy-is-enough-when-the-original-is-gone
+    damage: source-lost
+    wantWarnings: []
+    wantNew: 2
   - name: a-session-that-stays-unreadable-is-still-reported
     damage: source-and-saved-copy-lost
-    wantWarnings: [content_recovery_unavailable, metrics_incomplete, pair_repair_unavailable]
+    wantWarnings: [metrics_incomplete, pair_repair_unavailable]
+    wantNew: 2
+  - name: stored-entries-that-do-not-match-still-warn
+    damage: other-entries-stored
+    wantWarnings: []
+    wantPrinted: stored content does not match the stored projection shape
+    wantNew: 2

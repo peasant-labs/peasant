@@ -13,6 +13,8 @@ requiredNames:
   - unchanged-session-is-not-counted
   - unchanged-session-that-got-its-transcript-only-now-is-new
   - unchanged-session-indexed-again-is-not-counted
+  - updated-session-the-store-lacked-is-new
+  - updated-session-that-was-not-indexed-stays-updated
   - no-result-writes-nothing
 cases:
   - name: summary-counts-are-kept
@@ -83,6 +85,23 @@ cases:
     wantNew: 0
     wantUpdated: 0
     wantUnchanged: 1
+
+  - name: updated-session-the-store-lacked-is-new
+    summary: {new: 1, updated: 2}
+    existed: [agent-c3]
+    sessions:
+      - {id: agent-c3, status: updated, indexed: true}
+      - {id: agent-d4, status: updated, indexed: true}
+      - {id: agent-e5, status: new, indexed: true}
+    wantNew: 2
+    wantUpdated: 1
+
+  - name: updated-session-that-was-not-indexed-stays-updated
+    summary: {updated: 1}
+    sessions:
+      - {id: agent-c3, status: updated}
+    wantNew: 0
+    wantUpdated: 1
 
   - name: no-result-writes-nothing
     noResult: true

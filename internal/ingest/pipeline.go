@@ -123,6 +123,9 @@ type PipelineResult struct {
 	// Diagnostics carries local nonfatal maintenance warnings to post-render
 	// reporting. It is not a new HTTP/WS or command JSON contract field.
 	Diagnostics []DiagnosticEntry `json:"-"`
+	// Unindexed is what the run could not index and the store holds without a
+	// finished index.
+	Unindexed Unindexed `json:"-"`
 	// CutShort is true when the run's context ended before its last step that
 	// handles sessions. The run still ends without an error, but sessions were
 	// left out and its counts are not the counts of an import. A stop that
@@ -872,6 +875,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 	defer func() {
 		if result != nil {
 			result.Diagnostics = p.snapshotDiagnostics()
+			result.Unindexed = p.unindexed(ctx, result.Sessions)
 		}
 	}()
 	if err := p.validateHarvesterVersions(); err != nil {

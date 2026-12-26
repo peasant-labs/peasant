@@ -78,6 +78,9 @@ type observation struct {
 	estimateEligible    bool
 	estimate            estimate
 	estimator           kit.Estimator
+	// timeLeft is the calmer figure of the one sentence.
+	timeLeft kit.TimeLeft
+	left     estimate
 }
 
 type Model struct {
@@ -200,8 +203,15 @@ func (m *Model) observe(at time.Time, snapshot map[ingest.Stage]ingest.StageProg
 		}
 		done, total, bytes := estimateProgress(sp)
 		o, seen := m.observations[stage]
+		if !o.progress.Ended {
+			if bytes != o.byteEstimate {
+				o.timeLeft = kit.TimeLeft{}
+			}
+			left, ok := o.timeLeft.Observe(at, done, total)
+			o.left = estimate{value: left, ok: ok && !sp.HasErr && !sp.Ended && !m.retry}
+		}
 		if !seen {
-			o = observation{startedAt: at, lastAt: at, lastDone: done, lastTotal: total, byteEstimate: bytes, progress: sp,
+			o = observation{startedAt: at, timeLeft: o.timeLeft, lastAt: at, lastDone: done, lastTotal: total, byteEstimate: bytes, progress: sp,
 				estimateEligible: total > 0 && !sp.HasErr && !m.retry, estimator: kit.NewEstimator(kit.EstimateWindow)}
 			o.estimator.Estimate(at, done, total)
 			m.observations[stage] = o
@@ -384,11 +394,11 @@ const summaryBarWidth = 48
 // run's own progress. The steps before it have nothing to count yet and the
 // ones after it are short.
 func (m Model) Summary(width int) (bar, sentence string) {
-	done, total, state := m.counted()
+	stage, done, total, state := m.counted()
 	filled, empty := kit.ProgressTrackWidth(min(width, summaryBarWidth), done, total, state == runFinishing)
 	styles := m.theme.Styles()
 	return styles.Header.Render(filled) + styles.Muted.Render(empty),
-		styles.Base.Render(ansi.Truncate(m.sentence(done, total, state), max(width, 0), "…"))
+		styles.Base.Render(ansi.Truncate(m.sentence(stage, done, total, state), max(width, 0), "…"))
 }
 
 type runState uint8
@@ -400,31 +410,31 @@ const (
 	runFinishing
 )
 
-// counted is how many sessions are indexed, of how many, and how far the run
-// is. A run that only copies files, or has not begun to index, counts the
-// sessions it read.
-func (m Model) counted() (done, total int, state runState) {
-	for _, stage := range []ingest.Stage{ingest.StageIndex, ingest.StageExtract} {
+// counted is how many sessions are indexed, of how many, how far the run is, and
+// the stage that says so. A run that only copies files, or has not begun to
+// index, counts the sessions it read.
+func (m Model) counted() (stage ingest.Stage, done, total int, state runState) {
+	for _, stage = range []ingest.Stage{ingest.StageIndex, ingest.StageExtract} {
 		if sp := m.observations[stage].progress; sp.Started && sp.Total > 0 {
 			if sp.Ended && stage == ingest.StageIndex {
-				return sp.Total, sp.Total, runFinishing
+				return stage, sp.Total, sp.Total, runFinishing
 			}
 			state = runReading
 			if stage == ingest.StageIndex {
 				state = runIndexing
 			}
-			return min(sp.Done, sp.Total), sp.Total, state
+			return stage, min(sp.Done, sp.Total), sp.Total, state
 		}
 	}
-	for _, stage := range []ingest.Stage{ingest.StageCompute, ingest.StageAnnotate, ingest.StageCleanup, ingest.StageReport} {
+	for _, stage = range []ingest.Stage{ingest.StageCompute, ingest.StageAnnotate, ingest.StageCleanup, ingest.StageReport} {
 		if m.observations[stage].progress.Started {
-			return 0, 0, runFinishing
+			return stage, 0, 0, runFinishing
 		}
 	}
-	return 0, 0, runLooking
+	return stage, 0, 0, runLooking
 }
 
-func (m Model) sentence(done, total int, state runState) string {
+func (m Model) sentence(stage ingest.Stage, done, total int, state runState) string {
 	if m.waiting != "" {
 		return m.waiting
 	}
@@ -437,14 +447,18 @@ func (m Model) sentence(done, total int, state runState) string {
 	case runFinishing:
 		text = "finishing up"
 	}
-	switch {
-	case m.retaining && m.final:
-		return text
-	case m.retaining:
+	if m.retaining {
 		return "stopping, " + text
 	}
-	if remaining, ok := m.Remaining(); ok && total > 0 && state != runFinishing {
-		return text + ", about " + displayDuration(max(remaining, time.Second)) + " left"
+	if state == runReading || state == runIndexing {
+		if left := m.observations[stage].left; left.ok {
+			return text + ", " + displayTimeLeft(left.value) + " left"
+		}
+		if done > 0 {
+			// The count shows that it moves. The time left follows, once there is
+			// enough to judge it by.
+			return text
+		}
 	}
 	if elapsed := m.Elapsed(); elapsed >= 3*time.Second {
 		return text + ", " + displayDuration(elapsed) + " so far"
@@ -455,17 +469,24 @@ func (m Model) sentence(done, total int, state runState) string {
 // Elapsed is how long the whole run has taken.
 func (m Model) Elapsed() time.Duration { return max(m.now.Sub(m.startedAt), 0) }
 
-// Remaining is the estimate for the stage now running, when there is one.
-func (m Model) Remaining() (time.Duration, bool) {
-	estimate := m.currentEstimate()
-	if m.retaining {
-		estimate = m.retainedEstimate
-	}
-	return estimate.value, estimate.ok
-}
-
 // Waiting is why the run has not started, or empty.
 func (m Model) Waiting() string { return m.waiting }
+
+// displayTimeLeft is a time left as a person reads it. Under ten seconds a
+// number would be wrong before it is read.
+func displayTimeLeft(left time.Duration) string {
+	if left < 10*time.Second {
+		return "a few seconds"
+	}
+	text := displayDuration(left)
+	if strings.HasSuffix(text, "m0s") {
+		text = strings.TrimSuffix(text, "0s")
+	}
+	if strings.HasSuffix(text, "h0m") {
+		text = strings.TrimSuffix(text, "0m")
+	}
+	return "about " + text
+}
 
 func displayDuration(d time.Duration) string {
 	if d < 0 {

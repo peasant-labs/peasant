@@ -305,6 +305,7 @@ func TestFullContentLegacyBackfillAndKeyset(t *testing.T) {
 	next := ingest.SessionID("bbbbbbbb-1111-4111-8111-aaaaaaaaaaaa")
 	seedSession(t, s, string(id))
 	seedSession(t, s, string(next))
+	referenceExec(t, s, `UPDATE sessions SET indexed_at = 1 WHERE session_id = ?`, string(next))
 	f := loadContentFixtures(t).Cases[0]
 	entries := contentEntries(id, f)
 	preview := append([]schema.SessionEntry(nil), entries...)
@@ -351,6 +352,7 @@ func TestContentRecoveryTargetsSkipUnknownHarnessWithoutEndingTheWalk(t *testing
 	recoverable := ingest.SessionID("cccccccc-1111-4111-8111-aaaaaaaaaaaa")
 	for _, id := range []ingest.SessionID{unknownFirst, unknownSecond, recoverable} {
 		seedSession(t, s, string(id))
+		referenceExec(t, s, `UPDATE sessions SET indexed_at = 1 WHERE session_id = ?`, string(id))
 	}
 	// Only a database written by a build whose harness set is wider than this
 	// one can hold these rows, so the CHECK mirror is suspended to write them.

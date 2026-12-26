@@ -53,6 +53,8 @@ type harvestInterruptCase struct {
 }
 
 type inlineFixture struct {
+	// Gone is a run that is over and leaves nothing on the screen.
+	Gone     bool     `yaml:"gone"`
 	Name     string   `yaml:"name"`
 	Cancel   bool     `yaml:"cancel"`
 	Stop     bool     `yaml:"stop"`
@@ -164,7 +166,7 @@ func loadIngestProgressFixtures(t *testing.T) ingestProgressFixtures {
 	})
 	validateNamedFixtures(t, "inline", doc.Inline.Required, len(doc.Inline.Cases), func(i int) (string, bool) {
 		c := doc.Inline.Cases[i]
-		return c.Name, c.Width > 0 && c.Height > 0 && len(c.Contains) > 0
+		return c.Name, c.Width > 0 && c.Height > 0 && c.Gone == (len(c.Contains) == 0)
 	})
 	validateNamedFixtures(t, "lifecycle", doc.Lifecycle.Required, len(doc.Lifecycle.Cases), func(i int) (string, bool) {
 		c := doc.Lifecycle.Cases[i]
@@ -1038,6 +1040,9 @@ func TestInlineProgressLayout(t *testing.T) {
 				t.Fatal("harvest must stay inline in the user's terminal")
 			}
 			plain := ansi.Strip(view.Content)
+			if c.Gone && view.Content != "" {
+				t.Errorf("a run that is over left this on the screen:\n%s", plain)
+			}
 			for _, want := range c.Contains {
 				if !strings.Contains(plain, want) {
 					t.Errorf("missing %q:\n%s", want, plain)

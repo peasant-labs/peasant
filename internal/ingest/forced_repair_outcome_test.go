@@ -31,6 +31,7 @@ type forcedRepairOutcomeFixtures struct {
 		Since            string `yaml:"since"`
 		Force            bool   `yaml:"force"`
 		CompletedIndex   bool   `yaml:"completed_index"`
+		UnfinishedIndex  bool   `yaml:"unfinished_index"`
 		WantErrors       bool   `yaml:"want_errors"`
 		WantIndexed      int    `yaml:"want_indexed"`
 		WantUpdated      int    `yaml:"want_updated"`
@@ -160,7 +161,7 @@ func TestForcedRepairOutcomeFailsEveryUnroutedShape(t *testing.T) {
 			meta.Source.Format = ingest.SourceFormatJSONL
 			meta.Source.FilePath = nativePath
 			artifact := seedStoredPair(t, database, meta, valid)
-			if fixture.CompletedIndex {
+			if fixture.CompletedIndex || fixture.UnfinishedIndex {
 				writes := database.IndexSessionEntryBatch(ctx, []ingest.SessionEntryWrite{{
 					SessionID: id, IndexVersion: 1, IndexerVersion: 15, IndexedAtMs: 1700000000000,
 					Result: indexformat.V1{Entries: []schema.SessionEntry{{
@@ -171,6 +172,9 @@ func TestForcedRepairOutcomeFailsEveryUnroutedShape(t *testing.T) {
 				if len(writes) != 1 || writes[0].Err != nil {
 					t.Fatalf("seed a completed index: %+v", writes)
 				}
+			}
+			if fixture.UnfinishedIndex {
+				clearIndexedAt(t, ctx, database, id)
 			}
 			if fixture.Source == "unrecorded" {
 				clearRecordedSource(t, ctx, database, id)
@@ -331,6 +335,21 @@ func mentionsStoredCopyPromise(text string) bool {
 		}
 	}
 	return false
+}
+
+// clearIndexedAt leaves the entries of an index run that did not finish.
+func clearIndexedAt(t *testing.T, ctx context.Context, database *store.Store, id ingest.SessionID) {
+	t.Helper()
+	conn, err := database.Pool().Take(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Pool().Put(conn)
+	if err := sqlitex.ExecuteTransient(conn, "UPDATE sessions SET indexed_at = NULL WHERE session_id = ?", &sqlitex.ExecOptions{
+		Args: []any{string(id)},
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func clearRecordedSource(t *testing.T, ctx context.Context, database *store.Store, id ingest.SessionID) {

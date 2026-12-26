@@ -1,8 +1,10 @@
 package ingest_test
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,27 +13,39 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/metrics"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/schema"
 )
 
 //go:embed testdata/stopped_import.yaml
 var stoppedImportYAML []byte
+
+// importedEntries is how many entries each session of the import has.
+const importedEntries = 4
 
 type stoppedImportDamage string
 
 const (
 	stoppedImportIntact stoppedImportDamage = "none"
 	stoppedImportLost   stoppedImportDamage = "source-and-saved-copy-lost"
+	// stoppedImportSourceLost leaves only the copy peasant saved.
+	stoppedImportSourceLost stoppedImportDamage = "source-lost"
+	// stoppedImportOther gives the session an index whose entries are not the
+	// ones its transcript has.
+	stoppedImportOther stoppedImportDamage = "other-entries-stored"
 )
 
 type stoppedImportCase struct {
 	Name         string              `yaml:"name"`
 	Damage       stoppedImportDamage `yaml:"damage"`
 	WantWarnings []string            `yaml:"wantWarnings"`
+	WantPrinted  string              `yaml:"wantPrinted"`
+	WantNew      int                 `yaml:"wantNew"`
 }
 
 // stoppingStore is the real store of an import that is stopped as its first
@@ -59,7 +73,12 @@ func (s tidyingStore) CleanupOrphanProjects(ctx context.Context, scope ingest.Pr
 }
 
 func TestImportAfterAStoppedOneReportsOnlyWhatStaysUnreadable(t *testing.T) {
-	t.Parallel()
+	// What a run prints beside its report.
+	var printed bytes.Buffer
+	previous := slog.Default()
+	printer := slog.New(slog.NewTextHandler(&printed, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(printer)
+	defer slog.SetDefault(previous)
 	var fixture struct {
 		RequiredNames []string            `yaml:"requiredNames"`
 		Sessions      []string            `yaml:"sessions"`
@@ -82,7 +101,7 @@ func TestImportAfterAStoppedOneReportsOnlyWhatStaysUnreadable(t *testing.T) {
 			bench.entryLine = fixture.EntryLine
 			ids := make([]ingest.SessionID, 0, len(fixture.Sessions))
 			for _, id := range fixture.Sessions {
-				bench.writeSession(id, 4)
+				bench.writeSession(id, importedEntries)
 				ids = append(ids, ingest.SessionID(id))
 			}
 			// The options a real import opens its store with.
@@ -103,7 +122,7 @@ func TestImportAfterAStoppedOneReportsOnlyWhatStaysUnreadable(t *testing.T) {
 					Sources:   map[ingest.Harness]ingest.SourceConfig{ingest.HarnessClaudeCode: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(filepath.Join(bench.root, "source"))}}},
 					OutputDir: ingest.ResolvedPath(output),
 				},
-					ingest.WithStore(sessions), ingest.WithMetricsStore(metricsStore), ingest.WithLogger(db), ingest.WithIndexLogger(db),
+					ingest.WithSlogLogger(printer), ingest.WithStore(sessions), ingest.WithMetricsStore(metricsStore), ingest.WithLogger(db), ingest.WithIndexLogger(db),
 					ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})),
 					ingest.WithAnalyzer(metrics.NewEngineWithModels(db, db)), ingest.WithClassifier(metrics.NewClassifierAnnotator(db, db)))
 				if err != nil {
@@ -150,6 +169,12 @@ func TestImportAfterAStoppedOneReportsOnlyWhatStaysUnreadable(t *testing.T) {
 				t.Fatalf("a stopped run counts new=%d failed=%d indexed=%d; want the sessions it cut short counted as failed", stopped.Summary.New, stopped.Summary.Errors, stopped.Summary.Indexed)
 			}
 
+			source := filepath.Join(bench.root, "source", "-workspace", halfDone[0].String()+".jsonl")
+			if test.Damage == stoppedImportSourceLost {
+				if err := os.Remove(source); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var lost []ingest.SessionID
 			if test.Damage == stoppedImportLost {
 				lost = halfDone[:1]
@@ -157,19 +182,55 @@ func TestImportAfterAStoppedOneReportsOnlyWhatStaysUnreadable(t *testing.T) {
 				if err != nil || len(saved) != 1 {
 					t.Fatalf("saved transcripts of %s = %v, %v; want one", lost[0], saved, err)
 				}
-				for _, path := range append(saved, filepath.Join(bench.root, "source", "-workspace", lost[0].String()+".jsonl")) {
+				for _, path := range append(saved, source) {
 					if err := os.Remove(path); err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
 
+			if test.Damage == stoppedImportOther {
+				entry := schema.SessionEntry{SessionID: halfDone[0], EntryType: schema.EntryTypeText, Role: schema.RoleUser, ContentPreview: ptrTo("another transcript")}
+				written := db.IndexSessionEntryBatch(t.Context(), []ingest.SessionEntryWrite{{
+					SessionID: halfDone[0], IndexVersion: 1, IndexerVersion: ingest.HarvesterVersionRegistry[ingest.HarnessClaudeCode].IndexerVersion, IndexedAtMs: 1700000000000,
+					Result: indexformat.V1{Entries: []schema.SessionEntry{entry}},
+				}})
+				if len(written) != 1 || written[0].Err != nil {
+					t.Fatalf("store other entries: %+v", written)
+				}
+			}
+			// A run counts the sessions whose original file it found.
+			originals, err := filepath.Glob(filepath.Join(bench.root, "source", "-workspace", "*.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			held, err := db.ReadableSessionIDs(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			printed.Reset()
 			warnings := []string{}
 			tidying, stopTidying := context.WithCancel(t.Context())
 			defer stopTidying()
 			finished := run(tidying, tidyingStore{Store: db, stop: stopTidying}, db)
 			if tidying.Err() == nil || finished.CutShort {
 				t.Errorf("a run that was stopped while it cleaned up: stopped=%v, cut short=%v; want a complete run", tidying.Err() != nil, finished.CutShort)
+			}
+			// The second stop has its own lines. None is about a session.
+			for _, id := range ids {
+				about := strings.Contains(printed.String(), id.String())
+				if want := test.WantPrinted != "" && id == halfDone[0]; about != want {
+					t.Errorf("the run printed something about session %s = %v, want %v:\n%s", id, about, want, printed.String())
+				}
+			}
+			if !strings.Contains(printed.String(), test.WantPrinted) {
+				t.Errorf("the run did not print %q:\n%s", test.WantPrinted, printed.String())
+			}
+			if !slices.Equal(finished.Unindexed.Sessions, lost) || len(finished.OtherDiagnostics()) != 0 {
+				t.Errorf("the run reports %v without an index and %d other warnings, want %v and none", finished.Unindexed.Sessions, len(finished.OtherDiagnostics()), lost)
+			}
+			if got := finished.Written(func(id ingest.SessionID) bool { return held[id.String()] }); got.New != test.WantNew || got.Updated != 0 || got.Unchanged != len(originals)-test.WantNew {
+				t.Errorf("the run counts %+v, want %d new and the other ones it found unchanged", got, test.WantNew)
 			}
 			for _, diagnostic := range finished.Diagnostics {
 				warnings = append(warnings, diagnostic.ErrorType)
@@ -183,6 +244,19 @@ func TestImportAfterAStoppedOneReportsOnlyWhatStaysUnreadable(t *testing.T) {
 			}
 			if left := unindexed(); !slices.Equal(left, lost) {
 				t.Errorf("sessions still without entries = %v, want %v", left, lost)
+			}
+			for _, id := range ids {
+				entries, err := db.ListEntries(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := importedEntries; !slices.Contains(lost, id) && len(entries) != want {
+					t.Errorf("session %s has %d stored entries, want %d", id, len(entries), want)
+				}
+			}
+			// The next run has nothing to do, and still says what is missing.
+			if again := run(t.Context(), db, db); !slices.Equal(again.Unindexed.Sessions, lost) || len(again.OtherDiagnostics()) != 0 {
+				t.Errorf("a later run reports %v without an index, want %v: %+v", again.Unindexed.Sessions, lost, again.Diagnostics)
 			}
 		})
 	}

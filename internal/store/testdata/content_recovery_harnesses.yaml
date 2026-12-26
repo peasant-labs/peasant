@@ -12,6 +12,10 @@
 # A session may name the index format it is stored at; recovery writes format 1
 # only, so a session stored at a newer format is not eligible.
 #
+# index says how far an index run got: finished (the default), never, or
+# entries-only for a session that holds entries and no finished index. A session
+# that was never indexed has no content to complete.
+#
 # mutation names the change to the recovery query that turns the case red.
 cases:
   - name: recovery-walk-lists-a-harvestable-value
@@ -57,3 +61,21 @@ cases:
     limit: 1
     want: [a7a7a7a7-0005-4000-8000-000000000002]
     mutation: the index-format exclusion is removed from the query, or moved to a filter after it, so the format-2 row spends the page
+  - name: recovery-walk-excludes-a-session-that-was-never-indexed
+    sessions:
+      - id: a7a7a7a7-0006-4000-8000-000000000001
+        harness: claude-code
+        index: never
+      - id: a7a7a7a7-0006-4000-8000-000000000002
+        harness: claude-code
+    limit: 1
+    want: [a7a7a7a7-0006-4000-8000-000000000002]
+    mutation: the never-indexed exclusion is removed from the query, or moved to a filter after it, so the first row spends the page
+  - name: recovery-walk-keeps-a-session-with-entries-and-no-finished-index
+    sessions:
+      - id: a7a7a7a7-0007-4000-8000-000000000001
+        harness: claude-code
+        index: entries-only
+    limit: 10
+    want: [a7a7a7a7-0007-4000-8000-000000000001]
+    mutation: the exclusion reads only indexed_at, so stored entries no longer count

@@ -559,14 +559,14 @@ cases:
     import: waits
     press: [down, enter, enter, down, down, enter, enter, enter]
     wantImports: 1
-    wantShown: [importing your sessions, "read 7 of 12 sessions, 12s so far", ctrl+c stop]
-    wantHidden: [q quit, recover, reconcile, discover, extract, estimate, 7/12]
+    wantShown: [importing your sessions, "read 7 of 12 sessions", ctrl+c stop]
+    wantHidden: [q quit, recover, reconcile, discover, extract, estimate, 7/12, so far, left]
   - name: importing-has-its-picture-in-an-ordinary-window
     sizes: [80x24, 100x30, 120x40]
     import: waits
     press: [down, enter, enter, down, down, enter, enter, enter]
     wantImports: 1
-    wantShown: ["_|||_", "[=][=][=]", "read 7 of 12 sessions, 12s so far", ctrl+c stop]
+    wantShown: ["_|||_", "[=][=][=]", "read 7 of 12 sessions", ctrl+c stop]
   - name: stopping-an-import
     import: waits
     press: [down, enter, enter, down, down, enter, enter, enter, ctrl+c]

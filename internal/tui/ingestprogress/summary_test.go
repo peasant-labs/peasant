@@ -26,9 +26,10 @@ func TestSummaryIsOneBarAndOneSentence(t *testing.T) {
 			After    time.Duration `yaml:"after"`
 			Waiting  bool          `yaml:"waiting"`
 			Stopping bool          `yaml:"stopping"`
-			Stopped  bool          `yaml:"stopped"`
-			Width    int           `yaml:"width"`
-			Stages   map[string]struct {
+			// FromStart shows the model the stages as they began, too.
+			FromStart bool `yaml:"fromStart"`
+			Width     int  `yaml:"width"`
+			Stages    map[string]struct {
 				Done  int  `yaml:"done"`
 				Total int  `yaml:"total"`
 				Ended bool `yaml:"ended"`
@@ -55,20 +56,26 @@ func TestSummaryIsOneBarAndOneSentence(t *testing.T) {
 				snapshot[stages[name]] = ingest.StageProgress{Started: true, Ended: stage.Ended, Done: stage.Done, Total: stage.Total}
 			}
 			start := time.Unix(100, 0)
-			observe := ingestprogress.ObserveMsg{At: start.Add(c.After), Snapshot: snapshot, CancelRequested: c.Stopping || c.Stopped}
+			observe := ingestprogress.ObserveMsg{At: start.Add(c.After), Snapshot: snapshot, CancelRequested: c.Stopping}
 			if c.Waiting {
 				observe.Waiting = ingest.RunLockWaitNotice
 			}
 			model := ingestprogress.New(ingestprogress.Options{Theme: theme.New(theme.ModeDark), StartedAt: start})
+			if c.FromStart {
+				began := map[ingest.Stage]ingest.StageProgress{}
+				for stage, progress := range snapshot {
+					began[stage] = ingest.StageProgress{Started: true, Total: progress.Total}
+				}
+				model, _ = model.Update(ingestprogress.ObserveMsg{At: start, Snapshot: began})
+			}
 			model, _ = model.Update(observe)
-			if c.Stopped {
-				model, _ = model.Update(ingestprogress.FinalMsg{At: start.Add(c.After), Snapshot: snapshot, Outcome: ingestprogress.FinalCanceled})
-			}
-			width := 40
+			// The bar is measured at a round width, the sentence at a usual one.
+			width, screen := 40, 80
 			if c.Width > 0 {
-				width = c.Width
+				width, screen = c.Width, c.Width
 			}
-			bar, sentence := model.Summary(width)
+			bar, _ := model.Summary(width)
+			_, sentence := model.Summary(screen)
 			if bar, sentence = ansi.Strip(bar), ansi.Strip(sentence); ansi.StringWidth(bar) != width || strings.Count(bar, "█") != c.Filled {
 				t.Errorf("the bar %q has %d full cells of %d, want %d of %d", bar, strings.Count(bar, "█"), ansi.StringWidth(bar), c.Filled, width)
 			}

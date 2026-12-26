@@ -22,6 +22,11 @@ requiredNames:
   - index-one-that-needs-a-newer-peasant
   - index-others-while-many-need-a-newer-peasant
   - index-with-a-warning
+  - one-has-no-index
+  - some-have-no-index-beside-another-warning
+  - only-one-without-an-index
+  - left-half-done-by-a-stopped-harvest
+  - left-half-done-with-one-still-being-written
   - dry-run-with-a-warning
   - dry-run
   - dry-run-with-nothing-to-do
@@ -219,6 +224,56 @@ cases:
     want: |
       1 warning. the harvest log shows it.
       nothing was indexed again.
+  # These count as unchanged too, and the report doesn't say it.
+  - name: one-has-no-index
+    new: 3
+    unchanged: 5
+    unindexed: 1
+    took: "1s"
+    want: |
+      session 22222222-2222-2222-2222-222222222221 couldn't be indexed, because peasant couldn't read its file.
+      check that the file is still there, then harvest again. the harvest log says more.
+      indexed 3 new sessions in 1s. 4 had not changed.
+      see them with `peasant web start`.
+  - name: some-have-no-index-beside-another-warning
+    unchanged: 5
+    unindexed: 2
+    diagnostics: 1
+    took: "1s"
+    want: |
+      2 sessions couldn't be indexed, because peasant couldn't read their files.
+      check that the files are still there, then harvest again. the harvest log names them.
+      1 warning. the harvest log shows it.
+      nothing new. 3 sessions had not changed.
+      see them with `peasant web start`.
+  - name: only-one-without-an-index
+    unchanged: 1
+    unindexed: 1
+    took: "1s"
+    want: |
+      session 22222222-2222-2222-2222-222222222221 couldn't be indexed, because peasant couldn't read its file.
+      check that the file is still there, then harvest again. the harvest log says more.
+      nothing new was indexed.
+      see them with `peasant web start`.
+  # halfDone sessions have their files and no transcript in the store. This run
+  # stores it, so they are new.
+  - name: left-half-done-by-a-stopped-harvest
+    new: 200
+    unchanged: 100
+    halfDone: 54
+    took: "7s"
+    want: |
+      indexed 254 new sessions in 7s. 46 had not changed.
+      see them with `peasant web start`.
+  - name: left-half-done-with-one-still-being-written
+    unchanged: 3
+    halfDone: 3
+    active: 1
+    took: "7s"
+    want: |
+      indexed 3 new sessions in 7s.
+      1 session is still being written. a later harvest reads it.
+      see them with `peasant web start`.
   - name: dry-run-with-a-warning
     new: 1
     dryRun: true

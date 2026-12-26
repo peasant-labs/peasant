@@ -255,6 +255,9 @@ func TestUnrepairableSourceSettles(t *testing.T) {
 			if firstReports[0].Remediation == "" {
 				t.Fatal("diagnostic carries no remediation")
 			}
+			if len(first.Unindexed.Sessions) != 0 || (!fixture.Force && len(first.OtherDiagnostics()) != len(first.Diagnostics)) {
+				t.Fatalf("a session whose earlier index is kept is reported as without one: %+v", first.Unindexed)
+			}
 			// An explicit retry is the remediation the diagnostic names, so it
 			// must still fail when the repair did not take.
 			if fixture.Force && first.Summary.Errors == 0 {

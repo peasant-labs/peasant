@@ -217,7 +217,9 @@ func buildListContentCaptureIncompleteSessionsQuery(after ingest.SessionID, limi
 	// never be recovered here. Recovery writes index format 1 only, and the
 	// store refuses that for a session already stored at a newer format, such
 	// as a managed generation of a session that is still running; those rows
-	// are excluded the same way.
+	// are excluded the same way. A session that no index run finished and that
+	// holds no entries has no content to complete: the index stage stores it
+	// whole, and the metrics stage reports it when that stage cannot.
 	harvestable := ingest.HarvestableHarnesses()
 	placeholders := make([]string, 0, len(harvestable))
 	args := make([]any, 0, len(harvestable)+3)
@@ -229,7 +231,7 @@ func buildListContentCaptureIncompleteSessionsQuery(after ingest.SessionID, limi
 	predicate, narrowedArgs := narrowedSessionPredicate("s", scope)
 	args = append(args, narrowedArgs...)
 	args = append(args, contentRecoveryIndexFormat, limit)
-	return `SELECT s.session_id,s.model_harness,s.start_ms FROM sessions s LEFT JOIN session_content_captures c ON c.session_id=s.session_id WHERE s.session_id>? AND s.model_harness IN (` + strings.Join(placeholders, ",") + `)` + predicate + ` AND (c.status IS NULL OR c.status!='complete') AND COALESCE(s.index_format_version,0)<=? ORDER BY s.session_id LIMIT ?`, args
+	return `SELECT s.session_id,s.model_harness,s.start_ms FROM sessions s LEFT JOIN session_content_captures c ON c.session_id=s.session_id WHERE s.session_id>? AND s.model_harness IN (` + strings.Join(placeholders, ",") + `)` + predicate + ` AND (c.status IS NULL OR c.status!='complete') AND COALESCE(s.index_format_version,0)<=? AND (s.indexed_at IS NOT NULL OR EXISTS (SELECT 1 FROM session_entries e WHERE e.session_id=s.session_id)) ORDER BY s.session_id LIMIT ?`, args
 }
 
 // After is an exclusive keyset cursor. Failed targets cannot starve later ones.

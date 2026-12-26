@@ -301,7 +301,8 @@ type ContentBackfillTargetStore interface {
 	// beside the identifier to scope and report its work, and the cursor to
 	// resume a walk, so that is the only listing offered: an identifier-only
 	// variant returned a second shape for the same question and told a caller
-	// less than it needs.
+	// less than it needs. A session that was never indexed is not listed: it has
+	// no content to complete, and the index stage stores it whole.
 	ListContentCaptureIncompleteSessionsAfter(context.Context, SessionID, int, StoreScope) ([]ContentCaptureIncompleteSession, error)
 	LookupSessionLocation(context.Context, SessionID) (string, string, error)
 	LookupSourceInfo(context.Context, SessionID) (string, SourceFormat, string, error)

@@ -121,8 +121,10 @@ func (m *Model) beginCancel() {
 	}
 }
 
+// View is empty once the run is over: the report says how it ended, and a
+// stopped one says so too. Only the detailed progress of a stopped run stays.
 func (m Model) View() tea.View {
-	if m.stopped && !m.canceling {
+	if m.stopped && !(m.canceling && m.detailed) {
 		return tea.NewView("")
 	}
 	return tea.NewView(m.render())

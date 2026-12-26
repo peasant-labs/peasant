@@ -1,18 +1,27 @@
 # The whole run as one bar and one sentence. stages is what the run has told so
-# far. filled is how many of the 40 cells are full.
+# far; with fromStart it was seen from its first item on, so its pace is known.
+# filled is how many of the 40 cells are full.
 requiredNames:
   - before-anything-is-known
   - before-anything-is-known-for-a-while
   - sessions-are-read-before-the-index-begins
   - a-run-that-only-copies-files
   - some-are-indexed
+  - none-is-indexed-for-a-while
+  - too-early-for-a-time-left
+  - too-few-for-a-time-left
+  - enough-for-a-time-left
+  - reading-has-a-time-left
+  - minutes-left
+  - hours-left
+  - nearly-done
+  - told-to-stop-has-no-time-left
   - the-first-one-shows-in-the-bar
   - all-are-indexed
   - nothing-to-index
   - one-session
   - another-harvest-is-running
   - it-was-told-to-stop
-  - it-stopped
   - a-narrow-window
 cases:
   - name: before-anything-is-known
@@ -29,12 +38,65 @@ cases:
     after: 4s
     stages: {extract+write: {done: 25, total: 50}}
     filled: 20
-    want: read 25 of 50 sessions, 4s so far
+    want: read 25 of 50 sessions
   - name: some-are-indexed
     after: 8s
     stages: {extract+write: {done: 40, total: 50}, index: {done: 10, total: 50}}
     filled: 8
-    want: indexed 10 of 50 sessions, 8s so far
+    want: indexed 10 of 50 sessions
+  - name: none-is-indexed-for-a-while
+    after: 8s
+    stages: {index: {done: 0, total: 3}}
+    want: indexed 0 of 3 sessions, 8s so far
+  - name: too-early-for-a-time-left
+    after: 3s
+    fromStart: true
+    stages: {index: {done: 10, total: 50}}
+    filled: 8
+    want: indexed 10 of 50 sessions
+  - name: too-few-for-a-time-left
+    after: 8s
+    fromStart: true
+    stages: {index: {done: 1, total: 50}}
+    filled: 1
+    want: indexed 1 of 50 sessions
+  - name: enough-for-a-time-left
+    after: 10s
+    fromStart: true
+    stages: {extract+write: {done: 40, total: 50}, index: {done: 10, total: 50}}
+    filled: 8
+    want: indexed 10 of 50 sessions, about 40s left
+  - name: reading-has-a-time-left
+    after: 10s
+    fromStart: true
+    stages: {extract+write: {done: 20, total: 50}}
+    filled: 16
+    want: read 20 of 50 sessions, about 15s left
+  - name: minutes-left
+    after: 30s
+    fromStart: true
+    stages: {index: {done: 10, total: 50}}
+    filled: 8
+    want: indexed 10 of 50 sessions, about 2m left
+  - name: hours-left
+    after: 72s
+    fromStart: true
+    stages: {index: {done: 10, total: 1010}}
+    filled: 1
+    want: indexed 10 of 1010 sessions, about 2h left
+  - name: nearly-done
+    after: 45s
+    fromStart: true
+    stages: {index: {done: 45, total: 50}}
+    filled: 36
+    want: indexed 45 of 50 sessions, a few seconds left
+  - name: told-to-stop-has-no-time-left
+    after: 10s
+    fromStart: true
+    stopping: true
+    stages: {index: {done: 10, total: 50}}
+    filled: 8
+    want: stopping, indexed 10 of 50 sessions
   - name: the-first-one-shows-in-the-bar
     stages: {index: {done: 1, total: 5000}}
     filled: 1
@@ -59,12 +121,6 @@ cases:
     stages: {index: {done: 10, total: 50}}
     filled: 8
     want: stopping, indexed 10 of 50 sessions
-  - name: it-stopped
-    after: 8s
-    stopped: true
-    stages: {index: {done: 10, total: 50}}
-    filled: 8
-    want: indexed 10 of 50 sessions
   - name: a-narrow-window
     width: 12
     stages: {index: {done: 25, total: 50}}
