@@ -286,7 +286,7 @@ func assertOpenCodeMatchesPlainParse(t *testing.T, seed *openCodeRouteSeed, refr
 
 // openCodeDetailRefPattern matches one entry or submission reference in
 // encoded session_detail bytes.
-var openCodeDetailRefPattern = regexp.MustCompile(`"(sourceEntryRef|submissionRef)":"([es]_[A-Z2-7]+)"`)
+var openCodeDetailRefPattern = regexp.MustCompile(`"(sourceEntryRef|submissionRef)":"([es]_[a-z2-7]+)"`)
 
 // withNewRefsNumbered replaces every reference not in known with its order of
 // first appearance. A new entry gets a random reference in each run, so two

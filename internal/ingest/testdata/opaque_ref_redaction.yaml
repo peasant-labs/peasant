@@ -1,0 +1,14 @@
+# Random bytes whose reference, spelled in capitals, has the shape of a cloud
+# access key. The reference peasant writes for them must pass redaction as it is.
+#   raw  the 16 random bytes, in hex
+requiredNames:
+  - shape-at-the-start
+  - shape-in-the-middle
+  - shape-at-the-end
+cases:
+  - name: shape-at-the-start
+    raw: 06e7785b448ee78e511d73fc090ca639
+  - name: shape-in-the-middle
+    raw: 3c3e052010b6891dcf1ca23ae7f81219
+  - name: shape-at-the-end
+    raw: 90ca63a41240216d123b9e394475cff0
