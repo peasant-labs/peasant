@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { WebSocketProvider } from '@/contexts/WebSocketContext';
 import { ConnectionFaultNotice } from '@/components/ConnectionFaultNotice';
+import { DEFAULT_LIST_COLUMNS } from '@/lib/sessions/listColumns';
 import LegacyHomeBrowse from './LegacyHomeBrowse';
 import { ALPHA_HASH, makeSession } from '@/app/review/[[...segments]]/test-fixtures';
 import { MAX_FRAME_BYTES } from '@/lib/faults';
@@ -43,7 +44,7 @@ function renderSurface() {
   return render(
     <WebSocketProvider>
       <ConnectionFaultNotice />
-      <LegacyHomeBrowse view="projects" />
+      <LegacyHomeBrowse view="projects" query="" columns={DEFAULT_LIST_COLUMNS} onTotals={() => {}} />
     </WebSocketProvider>,
   );
 }

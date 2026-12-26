@@ -1,6 +1,6 @@
 # The grouped row title is the stored title the grouped page carries. A row
-# without one falls back to its redaction-safe preview, then the short session
-# id. The search variant omits the stored title, so its rows take the preview
+# without one falls back to its redaction-safe preview in quotes, then the
+# short session id. The search variant omits the stored title, so its rows take the preview
 # path.
 requiredNames:
   - a stored title is the row title
@@ -16,11 +16,11 @@ cases:
   - name: a row without a stored title falls back to its preview
     sessionId: agent-a2
     preview: the raw first prompt
-    expectedTitle: the raw first prompt
+    expectedTitle: “the raw first prompt”
   - name: a row with neither title nor preview falls back to the short id
     sessionId: session-long-identifier
     expectedTitle: session-
   - name: a search row without a stored title falls back to its preview
     sessionId: agent-a3
     preview: a matching first prompt
-    expectedTitle: a matching first prompt
+    expectedTitle: “a matching first prompt”

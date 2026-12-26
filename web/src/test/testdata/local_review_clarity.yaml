@@ -1,9 +1,8 @@
 copy:
-  searchPlaceholder: "search projects…"
+  searchPlaceholder: search projects
   searchAccessibleName: search projects
   coverageVisibleLabel: files from sessions
-  coverageHelpName: files from sessions, out of all files in the project
-  coverageHelpText: how many of a project's files were edited in an indexed session.
+  coverageHelpText: files that were edited in an indexed session, out of all files in the project
 pickerCases:
   - name: shared Home picker explains coverage and search
     surface: home

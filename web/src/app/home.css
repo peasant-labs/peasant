@@ -3,8 +3,6 @@
    its pager. Layout only: the controls, menus, table and pager are fairtrade's
    (.btn, .menu-*, .tbl, .pgn). Fairtrade tokens only, radius 0. */
 
-.home-browse { min-width: 0; overflow-x: auto; }
-
 .home-head {
   display: flex;
   flex-wrap: wrap;

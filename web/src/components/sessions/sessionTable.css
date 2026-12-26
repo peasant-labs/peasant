@@ -1,0 +1,27 @@
+/* The older session lists (.session-table): home's row, with a place kept free
+   for the publish state. That state arrives after the rows, so its place is the
+   same in every row and nothing moves when it lands: beside the title where the
+   table has columns, at the end of the figures' line where it doesn't. Beside
+   the title its margin gives back its width and the gap before it, so the
+   columns stay as wide as they were. */
+.session-table { --state-room: 7.5rem; }
+.session-table .trow-line { flex-wrap: nowrap; padding-inline-end: var(--state-room); }
+.session-table .trow-status { flex: none; width: calc(var(--state-room) - var(--sp-3)); margin-inline-end: calc(-1 * var(--state-room)); font-size: var(--fs-label); white-space: nowrap; }
+
+/* the width where fairtrade's one-line table puts the figures under the title */
+@container (width < 44em) {
+  .session-table .libt-one-line tbody > .libt-row:has(> :first-child .trow) { position: relative; padding-inline-end: calc(var(--sp-3) + var(--state-room)); }
+  .session-table .libt-one-line .libt-row > :first-child:has(.trow) { flex-basis: calc(100% + var(--ic-md) + var(--sp-3) + var(--state-room)); margin-inline-end: calc(-1 * var(--state-room)); }
+  .session-table .trow-line { padding-inline-end: 0; }
+  .session-table .trow-status { position: absolute; width: auto; margin: 0; inset-inline-end: var(--sp-3); bottom: var(--sp-3); }
+  .session-table .libt-row-has-more .trow-status { bottom: var(--sp-2); }
+}
+
+/* how many a search found, and what a list without rows says instead */
+.session-count { margin: 0; max-width: none; color: var(--ink-2); font-size: var(--fs-label); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.session-table .helper-group-context { margin: 0; }
+/* clear of the focus ring of the button above */
+.session-family-pages { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding-block: var(--sp-2); }
+/* the words a search matched, under the title they belong to */
+.session-snippet { margin: 0; max-width: 90ch; color: var(--ink-2); font-family: var(--font-body); font-size: var(--fs-body); overflow-wrap: anywhere; }
+.session-snippet-role { color: var(--ink-3); font-family: var(--font-mono); font-size: var(--fs-label); }

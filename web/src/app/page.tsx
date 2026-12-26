@@ -1,20 +1,20 @@
 "use client";
 
-import { LocalPublicationState as SchemaLocalPublicationState, LocalSyncPublicationFilter as SchemaLocalSyncPublicationFilter } from '@peasant-labs/schema';
+import { LocalSyncPublicationFilter as SchemaLocalSyncPublicationFilter } from '@peasant-labs/schema';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Layers, SlidersHorizontal } from 'lucide-react';
-import { Button, FeedbackPanel, PublishStateLabel, ViewMenu, ViewMenuMany, ViewMenuOne } from '@/lib/ft-ui';
+import { Button, FeedbackPanel, ViewMenu, ViewMenuMany, ViewMenuOne } from '@/lib/ft-ui';
 import { SkeletonList } from '@/lib/skeleton';
 import { RootSessionList } from '@/components/home/RootSessionList';
 import { NotFoundState } from '@/components/NotFoundState';
 import { SearchField } from '@/components/SearchField';
 import { ChoiceMenu, type ChoiceGroup, type ChoiceItem } from '@/components/ChoiceMenu';
-import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSection';
+import { GroupedSessionsSection, SessionTotalsLine, type SessionTotals } from '@/components/sessions/GroupedSessionsSection';
+import { useListColumns } from '@/components/sessions/useListColumns';
+import { listColumnsOf } from '@/lib/sessions/listColumns';
 import { useHomeSessions } from '@/hooks/useHomeSessions';
 import { usePublishState } from '@/contexts/PublishContext';
-import { fetchPublications } from '@/lib/api/publications';
-import type { LocalSessionRow } from '@/lib/api/grouped';
 import type { LocalSyncProjectOption } from '@/lib/api/home';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 import { SHARE_CHOOSE_LABEL, SHARE_CHOOSE_ROUTE } from '@/lib/share/entry';
@@ -50,21 +50,11 @@ const LegacyHomeBrowse = lazy(() => import('@/components/home/LegacyHomeBrowse')
 
 const ALL_PROJECTS = '';
 
-/** Search rows can be off-page. Enrich only the mounted results, not the library. */
-function SearchDetail({ row }: { row: LocalSessionRow }) {
-  const [publication, setPublication] = useState<Awaited<ReturnType<typeof fetchPublications>>[number]>();
-  useEffect(() => {
-    let active = true;
-    setPublication(undefined);
-    void fetchPublications([row.session.id]).then(items => { if (active) setPublication(items[0]); }).catch(() => {});
-    return () => { active = false; };
-  }, [row.session.id]);
-  const snippet = row.matches?.[0]?.snippet;
-  return <div className="mt-1 flex flex-col gap-1">
-    {snippet && <p className="m-0 text-base text-ink-2 [overflow-wrap:anywhere]" {...feedbackMaskProps(MaskCategory.TranscriptContent)}><span className="font-mono text-sm text-ink-3">{row.matches?.[0]?.role === 'user' ? 'you' : row.matches?.[0]?.role}: </span>{snippet}</p>}
-    {publication && <PublishStateLabel state={publication.state === SchemaLocalPublicationState.Published ? 'published' : publication.autoPublish ? 'auto-publish' : 'not-published'} />}
-  </div>;
-}
+/** What the search box of a retained view looks through. The sessions with helper threads have none. */
+const LIST_SEARCH: ReadonlyMap<BrowseView, string> = new Map<BrowseView, string>([
+  [BrowseView.Projects, 'search projects'],
+  [BrowseView.Flat, 'search sessions'],
+]);
 
 /**
  * The local server answers an address it has no page for with this page (its
@@ -134,6 +124,11 @@ function HomeView() {
   viewRef.current = view;
   const [queryInput, setQueryInput] = useState(view.query);
   const { settled } = usePublishState();
+  // What the retained views add to the same toolbar: a search each, their columns, and the helper view's counts.
+  const [listQuery, setListQuery] = useState({ browse: view.browse, text: '' });
+  const listText = listQuery.browse === view.browse ? listQuery.text : '';
+  const listColumns = useListColumns();
+  const [totals, setTotals] = useState<SessionTotals | null>(null);
 
   // The URL owns the data view, the page, the size, and the grouping. A scope,
   // size, or grouping change starts at page one; a page change keeps the scope.
@@ -284,10 +279,13 @@ function HomeView() {
       options={columnChoices(view.groupBy)}
       onChange={(wires) => keepOnDevice({ visibleColumns: ALL_HOME_COLUMNS.map(({ wire }) => wire).filter((wire) => wires.includes(wire)) })}
     />}
+    {view.browse === BrowseView.Grouped && listColumns.choices(true)}
+    {view.browse === BrowseView.Flat && listColumns.choices(false)}
   </ViewMenu>;
 
   const sessionsView = view.browse === BrowseView.Sessions;
   const searching = sessionsView && view.query !== '';
+  const listSearch = LIST_SEARCH.get(view.browse);
   return <div className="asb-page home-page" data-home-bounded="true">
     <header className="home-head" data-tour="home">
       <h1 className="iu-page-title page-title">sessions</h1>
@@ -300,6 +298,8 @@ function HomeView() {
     <div className="home-board">
       <div className="home-toolbar" data-home-toolbar="true">
         {sessionsView && <SearchField label="search your sessions" placeholder="search titles, prompts, tool output" value={queryInput} onChange={setQueryInput} onClear={() => { setQueryInput(''); commit({ query: '' }, 'replace'); }} />}
+        {listSearch && <SearchField key={view.browse.wire} label={listSearch} placeholder={listSearch} value={listText} onChange={(text) => setListQuery({ browse: view.browse, text })} />}
+        {view.browse === BrowseView.Grouped && <SessionTotalsLine totals={totals} />}
         <div className="home-toolbar-menus">
           {sessionsView && !searching && <ChoiceMenu
             ariaLabel="filters"
@@ -315,7 +315,7 @@ function HomeView() {
         </div>
       </div>
       {sessionsView ? <>
-        {searching ? <GroupedSessionsSection key={`${view.query}-${home.revision ?? ''}`} variant="search" query={view.query} heading="search results" rowDetail={row => <SearchDetail row={row} />} />
+        {searching ? <GroupedSessionsSection key={view.query} variant="search" query={view.query} invalidationKey={home.revision} label="search results" columns={listColumnsOf(shownColumns.map(({ wire }) => wire))} />
           : home.error != null && home.rootPage === null ? null
           : <RootSessionList
             rows={rows}
@@ -333,9 +333,9 @@ function HomeView() {
             onPageSizeChange={size => commit({ pageSize: size, page: 1 })}
             loading={home.loading && home.rootPage === null}
           />}
-      </> : <section aria-label={show.label} id={`home-browse-${view.browse.wire}`} className="home-browse">
-        <Suspense fallback={<SkeletonList rows={4} />}><LegacyHomeBrowse view={view.browse.wire as 'projects' | 'grouped' | 'flat'} /></Suspense>
-      </section>}
+      </> : <div id={`home-browse-${view.browse.wire}`}>
+        <Suspense fallback={<SkeletonList rows={4} />}><LegacyHomeBrowse view={view.browse.wire as 'projects' | 'grouped' | 'flat'} query={listText} columns={listColumns.columns} onTotals={setTotals} /></Suspense>
+      </div>}
     </div>
   </div>;
 }

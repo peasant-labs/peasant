@@ -1,10 +1,12 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { PageSize } from '@peasant-labs/schema';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
+import { DEFAULT_LIST_COLUMNS } from '@/lib/sessions/listColumns';
 import LegacyHomeBrowse from './LegacyHomeBrowse';
+import { PUBLICATIONS_PATH } from '@/lib/api/publications';
+import { UNTITLED_NOTE } from '@/components/sessions/sessionRow';
 import source from './testdata/every_session_titles.yaml?raw';
 
 interface Case {
@@ -28,11 +30,12 @@ const summary = ({ id, preview }: Case['sessions'][number], index: number) => ({
 });
 
 /** Answers the grouped list's pages and records which were asked for. */
-function mount(entry: Case): number[] {
+function mount(entry: Case): { reads: number[]; search: (query: string) => void } {
   const reads: number[] = [];
   channel.data = { sessions: entry.sessions.map(summary) };
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://mounted.test');
+    if (url.pathname === PUBLICATIONS_PATH) return Response.json({ publications: [] });
     if (url.pathname !== LocalRoute.ListSessions.path()) throw new Error(`unexpected request ${url.pathname}`);
     const page = Number(url.searchParams.get('page'));
     reads.push(page);
@@ -45,12 +48,13 @@ function mount(entry: Case): number[] {
       ordinarySessionTotal: entry.sessions.length, helperThreadTotal: 0,
     });
   }));
-  render(<LegacyHomeBrowse view="flat" />);
-  return reads;
+  const list = (query: string) => <LegacyHomeBrowse view="flat" query={query} columns={DEFAULT_LIST_COLUMNS} onTotals={() => {}} />;
+  const { rerender } = render(list(''));
+  return { reads, search: (query: string) => rerender(list(query)) };
 }
 
-/** The names on screen, without the date below each one. */
-const names = () => screen.getAllByRole('link').map((link) => link.querySelector('[title]')?.textContent);
+/** The names on screen, as a person reads them. */
+const names = () => screen.getAllByRole('link').map((link) => link.textContent?.replace(UNTITLED_NOTE, ''));
 
 describe('the names in "every session"', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -60,11 +64,11 @@ describe('the names in "every session"', () => {
   });
 
   it.each(fixture.cases)('$name', async (entry) => {
-    const reads = mount(entry);
+    const { reads, search } = mount(entry);
     await waitFor(() => expect(reads).toEqual(entry.reads));
     await waitFor(() => expect(names()).toEqual(entry.names));
     if (!entry.search) return;
-    await userEvent.setup().type(screen.getByRole('searchbox'), entry.search.query);
+    search(entry.search.query);
     await waitFor(() => expect(names()).toEqual(entry.search!.names));
     expect(reads).toEqual(entry.search.reads);
   });

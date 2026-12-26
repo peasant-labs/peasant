@@ -37,7 +37,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import YAML from 'yaml'
-import { SurfaceGate } from './surface-gate.mjs'
+import { BYTE_FLOORS, DEFAULT_MIN_BYTES, SurfaceGate } from './surface-gate.mjs'
 import { applyPlaywrightDeterminism } from './determinism.mjs'
 import { loadContextNavigationFixture } from './context-navigation-fixture.mjs'
 import { chromeFailures, loadShellChromeManifest, shippedItems } from './shell-chrome-manifest.mjs'
@@ -69,7 +69,8 @@ const SHIPPED_SHELL_ITEMS = shippedItems(SHELL_MANIFEST)
 // name live in the app chunk, the strip and publish-state classes in fairtrade's.
 const FEATURE_GROUPS = [
   { label: 'root page', signatures: ['data-root-session-list', 'data-home-bounded'] },
-  { label: 'recursive session family', signatures: ['data-session-group-child', 'session-group-rows:'] },
+  { label: 'recursive session family', signatures: ['data-session-group-child'] },
+  { label: 'session row parts', signatures: ['session-group-rows:'] },
   { label: 'one-line session rows', signatures: ['home-session-more', 'home-session-note'] },
   { label: 'fairtrade publish state', signatures: ['pub-state-text'] },
 ]
@@ -336,7 +337,7 @@ async function shoot(page, gate, file, label, { clipHeight, contentSelector, equ
     // actual mounted panel rather than the empty space below it.
     const full = await gate.measure(file)
     const viewport = page.viewportSize()
-    if (full.bytes < 16 * 1024 || full.w !== viewport.width || full.h < viewport.height) fail(`${label}: incomplete full-frame capture`)
+    if (full.bytes < (BYTE_FLOORS[label] ?? DEFAULT_MIN_BYTES) || full.w !== viewport.width || full.h < viewport.height) fail(`${label}: incomplete full-frame capture`)
     // The shell's chrome: the sidebar column on a wide screen, its top bar across a phone.
     const chrome = await page.evaluate(() => {
       const visible = (element) => !!element && getComputedStyle(element).display !== 'none' && element.getBoundingClientRect().height > 0
@@ -717,10 +718,11 @@ async function probeProjectPicker(page, testCase, where, summary, theme) {
     const rows = [...(picker?.querySelectorAll('a[href]') ?? [])].map((link) => ({
       href: new URL(link.href).pathname.replace(/\/+$/, ''),
       label: normalize(link.getAttribute('aria-label')),
-      rowText: normalize(link.textContent),
+      // the counts are the row's, beside the link
+      rowText: normalize(link.closest('tr')?.textContent),
     }))
-    // Home names the view it shows, as its view menu does.
-    const browse = document.querySelector('.home-browse')?.getAttribute('aria-label') ?? ''
+    // The list names itself, as its view menu does.
+    const browse = document.querySelector('[data-browse-view] [role="region"]')?.getAttribute('aria-label') ?? ''
     const root = document.documentElement
     const bodyText = document.body.textContent ?? ''
     return {

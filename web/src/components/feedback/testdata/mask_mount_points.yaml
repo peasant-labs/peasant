@@ -39,9 +39,7 @@ requiredNames:
   - share-push-step-collective
   - share-publish-jobs-dock
   - share-helper-group-tree
-  - grouped-sessions-helper-row
   - grouped-sessions-group-header
-  - all-sessions-row-title
   - all-sessions-row-project
   - all-sessions-row-owner
   - home-root-session-title-link
@@ -72,8 +70,8 @@ requiredNames:
   - map-page-composition
   - map-page-at-commit
   - map-page-heading
-  - project-picker-name-linked
-  - project-picker-name-unlinked
+  - project-picker-name
+  - project-picker-folder
   - timestrip-default-branch
   - timestrip-branch-chip
   - analytics-project-key
@@ -241,29 +239,19 @@ cases:
     file: src/components/share/HelperGroupTree.tsx
     category: transcript-content
     expectedText: Helper thread investigating secrets
-  - name: grouped-sessions-helper-row
-    component: GroupedItemCell (HelperThreadRow + HelperGroup)
-    file: src/components/sessions/GroupedSessionRows.tsx
-    category: transcript-content
-    expectedText: Grouped owner session prompt
   - name: grouped-sessions-group-header
-    component: GroupedSessionsSection (project group header)
-    file: src/components/sessions/GroupedSessionsSection.tsx
+    component: SessionTable (project group header)
+    file: src/components/sessions/SessionTable.tsx
     category: transcript-content
     expectedText: secret-grouped-header-project
-  - name: all-sessions-row-title
-    component: AllSessions (SessionCell)
-    file: src/components/sessions/AllSessions.tsx
-    category: transcript-content
-    expectedText: Audit credentials in env file
   - name: all-sessions-row-project
-    component: AllSessions (project cell)
-    file: src/components/sessions/AllSessions.tsx
+    component: SessionTable (project cell)
+    file: src/components/sessions/SessionTable.tsx
     category: transcript-content
     expectedText: secret-all-sessions-project
   - name: all-sessions-row-owner
-    component: AllSessions (owner line)
-    file: src/components/sessions/AllSessions.tsx
+    component: SessionTable (owner line)
+    file: src/components/sessions/SessionTable.tsx
     category: transcript-content
     expectedText: owner @AliceExample
   - name: home-root-session-title-link
@@ -302,8 +290,8 @@ cases:
     category: transcript-content
     expectedText: secret-root-header-project
   - name: home-search-snippet
-    component: HomePage (SearchDetail)
-    file: src/app/page.tsx
+    component: GroupedSessionRows (Snippet)
+    file: src/components/sessions/GroupedSessionRows.tsx
     category: transcript-content
     expectedText: Matched private transcript snippet
   - name: home-choice-menu-name
@@ -471,16 +459,16 @@ cases:
     file: src/app/map/[[...segments]]/MapPageClient.tsx
     category: transcript-content
     expectedText: alpha-project
-  - name: project-picker-name-linked
-    component: ProjectPicker (linked project row)
+  - name: project-picker-name
+    component: ProjectPicker (project name)
     file: src/components/picker/ProjectPicker.tsx
     category: transcript-content
     expectedText: secret-linked-repo
-  - name: project-picker-name-unlinked
-    component: ProjectPicker (unlinked project row)
+  - name: project-picker-folder
+    component: ProjectPicker (folder under the name)
     file: src/components/picker/ProjectPicker.tsx
     category: transcript-content
-    expectedText: secret-unlinked-repo
+    expectedText: /work/secret-folder
   - name: timestrip-default-branch
     component: TimeStrip (defaultBranch)
     file: src/components/map/TimeStrip.tsx

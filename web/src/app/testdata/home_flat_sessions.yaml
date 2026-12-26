@@ -2,13 +2,11 @@
 #
 # The grouped list took over Home's session body, and with it the cross-project
 # filter over session identity fields (short id, harness, project). That flow is
-# retained as a reachable production option beside the grouped list, rendered by
-# the shared table as a complete list: it holds no server total, so it passes
-# `page={null}` and draws every matching row without a pager. This fixture names
-# a session set large enough that the old local pager would have split it, the
-# field value the retained filter supports, and the exact rendered row counts,
-# so the retained flow is asserted on the mounted Home rather than on the table
-# component alone.
+# retained as a reachable production option beside the grouped list, a page of
+# rows at a time. This fixture names a session set larger than one page, the
+# field value the retained filter supports, how many of the whole set it finds,
+# and the rows the first page draws, so the retained flow is asserted on the
+# mounted Home rather than on the table component alone.
 cases:
   - name: cross-project-filter-and-complete-list
     sessionCount: 60
@@ -16,8 +14,8 @@ cases:
     harnesses: [codex]
     filterQuery: alpha-project
     expectedFilteredCount: 30
-    expectedRenderedRows: 60
-    expectedFilteredRenderedRows: 30
+    expectedRenderedRows: 25
+    expectedFilteredRenderedRows: 25
 
   - name: harness-filter-narrows-the-same-set
     sessionCount: 80
@@ -25,5 +23,5 @@ cases:
     harnesses: [codex, claude-code]
     filterQuery: codex
     expectedFilteredCount: 40
-    expectedRenderedRows: 80
-    expectedFilteredRenderedRows: 40
+    expectedRenderedRows: 25
+    expectedFilteredRenderedRows: 25

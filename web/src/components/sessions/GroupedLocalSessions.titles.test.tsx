@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseStrictYAML, requireExactFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import type { LocalSessionListPayload } from '@/lib/api/grouped';
+import { DEFAULT_LIST_COLUMNS } from '@/lib/sessions/listColumns';
 import { GroupedSessionsSection } from './GroupedSessionsSection';
 
 // The grouped row title comes from the bounded page's stored `title`, not from
@@ -89,7 +90,7 @@ describe('grouped row titles', () => {
   for (const row of cases) {
     it(row.name, async () => {
       vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: async () => payloadFor(row) } as Response)));
-      render(<GroupedSessionsSection variant="sessions" />);
+      render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
       expect(await screen.findByText(row.expectedTitle)).toBeInTheDocument();
     });
   }

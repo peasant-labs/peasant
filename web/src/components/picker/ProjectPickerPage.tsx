@@ -14,7 +14,11 @@ import type { DocsTopic } from '@/lib/docs';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 import { ProjectPicker, rowsFromSummaries } from './ProjectPicker';
 import { ProjectListState, projectListState } from './projectListState';
+import { SearchField } from '@/components/SearchField';
 import { ServerText } from '@/components/ServerText';
+
+/** A shorter list is read faster than it is searched. */
+const SEARCHABLE_FROM = 8;
 
 /**
  * The page a project surface shows before a project is chosen: /map and
@@ -38,6 +42,7 @@ export function ProjectPickerPage({
   );
   const [error, setError] = useState<unknown>(null);
   const [reload, setReload] = useState(0);
+  const [query, setQuery] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -95,7 +100,10 @@ export function ProjectPickerPage({
       {!error && listState === ProjectListState.NoData && <IngestTeach />}
 
       {listState === ProjectListState.Projects && summaries !== null && (
-        <ProjectPicker rows={rowsFromSummaries(summaries)} destination={destination} />
+        <div className="home-board">
+          {summaries.projects.length > SEARCHABLE_FROM && <SearchField label="search projects" placeholder="search projects" value={query} onChange={setQuery} />}
+          <ProjectPicker rows={rowsFromSummaries(summaries)} destination={destination} query={query} />
+        </div>
       )}
     </div>
   );

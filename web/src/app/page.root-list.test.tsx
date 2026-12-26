@@ -780,11 +780,10 @@ describe('root page list reads', () => {
     await screen.findByRole('region', { name: 'sessions' });
     fireEvent.change(screen.getByRole('searchbox', { name: 'search your sessions' }), { target: { value: 'flakes' } });
 
-    const results = await screen.findByRole('heading', { name: 'search results' });
-    const section = results.closest('[data-grouped-sessions-section]') as HTMLElement;
+    const section = await screen.findByRole('region', { name: 'search results' });
     expect(await within(section).findByText('the ingest test flakes on CI')).toBeInTheDocument();
     expect(within(section).getByText('you:', { exact: false })).toBeInTheDocument();
-    expect(section.querySelector('.pub-state-text')?.textContent).toBe('published');
+    await waitFor(() => expect(section.querySelector('.pub-state-text')?.textContent).toBe('published'));
     expect(screen.queryByRole('region', { name: 'sessions' })).not.toBeInTheDocument();
     const searched = requests.find((url) => url.pathname === '/api/v1/search');
     expect(searched?.searchParams.get('q')).toBe('flakes');

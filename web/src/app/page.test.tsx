@@ -350,10 +350,10 @@ describe('HomePage — the changes-first picker', () => {
     await showView(HomeShow.Projects);
 
     const search = await screen.findByRole('searchbox', { name: localReviewClarityFixture.copy.searchAccessibleName });
-    expect(search).toHaveClass('input', 'is-input');
     expect(search).toHaveAttribute('placeholder', localReviewClarityFixture.copy.searchPlaceholder);
-    expect(search.closest('.input-ico')?.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
-    expect(screen.getByRole('button', { name: localReviewClarityFixture.copy.coverageHelpName })).toHaveTextContent(localReviewClarityFixture.copy.coverageVisibleLabel);
+    // Until the summary answers, the list holds only the projects of the live sessions.
+    await screen.findByText(`${testCase.recordedFiles} of ${testCase.totalFiles}`);
+    expect(screen.getByRole('columnheader', { name: localReviewClarityFixture.copy.coverageVisibleLabel })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: testCase.expectedLinkName })).toHaveAttribute('href', testCase.expectedHref);
 
     fireEvent.change(search, { target: { value: 'no matching project' } });
@@ -443,11 +443,11 @@ describe('HomePage — the changes-first picker', () => {
     expect(links[0]).toBe(alpha);
 
     // Per-row stats: files from sessions · last work · in-progress count.
-    expect(alpha.textContent).toContain('34 of 37');
-    expect(alpha.textContent).toContain('2h ago');
+    expect(alpha.closest('tr')).toHaveTextContent('34 of 37');
+    expect(alpha.closest('tr')).toHaveTextContent('2h ago');
     // Zero total files → coverage unknown, not "0 of 0".
-    expect(beta.textContent).toContain('—');
-    expect(beta.textContent).toContain('3d ago');
+    expect(beta.closest('tr')).toHaveTextContent('—');
+    expect(beta.closest('tr')).toHaveTextContent('3d ago');
 
     // No change graph embedded on the home anymore.
     expect(screen.queryByLabelText(/Change history for/)).not.toBeInTheDocument();
@@ -492,10 +492,10 @@ describe('HomePage — the changes-first picker', () => {
     render(<HomePage />);
     await showView(HomeShow.Grouped);
 
-    expect(await screen.findByRole('heading', { name: 'all sessions' })).toBeInTheDocument();
-    expect(await screen.findByText('2 helper threads')).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'sessions with helper threads' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'helper threads 2' })).toBeInTheDocument();
     expect(screen.getByText('sg-owner')).toBeInTheDocument();
-    expect(screen.getByText('2 sessions · 2 helper threads')).toBeInTheDocument();
+    expect(screen.getByText('2 sessions, 2 helper threads')).toBeInTheDocument();
     expect(groupedApi.fetchGroupedLocalSessions).toHaveBeenCalled();
   });
 
@@ -543,17 +543,14 @@ describe('HomePage — the changes-first picker', () => {
       render(<HomePage />);
       // The grouped list stays reachable with its own helper counts ...
       await showView(HomeShow.Grouped);
-      expect(await screen.findByText('2 helper threads')).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'helper threads 2' })).toBeInTheDocument();
       expect(groupedApi.fetchGroupedLocalSessions).toHaveBeenCalledTimes(1);
 
-      // ... and the flat filter stays reachable from the same menu. The list
-      // is complete, so it renders every matching row and shows no pager.
+      // ... and every session stays reachable from the same menu, a page at a time.
       await showView(HomeShow.Flat);
       expect(screen.getByText(`${testCase.sessionCount} sessions`)).toBeInTheDocument();
       const flat = () => document.querySelector('[data-tour="all-sessions"]') as HTMLElement;
       expect(flat().querySelectorAll('tbody tr[data-row-kind="row"]')).toHaveLength(testCase.expectedRenderedRows);
-      expect(within(flat()).queryByRole('button', { name: 'next' })).not.toBeInTheDocument();
-      expect(within(flat()).queryByRole('button', { name: 'next page' })).not.toBeInTheDocument();
 
       // Filtering by the previous supported field narrows to the server-visible
       // set without touching the grouped helper membership.
@@ -586,8 +583,8 @@ describe('HomePage — the changes-first picker', () => {
     // Coverage + unmerged-branch counts are summary-only: while the fetch is in
     // flight they SHIMMER in place rather than showing "—" then popping to a
     // value. Last-work comes from the sessions channel, so it's real text.
-    expect(alpha.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
-    expect(alpha.textContent).toMatch(/ago/);
+    expect(alpha.closest('tr')?.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+    expect(alpha.closest('tr')).toHaveTextContent(/ago/);
   });
 
   it('mounts pending statistic placeholders without invalid nesting or hydration diagnostics', async () => {

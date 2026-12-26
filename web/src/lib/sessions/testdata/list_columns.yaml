@@ -1,0 +1,17 @@
+# What these lists show for the columns this device saved. saved: the text kept
+# under `peasant.lists`, or nothing. `session` always shows, and the order is
+# the table's, not the saved one.
+requiredNames:
+  - nothing saved
+  - columns the reader chose
+  - only the title is left
+  - a column this version does not know
+  - not the shape this app writes
+  - not JSON
+cases:
+  - {name: nothing saved, columns: [session, project, turns, duration, when]}
+  - {name: columns the reader chose, saved: '{"visibleColumns":["started","turns","session"]}', columns: [session, turns, started]}
+  - {name: only the title is left, saved: '{"visibleColumns":[]}', columns: [session]}
+  - {name: a column this version does not know, saved: '{"visibleColumns":["turns","mood"]}', columns: [session, turns]}
+  - {name: not the shape this app writes, saved: '["turns"]', columns: [session, project, turns, duration, when]}
+  - {name: not JSON, saved: 'turns', columns: [session, project, turns, duration, when]}

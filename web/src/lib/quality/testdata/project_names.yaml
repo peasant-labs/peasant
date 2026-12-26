@@ -1,0 +1,28 @@
+# The names a list gives its projects. projects: what was recorded, and what
+# each is called when all of them are in the list.
+requiredNames:
+  - alone, a folder is its last part
+  - two folders with the same last part
+  - folders that differ only further up
+  - one path is the end of the other
+  - the same repository name under two owners
+  - the same repository on two hosts
+  - an encoded path that shares its name
+  - a project without a name
+cases:
+  - name: alone, a folder is its last part
+    projects: {/home/wren/work/orchard: orchard, /home/wren/work/grain-mill: grain-mill}
+  - name: two folders with the same last part
+    projects: {/home/wren/work/orchard: work/orchard, /home/wren/old/orchard: old/orchard, /home/wren/work/grain-mill: grain-mill}
+  - name: folders that differ only further up
+    projects: {/srv/a/app/web: a/app/web, /srv/b/app/web: b/app/web}
+  - name: one path is the end of the other
+    projects: {/app/web: /app/web, /srv/app/web: srv/app/web}
+  - name: the same repository name under two owners
+    projects: {'github.com:wren/orchard': 'github.com:wren/orchard', 'github.com:hale/orchard': 'github.com:hale/orchard'}
+  - name: the same repository on two hosts
+    projects: {'github.com:wren/orchard': 'github.com:wren/orchard', 'git.example.org:wren/orchard': 'git.example.org:wren/orchard'}
+  - name: an encoded path that shares its name
+    projects: {-Users-wren-Projects-orchard: -Users-wren-Projects-orchard, /home/wren/work/orchard: work/orchard}
+  - name: a project without a name
+    projects: {'': ''}

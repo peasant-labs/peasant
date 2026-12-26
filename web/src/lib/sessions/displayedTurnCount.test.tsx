@@ -8,6 +8,8 @@ import type { SessionSummary } from '@/types/messages';
 import type { LocalSessionListPayload } from '@/lib/api/grouped';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { metricsSessions } from '@/lib/adapters/metrics';
+import { DEFAULT_LIST_COLUMNS, ListColumn } from '@/lib/sessions/listColumns';
+import { HelperThreadWord } from '@/lib/sessions/helperThreadWords';
 import { AllSessions } from '@/components/sessions/AllSessions';
 import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSection';
 import { ProjectRail } from '@/app/map/[[...segments]]/MapRail';
@@ -59,14 +61,19 @@ function summary(row: CountCase): SessionSummary {
   } as SessionSummary;
 }
 
-/** A count beside its unit, as the helper rows and the code-map rail print it. */
+/** A count beside its unit, as the code-map rail prints it. */
 const turnsLabel = (count: number) => `${count} ${count === 1 ? 'turn' : 'turns'}`;
 
-function cellTexts(): string[] {
-  const row = screen.getAllByRole('row').find((candidate) => within(candidate).queryAllByRole('cell').length > 0);
-  if (!row) throw new Error('the session list rendered no body row');
-  return within(row).getAllByRole('cell').map((cell) => cell.textContent?.trim() ?? '');
+/**
+ * The turns column of one session's row. It carries its unit, which only a narrow table shows.
+ * A list grouped by project has no project column.
+ */
+function turnsCell(grouped = false): string | undefined {
+  const row = document.querySelector('[data-session-id="count-r1"]')?.closest('tr');
+  if (!row) throw new Error('the session list rendered no row for the session');
+  return within(row as HTMLElement).getAllByRole('cell')[DEFAULT_LIST_COLUMNS.filter((column) => !grouped || column !== ListColumn.Project).indexOf(ListColumn.Turns)]?.textContent?.trim();
 }
+const turnsText = (row: CountCase) => `${row.printed} ${row.want === 1 ? 'turn' : 'turns'}`;
 
 describe('the turn count a session list prints', () => {
   afterEach(() => {
@@ -84,12 +91,9 @@ describe('the turn count a session list prints', () => {
       expect(displayedTurnCount(counts(row))).toBe(row.want);
     });
 
-    it('prints it in the flat session list and in the row label', () => {
-      render(<AllSessions sessions={[summary(row)]} />);
-      const cells = cellTexts();
-      expect(cells).toContain(row.printed);
-      if (row.notPrinted != null) expect(cells).not.toContain(row.notPrinted);
-      expect(screen.getByRole('link', { name: new RegExp(`, ${row.want} turns, `) })).toBeInTheDocument();
+    it('prints it in the flat session list', () => {
+      render(<AllSessions title="every session" columns={DEFAULT_LIST_COLUMNS} sessions={[summary(row)]} />);
+      expect(turnsCell()).toBe(turnsText(row));
     });
 
     it('prints it in the grouped session list', async () => {
@@ -98,13 +102,9 @@ describe('the turn count a session list prints', () => {
         items: [{ kind: 'transcript', transcript: { session: summary(row) }, helperGroups: [] }],
       } as unknown as LocalSessionListPayload;
       vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: async () => payload } as Response)));
-      render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
+      render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
       await screen.findByText('count-r1');
-      // The row states its turns once, in its own facts. No column repeats them.
-      const facts = [...document.querySelectorAll('[data-thread-id="count-r1"] .helper-thread-facts > span')].map((fact) => fact.textContent?.trim() ?? '');
-      expect(facts).toContain(turnsLabel(row.want));
-      if (row.notPrinted != null) expect(facts).not.toContain(turnsLabel(row.turnCount));
-      expect(screen.getAllByRole('columnheader').map((header) => header.textContent?.trim())).not.toContain('turns');
+      expect(turnsCell(true)).toBe(turnsText(row));
     });
 
     it('prints it on a grouped helper row', async () => {
@@ -124,12 +124,10 @@ describe('the turn count a session list prints', () => {
         ok: true,
         json: async () => (new URL(String(input)).pathname.endsWith('/members') ? members : list),
       } as Response)));
-      render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
-      await userEvent.click(await screen.findByText('1 helper thread'));
-      await waitFor(() => expect(document.querySelector('[data-thread-id="count-r1"]')).not.toBeNull());
-      const facts = [...document.querySelectorAll('[data-thread-id="count-r1"] .helper-thread-facts > span')].map((fact) => fact.textContent?.trim() ?? '');
-      expect(facts).toContain(turnsLabel(row.want));
-      if (row.notPrinted != null) expect(facts).not.toContain(turnsLabel(row.turnCount));
+      render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+      await userEvent.click(await screen.findByRole('button', { name: `${HelperThreadWord.Many} 1` }));
+      await waitFor(() => expect(document.querySelector('[data-session-id="count-r1"]')).not.toBeNull());
+      expect(turnsCell(true)).toBe(turnsText(row));
     });
 
     it('prints it in the code-map conversation list', () => {

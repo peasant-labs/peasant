@@ -1,0 +1,13 @@
+# The flat list cuts the complete set into pages in the browser. first/last: how
+# many rows the first and the last page draw. A search looks through every page,
+# not only the one on screen: matchIndex is the row that carries the query.
+requiredNames:
+  - fewer than a page
+  - exactly a page
+  - one more than a page
+  - more than the hundred rows the list used to stop at
+cases:
+  - {name: fewer than a page, total: 3, first: 3, pages: 1, last: 3, matchIndex: 2}
+  - {name: exactly a page, total: 25, first: 25, pages: 1, last: 25, matchIndex: 24}
+  - {name: one more than a page, total: 26, first: 25, pages: 2, last: 1, matchIndex: 25}
+  - {name: more than the hundred rows the list used to stop at, total: 160, first: 25, pages: 7, last: 10, matchIndex: 159}
