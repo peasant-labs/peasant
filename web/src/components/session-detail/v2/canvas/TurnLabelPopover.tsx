@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Tag, Loader2, Check, ChevronLeft } from 'lucide-react';
+import { Tag, Tags, Loader2, Check, ChevronLeft } from 'lucide-react';
 import { TranscriptLabelPopover, type SavedLabel } from '@peasant-labs/fairtrade/ui';
 import type { LocalArtifactIdentity } from '@peasant-labs/schema';
 import { cn } from '@/lib/utils';
@@ -96,7 +96,7 @@ export function TurnLabelPopover({
   className,
 }: TurnLabelPopoverProps) {
   return (
-    <span className="inline-flex items-center gap-1">
+    <span className="peasant-turn-label inline-flex items-center gap-1">
       <OutcomeFlagPopover
         sessionId={sessionId}
         entryIndex={entryIndex}
@@ -213,7 +213,7 @@ function OutcomeFlagPopover({
         )}
       >
         <Tag aria-hidden="true" />
-        label
+        <span className="peasant-turn-label-word">label</span>
       </button>
       {/* The box opens beside the button, in the browser's top layer, and follows it. It gives focus
           back to the button by itself, except after a click outside, which keeps the reader's place.
@@ -367,8 +367,8 @@ function MoreLabelsPopover({
           className,
         )}
       >
-        <Tag aria-hidden="true" />
-        more
+        <Tags aria-hidden="true" />
+        <span className="peasant-turn-label-word">more</span>
       </button>
       {open && (
         <div
