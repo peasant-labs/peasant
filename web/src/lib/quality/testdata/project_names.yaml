@@ -7,6 +7,7 @@ requiredNames:
   - one path is the end of the other
   - the same repository name under two owners
   - the same repository on two hosts
+  - a folder path that reads like an owner and a repository
   - an encoded path that shares its name
   - a project without a name
 cases:
@@ -19,9 +20,11 @@ cases:
   - name: one path is the end of the other
     projects: {/app/web: /app/web, /srv/app/web: srv/app/web}
   - name: the same repository name under two owners
-    projects: {'github.com:wren/orchard': 'github.com:wren/orchard', 'github.com:hale/orchard': 'github.com:hale/orchard'}
+    projects: {'github.com:wren/orchard': wren/orchard, 'github.com:hale/orchard': hale/orchard}
   - name: the same repository on two hosts
-    projects: {'github.com:wren/orchard': 'github.com:wren/orchard', 'git.example.org:wren/orchard': 'git.example.org:wren/orchard'}
+    projects: {'github.com:wren/orchard': wren/orchard, 'git.example.org:wren/orchard': 'git.example.org:wren/orchard'}
+  - name: a folder path that reads like an owner and a repository
+    projects: {'github.com:wren/orchard': 'github.com:wren/orchard', /home/x/wren/orchard: x/wren/orchard, /home/x/old/orchard: old/orchard}
   - name: an encoded path that shares its name
     projects: {-Users-wren-Projects-orchard: -Users-wren-Projects-orchard, /home/wren/work/orchard: work/orchard}
   - name: a project without a name
