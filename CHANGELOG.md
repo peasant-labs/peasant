@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.42.2] - 2026-12-26
+
+- fix the clear flaws in lists, search, broken links and setup (#1529)
+- name a session the same in every list (#1536)
+
 ## [0.42.1] - 2026-12-25
 
 - follow the terminal background and say what a stopped command did (#1522)
