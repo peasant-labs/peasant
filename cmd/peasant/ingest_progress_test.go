@@ -1136,6 +1136,7 @@ func TestHarvestInterruptMounted(t *testing.T) {
 			child.Stderr = stderr
 			var master, terminal *os.File
 			var before *term.State
+			copied := make(chan struct{})
 			if c.Terminal {
 				master, terminal = openTestTerminal(t)
 				setTestTerminalSize(t, terminal, 40, 120)
@@ -1145,7 +1146,6 @@ func TestHarvestInterruptMounted(t *testing.T) {
 					t.Fatal(err)
 				}
 				child.Stdin, child.Stderr = terminal, terminal
-				copied := make(chan struct{})
 				go func() { _, _ = io.Copy(stderr, master); close(copied) }()
 				t.Cleanup(func() { _ = terminal.Close(); _ = master.Close(); <-copied })
 			}
@@ -1253,9 +1253,6 @@ func TestHarvestInterruptMounted(t *testing.T) {
 			if !errors.As(err, &exit) || exit.ExitCode() != wantExit.Int() {
 				t.Fatalf("want exit status %d, not success, signal death, or another error: %v\n%s\n%s", wantExit, err, stdout.String(), stderr.String())
 			}
-			if output := strings.ReplaceAll(stderr.String(), "\r\n", "\n"); !strings.HasSuffix(output, "\nstopped. what was indexed so far is kept. run `peasant harvest` to continue.\n") {
-				t.Fatalf("a stopped harvest does not end by saying what holds: %q", output)
-			}
 			if c.Terminal {
 				after, err := term.GetState(int(terminal.Fd()))
 				if err != nil {
@@ -1264,6 +1261,18 @@ func TestHarvestInterruptMounted(t *testing.T) {
 				if !reflect.DeepEqual(before, after) {
 					t.Fatal("harvest exited without restoring terminal state")
 				}
+				// The end of the output can still be on its way from the terminal
+				// when the process has ended. Once this end is closed too, the copy
+				// ends after the last of it.
+				_ = terminal.Close()
+				select {
+				case <-copied:
+				case <-ctx.Done():
+					t.Fatalf("something still holds the terminal of the ended harvest: %q", stderr.String())
+				}
+			}
+			if output := strings.ReplaceAll(stderr.String(), "\r\n", "\n"); !strings.HasSuffix(output, "\nstopped. what was indexed so far is kept. run `peasant harvest` to continue.\n") {
+				t.Fatalf("a stopped harvest does not end by saying what holds: %q", output)
 			}
 			if output := stdout.String(); strings.Contains(output, "peasant harvest:") || strings.Contains(output, `"summary"`) || strings.Contains(output, "duration:") {
 				t.Fatalf("interrupted harvest emitted a success/JSON result: %s", output)
