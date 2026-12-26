@@ -44,15 +44,21 @@ func (RandomRefAllocator) NewSubmissionRef() (schema.SubmissionRef, error) {
 	return schema.SubmissionRef(ref), nil
 }
 
-// randomOpaqueRef encodes 128 random bits with a one-letter kind prefix. The
-// result is bounded well inside the 96-byte public-reference limit.
+// randomOpaqueRef encodes 128 random bits with a one-letter kind prefix.
 func randomOpaqueRef(kind string) (string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", fmt.Errorf("ingest.randomOpaqueRef: reading operating-system randomness failed while allocating a %q reference; the projection cannot mint a stable identity; retry the ingest run or verify the system entropy source: %w", kind, err)
 	}
-	encoded := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw[:])
-	return kind + "_" + encoded, nil
+	return encodeOpaqueRef(kind, raw), nil
+}
+
+// encodeOpaqueRef spells one reference in lowercase base32, bounded well inside
+// the 96-byte public-reference limit. Capitals would sometimes spell the shape
+// of a cloud access key, and redaction would then rewrite the reference in an
+// export or a publication.
+func encodeOpaqueRef(kind string, raw [16]byte) string {
+	return kind + "_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw[:]))
 }
 
 const (

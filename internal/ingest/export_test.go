@@ -140,3 +140,6 @@ func NewGroupedProgressForTest(tb testing.TB, grouped bool, n int) (*ProgressSta
 	progress.Update(ProgressEvent{Kind: KindStart, Stage: StageExtract, Total: n, reads: progress.planReads(entries, nil)})
 	return progress, entries[n/2].Session.SessionID
 }
+
+// EncodeOpaqueRef spells the reference of the given random bytes.
+func EncodeOpaqueRef(kind string, raw [16]byte) string { return encodeOpaqueRef(kind, raw) }
