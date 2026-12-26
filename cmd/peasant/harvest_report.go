@@ -67,6 +67,23 @@ func printHarvestReport(w io.Writer, result *ingest.PipelineResult, facts harves
 	fmt.Fprintln(w, next)
 }
 
+// countedByStore is the result as a person reads its counts: a session is new
+// when the store did not hold its transcript before the run. The run itself goes
+// by the files, which a stopped harvest leaves ahead of the store. A nil held
+// keeps the counts, and sessions still being written keep their own line.
+func countedByStore(result *ingest.PipelineResult, held map[string]bool) *ingest.PipelineResult {
+	if held == nil {
+		return result
+	}
+	finished := ingest.PipelineResult{Summary: result.Summary, Sessions: slices.DeleteFunc(slices.Clone(result.Sessions), func(session ingest.SessionResult) bool {
+		return session.Status == ingest.DiffActive
+	})}
+	counts := finished.Written(func(id ingest.SessionID) bool { return held[id.String()] })
+	counted := *result
+	counted.Summary.New, counted.Summary.Updated, counted.Summary.Unchanged = counts.New, counts.Updated, counts.Unchanged
+	return &counted
+}
+
 func plural(count int, one, many string) string {
 	if count == 1 {
 		return one
@@ -74,9 +91,9 @@ func plural(count int, one, many string) string {
 	return many
 }
 
-// printShortWarnings names the places peasant could not read and the sessions
-// only a newer build reads again, and counts the other warnings. The harvest
-// log has every one in full.
+// printShortWarnings names the places peasant could not read, the sessions
+// only a newer build reads again and the ones without an index, and counts the
+// other warnings. The harvest log has every one in full.
 func printShortWarnings(w io.Writer, result *ingest.PipelineResult, facts harvestReportFacts) {
 	skipped := result.DiscoveryDiagnostics
 	for _, diagnostic := range skipped[:min(len(skipped), shownFailures)] {
@@ -93,7 +110,16 @@ func printShortWarnings(w io.Writer, result *ingest.PipelineResult, facts harves
 		}
 		fmt.Fprintln(w, "run `peasant upgrade`, then harvest again.")
 	}
-	if count := len(ingest.OtherDiagnostics(result.Diagnostics)); count > 0 {
+	if left := result.Unindexed.Sessions; len(left) > 0 {
+		if len(left) == 1 {
+			fmt.Fprintf(w, "session %s couldn't be indexed, because peasant couldn't read its file.\n", left[0])
+			fmt.Fprintf(w, "check that the file is still there, then harvest again. %s says more.\n", fullReport(facts))
+		} else {
+			fmt.Fprintf(w, "%d sessions couldn't be indexed, because peasant couldn't read their files.\n", len(left))
+			fmt.Fprintf(w, "check that the files are still there, then harvest again. %s names them.\n", fullReport(facts))
+		}
+	}
+	if count := len(result.OtherDiagnostics()); count > 0 {
 		fmt.Fprintf(w, "%d %s. %s %s.\n", count, plural(count, "warning", "warnings"), fullReport(facts), plural(count, "shows it", "shows them"))
 	}
 }
@@ -160,13 +186,14 @@ func harvestHeadline(result *ingest.PipelineResult, facts harvestReportFacts) st
 	return "no sessions found. `peasant config` shows where peasant looks."
 }
 
-// notReadAgain counts the sessions the summary has as unchanged because a newer
-// build saved them. Whether their source changed is not known.
+// notReadAgain counts the sessions the summary has as unchanged though the run
+// could not read them: a newer build saved them, or they have no index. Whether
+// their source changed is not known.
 func notReadAgain(result *ingest.PipelineResult) int {
-	newer := ingest.NewerPeasantSessions(result.Diagnostics)
+	unread := append(ingest.NewerPeasantSessions(result.Diagnostics), result.Unindexed.Sessions...)
 	count := 0
 	for _, session := range result.Sessions {
-		if session.Status == ingest.DiffUnchanged && !session.ExcludedBySelection && session.Failure() == nil && slices.Contains(newer, session.SessionID) {
+		if session.Status == ingest.DiffUnchanged && !session.ExcludedBySelection && session.Failure() == nil && slices.Contains(unread, session.SessionID) {
 			count++
 		}
 	}

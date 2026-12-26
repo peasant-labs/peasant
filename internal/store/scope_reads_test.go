@@ -391,6 +391,8 @@ func runScopedPass(t *testing.T, fixture scopedPassFixture, testCase scopedPassC
 		}
 		return sessionIDStrings(ids)
 	case "content_incomplete":
+		// Only an indexed session can lack content.
+		referenceExec(t, db, `UPDATE sessions SET indexed_at = 1`)
 		page, err := db.ListContentCaptureIncompleteSessionsAfter(ctx, "", 256, scope)
 		if err != nil {
 			t.Fatal(err)

@@ -26,18 +26,21 @@ func (r *PipelineResult) Written(existed func(SessionID) bool) WrittenCounts {
 	}
 	counts := WrittenCounts{New: r.Summary.New, Updated: r.Summary.Updated, Unchanged: r.Summary.Unchanged}
 	for _, session := range r.Sessions {
-		counted := session.Status == DiffNew || session.Status == DiffUpdated
-		if counted || session.Failure() != nil {
+		written := session.WrittenStatus(existed)
+		if written == session.Status || session.Failure() != nil {
 			continue
 		}
-		switch session.WrittenStatus(existed) {
+		switch written {
 		case DiffNew:
 			counts.New++
-			if session.Status == DiffUnchanged {
-				counts.Unchanged--
-			}
 		case DiffUpdated:
 			counts.Updated++
+		}
+		switch session.Status {
+		case DiffUpdated:
+			counts.Updated--
+		case DiffUnchanged:
+			counts.Unchanged--
 		}
 	}
 	return counts
@@ -46,10 +49,11 @@ func (r *PipelineResult) Written(existed func(SessionID) bool) WrittenCounts {
 // WrittenStatus is the session's status for a caller that reports what the run
 // did. A session whose source was still being written is new or updated, by
 // whether the store held it before the run; see Written for existed. An
-// unchanged session that got its transcript only now is new. Every other
-// session, and one the saved selection left out, keeps its status.
+// unchanged session that got its transcript only now is new, and so is one that
+// an earlier run saved as files only. Every other session, and one the saved
+// selection left out, keeps its status.
 func (r SessionResult) WrittenStatus(existed func(SessionID) bool) DiffStatus {
-	late := r.Status == DiffUnchanged && r.Indexed && !existed(r.SessionID)
+	late := (r.Status == DiffUnchanged || r.Status == DiffUpdated) && r.Indexed && !existed(r.SessionID)
 	if r.ExcludedBySelection || r.Status != DiffActive && !late {
 		return r.Status
 	}

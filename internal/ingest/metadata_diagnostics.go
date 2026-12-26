@@ -43,12 +43,62 @@ func NewerPeasantSessions(diagnostics []DiagnosticEntry) []SessionID {
 	return ids
 }
 
-// OtherDiagnostics are the ones NewerPeasantSessions does not stand for.
-func OtherDiagnostics(diagnostics []DiagnosticEntry) []DiagnosticEntry {
-	return slices.DeleteFunc(slices.Clone(diagnostics), func(diagnostic DiagnosticEntry) bool {
+// OtherDiagnostics are the ones that neither NewerPeasantSessions nor Unindexed
+// stands for.
+func (r *PipelineResult) OtherDiagnostics() []DiagnosticEntry {
+	return slices.DeleteFunc(slices.Clone(r.Diagnostics), func(diagnostic DiagnosticEntry) bool {
 		_, ok := newerPeasantSession(diagnostic)
-		return ok
+		return ok || slices.Contains(r.Unindexed.Diagnostics, diagnostic)
 	})
+}
+
+// Unindexed names sessions a run left without an index, and the diagnostics
+// that say why. A session with an older finished index still serves it and is
+// not here.
+type Unindexed struct {
+	Sessions    []SessionID
+	Diagnostics []DiagnosticEntry
+}
+
+// unindexedReasons are the diagnostics of a session whose transcript could not
+// be read, neither from its source nor from the saved copy.
+var unindexedReasons = []OutcomeReason{
+	OutcomeReasonContentRecoveryUnavailable, OutcomeReasonPairRepairUnavailable, OutcomeReasonMetricsIncomplete,
+}
+
+// unindexed reads, after the run, which of the sessions it reported hold no
+// finished index. A session that failed is reported with its reason, and one
+// whose state cannot be read keeps its diagnostics, so both are left out.
+func (p *Pipeline) unindexed(ctx context.Context, results []SessionResult) Unindexed {
+	reader, ok := p.metricsStore.(SessionIndexStateReader)
+	if !ok {
+		return Unindexed{}
+	}
+	p.diagnosticsMu.Lock()
+	reported := map[SessionID][]DiagnosticEntry{}
+	for entry := range p.diagnosticSessions {
+		if slices.Contains(unindexedReasons, diagnosticOutcomeReason(entry.diagnostic)) {
+			reported[entry.sessionID] = append(reported[entry.sessionID], entry.diagnostic)
+		}
+	}
+	p.diagnosticsMu.Unlock()
+	for _, result := range results {
+		if result.Failure() != nil {
+			delete(reported, result.SessionID)
+		}
+	}
+	var left Unindexed
+	for id, diagnostics := range reported {
+		// The answer is about the store, not the run, so a stop does not end it.
+		state, err := reader.ReadIndexState(context.WithoutCancel(ctx), id)
+		if err != nil || state == nil || state.Completed() {
+			continue
+		}
+		left.Sessions = append(left.Sessions, id)
+		left.Diagnostics = append(left.Diagnostics, diagnostics...)
+	}
+	slices.Sort(left.Sessions)
+	return left
 }
 
 func newerPeasantSession(diagnostic DiagnosticEntry) (SessionID, bool) {

@@ -4,3 +4,5 @@ requiredNames:
   - recovery-walk-excludes-a-layout-only-value
   - recovery-page-is-not-consumed-by-excluded-rows
   - recovery-walk-excludes-a-newer-index-format
+  - recovery-walk-excludes-a-session-that-was-never-indexed
+  - recovery-walk-keeps-a-session-with-entries-and-no-finished-index

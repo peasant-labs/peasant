@@ -347,11 +347,17 @@ func renderHarvestInlineCapture(capture ingestProgressCaptureFixture, state inge
 		activeStage = ingest.StageExtract
 		progress.Update(ingest.ProgressEvent{Kind: ingest.KindStart, Stage: activeStage, Total: 4, BytesTotal: state.BytesTotal})
 	}
-	model := harvestprogress.New(harvestprogress.Options{Progress: progress, Animation: animation.IngestAnimation(), Theme: captureThemeValue(capture.Theme), StartedAt: started})
+	model := harvestprogress.New(harvestprogress.Options{Progress: progress, Animation: animation.IngestAnimation(), Theme: captureThemeValue(capture.Theme), StartedAt: started, Detailed: capture.State == ingestProgressStateHarvestCanceled})
 	updated, _ := model.Update(tea.WindowSizeMsg{Width: capture.Width, Height: capture.Height})
+	reached := started.Add(2 * time.Second)
+	if capture.State == ingestProgressStateHarvestInline {
+		// Seen from its first item on, long enough for a time left.
+		updated, _ = updated.Update(harvestprogress.TickMsg(started))
+		reached = started.Add(6 * time.Second)
+	}
 	model = updated.(harvestprogress.Model)
 	progress.Update(ingest.ProgressEvent{Kind: ingest.KindAdvance, Stage: activeStage, Delta: 1, Total: 4, BytesDelta: state.BytesDone})
-	updated, _ = model.Update(harvestprogress.TickMsg(started.Add(2 * time.Second)))
+	updated, _ = model.Update(harvestprogress.TickMsg(reached))
 	if capture.State == ingestProgressStateHarvestCanceling || capture.State == ingestProgressStateHarvestCanceled {
 		updated, _ = updated.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 		progress.Update(ingest.ProgressEvent{Kind: ingest.KindEnd, Stage: ingest.StageDiscover, Done: 2, Total: 4, Err: context.Canceled})

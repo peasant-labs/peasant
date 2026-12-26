@@ -63,7 +63,7 @@ func (p *Pipeline) sweepFlaggedSessionsAtStart(ctx context.Context) error {
 		p.log().Warn("pipeline harvest-start sweep skipped a session", "error", warning)
 	}
 	if swept > 0 {
-		p.log().Info("pipeline harvest-start sweep recovered flagged sessions", "sessions", swept)
+		p.log().Debug("pipeline harvest-start sweep recovered flagged sessions", "sessions", swept)
 	}
 	return nil
 }

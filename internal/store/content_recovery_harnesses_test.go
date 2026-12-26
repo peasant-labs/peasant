@@ -26,6 +26,8 @@ type contentRecoverySession struct {
 	Harness string `yaml:"harness"`
 	// IndexFormat, when set, is the index format the session is stored at.
 	IndexFormat int `yaml:"index_format"`
+	// Index is how far an index run got: empty is finished.
+	Index string `yaml:"index"`
 }
 
 type contentRecoveryHarnessCase struct {
@@ -98,6 +100,19 @@ func TestContentRecoveryWalkListsOnlyHarvestableHarnesses(t *testing.T) {
 				entry := makeStoreEntry(t, seeded.ID, hash, "github.com-test", harness, 1700000000000, 1, 1)
 				if err := s.InsertSessions(ctx, []ingest.StoreEntry{entry}); err != nil {
 					t.Fatalf("seed session %s with harness %q: %v", seeded.ID, seeded.Harness, err)
+				}
+				switch seeded.Index {
+				case "":
+					referenceExec(t, s, `UPDATE sessions SET indexed_at = 1 WHERE session_id = ?`, seeded.ID)
+				case "never":
+				case "entries-only":
+					id := ingest.SessionID(seeded.ID)
+					if err := s.IndexSessionEntries(ctx, id, contentEntries(id, loadContentFixtures(t).Cases[0])); err != nil {
+						t.Fatal(err)
+					}
+					referenceExec(t, s, `UPDATE sessions SET indexed_at = NULL WHERE session_id = ?`, seeded.ID)
+				default:
+					t.Fatalf("fixture session %s names index %q", seeded.ID, seeded.Index)
 				}
 				if seeded.IndexFormat != 0 {
 					referenceExec(t, s, `UPDATE sessions SET index_format_version = ? WHERE session_id = ?`, seeded.IndexFormat, seeded.ID)

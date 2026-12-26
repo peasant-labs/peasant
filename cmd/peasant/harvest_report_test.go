@@ -41,6 +41,8 @@ func TestHarvestReport(t *testing.T) {
 			Failures      []string `yaml:"failures"`
 			Diagnostics   int      `yaml:"diagnostics"`
 			NeedNewer     int      `yaml:"needNewer"`
+			Unindexed     int      `yaml:"unindexed"`
+			HalfDone      int      `yaml:"halfDone"`
 			Unreadable    []string `yaml:"unreadable"`
 			Kept          int      `yaml:"kept"`
 			Want          string   `yaml:"want"`
@@ -81,6 +83,21 @@ func TestHarvestReport(t *testing.T) {
 				result.Sessions = append(result.Sessions, ingest.SessionResult{SessionID: id, Harness: ingest.HarnessCodex, Status: ingest.DiffUnchanged})
 				result.Diagnostics = append(result.Diagnostics, ingest.MetadataRefusal(string(id), &ingest.UnsupportedMetadataVersionError{Path: string(id), Version: 999}))
 			}
+			for i := range c.Unindexed {
+				id := ingest.SessionID(fmt.Sprintf("22222222-2222-2222-2222-22222222222%d", i+1))
+				reason := ingest.DiagnosticEntry{ErrorType: "metrics_incomplete", Location: string(id)}
+				result.Sessions = append(result.Sessions, ingest.SessionResult{SessionID: id, Harness: ingest.HarnessCodex, Status: ingest.DiffUnchanged})
+				result.Diagnostics = append(result.Diagnostics, reason)
+				result.Unindexed.Sessions = append(result.Unindexed.Sessions, id)
+				result.Unindexed.Diagnostics = append(result.Unindexed.Diagnostics, reason)
+			}
+			for i := range c.HalfDone {
+				result.Sessions = append(result.Sessions, ingest.SessionResult{SessionID: ingest.SessionID(fmt.Sprintf("half-done-%d", i)), Harness: ingest.HarnessCodex, Status: ingest.DiffUnchanged, Indexed: true})
+			}
+			for i := range c.Active {
+				result.Sessions = append(result.Sessions, ingest.SessionResult{SessionID: ingest.SessionID(fmt.Sprintf("active-%d", i)), Harness: ingest.HarnessCodex, Status: ingest.DiffActive, Indexed: true})
+			}
+			result = countedByStore(result, map[string]bool{})
 			mode := harvestAll
 			switch {
 			case c.IndexOnly:

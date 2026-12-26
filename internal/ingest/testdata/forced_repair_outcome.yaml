@@ -16,6 +16,9 @@
 # want_pair and want_content pin their separate diagnostic counts;
 # want_mentions retains the case-specific cause wording.
 #
+# Stored-content recovery takes a session once an index run stored entries for
+# it. A session that was never indexed is reported by the pair lane alone.
+#
 # want_content_promise pins the stored-content lane's own message, which is a
 # different sentence from the pair lane's. A row with no completed index must say
 # nothing is served from the database yet; a row that has finished indexing must
@@ -31,6 +34,7 @@ required_names:
   - reindex-malformed-forced
   - harvest-malformed-no-index
   - harvest-missing-no-index
+  - harvest-missing-unfinished-index
   - reindex-unrecorded-routine
   - reindex-unrecorded-forced
   - harvest-unrecorded-forced-outside-since
@@ -162,11 +166,9 @@ cases:
     source: malformed
     completed_index: false
     want_errors: true
-    want_diagnostics: 2
+    want_diagnostics: 1
     want_pair: 1
-    want_content: 1
     want_pair_mentions: "capture JSONL record 2: malformed complete JSON"
-    want_content_promise: neutral
     want_indexed: 0
     want_promise: neutral
     want_mentions: "capture JSONL record 2: malformed complete JSON"
@@ -178,6 +180,20 @@ cases:
     source: missing
     completed_index: false
     want_errors: false
+    want_diagnostics: 1
+    want_pair: 1
+    want_pair_mentions: "is unavailable"
+    want_indexed: 0
+    want_promise: neutral
+    want_mentions: "is unavailable"
+  # The same row with entries an unfinished index left. Stored-content recovery
+  # takes it, and says that nothing is served yet.
+  - name: harvest-missing-unfinished-index
+    command: harvest
+    source: missing
+    completed_index: false
+    unfinished_index: true
+    want_errors: false
     want_diagnostics: 2
     want_pair: 1
     want_content: 1
@@ -186,23 +202,19 @@ cases:
     want_indexed: 0
     want_promise: neutral
     want_mentions: "is unavailable"
-  # Both lanes speak for a session with no recorded source: the pair lane names
-  # the missing locator, and stored-content recovery reports its own refusal,
-  # which is a different error class and so is not settled by the pair lane's
-  # cause.
+  # A session with no recorded source and no index has only the pair lane: there
+  # is no stored content to complete.
   - name: reindex-unrecorded-routine
     command: reindex
     source: unrecorded
     completed_index: false
     want_errors: false
-    want_diagnostics: 2
+    want_diagnostics: 1
     want_pair: 1
-    want_content: 1
     want_pair_mentions: "no recorded original source"
     want_indexed: 0
     want_promise: neutral
     want_mentions: "no recorded original source"
-    want_content_promise: neutral
 
   - name: reindex-unrecorded-forced
     command: reindex
@@ -210,14 +222,12 @@ cases:
     force: true
     completed_index: false
     want_errors: true
-    want_diagnostics: 2
+    want_diagnostics: 1
     want_pair: 1
-    want_content: 1
     want_pair_mentions: "no recorded original source"
     want_indexed: 0
     want_promise: neutral
     want_mentions: "no recorded original source"
-    want_content_promise: neutral
   # The run's own age filter bounds the failure count. This session has no
   # recorded start, so a --since window cannot place it inside the window and its
   # unrouted repair is not this run's failed session.
@@ -259,15 +269,13 @@ cases:
     force: true
     completed_index: false
     want_errors: true
-    want_diagnostics: 2
+    want_diagnostics: 1
     want_pair: 1
-    want_content: 1
     want_pair_mentions: "no recorded original source"
     want_indexed: 0
     want_updated: 0
     want_promise: neutral
     want_mentions: "no recorded original source"
-    want_content_promise: neutral
   # The same window on a session whose stored metadata survived: its recorded
   # start is inside the window, so the repair is this run's work and the forced
   # failure is counted.

@@ -99,7 +99,8 @@ func (p *Pipeline) reportMetricFailure(location string, err error) {
 	if sid, err := NewSessionID(location); err == nil {
 		p.retainSessionDiagnostic(sid, diagnostic)
 	}
-	slog.Warn("harvest: stored metrics remain retryable", "location", location, "error", err)
+	// The report of the run carries the diagnostic.
+	slog.Debug("harvest: stored metrics remain retryable", "location", location, "error", err)
 }
 
 // computeReadyMetrics retains injected analyzer compatibility while production
