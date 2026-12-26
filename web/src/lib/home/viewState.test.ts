@@ -18,8 +18,10 @@ import {
 import { clearHomeCollapsedGroups, HOME_DEVICE_KEY, readHomeDeviceView, writeHomeDeviceView } from './deviceView';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 
+const TESTDATA = 'src/lib/home/testdata';
+
 function loadCases(file: string, fields: readonly string[]): Record<string, unknown>[] {
-  const root = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/lib/home/testdata', file), 'utf8'), file), file);
+  const root = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), TESTDATA, file), 'utf8'), file), file);
   requireExactRequiredFields(root, ['requiredNames', 'cases'], file);
   const cases = (root.cases as unknown[]).map((row, index) => requireRecord(row, `${file} cases[${index}]`));
   for (const row of cases) requireExactRequiredFields(row, fields, `${file} ${String(row.name)}`);

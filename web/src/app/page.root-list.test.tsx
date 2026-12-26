@@ -10,10 +10,12 @@ import type { DecodedProjectSummariesPayload } from '@/lib/api/map';
 import { ALPHA_HASH, BETA_HASH, makeSession } from '@/app/review/[[...segments]]/test-fixtures';
 import { formatMinutes } from '@/lib/home/rootStats';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
-import { choiceRows } from '@/test/homeMenus';
+import { choiceRows, columnChoices, showView, toggleColumn } from '@/test/homeMenus';
+import { HomeColumn } from '@/components/home/homeColumns';
+import { readHomeDeviceView } from '@/lib/home/deviceView';
 import { listedOwnerCases, unlistedOwnerCases } from '@/test/fixtures/localOwner';
 import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
-import { BrowseView } from '@/lib/home/viewState';
+import { BrowseView, HomeShow } from '@/lib/home/viewState';
 import type { LocalArtifactIdentity } from '@peasant-labs/schema';
 import {
   parseStrictYAML,
@@ -436,12 +438,8 @@ describe('root page publish filters', () => {
         const parentId = group.getAttribute('data-session-group');
         const parent = list.querySelector(`[data-session-id="${parentId}"], [data-session-group-child="${parentId}"]`);
         expect(parent, `parent content for ${parentId}`).not.toBeNull();
-        const cell = parent!.closest('td');
-        expect(cell, `primary cell for ${parentId}`).not.toBeNull();
-        expect(group.closest('td')).toBe(cell);
-        expect(cell!.parentElement!.firstElementChild).toBe(cell);
-        expect(parent!.nextElementSibling).toBe(group);
-        expect(parent!.contains(group)).toBe(false);
+        // The disclosure is on the line right under its session.
+        expect(group.closest('tr')).toBe(parent!.closest('tr')!.nextElementSibling);
         expect(group.querySelector('[data-session-id]')).toBeNull();
         expect(group.querySelector('.sgd')).toHaveClass('sgd-bare');
         expect(group.querySelector('.sgd')).not.toHaveClass('sgd-indent');
@@ -503,8 +501,6 @@ describe('root page publish filters', () => {
         for (const child of children) {
           const spec = specs.find((row) => row.id === child.getAttribute('data-session-group-child'))!;
           expect(child).not.toHaveAttribute('data-session-id');
-          // The state has its own column, so the title cell carries no state.
-          expect(child.querySelector('.pub-state')).toBeNull();
           const link = within(child as HTMLElement).getByRole('link');
           expect(link).toHaveAttribute('href', `/projects/${PROJECTS[spec.project].hash}/${spec.id}`);
           expect(link.textContent?.trim()).not.toBe('');
@@ -513,20 +509,23 @@ describe('root page publish filters', () => {
           // every column showing the child's own served values.
           const row = child.closest('tr')!;
           const cells = [...row.querySelectorAll('td')];
-          expect(cells).toHaveLength(5);
+          expect(cells).toHaveLength(4);
           const served = syncRow(spec, specs.indexOf(spec));
           // The header names the group's project; a row says its own only when it differs.
           const group = [...list.querySelectorAll('tr')].slice(0, [...list.querySelectorAll('tr')].indexOf(row)).reverse().find((entry) => entry.matches('[data-row-kind="group"]'))!;
           const own = PROJECTS[spec.project].name;
-          expect(child.querySelector('.home-session-project')?.textContent ?? null).toBe(group.textContent!.includes(own) ? null : own);
-          expect(cells[1].textContent?.trim()).toBe(served.turnCount.toLocaleString('en-US'));
+          const more = row.nextElementSibling?.matches('[data-row-kind="more"]') ? row.nextElementSibling : null;
+          expect(more?.querySelector('.home-session-note')?.textContent ?? null).toBe(group.textContent!.includes(own) ? null : `in ${own}`);
+          expect(cells[1].querySelector('.tnum')?.textContent).toBe(served.turnCount.toLocaleString('en-US'));
           expect(cells[2].textContent?.trim()).toBe(formatMinutes(served.durationMs / 60_000));
           const started = Date.parse(served.startTime);
           expect(cells[3].textContent?.trim()).toBe(Number.isNaN(started) ? '—' : formatRelative(started));
           expect(child.id).toBe(`session-group-rows:${spec.id}`);
           const parentRow = list.querySelector(`[data-session-id="${spec.parentSessionId}"], [data-session-group-child="${spec.parentSessionId}"]`)!.closest('tr');
-          if (row.previousElementSibling !== parentRow) {
-            const prevId = row.previousElementSibling?.querySelector('[data-session-group-child]')?.getAttribute('data-session-group-child');
+          let before = row.previousElementSibling;
+          if (before?.matches('[data-row-kind="more"]')) before = before.previousElementSibling;
+          if (before !== parentRow) {
+            const prevId = before?.querySelector('[data-session-group-child]')?.getAttribute('data-session-group-child');
             expect(prevId).toBeTruthy();
             expect(specs.find((entry) => entry.id === prevId)?.parentSessionId).toBe(spec.parentSessionId);
           }
@@ -631,15 +630,43 @@ describe('root page list reads', () => {
     });
   }
 
-  it('states tokens on a row that has a count, and leaves out a zero', async () => {
+  it('states tokens in the column a reader adds, with a dash for a session without a count', async () => {
     serve([
       { id: 's-1', title: 'a counted session', project: 'alpha', syncStatus: 'new', state: 'unpublished' },
       { id: 's-2', title: 'an uncounted session', project: 'alpha', syncStatus: 'new', state: 'unpublished', totalTokens: 0 },
     ]);
     render(<HomePage />);
-    const facts = async (title: string) => (await screen.findByRole('link', { name: title })).closest('.home-session')?.textContent;
-    expect(await facts('a counted session')).toMatch(/12k tokens/);
-    expect(await facts('an uncounted session')).not.toMatch(/token/);
+    const tokens = async (title: string) => (await screen.findByRole('link', { name: title })).closest('tr')?.lastElementChild?.querySelector('.tnum')?.textContent;
+    expect(await tokens('a counted session')).not.toBe('12k');
+    await toggleColumn(HomeColumn.Tokens);
+    expect(await tokens('a counted session')).toBe('12k');
+    expect(await tokens('an uncounted session')).toBe('—');
+  });
+
+  it('keeps the columns a reader chooses, and only a choice', async () => {
+    serve(SPECS);
+    render(<HomePage />);
+    const stored = () => readHomeDeviceView().visibleColumns;
+    fireEvent.click(await screen.findByRole('button', { name: /alpha-project/ }));
+    expect(stored()).toBeNull();
+    // Grouped by project, the header names it, so there is no column to choose.
+    expect(await columnChoices()).toEqual([HomeColumn.Turns, HomeColumn.Duration, HomeColumn.When, HomeColumn.State, HomeColumn.Tokens].map(({ label }) => label));
+    await toggleColumn(HomeColumn.Turns);
+    expect(stored()).toEqual([HomeColumn.Session, HomeColumn.Project, HomeColumn.Duration, HomeColumn.When].map(({ wire }) => wire));
+    await showView(HomeShow.Newest);
+    expect((await columnChoices())[0]).toBe(HomeColumn.Project.label);
+    expect(screen.getByRole('columnheader', { name: HomeColumn.Project.label })).toBeInTheDocument();
+  });
+
+  it('says a status once: beside the title, or in its own column', async () => {
+    serve(SPECS);
+    render(<HomePage />);
+    const row = (await screen.findByRole('link', { name: SPECS[1].id })).closest('tr')!;
+    await waitFor(() => expect(row.querySelectorAll('.pub-state')).toHaveLength(1));
+    expect(row.querySelector('.trow .pub-state')).not.toBeNull();
+    await toggleColumn(HomeColumn.State);
+    expect(row.querySelectorAll('.pub-state')).toHaveLength(1);
+    expect(row.querySelector('.trow .pub-state')).toBeNull();
   });
 
   it('renders no owner line when the server projected none', async () => {

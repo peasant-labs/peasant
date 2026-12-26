@@ -69,9 +69,8 @@ const SHIPPED_SHELL_ITEMS = shippedItems(SHELL_MANIFEST)
 // name live in the app chunk, the strip and publish-state classes in fairtrade's.
 const FEATURE_GROUPS = [
   { label: 'root page', signatures: ['data-root-session-list', 'data-home-bounded'] },
-  { label: 'recursive session family', signatures: ['data-session-group-child', 'session-group-rows:', ' * var(--sp-4))'] },
-  { label: 'parent-attached session disclosure', signatures: ['data-session-family'] },
-  { label: 'automatic publishing reminder', signatures: ['dismiss automatic publishing tip', FIXTURE.autoPublishTipCopy] },
+  { label: 'recursive session family', signatures: ['data-session-group-child', 'session-group-rows:', ' * (var(--ic-md) + var(--sp-3)))'] },
+  { label: 'one-line session rows', signatures: ['home-session-more', 'libt-one-line'] },
   { label: 'fairtrade publish state', signatures: ['pub-state-text'] },
 ]
 // Copy only the removed saved-selection browsing states carried. The public
@@ -89,7 +88,6 @@ const CONTEXT = loadContextNavigationFixture()
 const pause = (ms) => new Promise((done) => setTimeout(done, ms))
 const fail = (message) => { throw new Error(`Root page visual harness failed: ${message}`) }
 if ([PORT, PORT + 1].includes(8690)) fail('the regression runner must use sandbox ports, never the user server')
-if (typeof FIXTURE.autoPublishTipCopy !== 'string' || !FIXTURE.autoPublishTipCopy.trim()) fail('root-page.yaml must pin the automatic publishing tip copy')
 
 function loadProjectPages() {
   const block = FIXTURE.projectPages
@@ -120,7 +118,7 @@ function loadProjectPages() {
     if (!Array.isArray(entry.breadcrumb) || entry.breadcrumb.some((label) => typeof label !== 'string' || label.length === 0)) {
       fail(`${where}.breadcrumb must be a list of breadcrumb labels`)
     }
-    if (entry.browseView !== undefined && entry.browseView !== 'project') fail(`${where}.browseView must be the project browse choice`)
+    if (entry.browseView !== undefined && entry.browseView !== 'projects') fail(`${where}.browseView must be the project browse choice`)
     if ((entry.name === 'home-projects') !== Boolean(entry.browseView)) fail(`${where}.browseView belongs to the Home project browse only`)
     if (entry.name === 'home-projects' && entry.breadcrumb.length !== 0) fail(`${where}.breadcrumb must be empty on Home`)
     if (entry.name !== 'home-projects' && (entry.breadcrumb.length !== 2 || entry.breadcrumb[0] !== 'home')) {
@@ -412,10 +410,11 @@ async function pressFilter(page, label) {
   return label
 }
 
-/** Switches Home to one of its views from the browse-by menu. */
-async function browseBy(page, view) {
-  await page.getByRole('button', { name: /^browse by:/ }).click()
-  await page.getByRole('menuitemradio', { name: view, exact: true }).click()
+/** Switches Home to one of its views from the view menu, and leaves the menu closed. */
+async function showView(page, view) {
+  await page.getByRole('button', { name: 'view', exact: true }).click()
+  await page.getByRole('radio', { name: view, exact: true }).check()
+  await page.keyboard.press('Escape')
 }
 
 /** Walks the pager from the first page to the last and returns how many rows it listed. */
@@ -463,79 +462,28 @@ async function probeGroupAttachment(page, where) {
   const probe = await page.evaluate((id) => {
     const parent = document.querySelector(`[data-session-id="${id}"]`)
     const group = document.querySelector(`[data-session-group="${id}"]`)
-    const family = parent?.closest('[data-session-family]')
     const disclosure = group?.querySelector('.sgd')
     const control = disclosure?.querySelector('.sgd-trigger')
     const icon = control?.querySelector('svg')
-    const cell = parent?.closest('td')
-    if (!parent || !group || !family || !disclosure || !control || !icon || !cell) return null
-    const px = (value) => Number.parseFloat(value)
-    const style = getComputedStyle(disclosure)
-    const buttonStyle = getComputedStyle(control)
-    const familyStyle = getComputedStyle(family)
-    const parentBox = parent.getBoundingClientRect()
-    const buttonBox = control.getBoundingClientRect()
-    const iconBox = icon.getBoundingClientRect()
-    // These are the published disclosure's resolved tokens, not new spacing targets.
-    const padY = px(style.getPropertyValue('--sp-3'))
-    const padX = px(style.getPropertyValue('--sp-4'))
-    const target = px(style.getPropertyValue('--target-comfortable'))
-    const boundary = [parent, family, group, disclosure, control]
-    const rules = boundary.filter((node) => {
-      const computed = getComputedStyle(node)
-      const border = node === parent ? computed.borderBottomWidth : node === family ? '0px' : computed.borderTopWidth
-      if (px(border) > 0 || computed.boxShadow !== 'none') return true
-      return ['::before', '::after'].some((pseudo) => {
-        const generated = getComputedStyle(node, pseudo)
-        return generated.content !== 'none' && generated.content !== 'normal' && generated.display !== 'none'
-      })
-    }).map((node) => node.className)
+    const title = parent?.querySelector('.trow-title')
+    if (!parent || !group || !disclosure || !control || !icon || !title) return null
+    const line = parent.closest('tr'), more = group.closest('tr')
     return {
-      sameCell: group.closest('td') === cell && cell.parentElement.firstElementChild === cell,
-      order: parent.nextElementSibling === group && group.parentElement === family && !parent.contains(group),
+      underItsSession: more === line.nextElementSibling && more.dataset.rowKind === 'more',
+      // One hairline closes the session and what belongs to it, never one between them.
+      ruleBetween: Number.parseFloat(getComputedStyle(parent.closest('td')).borderBottomWidth),
       rootLeak: !!group.querySelector('[data-session-id]'),
-      // The shared table owns its structural rows (group, continuation,
-      // continues, empty). Every remaining body row is either one root row
-      // (exactly one session id) or one child row (no session id, but a child
-      // marker); anything else is stray.
-      extraRows: [...document.querySelectorAll('[data-root-session-list] tbody tr')]
-        .filter((row) => {
-          const kind = row.getAttribute('data-row-kind')
-          return kind === null || kind === 'row'
-        })
-        .some((row) => {
-          const sessions = row.querySelectorAll('[data-session-id]').length
-          return sessions > 1 || (sessions === 0 && !row.querySelector('[data-session-group-child]'))
-        }),
-      bare: disclosure.classList.contains('sgd-bare'), indented: disclosure.classList.contains('sgd-indent'), actionHint: !!disclosure.querySelector('.sgd-show'),
-      bareBorder: px(style.borderTopWidth) + px(style.borderRightWidth) + px(style.borderBottomWidth) + px(style.borderLeftWidth),
-      padY, padX, target, rules,
-      paddingLeft: px(style.paddingLeft), paddingTop: px(buttonStyle.paddingTop), paddingBottom: px(buttonStyle.paddingBottom),
-      paddingX: px(buttonStyle.paddingLeft), minHeight: px(buttonStyle.minHeight), height: buttonBox.height,
-      controlIndent: buttonBox.left - parentBox.left, iconIndent: iconBox.left - parentBox.left,
-      gap: buttonBox.top - parentBox.bottom, contentGap: iconBox.top - parentBox.bottom,
-      canonicalContentGap: padY + Math.max(0, (buttonBox.height - 2 * padY - iconBox.height) / 2),
-      // A canonical tight stack has no layout gap; the control owns all spacing.
-      layoutGap: familyStyle.rowGap === 'normal' ? 0 : px(familyStyle.rowGap),
-      boundarySpace: boundary.reduce((sum, node) => {
-        const computed = getComputedStyle(node)
-        return sum + px(computed.marginTop) + px(computed.marginBottom)
-          + (node === group || node === disclosure || node === family ? px(computed.paddingTop) + px(computed.paddingBottom) : 0)
-      }, 0),
-      rowSeparator: px(getComputedStyle(cell).borderBottomWidth),
+      strayRows: [...document.querySelectorAll('[data-root-session-list] tbody tr[data-row-kind="row"]')]
+        .filter((row) => row.querySelectorAll('[data-session-id], [data-session-group-child]').length !== 1).length,
+      bare: disclosure.classList.contains('sgd-bare'),
+      target: Number.parseFloat(getComputedStyle(disclosure).getPropertyValue('--target-comfortable')), height: control.getBoundingClientRect().height,
+      chevronOff: icon.getBoundingClientRect().left - title.getBoundingClientRect().left,
       epsilon: 1 / devicePixelRatio,
     }
   }, CONTEXT.parentId)
-  const near = (actual, expected) => Number.isFinite(actual) && Number.isFinite(expected) && Math.abs(actual - expected) <= probe.epsilon
-  if (!probe || !probe.sameCell || !probe.order || probe.rootLeak || probe.extraRows || !probe.bare || probe.indented || probe.actionHint
-    || probe.bareBorder !== 0 || !(probe.padY > 0 && probe.padX > 0 && probe.target > 0)
-    || !near(probe.paddingLeft, 0) || !near(probe.controlIndent, 0)
-    || !near(probe.iconIndent, probe.padX)
-    || !near(probe.paddingTop, probe.padY) || !near(probe.paddingBottom, probe.padY) || !near(probe.paddingX, probe.padX)
-    || !near(probe.minHeight, probe.target) || probe.height < probe.target
-    || probe.layoutGap !== 0 || probe.boundarySpace !== 0 || !near(probe.gap, probe.layoutGap)
-    || !near(probe.contentGap, probe.layoutGap + probe.canonicalContentGap) || probe.rules.length || !(probe.rowSeparator > 0)) {
-    fail(`root-page-visual.mjs ${where}: parent-attached disclosure geometry/boundary ${JSON.stringify(probe)}; the group is detached, indented or hinted (the published compact form has neither), separated by a rule, or its canonical hit target changed; reuse the same primary cell and the published compact bare spacing, rebuild this worktree, then rerun visual:root-page`)
+  if (!probe || !probe.underItsSession || probe.ruleBetween !== 0 || probe.rootLeak || probe.strayRows !== 0 || !probe.bare
+    || !(probe.height >= probe.target) || Math.abs(probe.chevronOff) > probe.epsilon) {
+    fail(`root-page-visual.mjs ${where}: the subagents disclosure ${JSON.stringify(probe)}; it must sit on the line right under its session, start where the title does, and keep its hit target; fix the row or the disclosure, rebuild this worktree, then rerun visual:root-page`)
   }
   console.log(`group attachment ${where} ${JSON.stringify(probe)}`)
 }
@@ -554,6 +502,11 @@ async function probeChildAlignment(page, id, where) {
       const node = document.getElementById(target)
       return node?.hasAttribute('data-session-group-child') ? [target] : (node?.getAttribute('aria-owns') ?? '').split(/\s+/).filter(Boolean)
     })
+    // What belongs to a row, such as its own disclosure, is on the table row right under it.
+    const lineBefore = (row) => {
+      const before = row.previousElementSibling
+      return before?.dataset.rowKind === 'more' ? before.previousElementSibling : before
+    }
     // Each declared IDREF is a rendered child row, consecutive after the parent.
     let previous = parentRow
     const children = ids.map((childId) => {
@@ -566,7 +519,7 @@ async function probeChildAlignment(page, id, where) {
         child: !!node?.hasAttribute('data-session-group-child'),
         topLevel: !!node?.hasAttribute('data-session-id'),
         sameTable: !!row && row.closest('table') === table,
-        adjacency: !!row && row.previousElementSibling === previous,
+        adjacency: !!row && lineBefore(row) === previous,
         left: box?.left,
         width: box?.width,
         height: box?.height,
@@ -581,7 +534,7 @@ async function probeChildAlignment(page, id, where) {
   if (!probe || !Number.isFinite(probe.chevron) || !(probe.width > 0 && probe.height > 0)
     || !probe.children.length || !probe.children.every((child) => child.child && !child.topLevel && child.sameTable && child.adjacency
       && Number.isFinite(child.left) && child.width > 0 && child.height > 0 && Number.isFinite(child.delta) && Math.abs(child.delta) <= probe.epsilon)) {
-    fail(`root-page-visual.mjs ${where}/${id}: immediate child rows/BrandMark to owning chevron alignment ${JSON.stringify(probe)}; the child rows are missing, detached from the table, out of order, or misaligned; reuse the child list's token padding, rebuild this worktree, then rerun visual:root-page`)
+    fail(`root-page-visual.mjs ${where}/${id}: immediate child rows/BrandMark to owning chevron alignment ${JSON.stringify(probe)}; the child rows are missing, detached from the table, out of order, or misaligned; keep the child row's indent equal to a mark and its gap, rebuild this worktree, then rerun visual:root-page`)
   }
   console.log(`child alignment ${where}/${id} ${JSON.stringify(probe)}`)
 }
@@ -623,28 +576,6 @@ async function runPopulated(browser, gate, theme, viewport, answers) {
     await page.waitForSelector('[data-root-session-list] tbody tr', { state: 'visible', timeout: 20000 }).catch(() => fail(`${where}: the session list never mounted`))
     if (process.env.PEASANT_HOME_VISUAL_MUTATION === 'font') await page.evaluate(() => { document.body.style.fontFamily = 'Arial' })
     if (process.env.PEASANT_HOME_VISUAL_MUTATION === 'navigation') await page.locator('.asb a.asb-brand').evaluate(node => node.remove())
-    const tip = await page.evaluate(() => {
-      const aside = document.querySelector('aside[aria-label="automatic publishing tip"]')
-      const text = aside?.querySelector('p')
-      if (!aside || !text) return null
-      const box = aside.getBoundingClientRect()
-      // A range over the whole paragraph includes clipped screen-reader copy.
-      // Measure painted text nodes without changing the mounted DOM.
-      const nodes = document.createTreeWalker(text, NodeFilter.SHOW_TEXT, {
-        acceptNode: (node) => node.parentElement?.closest('.sr-only')
-          ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-      })
-      const lines = []
-      while (nodes.nextNode()) {
-        const range = document.createRange()
-        range.selectNodeContents(nodes.currentNode)
-        lines.push(...range.getClientRects())
-      }
-      return { copy: text.textContent, docs: aside.querySelector('a[data-docs-topic="autoPublish"][target="_blank"]')?.getAttribute('href') ?? null, dismiss: !!aside.querySelector('button[aria-label="dismiss automatic publishing tip"]'), font: getComputedStyle(text).fontFamily, size: getComputedStyle(text).fontSize, left: box.left, right: box.right, width: innerWidth, textRight: Math.max(...lines.map((line) => line.right)), textLeft: Math.min(...lines.map((line) => line.left)) }
-    })
-    if (!tip || !tip.copy.includes(FIXTURE.autoPublishTipCopy) || !tip.docs || tip.copy.includes('/peasant auto') || !tip.dismiss) fail(`${where}: the actual automatic publishing tip, its docs link or its exit is missing`)
-    if (tip.left < 0 || tip.right > tip.width + 1 || tip.textRight > tip.right + 1 || tip.textLeft < tip.left - 1) fail(`${where}: the mounted tip overflows its phone or desktop bounds ${JSON.stringify(tip)}`)
-    if (!/atkinson/i.test(tip.font) || parseFloat(tip.size) < 16) fail(`${where}: the tip body violates the canonical font or 16px floor ${JSON.stringify(tip)}`)
     const probe = await probeStyles(page, where)
     if (probe.theme !== theme) fail(`${where}: data-theme is ${probe.theme}`)
 
@@ -685,20 +616,17 @@ async function runPopulated(browser, gate, theme, viewport, answers) {
       href: node.querySelector('a')?.getAttribute('href'),
       title: node.querySelector('a')?.textContent?.trim(),
       fontSize: getComputedStyle(node.querySelector('a')).fontSize,
-      // The state has its own column; the title cell carries no state.
-      publishChrome: node.querySelector('.pub-state') !== null,
     }))
     const childSync = answers.sync.find((row) => row.id === CONTEXT.childSessionId)
-    if (familyProbe.topLevel || familyProbe.publishChrome || !familyProbe.title || familyProbe.fontSize !== '16px'
+    if (familyProbe.topLevel || !familyProbe.title || familyProbe.fontSize !== '16px'
       || familyProbe.href?.replace(/\/$/, '') !== `/projects/${childSync.projectHash}/${childSync.id}`) fail(`${where}: expanded family probe ${JSON.stringify(familyProbe)}`)
     const childCells = await child.evaluate((node) => {
       const cells = [...node.closest('tr').querySelectorAll('td')]
       return {
         count: cells.length,
-        turns: cells[1]?.textContent?.trim() ?? '',
-        duration: cells[2]?.textContent?.trim() ?? '',
-        when: cells[3]?.textContent?.trim() ?? '',
-        state: cells[4]?.querySelector('.pub-state-text')?.textContent?.trim() ?? '',
+        turns: cells[1]?.querySelector('.tnum')?.textContent?.trim() ?? '',
+        duration: cells[2]?.querySelector('.tnum')?.textContent?.trim() ?? '',
+        when: cells[3]?.querySelector('.tnum')?.textContent?.trim() ?? '',
       }
     })
     // The list is grouped by project, so the group's row names the project and
@@ -715,10 +643,10 @@ async function runPopulated(browser, gate, theme, viewport, answers) {
     const pageNow = await page.evaluate(() => Date.now())
     const childElapsed = Math.floor(Math.max(0, pageNow - Date.parse(childSync.startTime)) / 60_000)
     const childWhen = childElapsed < 1 ? 'just now' : childElapsed < 60 ? `${childElapsed}m ago` : childElapsed < 1440 ? `${Math.floor(childElapsed / 60)}h ago` : `${Math.floor(childElapsed / 1440)}d ago`
-    if (childCells.count !== 5
+    if (childCells.count !== 4
       || childCells.turns !== childTurns || childCells.duration !== childDuration
-      || childCells.when !== childWhen || !childCells.state) {
-      fail(`${where}: the expanded child row does not carry its own column values; expected turns ${childTurns}, duration ${childDuration}, when ${childWhen} and a publish state, got ${JSON.stringify(childCells)}`)
+      || childCells.when !== childWhen) {
+      fail(`${where}: the expanded child row does not carry its own column values; expected turns ${childTurns}, duration ${childDuration}, when ${childWhen}, got ${JSON.stringify(childCells)}`)
     }
     if (await listedRows(page) !== expectedCounts.all) fail(`${where}: expanding a family changed the top-level count`)
     await assertMissingParentOmitted(page, `${where}/expanded-group`)
@@ -791,9 +719,8 @@ async function probeProjectPicker(page, testCase, where, summary, theme) {
       label: normalize(link.getAttribute('aria-label')),
       rowText: normalize(link.textContent),
     }))
-    const browse = [...document.querySelectorAll('button')]
-      .map((node) => normalize(node.textContent))
-      .find((value) => value.startsWith('browse by:')) ?? ''
+    // Home names the view it shows, as its view menu does.
+    const browse = document.querySelector('.home-browse')?.getAttribute('aria-label') ?? ''
     const root = document.documentElement
     const bodyText = document.body.textContent ?? ''
     return {
@@ -837,7 +764,7 @@ async function probeProjectPicker(page, testCase, where, summary, theme) {
     if (!current?.current || current.href !== null || probe.crumbs[0]?.href !== '/') fail(`${where}: breadcrumb current/home state is ${JSON.stringify(probe.crumbs)}`)
   }
   if (testCase.name === 'home-projects') {
-    if (probe.browse !== `browse by: ${testCase.browseView}` || !probe.browseView || probe.homeNav !== '/') {
+    if (probe.browse !== testCase.browseView || !probe.browseView || probe.homeNav !== '/') {
       fail(`${where}: Home project browse state is ${JSON.stringify({ browse: probe.browse, browseView: probe.browseView, homeNav: probe.homeNav })}`)
     }
   } else if (probe.browse || probe.browseView) {
@@ -889,7 +816,7 @@ async function runProjectPickers(browser, gate, theme, viewport, summary) {
     const diagnostics = []
     const page = await openPage(browser, MOCK_ORIGIN, theme, viewport, { diagnostics, summary, path: testCase.route })
     try {
-      if (testCase.browseView) await browseBy(page, testCase.browseView)
+      if (testCase.browseView) await showView(page, testCase.browseView)
       await page.waitForSelector('[data-tour="project-picker"] a[href]', { state: 'visible', timeout: 20000 })
         .catch(() => fail(`${where}: the populated project picker never mounted`))
       const expectedHrefs = summary.projects.map((project) => `${testCase.destination}/${project.projectHash}`).sort()
@@ -925,7 +852,7 @@ async function runEmpty(browser, gate, theme, viewport) {
   const diagnostics = []
   const page = await openPage(browser, EMPTY_ORIGIN, theme, viewport, { diagnostics })
   try {
-    await browseBy(page, 'project')
+    await showView(page, 'projects')
     await page.waitForFunction(() => document.body.textContent.includes('no sessions indexed yet'), undefined, { timeout: 20000 }).catch(() => fail(`${where}: the empty install never showed its teaching state`))
     // The empty state is short: keep the full shell capture and hold the
     // pixel gate to the mounted state, not the blank page below it.

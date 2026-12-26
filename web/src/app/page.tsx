@@ -4,7 +4,7 @@ import { LocalPublicationState as SchemaLocalPublicationState, LocalSyncPublicat
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Layers, SlidersHorizontal } from 'lucide-react';
-import { Button, FeedbackPanel, PublishStateLabel } from '@/lib/ft-ui';
+import { Button, FeedbackPanel, PublishStateLabel, ViewMenu, ViewMenuMany, ViewMenuOne } from '@/lib/ft-ui';
 import { SkeletonList } from '@/lib/skeleton';
 import { RootSessionList } from '@/components/home/RootSessionList';
 import { NotFoundState } from '@/components/NotFoundState';
@@ -23,17 +23,19 @@ import { newProjectHash, type ProjectHash } from '@peasant-labs/schema';
 import { clearHomeCollapsedGroups, readHomeDeviceView, writeHomeDeviceView, type HomeDeviceView } from '@/lib/home/deviceView';
 import {
   ALL_HOME_COLUMNS,
+  DEFAULT_HOME_COLUMNS,
   HomeColumn,
+  HomeGroupBy,
   parseHomeColumn,
-  type HomeGroupBy,
   type HomeSavedView,
 } from '@/components/home/homeColumns';
-import type { SavedView } from '@peasant-labs/fairtrade/ui';
 import {
-  ALL_BROWSE_VIEWS,
+  ALL_HOME_SHOWS,
   BrowseView,
   decodeHomeViewState,
   encodeHomeViewState,
+  homeShowOf,
+  homeShowView,
   isPublishFilter,
   PUBLISH_FILTERS,
   PUBLISH_FILTER_LABELS,
@@ -87,6 +89,16 @@ function projectChoice(value: string, projectName: string): ChoiceItem {
       </span>
     ),
   };
+}
+
+/**
+ * The columns the view menu offers. The title always shows, so it is no choice,
+ * and the project is one only when nothing groups the rows by it.
+ */
+function columnChoices(groupBy: HomeGroupBy) {
+  return ALL_HOME_COLUMNS
+    .filter((column) => column !== HomeColumn.Session && !(column === HomeColumn.Project && groupBy === HomeGroupBy.Project))
+    .map(({ wire, label }) => ({ value: wire, label }));
 }
 
 function readInitialView(): HomeViewState {
@@ -194,31 +206,23 @@ function HomeView() {
     if (!home.projects.some(option => option.projectHash === project)) commit({ project: null }, 'replace');
   }, [home.projects, view.project, commit]);
 
-  // The table receives ONE saved view: the URL-owned grouping composed with
-  // the device-owned columns and open groups. The table owns the pickers and
-  // reports one change; the host writes the URL half and the device half.
+  // The table receives one saved view: the URL-owned grouping composed with the
+  // device-owned columns and closed groups. The view menu changes the first two;
+  // the table reports only a group the reader closed.
+  const shownColumns = useMemo<readonly HomeColumn[]>(() => deviceView.visibleColumns === null
+    ? DEFAULT_HOME_COLUMNS
+    : deviceView.visibleColumns
+      .map((wire) => parseHomeColumn(wire))
+      .filter((column): column is HomeColumn => column !== null), [deviceView.visibleColumns]);
   const tableState = useMemo<HomeSavedView>(() => ({
     groupBy: view.groupBy,
-    visibleColumns: deviceView.visibleColumns === null
-      ? ALL_HOME_COLUMNS
-      : deviceView.visibleColumns
-        .map((wire) => parseHomeColumn(wire))
-        .filter((column): column is HomeColumn => column !== null),
+    visibleColumns: shownColumns,
     collapsed: deviceView.collapsed ?? [],
-  }), [view.groupBy, deviceView]);
-  const onTableViewChange = useCallback((next: SavedView<HomeGroupBy, HomeColumn>) => {
-    const visibleColumns = next.visibleColumns.map((column) => column.wire);
-    if (next.groupBy !== viewRef.current.groupBy) {
-      // A new grouping names different groups, so the device open set resets;
-      // the URL keeps the grouping, the device keeps the columns.
-      commit({ groupBy: next.groupBy });
-      writeHomeDeviceView({ visibleColumns, collapsed: [] });
-      setDeviceView(readHomeDeviceView());
-      return;
-    }
-    writeHomeDeviceView({ visibleColumns, collapsed: next.collapsed });
+  }), [view.groupBy, shownColumns, deviceView.collapsed]);
+  const keepOnDevice = useCallback((patch: Partial<HomeDeviceView>) => {
+    writeHomeDeviceView({ ...readHomeDeviceView(), ...patch });
     setDeviceView(readHomeDeviceView());
-  }, [commit]);
+  }, []);
 
   const rows = useMemo(() => {
     const seen = new Set<string>();
@@ -262,24 +266,26 @@ function HomeView() {
   ];
 
   // The table's controls sit on its header: search, then the filters and the
-  // browse menu. Search and filters act on the session table only.
-  const browseMenu = <ChoiceMenu
-    ariaLabel="browse by"
-    align="end"
-    trigger={<><Layers aria-hidden="true" />browse by: {view.browse.label}</>}
-    groups={[{
-      id: 'browse',
-      value: view.browse.wire,
-      items: ALL_BROWSE_VIEWS.map(member => ({ value: member.wire, label: member.label })),
-      onChoose: next => {
-        const chosen = ALL_BROWSE_VIEWS.find(member => member.wire === next);
-        if (chosen) commit({ browse: chosen });
-      },
-    }]}
-  />;
+  // view menu. Search and filters act on the session table only.
+  const show = homeShowOf(view);
+  const viewMenu = <ViewMenu alignEnd iconOnPhone icon={Layers}>
+    <ViewMenuOne
+      label="show"
+      value={show.wire}
+      options={ALL_HOME_SHOWS.map(({ wire, label }) => ({ value: wire, label }))}
+      onChange={(wire) => {
+        const chosen = ALL_HOME_SHOWS.find((member) => member.wire === wire);
+        if (chosen) commit(homeShowView(chosen));
+      }}
+    />
+    {view.browse === BrowseView.Sessions && <ViewMenuMany
+      label="columns"
+      value={shownColumns.map(({ wire }) => wire)}
+      options={columnChoices(view.groupBy)}
+      onChange={(wires) => keepOnDevice({ visibleColumns: ALL_HOME_COLUMNS.map(({ wire }) => wire).filter((wire) => wires.includes(wire)) })}
+    />}
+  </ViewMenu>;
 
-  // The grouping is URL state; the open groups are device state. The shared
-  // table owns the group-by and column pickers and reports one composed view.
   const sessionsView = view.browse === BrowseView.Sessions;
   const searching = sessionsView && view.query !== '';
   return <div className="asb-page home-page" data-home-bounded="true">
@@ -301,11 +307,11 @@ function HomeView() {
             align="end"
             closeOnChoose={false}
             onOpen={() => { if (home.projectError == null) void home.loadProjects(); }}
-            trigger={<><SlidersHorizontal aria-hidden="true" />filters{filterCount > 0 && <><span className="choice-menu-count" aria-hidden="true">{filterCount}</span><span className="sr-only">, {filterCount} set</span></>}</>}
+            trigger={<><SlidersHorizontal aria-hidden="true" /><span className="home-filters-word">filters</span>{filterCount > 0 && <><span className="choice-menu-count" aria-hidden="true">{filterCount}</span><span className="sr-only">, {filterCount} set</span></>}</>}
             groups={filterGroups}
             actions={[{ label: 'clear filters', disabled: filterCount === 0, onSelect: () => commit({ publication: 'all', project: null }) }]}
           />}
-          {browseMenu}
+          {viewMenu}
         </div>
       </div>
       {sessionsView ? <>
@@ -322,12 +328,12 @@ function HomeView() {
             pageSize={view.pageSize}
             total={home.total}
             viewState={tableState}
-            onViewStateChange={onTableViewChange}
+            onCollapsedChange={(collapsed) => keepOnDevice({ collapsed })}
             onPageChange={next => commit({ page: next })}
             onPageSizeChange={size => commit({ pageSize: size, page: 1 })}
             loading={home.loading && home.rootPage === null}
           />}
-      </> : <section aria-label={`browse by ${view.browse.label}`} id={`home-browse-${view.browse.wire}`} className="home-browse">
+      </> : <section aria-label={show.label} id={`home-browse-${view.browse.wire}`} className="home-browse">
         <Suspense fallback={<SkeletonList rows={4} />}><LegacyHomeBrowse view={view.browse.wire as 'projects' | 'grouped' | 'flat'} /></Suspense>
       </section>}
     </div>

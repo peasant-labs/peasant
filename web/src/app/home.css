@@ -20,12 +20,15 @@
     min-width: 0;
     width: min(22rem, calc(100vw - var(--sp-4) * 2));
   }
+  /* search, filters and view share one line: the two buttons keep their words as names */
+  .home-filters-word { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 
 /* the board: the controls on the table's header, then the table and its pager */
 .home-board { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
-.home-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
-.home-toolbar-menus { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-left: auto; }
+.home-toolbar { display: flex; align-items: center; gap: var(--sp-3); }
+.home-toolbar > :first-child:not(.home-toolbar-menus) { flex: 1 1 auto; min-width: 0; max-width: none; }
+.home-toolbar-menus { display: flex; flex: none; align-items: center; gap: var(--sp-2); margin-left: auto; }
 
 /* the session list: the shared table owns the table, its group headers, its
    pager, and its pickers. This file styles only the host's cell content. */
@@ -43,25 +46,13 @@
   white-space: nowrap;
   border: 0;
 }
-.home-session-cell { display: flex; flex-direction: column; min-width: 0; }
-.home-session { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
-.home-session-title {
-  font-family: var(--font-body);
-  font-size: var(--fs-body);
-  font-weight: 700;
-  line-height: var(--lh-body);
-  color: var(--ink-strong);
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-.home-session-meta { font-family: var(--font-mono); font-size: var(--fs-label); line-height: var(--lh-mono); color: var(--ink-3); }
-/* The recorded teammate identity: one small line under the title, in the
-   surrounding meta line's mono type, with no badge, radius, or new color. */
-.home-session-teammate { font-family: var(--font-mono); font-size: var(--fs-label); line-height: var(--lh-mono); color: var(--ink-2); overflow-wrap: anywhere; }
-.home-session-owner { font-family: var(--font-mono); font-size: var(--fs-label); line-height: var(--lh-mono); color: var(--ink-2); overflow-wrap: anywhere; }
-.home-session-agent { display: inline-flex; vertical-align: -0.125em; }
-/* the mark carries the harness's colour; its name stays quiet beside it */
-.home-session-agent .pv-name-label { color: var(--ink-3); }
+/* the row's own look is fairtrade's; the title is the host's link */
+.home-session-title { color: inherit; font-weight: 700; text-decoration: none; }
+.home-session-more { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+/* the disclosure brings its own inline padding; without it the chevron starts where the title does */
+.home-session-more [data-session-group] { margin-inline-start: calc(-1 * var(--sp-4)); }
+/* what a few rows add: a teammate, an owner, another project */
+.home-session-note { font-family: var(--font-mono); font-size: var(--fs-label); line-height: var(--lh-mono); color: var(--ink-2); overflow-wrap: anywhere; }
 .home-project { display: block; min-width: 0; overflow-wrap: anywhere; }
 @media (hover: hover) and (pointer: fine) {
   a.home-session-title:hover { color: var(--amber); text-decoration: underline; text-underline-offset: 3px; }

@@ -9,7 +9,8 @@ import { newProjectHash, zSyncPushRequest, zSyncPushResponse } from '@peasant-la
 import { ALPHA_HASH, BETA_HASH, makeSession } from '@/app/review/[[...segments]]/test-fixtures';
 import type { LocalSyncSessionRow } from '@/lib/api/home';
 import { decodeHomeViewState } from '@/lib/home/viewState';
-import { browseBy, browseTrigger, chooseStatus, choiceRows } from '@/test/homeMenus';
+import { chooseStatus, choiceRows, showChoice, showView } from '@/test/homeMenus';
+import { HomeShow } from '@/lib/home/viewState';
 
 const channels = vi.hoisted(() => vi.fn<(subscriptions: unknown) => { connected: boolean; data: unknown; error: null }>());
 vi.mock('@/contexts/WebSocketContext', () => ({ useChannel: channels }));
@@ -171,16 +172,12 @@ describe('mounted bounded Home', () => {
       if (testCase.assertTeammateLine) {
         fireEvent.click(screen.getByRole('button', { name: 'subagents 1' }));
         await screen.findByRole('link', { name: 'title child-0' });
-        const childCell = screen.getByRole('link', { name: 'title child-0' }).closest('.home-session') as HTMLElement;
+        const childRow = screen.getByRole('link', { name: 'title child-0' }).closest('tr') as HTMLElement;
         if (testCase.teammate) {
-          // The line sits under the title and beside the facts that already
-          // render: the child title, its agent mark, its token count.
-          const line = childCell.querySelector('.home-session-teammate');
-          expect(line).toHaveTextContent(`teammate ${testCase.teammate.name} · ${testCase.teammate.team}`);
-          expect(childCell.querySelector('.home-session-title')).toHaveTextContent('title child-0');
-          expect(childCell.querySelector('.home-session-meta')).toHaveTextContent('tokens');
+          // The line sits under the child's own row.
+          expect(childRow.nextElementSibling?.querySelector('.home-session-note')).toHaveTextContent(`teammate ${testCase.teammate.name}, ${testCase.teammate.team}`);
         } else {
-          expect(document.querySelector('.home-session-teammate')).toBeNull();
+          expect(document.querySelector('.home-session-note')).toBeNull();
         }
         expect(screen.getByRole('link', { name: 'title root-0' })).toBeInTheDocument();
       }
@@ -340,8 +337,8 @@ describe('mounted bounded Home', () => {
 
         // The retained browse flows still mount while the session list reports a
         // legacy selection error.
-        await browseBy('every session');
-        expect(browseTrigger()).toHaveTextContent('browse by: every session');
+        await showView(HomeShow.Flat);
+        expect(await showChoice(HomeShow.Flat)).toBeChecked();
         await waitFor(() => expect(channels).toHaveBeenCalled());
 
         // An account change is a genuine boundary: it refreshes the list rather
@@ -350,7 +347,7 @@ describe('mounted bounded Home', () => {
         roots = [row('second-account-root')];
         selectionFailure = false;
         await act(async () => { fireEvent(window, new Event('focus')); });
-        await browseBy('sessions');
+        await showView(HomeShow.ByProject);
         await screen.findByRole('link', { name: 'title second-account-root' });
         expect(screen.queryByRole('link', { name: 'title root-0' })).not.toBeInTheDocument();
       }
@@ -530,14 +527,12 @@ describe('mounted bounded Home', () => {
         expect(group).not.toBeNull();
         expect(group).toHaveTextContent('fixture-project');
         expect(screen.getAllByText('fixture-project').length).toBeGreaterThan(0);
-        // Ungrouped, the stored project column is back: hiding it was never saved.
-        // unstring-allow: copy-query-literal — the group menu's words are fairtrade's own and fairtrade exports no member for them
-        fireEvent.click(screen.getByRole('button', { name: 'group by: project' }));
-        // unstring-allow: copy-query-literal — the group menu's words are fairtrade's own and fairtrade exports no member for them
-        fireEvent.click(screen.getByRole('radio', { name: 'none' }));
+        // Ungrouped, the stored project column is back, and changing the view
+        // leaves the stored columns exactly as they were.
+        await showView(HomeShow.Newest);
         await waitFor(() => expect(within(document.querySelector('[data-root-session-list] table') as HTMLElement)
           .getAllByRole('columnheader').map(cell => cell.textContent?.trim())).toEqual(['session', 'project', 'status']));
-        expect(JSON.parse(window.localStorage.getItem('peasant.home') ?? '{}').visibleColumns).toEqual(['session', 'project', 'state']);
+        expect(JSON.parse(window.localStorage.getItem('peasant.home') ?? '{}').visibleColumns).toEqual(['project', 'state']);
         return;
       }
     });

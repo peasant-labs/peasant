@@ -23,7 +23,7 @@ import {
 /**
  * What Home lists. `sessions` is the session table; the others are the retained
  * browse flows (the project picker, sessions with their helper threads, the flat
- * filterable list), reached from the same `browse by` menu.
+ * filterable list), reached from the view menu.
  */
 export const BrowseView = Object.freeze({
   Sessions: closed('sessions', 'sessions'),

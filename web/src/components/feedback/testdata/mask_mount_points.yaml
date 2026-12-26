@@ -281,7 +281,7 @@ cases:
     component: RootSessionList (teammate line)
     file: src/components/home/RootSessionList.tsx
     category: transcript-content
-    expectedText: teammate alice · core-infra
+    expectedText: teammate alice, core-infra
   - name: home-root-session-owner
     component: RootSessionList (owner line)
     file: src/components/home/RootSessionList.tsx

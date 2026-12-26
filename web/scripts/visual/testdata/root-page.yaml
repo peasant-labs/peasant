@@ -9,7 +9,6 @@
 # autoPublish:      a managed hook publishes the session on push
 # audience:         how many collectives can read it (include=audience)
 # outsideSelection: ingestion/push metadata only; the stored row stays browsable
-autoPublishTipCopy: automatic publishing sends new sessions when you git push, with secrets hidden.
 pattern:
   - { state: unpublished, syncStatus: new, autoPublish: false, audience: 0, outsideSelection: false }
   - { state: published, syncStatus: synced, autoPublish: false, audience: 2, outsideSelection: false }
@@ -50,7 +49,7 @@ projectPages:
       route: /
       view: home-project-browse
       hero: sessions
-      browseView: project
+      browseView: projects
       destination: /sessions
       linkPrefix: Open the sessions of
       breadcrumb: []

@@ -2,7 +2,7 @@
 import { LocalPublicationState as SchemaLocalPublicationState, LocalSyncPublicationFilter as SchemaLocalSyncPublicationFilter } from '@peasant-labs/schema';
 
 import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
 import type { useHomeSessions } from '@/hooks/useHomeSessions';
 import { SkeletonList } from '@/lib/skeleton';
 import { IngestTeach } from '@/components/IngestTeach';
@@ -12,18 +12,16 @@ import {
   Button,
   ColumnAlign,
   groupKeysFor,
-  ProviderName,
   PublishStateLabel,
   SessionGroupDisclosure,
   NO_DATA_ATTRIBUTES,
   TranscriptLibraryTable,
-  type SavedView,
+  TranscriptRowTitle,
   type TranscriptLibraryColumn,
 } from '@/lib/ft-ui';
 import { cleanSessionTitle } from '@peasant-labs/fairtrade/ui';
 import type { PageSize } from '@peasant-labs/schema';
 import {
-  ALL_HOME_COLUMNS,
   ALL_HOME_GROUP_BYS,
   HomeColumn,
   HomeGroupBy,
@@ -46,7 +44,7 @@ import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
-import { ArtifactIdentityRole, listedOwner } from '@/lib/identity/artifactIdentity';
+import { ArtifactIdentityRole, formatArtifactIdentity, listedOwner } from '@/lib/identity/artifactIdentity';
 
 const tokenFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
@@ -75,6 +73,9 @@ function rowTitle(
   return { text: shortId(id), untitled: true };
 }
 
+/** A figure the session does not have. */
+const NOT_RECORDED = '—';
+
 const EMPTY_FILTER_COPY: Readonly<Record<PublishFilter, string>> = {
   all: 'no session to list here.',
   'not-published': 'every session here is published.',
@@ -82,7 +83,7 @@ const EMPTY_FILTER_COPY: Readonly<Record<PublishFilter, string>> = {
   auto: 'no session here publishes automatically.',
 };
 
-type SessionListRow = RootSessionRow & { id: string; kind: 'session' | 'child'; depth: number; groupKey: string };
+type SessionListRow = RootSessionRow & { id: string; depth: number; groupKey: string };
 
 const NO_CHILDREN: ReadonlyMap<string, readonly RootSessionRow[]> = new Map();
 
@@ -104,11 +105,26 @@ export interface RootSessionListProps {
   viewState: HomeSavedView;
   /** The server's total for the current scope. */
   total: number;
-  /** The host owns the URL and the device storage; the table reports a change. */
-  onViewStateChange: (view: SavedView<HomeGroupBy, HomeColumn>) => void;
+  /** The groups the reader closed. The host owns the device storage. */
+  onCollapsedChange: (collapsed: readonly string[]) => void;
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: PageSize) => void;
   loading?: boolean;
+}
+
+/** One level is a mark and its gap, so a child's mark sits under its owner's chevron and title. */
+function childIndent({ depth }: SessionListRow): CSSProperties | undefined {
+  return depth === 0 ? undefined : { paddingInlineStart: `calc(${depth} * (var(--ic-md) + var(--sp-3)))` };
+}
+
+/** Counts read "512"; tokens read "1.2k". */
+const turnsOf = (row: SessionListRow) => displayedTurnCount(row.sync);
+const tokensOf = (row: SessionListRow) => hasTokenCount(row.sync.totalTokens) ? tokenFormat.format(row.sync.totalTokens).toLowerCase() : null;
+/** A session under a minute says so; one without a duration has none to say. */
+function durationOf(row: SessionListRow): string | null {
+  const minutes = Number(row.sync.durationMs) / 60_000;
+  if (!(minutes > 0)) return null;
+  return minutes < 1 ? 'under 1m' : formatMinutes(minutes);
 }
 
 interface SessionChildrenGroupProps {
@@ -143,10 +159,9 @@ function SessionChildrenGroup({ parentId, childIds, expanded, onToggle, count, p
  * The root page's session list: one shared table row per session with its
  * publish state, paged by the server's offset page.
  *
- * The table owns the group headers, the continuation rows, the numbered pager,
- * the group-by picker, and the column picker. This host supplies the rows, the
- * column renderers, the bare project keys, and the page; it owns the URL
- * grouping and the device columns/open set. The URL carries the page; the
+ * The table owns the group headers, the continuation rows, and the numbered
+ * pager. This host supplies the rows, the column renderers, the bare project
+ * keys, and the page; home's view menu owns the grouping and the columns. The URL carries the page; the
  * server sends the total, so the pager numbers the whole scope instead of the
  * pages read so far. A request past the last page comes back clamped, and the
  * host rewrites the URL to the page the server served.
@@ -162,7 +177,7 @@ export function RootSessionList({
   pageSize,
   total,
   viewState,
-  onViewStateChange,
+  onCollapsedChange,
   onPageChange,
   onPageSizeChange,
   loading,
@@ -183,6 +198,8 @@ export function RootSessionList({
   }, [current]);
 
   const grouped = viewState.groupBy === HomeGroupBy.Project;
+  // A status worth saying sits beside the title, unless its own column says every one.
+  const statusColumn = viewState.visibleColumns.includes(HomeColumn.State);
 
   /**
    * A row's grouping key. A child row follows its parent's group even when the
@@ -198,14 +215,14 @@ export function RootSessionList({
   const renderRows = useMemo(() => {
     const out: SessionListRow[] = [];
     const visited = new Set<string>();
-    const walk = (row: RootSessionRow, kind: 'session' | 'child', depth: number, groupKey: string) => {
+    const walk = (row: RootSessionRow, depth: number, groupKey: string) => {
       if (visited.has(row.sync.id)) return;
       visited.add(row.sync.id);
-      out.push({ ...row, id: row.sync.id, kind, depth, groupKey });
+      out.push({ ...row, id: row.sync.id, depth, groupKey });
       if (!expandedGroups.has(row.sync.id)) return;
-      for (const child of childGroups.get(row.sync.id) ?? []) walk(child, 'child', depth + 1, groupKey);
+      for (const child of childGroups.get(row.sync.id) ?? []) walk(child, depth + 1, groupKey);
     };
-    for (const row of visible) walk(row, 'session', 0, projectKeyOf(row));
+    for (const row of visible) walk(row, 0, projectKeyOf(row));
     return out;
   }, [visible, childGroups, expandedGroups]);
 
@@ -243,13 +260,54 @@ export function RootSessionList({
     const started = Date.parse(row.sync.startTime);
     return Number.isNaN(started) ? null : formatRelative(started);
   };
+  const groupIsAutomatic = (row: SessionListRow) => automatic.has(qualifiedGroupId(HomeGroupBy.Project, row.groupKey));
   const stateOf = (row: SessionListRow) => {
-    const state = rowPublishState(row, automatic.has(qualifiedGroupId(HomeGroupBy.Project, row.groupKey)));
-    const published = state === 'published' || state === 'new-turns';
+    const state = rowPublishState(row, groupIsAutomatic(row));
+    const published = row.publication.state === SchemaLocalPublicationState.Published;
+    const { readers = 0, waiting = 0 } = (published && audience.get(row.id)) || {};
+    // Nobody in a collective reads it until one of them approves.
+    if (readers === 0 && waiting > 0) return <PublishStateLabel state="waits-approval" />;
     // No approved collective is not an audience to count: "published, 0
     // collectives" read as hidden. The label then names the state alone, as
     // the transcript's publish bar does.
-    return <PublishStateLabel state={state} collectives={published ? (audience.get(row.id) || undefined) : undefined} className="whitespace-nowrap" />;
+    return <PublishStateLabel state={state} collectives={readers || undefined} />;
+  };
+
+  /**
+   * What a row says besides its line: the recorded teammate and owner, another
+   * project than its group's, and its subagents. Most rows have none of it.
+   */
+  const moreOf = (row: SessionListRow) => {
+    const { teammate } = row.sync;
+    const owner = listedOwner(row.sync.owner);
+    // A subagent may run in another project than the group it is listed under.
+    const elsewhere = grouped && projectKeyOf(row) !== row.groupKey;
+    const childCount = childCounts.get(row.id) ?? 0;
+    if (!teammate && formatArtifactIdentity(ArtifactIdentityRole.Owner, owner) === null && !elsewhere && childCount === 0) return null;
+    const children = childGroups.get(row.id) ?? [];
+    const group = home.children.get(row.id);
+    const expanded = expandedGroups.has(row.id);
+    return (
+      <div className="home-session-more" style={childIndent(row)}>
+        {teammate && (
+          <span className="home-session-note" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+            teammate {teammate.name}, {teammate.team}
+          </span>
+        )}
+        <ArtifactIdentityLine role={ArtifactIdentityRole.Owner} identity={owner} className="home-session-note" maskProps={feedbackMaskProps(MaskCategory.TranscriptContent)} />
+        {elsewhere && <span className="home-session-note">in <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{displayProject(row.sync.projectName)}</span></span>}
+        {childCount > 0 && <>
+          <SessionChildrenGroup parentId={row.id} childIds={children.map(child => child.sync.id)} count={childCount} pendingTarget expanded={expanded} onToggle={() => home.toggle(row.id)} />
+          <div id={`home-children-${row.id}`} aria-owns={expanded ? children.map(child => `session-group-rows:${child.sync.id}`).join(' ') || undefined : undefined}>
+            {expanded && <div className="flex items-center gap-2" role="status">
+              {group?.loading && 'loading subagents…'}
+              {group?.error != null && <Button variant="secondary" size="sm" onClick={() => home.retryChild(row.id)}>retry subagents</Button>}
+              {(group?.pages.at(-1)?.nextItems.length ?? 0) > 0 && <Button variant="secondary" size="sm" disabled={group?.loading} onClick={() => home.more(row.id)}>load more subagents</Button>}
+            </div>}
+          </div>
+        </>}
+      </div>
+    );
   };
 
   const columns = useMemo<TranscriptLibraryColumn<SessionListRow, HomeColumn>[]>(() => [
@@ -258,32 +316,8 @@ export function RootSessionList({
       label: 'session',
       align: ColumnAlign.Start,
       render: (row) => {
-        const children = childGroups.get(row.id);
         const hash = parseProjectHash(row.sync.projectHash);
         const title = rowTitle(row.id, titles, previews);
-        const childCount = childCounts.get(row.id) ?? 0;
-        const group = childCount ? (
-          <>
-            <SessionChildrenGroup parentId={row.id} childIds={(children ?? []).map(child => child.sync.id)} count={childCount} pendingTarget expanded={expandedGroups.has(row.id)} onToggle={() => home.toggle(row.id)} />
-            <div id={`home-children-${row.id}`} aria-owns={expandedGroups.has(row.id) ? (children ?? []).map(child => `session-group-rows:${child.sync.id}`).join(' ') || undefined : undefined}>
-              {expandedGroups.has(row.id) && <div className="flex items-center gap-2" role="status">
-                {home.children.get(row.id)?.loading && 'loading subagents…'}
-                {home.children.get(row.id)?.error != null && <Button variant="secondary" size="sm" onClick={() => home.retryChild(row.id)}>retry subagents</Button>}
-                {(home.children.get(row.id)?.pages.at(-1)?.nextItems.length ?? 0) > 0 && <Button variant="secondary" size="sm" disabled={home.children.get(row.id)?.loading} onClick={() => home.more(row.id)}>load more subagents</Button>}
-              </div>}
-            </div>
-          </>
-        ) : null;
-        const meta = (
-          // The harness's mark leads the line, so a child row's mark sits under its parent's chevron.
-          <span className="home-session-meta">
-            <ProviderName harness={row.sync.harness} accent className="home-session-agent" />
-            {hasTokenCount(row.sync.totalTokens) && <>, <span className="tabular-nums">{tokenFormat.format(row.sync.totalTokens).toLowerCase()}</span> tokens</>}
-            {title.untitled ? ', untitled' : ''}
-            {/* A subagent may run in another project than the group it is listed under. */}
-            {grouped && projectKeyOf(row) !== row.groupKey && <>, in <span className="home-session-project" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{displayProject(row.sync.projectName)}</span></>}
-          </span>
-        );
         const link = hash ? (
           <Link href={transcriptHref(hash, row.id)} className="home-session-title focus-mono" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
             {title.text}
@@ -291,48 +325,19 @@ export function RootSessionList({
         ) : (
           <span className="home-session-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{title.text}</span>
         );
-        // The recorded teammate identity is evidence the server read from the
-        // parent transcript, so it rides under the title as one small line and
-        // never replaces the title, agent, token, project, count, or state.
-        const teammate = row.sync.teammate ? (
-          <span className="home-session-teammate" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
-            teammate {row.sync.teammate.name} · {row.sync.teammate.team}
-          </span>
-        ) : null;
-        // The projected owner rides beside the teammate line, when it is not
-        // this computer.
-        const owner = (
-          <ArtifactIdentityLine
-            role={ArtifactIdentityRole.Owner}
-            identity={listedOwner(row.sync.owner)}
-            className="home-session-owner"
-            maskProps={feedbackMaskProps(MaskCategory.TranscriptContent)}
-          />
-        );
-        if (row.kind === 'child') {
-          return (
-            // One level is the compact disclosure's inline padding, so a child glyph sits under its owning chevron.
-            <div className="home-session-cell" style={{ paddingLeft: `calc(${row.depth} * var(--sp-4))` }}>
-              <span id={`session-group-rows:${row.id}`} data-session-group-child={row.id} className="home-session">
-                {link}
-                {teammate}
-                {owner}
-                {meta}
-              </span>
-              {group}
-            </div>
-          );
-        }
+        // Not published is the ordinary state, so it goes unsaid.
+        const ordinary = row.publication.state === SchemaLocalPublicationState.Unpublished && (!row.publication.autoPublish || groupIsAutomatic(row));
+        const child = row.depth > 0;
         return (
-          <div className="home-session-cell" data-session-family={row.id}>
-            <span className="home-session" data-session-id={row.id}>
-              {link}
-              {teammate}
-              {owner}
-              {meta}
-            </span>
-            {group}
-          </div>
+          <TranscriptRowTitle
+            harness={row.sync.harness}
+            title={<>{link}{title.untitled && <span className="sr-only">, untitled</span>}</>}
+            status={statusColumn || ordinary ? null : stateOf(row)}
+            id={child ? `session-group-rows:${row.id}` : undefined}
+            data-session-id={child ? undefined : row.id}
+            data-session-group-child={child ? row.id : undefined}
+            style={childIndent(row)}
+          />
         );
       },
     },
@@ -351,23 +356,24 @@ export function RootSessionList({
       label: 'turns',
       align: ColumnAlign.End,
       numeric: true,
-      render: (row) => displayedTurnCount(row.sync).toLocaleString('en-US'),
+      unit: (row) => turnsOf(row) === 1 ? 'turn' : 'turns',
+      render: (row) => turnsOf(row).toLocaleString('en-US'),
     },
     {
       id: HomeColumn.Duration,
       label: 'duration',
       align: ColumnAlign.End,
       numeric: true,
-      render: (row) => formatMinutes(Number(row.sync.durationMs) / 60_000),
+      unit: (row) => durationOf(row) === null ? null : '',
+      render: (row) => durationOf(row) ?? NOT_RECORDED,
     },
     {
       id: HomeColumn.When,
       label: 'when',
-      align: ColumnAlign.Start,
-      render: (row) => {
-        const when = whenOf(row);
-        return when === null ? '—' : <span className="whitespace-nowrap">{when}</span>;
-      },
+      align: ColumnAlign.End,
+      numeric: true,
+      unit: (row) => whenOf(row) === null ? null : '',
+      render: (row) => whenOf(row) ?? NOT_RECORDED,
     },
     {
       id: HomeColumn.State,
@@ -375,22 +381,22 @@ export function RootSessionList({
       align: ColumnAlign.Start,
       render: (row) => stateOf(row),
     },
-  ], [titles, previews, audience, childGroups, expandedGroups, home, childCounts, grouped]);
+    {
+      id: HomeColumn.Tokens,
+      label: 'tokens',
+      align: ColumnAlign.End,
+      numeric: true,
+      unit: (row) => tokensOf(row) === null ? null : 'tokens',
+      render: (row) => tokensOf(row) ?? NOT_RECORDED,
+    },
+  ], [titles, previews, audience, statusColumn]);
 
   // The group header already names the project, so its column shows only when
-  // nothing groups the rows. Hiding it is not the reader's column choice, so a
-  // view reported meanwhile keeps the column they saved.
+  // nothing groups the rows.
   const shownColumns = useMemo(
     () => grouped ? columns.filter((column) => column.id !== HomeColumn.Project) : columns,
     [columns, grouped],
   );
-  const reportView = (next: SavedView<HomeGroupBy, HomeColumn>) => {
-    const keepsProject = grouped && viewState.visibleColumns.includes(HomeColumn.Project);
-    onViewStateChange(keepsProject
-      ? { ...next, visibleColumns: ALL_HOME_COLUMNS.filter((column) => column === HomeColumn.Project || next.visibleColumns.includes(column)) }
-      : next);
-  };
-
   const groupKeys = (row: SessionListRow) => grouped ? [row.groupKey] : [];
   const nextGroupKeys = grouped && home.rootPage
     ? groupKeysFor(home.rootPage.nextItems, row => [projectKeyOf(row)])
@@ -426,7 +432,10 @@ export function RootSessionList({
           continuedGroupKeys={continuedGroupKeys}
           page={{ index: home.rootPage?.page ?? current, size: home.rootPage?.perPage ?? pageSize, total: home.rootPage?.total ?? total }}
           viewState={viewState}
-          onViewStateChange={reportView}
+          onViewStateChange={(next) => onCollapsedChange(next.collapsed)}
+          oneLine
+          tools={false}
+          rowMore={moreOf}
           onPageChange={onPageChange}
           onPageSizeChange={onPageSizeChange}
         />

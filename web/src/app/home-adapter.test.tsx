@@ -96,7 +96,7 @@ function HomeAdapter() {
       pageSize={PageSize.P25}
       total={rows.length}
       viewState={{ groupBy: HomeGroupBy.Project, visibleColumns: ALL_HOME_COLUMNS, collapsed: [] }}
-      onViewStateChange={() => {}}
+      onCollapsedChange={() => {}}
       onPageChange={() => {}}
       onPageSizeChange={() => {}}
     />

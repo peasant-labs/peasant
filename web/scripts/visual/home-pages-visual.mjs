@@ -28,17 +28,14 @@ assert.equal(teammate?.evidence, 'native_dynamic_workflow', 'The Home fixture mu
 
 /** The mounted child row's recorded teammate line, as the browser computed it. */
 const readTeammateLine = page => page.evaluate(() => {
-  const line = document.querySelector('[data-session-group-child="child-0"] .home-session-teammate');
+  const line = document.querySelector('tr:has([data-session-group-child="child-0"]) + tr .home-session-note');
   if (!line) return { present: false };
-  const cell = line.closest('.home-session');
-  const meta = cell?.querySelector('.home-session-meta');
   const style = getComputedStyle(line);
   const box = line.getBoundingClientRect();
   return {
     present: true,
     text: (line.textContent ?? '').replace(/\s+/g, ' ').trim(),
     fontFamily: style.fontFamily,
-    metaFontFamily: meta ? getComputedStyle(meta).fontFamily : null,
     color: style.color,
     opacity: style.opacity,
     width: Math.round(box.width * 100) / 100,
@@ -130,36 +127,31 @@ try {
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
     assert.equal(await page.locator('[data-root-session-list] [data-session-id]').count(), 25);
     if (viewport.width < 768) {
-      // The shared table owns its own horizontal scroll; the page must not.
+      // A phone reads the list without scrolling sideways, in the table or the page.
       const scroll = await page.evaluate(() => {
         const box = document.querySelector('[data-root-session-list] .tbl-scroll');
         if (!box) return null;
-        const table = box.querySelector('table');
         return {
-          overflowX: getComputedStyle(box).overflowX,
           scrollWidth: box.scrollWidth,
           clientWidth: box.clientWidth,
-          tableWidth: table ? table.getBoundingClientRect().width : 0,
           documentWidth: document.documentElement.scrollWidth,
           viewportWidth: document.documentElement.clientWidth,
         };
       });
       assert.ok(scroll, 'The shared table scroll container must mount at phone width');
-      assert.equal(scroll.overflowX, 'auto', 'The shared table must own its horizontal scroll');
-      assert.ok(scroll.tableWidth > scroll.clientWidth, `The shared table must scroll horizontally at ${viewport.width}px: ${JSON.stringify(scroll)}`);
+      assert.ok(scroll.scrollWidth <= scroll.clientWidth, `The session list must not scroll sideways at ${viewport.width}px: ${JSON.stringify(scroll)}`);
       assert.ok(scroll.documentWidth <= scroll.viewportWidth, `The page must not overflow horizontally: ${JSON.stringify(scroll)}`);
     }
     await page.locator('[data-session-group="root-0"] button').click();
     await page.getByRole('link', { name: 'session child-0', exact: true }).waitFor();
-    // The recorded teammate identity rides under the child's title as one mono
-    // line: present in full and readable
-    // that carries the other columns' facts.
+    // The recorded teammate identity is one mono line under the child's row:
+    // present in full and readable.
     const teammateLine = await readTeammateLine(page);
     assert.ok(teammateLine.present, 'The expanded child row must render the recorded teammate identity line');
-    assert.equal(teammateLine.text, `teammate ${teammate.name} · ${teammate.team}`);
+    assert.equal(teammateLine.text, `teammate ${teammate.name}, ${teammate.team}`);
     assert.ok(
-      /mono/i.test(teammateLine.fontFamily) || teammateLine.fontFamily === teammateLine.metaFontFamily,
-      `The identity line must use the shared mono family; computed ${JSON.stringify({ line: teammateLine.fontFamily, meta: teammateLine.metaFontFamily })}`,
+      /mono/i.test(teammateLine.fontFamily),
+      `The identity line must use the shared mono family; computed ${teammateLine.fontFamily}`,
     );
     assert.notEqual(teammateLine.color, 'transparent', 'The identity line must paint a colour');
     assert.ok(colorAlpha(teammateLine.color) > 0, `The identity line colour ${JSON.stringify(teammateLine.color)} is fully transparent`);

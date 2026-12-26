@@ -13,7 +13,7 @@
 #   the row stays browsable and keeps its publish state.
 # expectedPages: the rows on each page of the table, first to last. Omitted,
 #   the whole list fits on the first page.
-# expectedLabels: the publish state each named row shows.
+# expectedLabels: the publish state each named row shows; '' where it goes unsaid.
 requiredNames:
   - pending-root-read-omits-session-stat
   - failed-root-read-omits-session-stat
@@ -74,7 +74,7 @@ cases:
     expectedCounts: { all: 4, notPublished: 2, published: 2, auto: 1 }
     expectedRows: [s-new, s-pub, s-turns, s-auto]
     expectedLabels:
-      s-new: not published
+      s-new: ''
       s-pub: published to 2 collectives
       s-turns: needs update
       s-auto: automatic publishing on
@@ -110,7 +110,7 @@ cases:
     expectedCounts: { all: 3, notPublished: 2, published: 1, auto: 2 }
     expectedRows: [s-a, s-c]
     expectedLabels:
-      s-a: not published
+      s-a: ''
     # Every listed session publishes on its own, so each header says it once.
     expectedNotes: ['alpha-project: automatic publishing on', 'beta-project: automatic publishing on']
 
@@ -143,7 +143,7 @@ cases:
     expectedRows: [s-approved, s-pending]
     expectedLabels:
       s-approved: published to 1 collective
-      s-pending: published
+      s-pending: waits for approval
 
   - name: parent-visible-child-grouped
     sessions:
@@ -161,7 +161,7 @@ cases:
     childLabels: { child: Delegate Task, child-two: 'Lint Run' }
     expectedLabels:
       child: 'published to 1 collective'
-      child-two: 'not published'
+      child-two: ''
 
   - name: recursive-family-and-refresh
     # Anonymized grandparent -> delegated parent -> two delegated children, so

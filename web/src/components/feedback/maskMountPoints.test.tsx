@@ -1331,7 +1331,7 @@ const RENDERERS: Record<string, MountRenderer> = {
             collapsed: [],
           }}
           total={1}
-          onViewStateChange={() => {}}
+          onCollapsedChange={() => {}}
           onPageChange={() => {}}
           onPageSizeChange={() => {}}
         />
@@ -1396,7 +1396,7 @@ const RENDERERS: Record<string, MountRenderer> = {
           collapsed: [],
         }}
         total={1}
-        onViewStateChange={() => {}}
+        onCollapsedChange={() => {}}
         onPageChange={() => {}}
         onPageSizeChange={() => {}}
       />,
@@ -1461,7 +1461,7 @@ const RENDERERS: Record<string, MountRenderer> = {
           collapsed: [],
         }}
         total={1}
-        onViewStateChange={() => {}}
+        onCollapsedChange={() => {}}
         onPageChange={() => {}}
         onPageSizeChange={() => {}}
       />,
@@ -1531,7 +1531,7 @@ const RENDERERS: Record<string, MountRenderer> = {
           collapsed: [],
         }}
         total={1}
-        onViewStateChange={() => {}}
+        onCollapsedChange={() => {}}
         onPageChange={() => {}}
         onPageSizeChange={() => {}}
       />,
@@ -1595,7 +1595,7 @@ const RENDERERS: Record<string, MountRenderer> = {
           collapsed: [],
         }}
         total={1}
-        onViewStateChange={() => {}}
+        onCollapsedChange={() => {}}
         onPageChange={() => {}}
         onPageSizeChange={() => {}}
       />,
@@ -1680,7 +1680,7 @@ const RENDERERS: Record<string, MountRenderer> = {
           collapsed: [],
         }}
         total={1}
-        onViewStateChange={() => {}}
+        onCollapsedChange={() => {}}
         onPageChange={() => {}}
         onPageSizeChange={() => {}}
       />,
@@ -1744,7 +1744,7 @@ const RENDERERS: Record<string, MountRenderer> = {
           collapsed: [],
         }}
         total={1}
-        onViewStateChange={() => {}}
+        onCollapsedChange={() => {}}
         onPageChange={() => {}}
         onPageSizeChange={() => {}}
       />,
@@ -3914,7 +3914,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
           collapsed: [],
         }}
         total={50}
-        onViewStateChange={() => {}}
+        onCollapsedChange={() => {}}
         onPageChange={() => {}}
         onPageSizeChange={() => {}}
       />,
@@ -3965,7 +3965,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
           collapsed: [],
         }}
         total={50}
-        onViewStateChange={() => {}}
+        onCollapsedChange={() => {}}
         onPageChange={() => {}}
         onPageSizeChange={() => {}}
       />,
@@ -4016,7 +4016,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
           collapsed: [],
         }}
         total={50}
-        onViewStateChange={() => {}}
+        onCollapsedChange={() => {}}
         onPageChange={() => {}}
         onPageSizeChange={() => {}}
       />,
@@ -4026,7 +4026,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
     const dataRow = container.querySelector('[data-row-kind="row"]') as HTMLElement;
     expect(dataRow).not.toBeNull();
     const cells = dataRow.querySelectorAll('td');
-    expect(cells[1]?.textContent).toBe('2');
+    expect(cells[1]?.textContent).toBe('2 turns');
     expect(isInsideMaskedElement(cells[1]!, MaskMode.Masked)).toBe(false);
     assertMaskedWithCategory(within(dataRow).getByText(sessionTitle), MaskCategory.TranscriptContent);
     assertMaskedWithCategory(container.querySelector('[data-row-kind="group"]')!, MaskCategory.TranscriptContent);

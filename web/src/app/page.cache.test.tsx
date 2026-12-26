@@ -6,8 +6,8 @@ import { parse } from 'yaml';
 import HomePage from './page';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { zLocalSyncProjectOptions, type LocalSyncProjectOption } from '@peasant-labs/schema';
-import { chooseProject, chooseStatus, filtersTrigger, projectChoice } from '@/test/homeMenus';
-import { decodeHomeViewState, homeCacheKey } from '@/lib/home/viewState';
+import { chooseProject, chooseStatus, filtersTrigger, projectChoice, showView } from '@/test/homeMenus';
+import { decodeHomeViewState, homeCacheKey, HomeShow } from '@/lib/home/viewState';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/contexts/WebSocketContext', () => ({ useChannel: () => { throw new Error('Home must not subscribe to full-library channels'); } }));
@@ -360,8 +360,7 @@ describe('grouping changes', () => {
     await screen.findByRole('link', { name: 'root-25' });
     expect(new URLSearchParams(window.location.search).get('page')).toBe('2');
 
-    fireEvent.click(screen.getByRole('button', { name: 'group by: project' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'none' }));
+    await showView(HomeShow.Newest);
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('groupBy')).toBe('none'));
     // A grouping change starts at page one; the page was already in the tab.
     expect(new URLSearchParams(window.location.search).get('page')).toBeNull();
