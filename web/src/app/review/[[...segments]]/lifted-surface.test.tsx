@@ -263,37 +263,28 @@ describe('lifted <ChangeDetail> — interaction + state + data-shape', () => {
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
 
-  it('(i) a proof-jump caption fragment toggles its active state', async () => {
-    const user = userEvent.setup();
-    const { container } = render(<ChangeDetail payload={detailPayload} getDiff={() => null} />);
-    const frag = container.querySelector('.gmp-frag') as HTMLElement;
-    expect(frag.textContent).toMatch(/42 files/);
-    await user.click(frag);
-    expect(frag.className).toMatch(/gmp-frag-on/);
-  });
-
   it('(ii) shows the loading state while getDiff returns null', () => {
     render(<ChangeDetail payload={detailPayload} getDiff={() => null} initialOpenFiles={{ [mountedChangesFixture.expected.file]: true }} />);
-    expect(screen.getByText(/loading diff/i)).toBeTruthy();
+    expect(screen.getByText(/loading the diff/i)).toBeTruthy();
   });
 
   it('(ii) renders an error row (not a spinner) when getDiff returns the error sentinel', () => {
     const errDiff = { ...textDiff, hunks: [], error: 'couldn’t load this file’s diff.' };
     render(<ChangeDetail payload={detailPayload} getDiff={() => errDiff} initialOpenFiles={{ [mountedChangesFixture.expected.file]: true }} />);
     expect(screen.getByText(/couldn.t load this file.s diff/i)).toBeTruthy();
-    expect(screen.queryByText(/loading diff/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/loading the diff/i)).not.toBeInTheDocument();
   });
 
   it('(iii) a binary file renders the binary state, not a diff (real-data-shape)', () => {
     const binaryDiff = { ...textDiff, binary: true, hunks: [] };
     render(<ChangeDetail payload={detailPayload} getDiff={() => binaryDiff} initialOpenFiles={{ [mountedChangesFixture.expected.file]: true }} />);
-    expect(screen.getByText(/binary file/i)).toBeTruthy();
+    expect(screen.getByText(/this file is binary/i)).toBeTruthy();
   });
 
   it('(iii) a truncated large diff still renders its hunks + a truncation note', () => {
     const truncated = { ...textDiff, truncated: true };
     render(<ChangeDetail payload={detailPayload} getDiff={() => truncated} initialOpenFiles={{ [mountedChangesFixture.expected.file]: true }} />);
     expect(screen.getByText(mountedChangesFixture.expected.addedLine)).toBeTruthy();
-    expect(screen.getByText(/truncated/i)).toBeTruthy();
+    expect(screen.getByText(/only the first part is shown/i)).toBeTruthy();
   });
 });

@@ -1,3 +1,6 @@
+/** What a reader is told when the browser refuses a copy. */
+export const COPY_REFUSED = 'the browser did not allow the copy. try again.';
+
 /**
  * Copies text that is still being read. The clipboard write starts inside the
  * click and waits for the text, because a browser can refuse one that starts

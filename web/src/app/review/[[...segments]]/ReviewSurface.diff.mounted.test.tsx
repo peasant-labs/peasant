@@ -70,7 +70,7 @@ describe('mounted Changes lazy file reads', () => {
     expect(reads[0].searchParams.get('branch')).toBe(fixture.branch);
     if (row.action === 'scope-after') {
       view.rerender(<ReviewSurface projectHash={fixture.projectHash} branch={fixture.nextBranch} />);
-      await screen.findByText('Api timeout', { exact: true });
+      await screen.findByText(fixture.nextBranch, { exact: true });
       await act(async () => { finishOld?.(json(fixture.diff)); });
       expect(screen.queryByText(fixture.expectedText, { exact: false })).not.toBeInTheDocument();
       fireEvent.click(screen.getByText(fixture.file, { exact: true }));
@@ -81,7 +81,7 @@ describe('mounted Changes lazy file reads', () => {
       await waitFor(() => expect(reads).toHaveLength(2));
     }
     await screen.findByText(fixture.expectedText, { exact: false });
-    expect(screen.queryByText('loading diff…')).not.toBeInTheDocument();
+    expect(screen.queryByText('loading the diff…')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'retry file diffs' })).not.toBeInTheDocument();
     if (row.action === 'open') {
       fireEvent.click(screen.getByText(fixture.file, { exact: true }));

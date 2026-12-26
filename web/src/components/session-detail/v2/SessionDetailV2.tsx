@@ -55,7 +55,7 @@ import { sessionsHref, transcriptHref, EarlierHistoryParam, PublishParam, Transc
 import { useEntryLabels } from './lib/useEntryLabels';
 import { useSessionNotes } from './lib/useSessionNotes';
 import { useWholeSession } from './lib/useWholeSession';
-import { copyTextOnceRead } from './lib/copyTextOnceRead';
+import { COPY_REFUSED, copyTextOnceRead } from './lib/copyTextOnceRead';
 import FlowGraph from './FlowGraph';
 import { relationshipLinkHref } from './lib/relationshipLink';
 import { useTranscriptReadingState } from './lib/useTranscriptReadingState';
@@ -99,7 +99,6 @@ export const SessionDetailTestId = Object.freeze({
 
 /** What the page says when "copy as markdown" copied nothing. */
 const COPY_UNREAD = 'could not read the whole session, so nothing was copied. try again.';
-const COPY_REFUSED = 'the browser did not allow the copy. try again.';
 
 /** Shared button/menu labels for the copy, progressive subagent paging and JSON download. */
 export const SESSION_DETAIL_ACTIONS = Object.freeze({
