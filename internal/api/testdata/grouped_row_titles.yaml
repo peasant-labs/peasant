@@ -1,22 +1,36 @@
-# A grouped or sync row carries the stored session title so a client renders
-# titles from the bounded page instead of the retired full sessions channel.
-# The search variant omits it because its match rows already carry the matched
-# content.
+# Every grouped row carries the stored session title, so a session has the same
+# name in each list and in search. A search row carries its matches beside it.
 requiredNames:
   - a grouped sessions row carries its stored title
-  - a grouped search row omits the stored title
+  - a grouped sync row carries its stored title
+  - a grouped search row carries its stored title
+  - a grouped search row without a stored title has none
   - a grouped helper member carries its stored title
+  - a grouped helper member found by search carries its stored title
 cases:
   - name: a grouped sessions row carries its stored title
     variant: sessions
     title: refactor the ingest pipeline
     expectedTitle: refactor the ingest pipeline
-  - name: a grouped search row omits the stored title
+  - name: a grouped sync row carries its stored title
+    variant: sync
+    title: refactor the ingest pipeline
+    expectedTitle: refactor the ingest pipeline
+  - name: a grouped search row carries its stored title
     variant: search
     title: refactor the ingest pipeline
+    expectedTitle: refactor the ingest pipeline
+  - name: a grouped search row without a stored title has none
+    variant: search
     expectedTitle: ""
   - name: a grouped helper member carries its stored title
     variant: sessions
+    title: owner stored title
+    helperTitle: helper stored title
+    expectedTitle: owner stored title
+    expectedHelperTitle: helper stored title
+  - name: a grouped helper member found by search carries its stored title
+    variant: search
     title: owner stored title
     helperTitle: helper stored title
     expectedTitle: owner stored title

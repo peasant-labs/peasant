@@ -42,7 +42,7 @@ const PROJECT_HASH = projectLibraryFixture.summary.projects[0].projectHash;
 type SearchCase = {
   name: string;
   query: string;
-  results: Array<{ match: Record<string, unknown> & { sessionId: string }; preview?: string; startTime: string }>;
+  results: Array<{ match: Record<string, unknown> & { sessionId: string }; title?: string; preview?: string; startTime: string }>;
   shows: Array<{ title: string; detail: string; about: string }>;
   open: { row: number; href: string };
 };
@@ -70,7 +70,7 @@ const TEXT_CASE = searchCases[0];
  */
 function groupedEnvelope(results: SearchCase['results']) {
   return {
-    items: results.map(({ match: result, preview, startTime }) => ({
+    items: results.map(({ match: result, title, preview, startTime }) => ({
       kind: 'transcript',
       transcript: {
         session: {
@@ -86,6 +86,7 @@ function groupedEnvelope(results: SearchCase['results']) {
           projectHash: result.projectHash,
         },
         matches: [result],
+        title,
       },
       helperGroups: [],
     })),

@@ -1783,7 +1783,6 @@ const RENDERERS: Record<string, MountRenderer> = {
                   session: {
                     id: 'cmd-sess-1',
                     harness: Harness.Codex,
-                    preview: PALETTE_TITLE,
                     startTime: '2026-08-12T00:00:00Z',
                     durationMins: 1,
                     turnCount: 1,
@@ -1792,6 +1791,7 @@ const RENDERERS: Record<string, MountRenderer> = {
                     project: 'alpha-project',
                     projectHash: ALPHA_HASH,
                   },
+                  title: PALETTE_TITLE,
                   matches: [
                     {
                       entryIndex: 0,

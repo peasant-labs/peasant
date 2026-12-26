@@ -9,8 +9,9 @@ import { visibleNavSections } from '@/lib/nav/sections';
 import { useServerCapabilities } from '@/contexts/ServerCapabilitiesContext';
 import { fetchGroupedSearchMatches, type SearchHit } from '@/lib/api/grouped';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
-import { groupedRowTitle } from '@/components/sessions/GroupedSessionRows';
+import { titleWords } from '@/components/sessions/sessionRow';
 import { displayProject } from '@/lib/quality/utils';
+import { sessionName } from '@/lib/sessionName';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
@@ -96,11 +97,14 @@ export function searchAnnotation(hit: SearchHit, projectHash: string, withTime =
   };
 }
 
+/** A hit is named as home names its session. */
+const hitTitle = ({ row }: SearchHit): string => titleWords(row.session.id, sessionName(row.title, row.session.preview));
+
 /** The sessions among the hits that read like another one: same title, project and day. */
 function sessionsThatReadAlike(hits: readonly SearchHit[]): ReadonlySet<string> {
   const byLook = new Map<string, Set<string>>();
   for (const hit of hits) {
-    const look = JSON.stringify([groupedRowTitle(hit.row), hit.project, new Date(hit.row.session.startTime).toDateString()]);
+    const look = JSON.stringify([hitTitle(hit), hit.project, new Date(hit.row.session.startTime).toDateString()]);
     byLook.set(look, (byLook.get(look) ?? new Set()).add(hit.sessionId));
   }
   return new Set([...byLook.values()].filter((sessions) => sessions.size > 1).flatMap((sessions) => [...sessions]));
@@ -237,7 +241,7 @@ export function CommandPalette() {
         if (!projectHash) return [];
         return [{
           id: `${isDirectLookupResult(r) ? 'id' : 'msg'}:${r.sessionId}:${r.entryIndex}`,
-          label: groupedRowTitle(r.row),
+          label: hitTitle(r),
           group: 'messages',
           keywords: r.project,
           searchAnnotation: searchAnnotation(r, projectHash, alike.has(r.sessionId)),

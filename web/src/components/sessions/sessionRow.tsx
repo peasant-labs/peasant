@@ -23,7 +23,7 @@ export const NOT_RECORDED = '—';
 const tokenFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
 /** The title's words: the stored title, else the first message in quotes, else the short id. */
-function titleWords(id: string, name: SessionName | null): string {
+export function titleWords(id: string, name: SessionName | null): string {
   if (name === null) return id.length > 8 ? id.slice(0, 8) : id;
   return name.stored ? name.text : `“${name.text}”`;
 }

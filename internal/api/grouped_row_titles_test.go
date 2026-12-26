@@ -43,9 +43,9 @@ func loadGroupedRowTitleFixture(t *testing.T) groupedRowTitleFixture {
 }
 
 // TestGroupedRowsCarryStoredTitles pins the server half of the grouped-title
-// contract: the sessions and sync variants set the stored title on every row a
-// client renders, the search variant omits it, and a helper member carries its
-// own stored title. Titles come from the bounded row read, never from the
+// contract: every variant sets the stored title on each row a client renders, a
+// search row keeps its matches beside it, and a helper member carries its own
+// stored title. Titles come from the bounded row read, never from the
 // retired full sessions channel.
 func TestGroupedRowsCarryStoredTitles(t *testing.T) {
 	t.Parallel()
@@ -94,6 +94,9 @@ func TestGroupedRowsCarryStoredTitles(t *testing.T) {
 			ownerItem := groupedTranscriptItem(t, payload.Items, "agent-owner")
 			if ownerItem.Transcript.Title != c.ExpectedTitle {
 				t.Fatalf("owner row title = %q, want %q", ownerItem.Transcript.Title, c.ExpectedTitle)
+			}
+			if len(ownerItem.Transcript.Matches) != len(owner.Matches) {
+				t.Fatalf("owner row matches = %d, want %d", len(ownerItem.Transcript.Matches), len(owner.Matches))
 			}
 			if len(ownerItem.HelperGroups) == 0 {
 				return
