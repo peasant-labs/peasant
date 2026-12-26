@@ -972,9 +972,8 @@ label.share-send-row { cursor: pointer; }
    ============================================
    The transcript composite renders its shortcut strip (`.txn-hint` — "⌘F
    search · j/k step turns") on every tab, where it sits under the content for
-   the whole read. Peasant shows it on the `highlights` tab only, so it reads as
-   an orientation aid on the session's landing view rather than persistent
-   furniture under the transcript.
+   the whole read. Peasant shows it beside the `highlights` list only, so the
+   conversation has no persistent furniture under it.
 
    The composite exposes no prop for it, so SessionDetailV2 lifts the viewer's
    tab (its supported controlled-tab path) and stamps this class on the wrapper

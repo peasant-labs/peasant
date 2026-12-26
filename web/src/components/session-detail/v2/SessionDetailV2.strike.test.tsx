@@ -1,10 +1,10 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { providerDisplayName } from '@peasant-labs/fairtrade/ui';
 import { Harness } from '@peasant-labs/schema';
 import { parseTranscriptRouteQuery } from '@/lib/navigation/projectRoutes';
 import { strikeMountedWebFixture } from '@/test/fixtures/strikeMountedWeb';
+import { graphsPlace, openGraph, openGraphs, TranscriptGraph, tracePlace } from '@/test/transcriptPlaces';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { SessionDetailV2 } from './SessionDetailV2';
 
@@ -79,20 +79,16 @@ describe('mounted Strike transcript', () => {
   });
 
   it('renders the canonical payload through SessionDetailV2 and the real TranscriptViewer', async () => {
-    const user = userEvent.setup();
     const view = render(<StrikeDetail />);
     await waitFor(() => expect(view.container.querySelector('.txn-app')).toBeInTheDocument());
 
-    const providerChip = [...view.container.querySelectorAll('.txn-meta .chip')].find(
-      (chip) => chip.textContent?.includes(Harness.Strike),
+    const providerFact = [...view.container.querySelectorAll('.txn-facts .txn-fact')].find(
+      (fact) => fact.textContent?.includes(Harness.Strike),
     );
-    expect(providerChip).toBeDefined();
-    expect(providerChip?.querySelector('.brand')).toBeInTheDocument();
+    expect(providerFact).toBeDefined();
+    expect(providerFact?.querySelector('.brand')).toBeInTheDocument();
 
-    expect(screen.getByRole('tab', { name: /^full trace/i })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    expect(tracePlace()).toHaveAttribute('aria-selected', 'true');
     const assistantContent = await screen.findByText(
       strikeMountedWebFixture.expected.assistantContent,
     );
@@ -104,16 +100,13 @@ describe('mounted Strike transcript', () => {
     expect(assistantTurn).toHaveAttribute('data-turn', '1');
     expect(roleLabel).toHaveTextContent('assistant');
     // The ledger head keeps the role word, the turn number, the time and the copy
-    // link; the provider identity stays on the header's meta chip, asserted above.
+    // link; the provider identity stays on the line of facts, asserted above.
     expect(assistantTurn?.querySelector('.txn-roleico')).toBeInTheDocument();
 
-    // unstring-allow: copy-query-literal — the button label is fairtrade's own and fairtrade exports no member for it
-    const graphToggle = screen.getByRole('button', { name: 'graphs' });
-    expect(graphToggle).toHaveAttribute('aria-pressed', 'false');
-    await user.click(graphToggle);
-    expect(graphToggle).toHaveAttribute('aria-pressed', 'true');
-    // unstring-allow: copy-query-literal — the tab label is fairtrade's own and fairtrade exports no member for it
-    await user.click(screen.getByRole('tab', { name: 'flow' }));
+    expect(graphsPlace()).toHaveAttribute('aria-selected', 'false');
+    openGraphs();
+    expect(graphsPlace()).toHaveAttribute('aria-selected', 'true');
+    await openGraph(TranscriptGraph.Flow);
 
     const graph = await waitFor(() => {
       const mounted = view.container.querySelector('.tb-graph');
@@ -130,6 +123,6 @@ describe('mounted Strike transcript', () => {
     expect(strikeLegend?.querySelector('.ft-graph-legend-glyph')).toHaveStyle({
       background: 'var(--clay)',
     });
-    expect(providerChip?.querySelector('.brand[data-brand="strike"]')).toBeInTheDocument();
+    expect(providerFact?.querySelector('.brand[data-brand="strike"]')).toBeInTheDocument();
   });
 });

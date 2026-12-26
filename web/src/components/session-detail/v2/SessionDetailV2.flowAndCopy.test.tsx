@@ -27,6 +27,7 @@ import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/pr
 import { TURN_FLAG_TYPE, TURN_OUTCOME_TYPE } from '@/test/fixtures/entry-annotation-types';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord } from '@/test/strictYaml';
 import { LABEL_THIS_TURN } from './canvas/TurnLabelPopover';
+import { openGraph, openGraphs, TranscriptGraph } from '@/test/transcriptPlaces';
 import { READ_AGAIN } from './FlowGraph';
 import { SESSION_DETAIL_ACTIONS, SessionDetailV2 } from './SessionDetailV2';
 
@@ -214,13 +215,10 @@ describe('the flow graph of a mounted session', () => {
     it(row.name, async () => {
       const { container } = await mount(row);
       expect(wholeReads).toBe(0);
-      // unstring-allow: copy-query-literal — the view's label is fairtrade's own and fairtrade exports no member for it
-      fireEvent.click(screen.getByRole('button', { name: 'graphs' }));
-      // unstring-allow: copy-query-literal — the tab's label is fairtrade's own and fairtrade exports no member for it
-      const flow = await screen.findByRole('tab', { name: 'flow' });
-      // the other graphs of a loaded session draw what is on the page
+      openGraphs();
+      // the overview of a loaded session draws what is on the page
       if (row.loaded === row.stored) expect(wholeReads).toBe(0);
-      fireEvent.click(flow);
+      await openGraph(TranscriptGraph.Flow);
       for (let read = 1; read < row.reads.length; read += 1) fireEvent.click(await screen.findByRole('button', { name: READ_AGAIN }));
       await waitFor(() => {
         expect({

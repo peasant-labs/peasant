@@ -209,6 +209,7 @@ import { AnalyticsPageClient } from '@/app/analytics/AnalyticsPageClient';
 import { ChangeTreemap } from '@/app/review/[[...segments]]/ChangeTreemap';
 import { ShareWizardClient } from '@/app/share/ShareWizardClient';
 import { freshVillageAuthReader } from '@/test/freshVillageAuth';
+import { graphsPlace, openGraph, openGraphs, TranscriptGraph } from '@/test/transcriptPlaces';
 import VillagePageClient from '@/app/village/VillagePageClient';
 import SettingsPageClient from '@/app/settings/SettingsPageClient';
 import { SettingKeyRow } from '@/components/settings/SettingKeyRow';
@@ -3729,7 +3730,6 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
   },
 
   'session-detail-trajectory-graph': async () => {
-    const user = userEvent.setup();
     envState.wsChannel = (sub) => {
       const topic = (sub as { topic?: string })?.topic;
       return topic === ChannelTopic.SessionDetail ? strikeMountedWebFixture.sessionDetail : { sessions: null };
@@ -3745,14 +3745,9 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
         />
       </PublishProvider>,
     );
-    const graphToggle = await waitFor(() => {
-      const toggle = view.container.querySelectorAll('.txn-viewtoggle button')[1];
-      if (!toggle) throw new Error('graph toggle not rendered');
-      return toggle;
-    });
-    await user.click(graphToggle);
-    // unstring-allow: copy-query-literal — the tab label is fairtrade's own and fairtrade exports no member for it
-    await user.click(screen.getByRole('tab', { name: 'flow' }));
+    await waitFor(() => graphsPlace());
+    openGraphs();
+    await openGraph(TranscriptGraph.Flow);
     const expectedTitle = strikeMountedWebFixture.sessionDetail.turns![0]!.content;
     const graphRoot = await waitFor(() => {
       const root = view.container.querySelector('.tb-graph');

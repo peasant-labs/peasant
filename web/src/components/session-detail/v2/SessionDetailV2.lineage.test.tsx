@@ -138,7 +138,8 @@ describe('transcript prelude lineage', () => {
         expect(line).toHaveAttribute('data-transcript-teammate', 'true');
       } else {
         expect(screen.queryByText(/^teammate /)).not.toBeInTheDocument();
-        expect(document.querySelector('[data-transcript-teammate]')).toBeNull();
+        // Nothing to say, so nothing stands above the first turn, not even an empty box.
+        expect(screen.getByTestId('package-session-detail')).toBeEmptyDOMElement();
       }
 
       if (testCase.teammate && testCase.parentSessionId) {

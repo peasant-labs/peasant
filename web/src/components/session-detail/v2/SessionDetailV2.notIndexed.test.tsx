@@ -127,7 +127,7 @@ describe('SessionDetailV2 — a recorded session with nothing indexed', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'transcript not indexed yet' })).toBeInTheDocument();
     expect(state).toHaveTextContent('940 recorded turns');
     expect(state).not.toHaveTextContent('no turns to display');
-    expect(document.querySelector('.txn-meta')).toBeNull();
+    expect(document.querySelector('.txn-app')).toBeNull();
   });
 
   it('re-indexes the session here and reads it again when the re-index lands', async () => {

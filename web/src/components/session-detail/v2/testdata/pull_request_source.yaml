@@ -1,0 +1,12 @@
+# Where the reader is when they ask for the place a pull request was recorded.
+# Every case ends in the full trace, on the call that printed the link.
+# from: trace, graphs, or the label of a list beside the transcript.
+cases:
+  - name: from the transcript
+    from: trace
+  - name: from the graphs
+    from: graphs
+  - name: from a list in the bottom bar
+    from: highlights
+  - name: from a list behind more
+    from: files
