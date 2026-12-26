@@ -170,7 +170,7 @@ rules:
     web/src/app/not-found.test.tsx: 2
     web/src/app/page.cache.test.tsx: 66
     web/src/app/page.pages.test.tsx: 114
-    web/src/app/page.root-list.test.tsx: 38
+    web/src/app/page.root-list.test.tsx: 34
     web/src/app/page.test.tsx: 51
     web/src/app/page.unknown-address.test.tsx: 3
     web/src/app/projects/[[...segments]]/ProjectsRouter.test.tsx: 3

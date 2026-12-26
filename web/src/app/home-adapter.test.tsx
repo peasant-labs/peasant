@@ -6,7 +6,7 @@ import { Harness, PageSize } from '@peasant-labs/schema';
 import { harnessName } from '@/lib/harnessName';
 import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { HomeGroupBy, ALL_HOME_COLUMNS } from '@/components/home/homeColumns';
-import { RootSessionList } from '@/components/home/RootSessionList';
+import { RootSessionList, UNTITLED_NOTE } from '@/components/home/RootSessionList';
 import { AllSessions } from '@/components/sessions/AllSessions';
 import { PUBLISH_FILTER_LABELS, type RootSessionRow } from '@/lib/home/publishState';
 import type { useHomeSessions } from '@/hooks/useHomeSessions';
@@ -144,7 +144,7 @@ describe('home adapters mount the shared table', () => {
     const title = container.querySelector('.trow-title');
     expect(title?.children).toHaveLength(1);
     expect(title).toHaveClass('trow-short');
-    expect(screen.getByRole('link', { name: /, untitled$/ })).toBe(title?.firstElementChild);
+    expect(screen.getByRole('link', { name: `root-1 ${UNTITLED_NOTE}` })).toBe(title?.firstElementChild);
   });
 
   it('says the harness of a session the way the row shows it', () => {

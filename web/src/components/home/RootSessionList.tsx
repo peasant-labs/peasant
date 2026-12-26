@@ -30,6 +30,7 @@ import {
 import { usePublicationAudience } from '@/hooks/usePublicationAudience';
 import {
   automaticGroups,
+  hasNewTurns,
   rowPublishState,
   PUBLISH_FILTER_LABELS,
   type PublishFilter,
@@ -50,6 +51,9 @@ const tokenFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximu
 
 /** Longest preview shown as a row title before it is cut with an ellipsis. */
 const PREVIEW_TITLE_LIMIT = 96;
+
+/** What a screen reader hears after a title that is only a first prompt or an id. */
+export const UNTITLED_NOTE = ', untitled';
 
 function shortId(id: string): string {
   return id.length > 8 ? id.slice(0, 8) : id;
@@ -262,7 +266,7 @@ export function RootSessionList({
     const { readers = 0, waiting = 0 } = (published && audience.get(row.id)) || {};
     // Nobody in a collective reads it until one of them approves. New turns come
     // first: they are the reader's to send, as the transcript's publish bar says.
-    if (state !== 'new-turns' && readers === 0 && waiting > 0) return <PublishStateLabel state="waits-approval" />;
+    if (!hasNewTurns(row) && readers === 0 && waiting > 0) return <PublishStateLabel state="waits-approval" />;
     // No approved collective is not an audience to count: "published, 0
     // collectives" read as hidden. The label then names the state alone, as
     // the transcript's publish bar does.
@@ -316,7 +320,7 @@ export function RootSessionList({
         const hash = parseProjectHash(row.sync.projectHash);
         const title = rowTitle(row.id, titles, previews);
         // Two lines at most, and a button for the rest. The link is one element, so it carries its own note.
-        const words = <>{title.text}{title.untitled && <span className="sr-only">, untitled</span>}</>;
+        const words = <>{title.text}{title.untitled && <span className="sr-only">{UNTITLED_NOTE}</span>}</>;
         const link = hash ? (
           <Link href={transcriptHref(hash, row.id)} className="home-session-title focus-mono" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
             {words}

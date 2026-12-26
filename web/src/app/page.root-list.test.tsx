@@ -12,6 +12,7 @@ import { formatMinutes } from '@/lib/home/rootStats';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { choiceRows, columnChoices, showView, toggleColumn } from '@/test/homeMenus';
 import { HomeColumn } from '@/components/home/homeColumns';
+import { UNTITLED_NOTE } from '@/components/home/RootSessionList';
 import { readHomeDeviceView } from '@/lib/home/deviceView';
 import { listedOwnerCases, unlistedOwnerCases } from '@/test/fixtures/localOwner';
 import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
@@ -66,6 +67,9 @@ const FILTER_KEYS: Record<string, CountKey> = {
   published: 'published',
   auto: 'auto',
 };
+
+/** The name of an untitled row's link. Its note is out of the flow, so a space comes before it. */
+const untitledLink = (title: string) => `${title} ${UNTITLED_NOTE}`;
 
 interface SessionSpec {
   id: string;
@@ -591,9 +595,9 @@ describe('root page list reads', () => {
     serve(SPECS);
     render(<HomePage />);
     const list = await screen.findByRole('region', { name: 'sessions' });
-    await screen.findByRole('link', { name: 's-pub' });
+    await screen.findByRole('link', { name: untitledLink('s-pub') });
     const row = list.querySelector('[data-session-id="s-pub"]')!.closest('tr')!;
-    expect(within(row).getByRole('link', { name: 's-pub' })).toHaveAttribute('href', `/projects/${BETA_HASH}/s-pub`);
+    expect(within(row).getByRole('link', { name: untitledLink('s-pub') })).toHaveAttribute('href', `/projects/${BETA_HASH}/s-pub`);
     expect(within(row).getAllByRole('link')).toHaveLength(1);
     expect(within(row).queryByText('beta-project')).toBeNull();
     expect(within(list).getByRole('button', { name: /beta-project/ })).toBeInTheDocument();
@@ -625,7 +629,7 @@ describe('root page list reads', () => {
       serve([row]);
       render(<HomePage />);
       const list = await screen.findByRole('region', { name: BrowseView.Sessions.label });
-      await within(list).findByRole('link', { name: row.id });
+      await within(list).findByRole('link', { name: untitledLink(row.id) });
       expect(within(list).queryByTestId(ArtifactIdentityTestId.Owner.wire)).toBeNull();
     });
   }
@@ -661,7 +665,7 @@ describe('root page list reads', () => {
   it('says a status once: beside the title, or in its own column', async () => {
     serve(SPECS);
     render(<HomePage />);
-    const row = (await screen.findByRole('link', { name: SPECS[1].id })).closest('tr')!;
+    const row = (await screen.findByRole('link', { name: untitledLink(SPECS[1].id) })).closest('tr')!;
     await waitFor(() => expect(row.querySelectorAll('.pub-state')).toHaveLength(1));
     expect(row.querySelector('.trow .pub-state')).not.toBeNull();
     await toggleColumn(HomeColumn.State);
@@ -673,7 +677,7 @@ describe('root page list reads', () => {
     serve(SPECS);
     render(<HomePage />);
     const list = await screen.findByRole('region', { name: BrowseView.Sessions.label });
-    await screen.findByRole('link', { name: SPECS[0].id });
+    await screen.findByRole('link', { name: untitledLink(SPECS[0].id) });
     expect(within(list).queryByTestId(ArtifactIdentityTestId.Owner.wire)).toBeNull();
   });
 
@@ -689,7 +693,7 @@ describe('root page list reads', () => {
     const requests = serve(SPECS);
     const view = render(<HomePage />);
     await screen.findByRole('region', { name: 'sessions' });
-    await screen.findByRole('link', { name: 's-new' });
+    await screen.findByRole('link', { name: untitledLink('s-new') });
     const syncReads = () => requests.filter((url) => url.pathname === '/api/v1/sync/sessions' && url.searchParams.get('view') === 'home').length;
     const before = syncReads();
 
@@ -746,7 +750,7 @@ describe('root page list reads', () => {
     serve(SPECS);
     render(<HomePage />);
     await screen.findByRole('region', { name: 'sessions' });
-    await screen.findByRole('link', { name: 's-new' });
+    await screen.findByRole('link', { name: untitledLink('s-new') });
     expect(screen.queryByRole('list', { name: 'your sessions in numbers' })).not.toBeInTheDocument();
     expect(screen.queryByText(/the rest stay on this machine/)).not.toBeInTheDocument();
   });
