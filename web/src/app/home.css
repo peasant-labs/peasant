@@ -53,8 +53,8 @@
 .home-session-more [data-session-group] { margin-inline-start: calc(-1 * var(--sp-4)); }
 /* what a few rows add: a teammate, an owner, another project */
 .home-session-note { font-family: var(--font-mono); font-size: var(--fs-label); line-height: var(--lh-mono); color: var(--ink-2); overflow-wrap: anywhere; }
-/* one long name wraps in its own column; it never takes the titles' room */
-.home-project { display: block; min-width: 0; max-width: 24ch; overflow-wrap: anywhere; }
+/* a name is as wide as its words, so a long title can't squeeze it; one long name wraps in its own column */
+.home-project { display: block; width: max-content; max-width: 20ch; overflow-wrap: anywhere; }
 @media (hover: hover) and (pointer: fine) {
   a.home-session-title:hover { color: var(--amber); text-decoration: underline; text-underline-offset: 3px; }
 }
