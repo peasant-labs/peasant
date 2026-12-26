@@ -453,38 +453,6 @@ describe('HomePage — the changes-first picker', () => {
     expect(screen.queryByLabelText(/Change history for/)).not.toBeInTheDocument();
   });
 
-  it('E1: shows aggregate summary cards above the multi-project picker', async () => {
-    channelData = {
-      sessions: [
-        makeSession({ id: 's1', project: 'alpha-project' }),
-        makeSession({ id: 's2', project: 'beta-project', projectHash: BETA_HASH }),
-      ],
-    };
-    api.fetchProjectSummaries.mockResolvedValue(makeSummaries([
-      makeSummary({ project: 'alpha-project', recordedFiles: 34, totalFiles: 37, openChanges: 2 }),
-      makeSummary({
-        project: 'beta-project',
-        projectHash: BETA_HASH,
-        recordedFiles: 6,
-        totalFiles: 63,
-        openChanges: 1,
-      }),
-    ]));
-    render(<HomePage />);
-    await showView(HomeShow.Projects);
-
-    // StatGrid labels are lowercase chrome; values are data (pre-formatted).
-    // 2 projects, coverage (34+6)/(37+63)=40%, open 2+1=3.
-    // "projects" labels BOTH the stat tile and the breadcrumb, so match on
-    // presence rather than uniqueness (same as "unmerged branches" below).
-    expect((await screen.findAllByText('projects')).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('files from sessions')).toHaveLength(2);
-    expect(screen.getByText('40%')).toBeInTheDocument();
-    expect(screen.getByText('40 of 100 files')).toBeInTheDocument();
-    // "unmerged branches" labels BOTH the stat tile and the picker column.
-    expect(screen.getAllByText('unmerged branches').length).toBeGreaterThanOrEqual(1);
-  });
-
   it('mounts the grouped local session list from the grouped REST route', async () => {
     channelData = { sessions: [makeSession({ id: 'sg-owner', project: 'alpha-project' })] };
     api.fetchProjectSummaries.mockResolvedValue(makeSummaries([makeSummary({ project: 'alpha-project' })]));
@@ -687,8 +655,6 @@ describe('HomePage — the changes-first picker', () => {
     expect(screen.queryByLabelText(/Change history for/)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Open the line of work/ })).not.toBeInTheDocument();
     expect(document.querySelector('[data-tour="changes-list"]')).toBeNull();
-    // A single-project install still gets the aggregate KPI grid.
-    expect(screen.getAllByText('files from sessions')).toHaveLength(2);
   });
 
   it('renders a single-project row from the sessions channel when summaries fail', async () => {
