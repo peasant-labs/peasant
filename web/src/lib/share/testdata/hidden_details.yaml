@@ -1,0 +1,47 @@
+# What the publish screens say about how much a scan hides. A session's scan
+# answers with `places`, the raw matches, and with rules. A rule has `count`
+# different texts and lists the first of them in `texts`; `listed` fills the
+# list with that many made-up texts instead. summary: the review step's line
+# for all sessions. rows: the publish step's state of each session, in order.
+requiredNames:
+  - a repeated text
+  - one detail
+  - two rules on one text
+  - a shortened list
+  - several sessions
+  - a session with nothing to hide
+cases:
+  - name: a repeated text
+    sessions:
+      - {places: 180, rules: [{id: home_path, category: PATH, count: 1, texts: [/home/demo]}, {id: email, category: PII, count: 2, texts: [one@example.test, two@example.test]}]}
+    summary: 3 details hidden
+    rows: [3 details hidden]
+  - name: one detail
+    sessions:
+      - {places: 20, rules: [{id: home_path, category: PATH, count: 1, texts: [/home/demo]}]}
+    summary: 1 detail hidden
+    rows: [1 detail hidden]
+  # The review shows one row per rule and text, so the count is the rows it shows.
+  - name: two rules on one text
+    sessions:
+      - {places: 2, rules: [{id: home_path, category: PATH, count: 1, texts: [demo@example.test/notes]}, {id: email, category: PII, count: 1, texts: [demo@example.test/notes]}]}
+    summary: 2 details hidden
+    rows: [2 details hidden]
+  - name: a shortened list
+    sessions:
+      - {places: 1240, rules: [{id: home_path, category: PATH, count: 63, listed: 50}]}
+    summary: showing 50 of 63 details hidden
+    rows: [63 details hidden]
+  - name: several sessions
+    sessions:
+      - {places: 4, rules: [{id: home_path, category: PATH, count: 4, listed: 4}]}
+      - {places: 180, rules: [{id: home_path, category: PATH, count: 5, listed: 5}]}
+      - {places: 20, rules: [{id: home_path, category: PATH, count: 3, listed: 3}, {id: email, category: PII, count: 2, listed: 2}]}
+    summary: 14 details hidden
+    rows: [4 details hidden, 5 details hidden, 5 details hidden]
+  - name: a session with nothing to hide
+    sessions:
+      - {places: 0, rules: []}
+      - {places: 7, rules: [{id: home_path, category: PATH, count: 2, listed: 2}]}
+    summary: 2 details hidden
+    rows: [0 details hidden, 2 details hidden]

@@ -8,6 +8,7 @@ import { runPush } from '@/lib/share/push';
 import { PublishingRequestError } from '@/lib/share/publishing';
 import { pushHeadline, pushRowResult, readerLine, restLine, type PushRowResult } from '@/lib/share/pushSummary';
 import { redactionCacheKey, unreadPartsOf, type RedactionCache } from '@/lib/share/redactionScan';
+import { hiddenDetails } from '@/lib/share/hiddenDetails';
 import { unreadPartsLine } from '@/lib/share/unreadParts';
 import { sessionPreviewTitle } from '@/lib/share/sessionLabel';
 import { SLOW_AFTER_MS, timeSoFar } from '@/lib/share/checkingStage';
@@ -127,7 +128,7 @@ function SentRow({ session, hidden, result }: { session: ShareSession; hidden: n
           <Icon aria-hidden="true" />{result.state.label}
           {result.url && <a href={result.url} target="_blank" rel="noopener noreferrer" aria-label={`open ${sessionPreviewTitle(session.preview, session.id)} on peasant online`}><ExternalLink aria-hidden="true" /></a>}
         </span>
-        : hidden !== undefined && <span className="share-send-state tabular-nums">{hidden.toLocaleString('en-US')} hidden</span>}
+        : hidden !== undefined && <span className="share-send-state tabular-nums">{hiddenDetails(hidden)}</span>}
     </li>
   );
 }

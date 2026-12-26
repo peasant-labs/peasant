@@ -13,6 +13,7 @@ import { ProjectsRouter } from '@/app/projects/[[...segments]]/ProjectsRouter';
 import { SharePageClient } from '@/app/share/SharePageClient';
 import { MAX_OPEN_PUBLISHES, PublishProvider, usePublishState } from '@/contexts/PublishContext';
 import { PublishJobsProvider } from '@/contexts/PublishJobsContext';
+import { HiddenDetailUnit } from '@/lib/share/hiddenDetails';
 import * as reviewAdapter from '@/lib/share/reviewMatches';
 import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, ReindexFailureCode, ScanFailureCode } from '@/lib/share/scanFailure';
 import { clientFailures, reindexFailures, SCAN_REFUSAL_CASES, SERVER_REFUSALS_PATH, serverRefusals } from '@/test/fixtures/scan-refusals';
@@ -40,7 +41,7 @@ import {
 const FIXTURE_PATH = 'src/app/share/testdata/publish-popup-states.yaml';
 const fixtureSource = readFileSync(resolve(process.cwd(), FIXTURE_PATH), 'utf8');
 const fixture = loadPublishStates(fixtureSource);
-const readyScanSummary = fixture.cases.find((entry) => entry.name === 'ready-to-publish')?.expect.popup?.texts.find((text) => text.includes('matches hidden'));
+const readyScanSummary = fixture.cases.find((entry) => entry.name === 'ready-to-publish')?.expect.popup?.texts.find((text) => text.includes('details hidden'));
 if (!readyScanSummary) throw new Error('ready-to-publish must pin the scan occurrence summary');
 
 function serverRefusal(name: string) {
@@ -168,7 +169,7 @@ describe('mounted category review boundary', () => {
         await runStep('rescan', user);
       }
       await waitFor(() => expect(primaryButton()).toBeEnabled(), WAIT);
-      await user.click(within(dialog()).getByRole('button', { name: 'show matches' }));
+      await user.click(within(dialog()).getByRole('button', { name: `show ${HiddenDetailUnit.many}` }));
       for (const item of boundaryDomain('none')) {
         const row = within(dialog()).getByText(item.originalText).closest('.rdx-card');
         expect(row).not.toBeNull();
@@ -220,7 +221,7 @@ describe('parts peasant can’t read', () => {
     const user = userEvent.setup();
     await runStep('open', user);
     await waitFor(() => expect(dialog()).toHaveTextContent('counting the parts peasant can’t read…'), WAIT);
-    expect(dialog()).toHaveTextContent(/\d+ match(es)? hidden/);
+    expect(dialog()).toHaveTextContent(readyScanSummary!);
     expect(primaryButton()).toBeDisabled();
     await user.click(primaryButton()!);
     expect(world.pushRequests).toEqual([]);

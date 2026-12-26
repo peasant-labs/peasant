@@ -113,7 +113,11 @@ function requireMatchingCategory(
  */
 export interface RedactionPreview {
   redactions: Redaction[];
-  /** All occurrences, including matches omitted from the capped preview. */
+  /**
+   * How many different details the scan hides, with those the capped preview
+   * leaves out. A text one rule matched many times counts once, as in the
+   * preview; places it appears in are not counted.
+   */
   matchCount: number;
 }
 
@@ -172,10 +176,12 @@ export async function fetchRedactionScan(
     requireCount(Number.isSafeInteger(categoryTotal) && categoryTotal === cat.totalCount);
     total += categoryTotal;
   }
-  // The producer counts raw occurrences in total, but deduplicates each rule
-  // by matched text before grouping and capping preview items.
-  requireCount(Number.isSafeInteger(data.total) && Number.isSafeInteger(total) && total <= data.total);
-  return validateRedactionPreview({ redactions: out, matchCount: data.total });
+  // The producer counts raw occurrences in its total, but deduplicates each
+  // rule by matched text before grouping and capping preview items. The rule
+  // counts are the number a reader can check against the list.
+  requireCount(Number.isSafeInteger(data.total) && Number.isSafeInteger(total) && total <= data.total
+    && (data.total === 0) === (total === 0));
+  return validateRedactionPreview({ redactions: out, matchCount: total });
 }
 
 /** The sample-only adapter used by existing review consumers. */

@@ -119,7 +119,7 @@ export interface RedactionPipeline {
   failureCount: number;
   /** Successful results for the current level, by session id. */
   sessionRedactions: Map<string, Redaction[]>;
-  /** Server occurrence totals; sample length is used by older cache entries. */
+  /** Different details hidden per session; an entry without a count has its whole list. */
   sessionMatchCounts: Map<string, number>;
   /** The parts peasant can't read, by session id: a count, still counting, or null when it failed. */
   sessionUnreadParts: Map<string, UnreadParts>;

@@ -25,6 +25,7 @@ import { guardReviewMatches } from '@/lib/share/reviewMatches';
 import { REINDEX_DID_NOT_REPAIR, ReindexActionLabels, ReindexFailureCode, reindexFailureLine, reindexRetryable, ScanFailureCode } from '@/lib/share/scanFailure';
 import { checkingStage, timeLeft, type CheckingStep } from '@/lib/share/checkingStage';
 import { stepWithReason, unreadableNote } from '@/lib/share/publishFailure';
+import { HiddenDetailUnit } from '@/lib/share/hiddenDetails';
 import { scanNoteWithUnreadParts } from '@/lib/share/unreadParts';
 import { reindexSession, SessionReindexError, unreadableAfterReindex, type UnreadableLine } from '@/lib/api/ingest';
 import { fetchSettings } from '@/lib/api/settings';
@@ -492,7 +493,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     : failureShown != null
     ? { failure: failureShown.line, failureDetail: failureShown.detail, failureAction: failureShown.action }
     : scanResult
-      ? { matches: adaptation.matches, total: scanResult.length, matchCount: scan.sessionMatchCounts.get(sessionId), note: scanNoteWithUnreadParts(unreadable, [...scan.sessionUnreadParts.values()]) }
+      ? { matches: adaptation.matches, total: scanResult.length, matchCount: scan.sessionMatchCounts.get(sessionId), unit: HiddenDetailUnit, note: scanNoteWithUnreadParts(unreadable, [...scan.sessionUnreadParts.values()]) }
       : undefined;
 
   // ── who can read it ──────────────────────────────────────────────────────

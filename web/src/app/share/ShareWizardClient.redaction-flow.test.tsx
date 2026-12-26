@@ -175,8 +175,7 @@ describe('ShareWizardClient redaction flow', () => {
         expect(row).not.toBeNull();
         expect(row!.querySelector('.rdx-badge-cat')?.textContent).toBe(item.category);
       }
-      await user.click(within(review).getAllByRole('button', { name: 'keep' })[0]);
-      expect(within(review).getByText('will be sent')).toBeInTheDocument();
+      expect(within(review).queryByRole('button', { name: 'keep' })).toBeNull();
       const staleContinue = registeredFooter!.primary.onClick;
       const rescan = registeredFooter!.secondary!.onClick;
       const gate = deferred<void>();
