@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.43.1] - 2026-12-26
+
+- count hidden details one way in every publish step (#1540)
+- say less during a harvest, and only what is true (#1544)
+
 ## [0.43.0] - 2026-12-26
 
 - say less in the terminal, and say who can read a push before it is confirmed (#1532)
