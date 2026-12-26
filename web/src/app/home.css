@@ -52,7 +52,7 @@
 .home-session-title { color: inherit; font-weight: 700; text-decoration: none; }
 .home-session-more { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 /* the disclosure brings its own inline padding; without it the chevron starts where the title does */
-.home-session-more [data-session-group] { margin-inline-start: calc(-1 * var(--sp-4)); }
+.home-session-family { margin-inline-start: calc(-1 * var(--sp-4)); }
 /* what a few rows add: a teammate, an owner, another project */
 .home-session-note { font-family: var(--font-mono); font-size: var(--fs-label); line-height: var(--lh-mono); color: var(--ink-2); overflow-wrap: anywhere; }
 @media (hover: hover) and (pointer: fine) {

@@ -268,12 +268,12 @@ cases:
     expectedText: owner @AliceExample
   - name: home-root-session-title-link
     component: RootSessionList (link title)
-    file: src/components/home/RootSessionList.tsx
+    file: src/components/sessions/sessionRow.tsx
     category: transcript-content
     expectedText: Investigate failing webhook
   - name: home-root-session-title-static
     component: RootSessionList (static title)
-    file: src/components/home/RootSessionList.tsx
+    file: src/components/sessions/sessionRow.tsx
     category: transcript-content
     expectedText: Static session prompt title
   - name: home-root-session-teammate

@@ -12,7 +12,7 @@ import { formatMinutes } from '@/lib/home/rootStats';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { choiceRows, columnChoices, showView, toggleColumn } from '@/test/homeMenus';
 import { HomeColumn } from '@/components/home/homeColumns';
-import { UNTITLED_NOTE } from '@/components/home/RootSessionList';
+import { UNTITLED_NOTE } from '@/components/sessions/sessionRow';
 import { readHomeDeviceView } from '@/lib/home/deviceView';
 import { listedOwnerCases, unlistedOwnerCases } from '@/test/fixtures/localOwner';
 import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';

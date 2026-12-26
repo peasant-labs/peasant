@@ -2,21 +2,18 @@
 import { LocalPublicationState as SchemaLocalPublicationState, LocalSyncPublicationFilter as SchemaLocalSyncPublicationFilter } from '@peasant-labs/schema';
 
 import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import type { useHomeSessions } from '@/hooks/useHomeSessions';
 import { SkeletonList } from '@/lib/skeleton';
 import { IngestTeach } from '@/components/IngestTeach';
-import Link from 'next/link';
 import { Zap } from 'lucide-react';
 import {
   Button,
   ColumnAlign,
   groupKeysFor,
   PublishStateLabel,
-  SessionGroupDisclosure,
   NO_DATA_ATTRIBUTES,
   TranscriptLibraryTable,
-  TranscriptRowTitle,
   type TranscriptLibraryColumn,
 } from '@/lib/ft-ui';
 import { sessionName } from '@/lib/sessionName';
@@ -36,39 +33,14 @@ import {
   type PublishFilter,
   type RootSessionRow,
 } from '@/lib/home/publishState';
-import { formatMinutes } from '@/lib/home/rootStats';
-import { hasTokenCount } from '@/lib/sessions/columns';
-import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
+import { familyRowId, figureColumns, SessionFamily, SessionTitle } from '@/components/sessions/sessionRow';
+import { useTopOnPage } from '@/hooks/useTopOnPage';
 import { displayProject } from '@/lib/quality/utils';
 import { groupLabelOf, isGroupIn, qualifiedGroupId } from '@/lib/table/groupIds';
-import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
 import { ArtifactIdentityRole, formatArtifactIdentity, listedOwner } from '@/lib/identity/artifactIdentity';
-
-const tokenFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
-
-/** What a screen reader hears after a title that is only a first prompt or an id. */
-export const UNTITLED_NOTE = ', untitled';
-
-function shortId(id: string): string {
-  return id.length > 8 ? id.slice(0, 8) : id;
-}
-
-/** The row's title: the generated title, else the quoted first prompt, else the short id. */
-function rowTitle(
-  id: string,
-  titles: ReadonlyMap<string, string>,
-  previews: ReadonlyMap<string, string>,
-): { text: string; untitled: boolean } {
-  const name = sessionName(titles.get(id), previews.get(id));
-  if (name === null) return { text: shortId(id), untitled: true };
-  return name.stored ? { text: name.text, untitled: false } : { text: `“${name.text}”`, untitled: true };
-}
-
-/** A figure the session does not have. */
-const NOT_RECORDED = '—';
 
 const EMPTY_FILTER_COPY: Readonly<Record<PublishFilter, string>> = {
   all: 'no session to list here.',
@@ -78,6 +50,13 @@ const EMPTY_FILTER_COPY: Readonly<Record<PublishFilter, string>> = {
 };
 
 type SessionListRow = RootSessionRow & { id: string; depth: number; groupKey: string };
+
+const FIGURES = figureColumns<SessionListRow>(({ sync }) => ({
+  turns: displayedTurnCount(sync),
+  minutes: Number(sync.durationMs) / 60_000,
+  startTime: sync.startTime,
+  tokens: sync.totalTokens,
+}));
 
 const NO_CHILDREN: ReadonlyMap<string, readonly RootSessionRow[]> = new Map();
 
@@ -104,44 +83,6 @@ export interface RootSessionListProps {
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: PageSize) => void;
   loading?: boolean;
-}
-
-/** Counts read "512"; tokens read "1.2k". */
-const turnsOf = (row: SessionListRow) => displayedTurnCount(row.sync);
-const tokensOf = (row: SessionListRow) => hasTokenCount(row.sync.totalTokens) ? tokenFormat.format(row.sync.totalTokens).toLowerCase() : null;
-/** A session under a minute says so; one without a duration has none to say. */
-function durationOf(row: SessionListRow): string | null {
-  const minutes = Number(row.sync.durationMs) / 60_000;
-  if (!(minutes > 0)) return null;
-  return minutes < 1 ? 'under 1m' : formatMinutes(minutes);
-}
-
-interface SessionChildrenGroupProps {
-  parentId: string;
-  childIds: readonly string[];
-  expanded: boolean;
-  onToggle: () => void;
-  count?: number;
-  pendingTarget?: boolean;
-}
-
-/** The family disclosure. Its rows are the flattened child rows that follow the parent row. */
-function SessionChildrenGroup({ parentId, childIds, expanded, onToggle, count, pendingTarget }: SessionChildrenGroupProps) {
-  const label = <>subagents <span className="tabular-nums">{(count ?? childIds.length).toLocaleString('en-US')}</span></>;
-  // rowsID is an IDREF list: the rendered child rows are the revealed content.
-  const rowsID = pendingTarget ? `home-children-${parentId}` : childIds.map((id) => `session-group-rows:${id}`).join(' ');
-  return (
-    <div data-session-group={parentId}>
-      <SessionGroupDisclosure
-        label={label}
-        collapsedLabel={label}
-        expanded={expanded}
-        onToggle={onToggle}
-        rowsID={rowsID}
-        bare
-      />
-    </div>
-  );
 }
 
 /**
@@ -176,15 +117,7 @@ export function RootSessionList({
   const last = Math.max(1, Math.ceil(total / pageSize));
   const current = Math.min(Math.max(1, page), last);
   const visible = rows;
-  // A new page starts at the table's top.
-  const top = useRef<HTMLElement>(null);
-  const turned = useRef(current);
-  useEffect(() => {
-    if (turned.current === current) return;
-    turned.current = current;
-    const box = top.current?.getBoundingClientRect();
-    if (box && box.top < 0) top.current?.scrollIntoView({ block: 'start' });
-  }, [current]);
+  const top = useTopOnPage<HTMLElement>(current);
 
   const grouped = viewState.groupBy === HomeGroupBy.Project;
   // A status worth saying sits beside the title, unless its own column says every one.
@@ -245,10 +178,6 @@ export function RootSessionList({
     [grouped, renderRows],
   );
 
-  const whenOf = (row: SessionListRow) => {
-    const started = Date.parse(row.sync.startTime);
-    return Number.isNaN(started) ? null : formatRelative(started);
-  };
   const groupIsAutomatic = (row: SessionListRow) => automatic.has(qualifiedGroupId(HomeGroupBy.Project, row.groupKey));
   const stateOf = (row: SessionListRow) => {
     const state = rowPublishState(row, groupIsAutomatic(row));
@@ -286,17 +215,13 @@ export function RootSessionList({
         )}
         <ArtifactIdentityLine role={ArtifactIdentityRole.Owner} identity={owner} className="home-session-note" maskProps={feedbackMaskProps(MaskCategory.TranscriptContent)} />
         {elsewhere && <span className="home-session-note">in <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{displayProject(row.sync.projectName)}</span></span>}
-        {/* One item of the stack: the revealed part is often empty, and a gap before nothing shows. */}
-        {childCount > 0 && <div>
-          <SessionChildrenGroup parentId={row.id} childIds={children.map(child => child.sync.id)} count={childCount} pendingTarget expanded={expanded} onToggle={() => home.toggle(row.id)} />
-          <div id={`home-children-${row.id}`} aria-owns={expanded ? children.map(child => `session-group-rows:${child.sync.id}`).join(' ') || undefined : undefined}>
-            {expanded && <div className="flex items-center gap-2" role="status">
-              {group?.loading && 'loading subagents…'}
-              {group?.error != null && <Button variant="secondary" size="sm" onClick={() => home.retryChild(row.id)}>retry subagents</Button>}
-              {(group?.pages.at(-1)?.nextItems.length ?? 0) > 0 && <Button variant="secondary" size="sm" disabled={group?.loading} onClick={() => home.more(row.id)}>load more subagents</Button>}
-            </div>}
+        {childCount > 0 && <SessionFamily id={`home-children-${row.id}`} data-session-group={row.id} word="subagents" count={childCount} rows={children.map(child => child.sync.id)} expanded={expanded} onToggle={() => home.toggle(row.id)}>
+          <div className="flex items-center gap-2" role="status">
+            {group?.loading && 'loading subagents…'}
+            {group?.error != null && <Button variant="secondary" size="sm" onClick={() => home.retryChild(row.id)}>retry subagents</Button>}
+            {(group?.pages.at(-1)?.nextItems.length ?? 0) > 0 && <Button variant="secondary" size="sm" disabled={group?.loading} onClick={() => home.more(row.id)}>load more subagents</Button>}
           </div>
-        </div>}
+        </SessionFamily>}
       </div>
     );
   };
@@ -307,27 +232,17 @@ export function RootSessionList({
       label: 'session',
       align: ColumnAlign.Start,
       render: (row) => {
-        const hash = parseProjectHash(row.sync.projectHash);
-        const title = rowTitle(row.id, titles, previews);
-        // Two lines at most, and a button for the rest. The link is one element, so it carries its own note.
-        const words = <>{title.text}{title.untitled && <span className="sr-only">{UNTITLED_NOTE}</span>}</>;
-        const link = hash ? (
-          <Link href={transcriptHref(hash, row.id)} className="home-session-title focus-mono" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
-            {words}
-          </Link>
-        ) : (
-          <span className="home-session-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{words}</span>
-        );
         // Not published is the ordinary state, so it goes unsaid.
         const ordinary = row.publication.state === SchemaLocalPublicationState.Unpublished && (!row.publication.autoPublish || groupIsAutomatic(row));
         const child = row.depth > 0;
         return (
-          <TranscriptRowTitle
+          <SessionTitle
+            id={row.id}
             harness={row.sync.harness}
-            title={link}
-            titleText={title.text}
+            projectHash={row.sync.projectHash}
+            name={sessionName(titles.get(row.id), previews.get(row.id))}
             status={statusColumn || ordinary ? null : stateOf(row)}
-            id={child ? `session-group-rows:${row.id}` : undefined}
+            domId={child ? familyRowId(row.id) : undefined}
             data-session-id={child ? undefined : row.id}
             data-session-group-child={child ? row.id : undefined}
           />
@@ -344,44 +259,16 @@ export function RootSessionList({
         </span>
       ),
     },
-    {
-      id: HomeColumn.Turns,
-      label: 'turns',
-      align: ColumnAlign.End,
-      numeric: true,
-      unit: (row) => turnsOf(row) === 1 ? 'turn' : 'turns',
-      render: (row) => turnsOf(row).toLocaleString('en-US'),
-    },
-    {
-      id: HomeColumn.Duration,
-      label: 'duration',
-      align: ColumnAlign.End,
-      numeric: true,
-      unit: (row) => durationOf(row) === null ? null : '',
-      render: (row) => durationOf(row) ?? NOT_RECORDED,
-    },
-    {
-      id: HomeColumn.When,
-      label: 'when',
-      align: ColumnAlign.End,
-      numeric: true,
-      unit: (row) => whenOf(row) === null ? null : '',
-      render: (row) => whenOf(row) ?? NOT_RECORDED,
-    },
+    FIGURES.Turns,
+    FIGURES.Duration,
+    FIGURES.When,
     {
       id: HomeColumn.State,
       label: 'status',
       align: ColumnAlign.Start,
       render: (row) => stateOf(row),
     },
-    {
-      id: HomeColumn.Tokens,
-      label: 'tokens',
-      align: ColumnAlign.End,
-      numeric: true,
-      unit: (row) => tokensOf(row) === null ? null : 'tokens',
-      render: (row) => tokensOf(row) ?? NOT_RECORDED,
-    },
+    FIGURES.Tokens,
   ], [titles, previews, audience, automatic, statusColumn]);
 
   // The group header already names the project, so its column shows only when
