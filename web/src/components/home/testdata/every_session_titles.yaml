@@ -1,6 +1,7 @@
 # The names "every session" gives, mounted: the sessions come from the channel,
 # and their stored titles from the pages of the grouped list. `pages` is what
-# each page answers, by session id; a page that is missing here fails. reads:
+# each page answers, by session id, and each answer carries the next page's
+# sessions too; a page that is missing here fails. reads:
 # the pages asked for before anything is typed. search: what is typed, the rows
 # left, and the pages asked for by then.
 requiredNames:
@@ -8,6 +9,7 @@ requiredNames:
   - a shortened first message
   - neither
   - the titles cannot be read
+  - a title among the items after the page
   - a search reads the later pages
   - a titled session is found by its first message
 cases:
@@ -31,12 +33,17 @@ cases:
     pages: []
     names: [why does the export take four minutes…]
     reads: [1]
+  - name: a title among the items after the page
+    sessions: [{id: aaaa1111-export, preview: hello}]
+    pages: [{}, {aaaa1111-export: Find out why the export takes four minutes}]
+    names: [Find out why the export takes four minutes]
+    reads: [1]
   - name: a search reads the later pages
     sessions: [{id: aaaa1111-export, preview: hello}, {id: bbbb2222-valve, preview: can you help}]
-    pages: [{aaaa1111-export: Find out why the export takes four minutes}, {bbbb2222-valve: Rename valve to zone}]
+    pages: [{aaaa1111-export: Find out why the export takes four minutes}, {cccc3333-other: Bump the lockfile}, {bbbb2222-valve: Rename valve to zone}]
     names: [Find out why the export takes four minutes, can you help]
     reads: [1]
-    search: {query: valve, names: [Rename valve to zone], reads: [1, 2]}
+    search: {query: valve, names: [Rename valve to zone], reads: [1, 2, 3]}
   - name: a titled session is found by its first message
     sessions: [{id: aaaa1111-export, preview: why does the export take four minutes…}, {id: bbbb2222-valve, preview: can you help}]
     pages: [{aaaa1111-export: Speed up the nightly job}]

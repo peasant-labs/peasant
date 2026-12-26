@@ -38,9 +38,10 @@ function mount(entry: Case): number[] {
     reads.push(page);
     const titles = entry.pages[page - 1];
     if (!titles) return Response.json({ error: 'the store is locked by another process' }, { status: 500 });
+    const items = (of: Record<string, string> = {}) => Object.entries(of).map(([id, title]) => ({ kind: 'transcript', transcript: { session: summary({ id }, 0), title } }));
     return Response.json({
-      items: Object.entries(titles).map(([id, title]) => ({ kind: 'transcript', transcript: { session: summary({ id }, 0), title } })),
-      nextItems: [], page, perPage: PageSize.P100, total: (entry.pages.length - 1) * PageSize.P100 + 1, revision: '1',
+      items: items(titles),
+      nextItems: items(entry.pages[page]), page, perPage: PageSize.P100, total: (entry.pages.length - 1) * PageSize.P100 + 1, revision: '1',
       ordinarySessionTotal: entry.sessions.length, helperThreadTotal: 0,
     });
   }));

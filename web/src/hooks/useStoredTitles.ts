@@ -7,10 +7,12 @@ const NO_TITLES: ReadonlyMap<string, string> = new Map();
 
 /**
  * The stored titles of the newest sessions, by session id, read from the
- * grouped list: the sessions channel carries no title. One page covers the rows
- * a complete list mounts at first. `everything` reads the pages after it, one
- * at a time, so a search finds a title on any of them. Once every page is read,
- * a new revision reads the first page only: a new session appears there.
+ * grouped list: the sessions channel carries no title. One read answers with a
+ * page and the items after it. Together they cover the rows a complete list
+ * draws, also when helper groups without a parent take places on the page.
+ * `everything` reads the later pages, one at a time, so a search finds a title
+ * on any of them. Once every page is read, a new revision reads the first page
+ * only: a new session appears there.
  *
  * A session without a stored title is absent, and so is a helper session, which
  * the grouped list folds under its parent. After a failed read the rest stay
@@ -28,7 +30,7 @@ export function useStoredTitles(revision: unknown, everything: boolean): Readonl
         const page = done.current.pages + 1;
         const answer = await fetchGroupedLocalSessions({}, { page, perPage: PageSize.P100 });
         if (!active) return;
-        const found = answer.items.flatMap(({ transcript }): [string, string][] => {
+        const found = [...answer.items, ...answer.nextItems].flatMap(({ transcript }): [string, string][] => {
           const title = cleanSessionTitle(transcript?.title ?? '');
           return transcript && title ? [[transcript.session.id, title]] : [];
         });
