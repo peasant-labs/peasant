@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.44.0] - 2026-12-26
+
+- show a change on one page (#1546)
+
 ## [0.43.1] - 2026-12-26
 
 - count hidden details one way in every publish step (#1540)
