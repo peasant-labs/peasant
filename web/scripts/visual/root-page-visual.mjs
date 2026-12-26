@@ -69,8 +69,8 @@ const SHIPPED_SHELL_ITEMS = shippedItems(SHELL_MANIFEST)
 // name live in the app chunk, the strip and publish-state classes in fairtrade's.
 const FEATURE_GROUPS = [
   { label: 'root page', signatures: ['data-root-session-list', 'data-home-bounded'] },
-  { label: 'recursive session family', signatures: ['data-session-group-child', 'session-group-rows:', ' * (var(--ic-md) + var(--sp-3)))'] },
-  { label: 'one-line session rows', signatures: ['home-session-more', 'libt-one-line'] },
+  { label: 'recursive session family', signatures: ['data-session-group-child', 'session-group-rows:'] },
+  { label: 'one-line session rows', signatures: ['home-session-more', 'home-session-note'] },
   { label: 'fairtrade publish state', signatures: ['pub-state-text'] },
 ]
 // Copy only the removed saved-selection browsing states carried. The public
@@ -534,7 +534,7 @@ async function probeChildAlignment(page, id, where) {
   if (!probe || !Number.isFinite(probe.chevron) || !(probe.width > 0 && probe.height > 0)
     || !probe.children.length || !probe.children.every((child) => child.child && !child.topLevel && child.sameTable && child.adjacency
       && Number.isFinite(child.left) && child.width > 0 && child.height > 0 && Number.isFinite(child.delta) && Math.abs(child.delta) <= probe.epsilon)) {
-    fail(`root-page-visual.mjs ${where}/${id}: immediate child rows/BrandMark to owning chevron alignment ${JSON.stringify(probe)}; the child rows are missing, detached from the table, out of order, or misaligned; keep the child row's indent equal to a mark and its gap, rebuild this worktree, then rerun visual:root-page`)
+    fail(`root-page-visual.mjs ${where}/${id}: immediate child rows/BrandMark to owning chevron alignment ${JSON.stringify(probe)}; the child rows are missing, detached from the table, out of order, or misaligned; keep the table's rowDepth and the disclosure's inset, rebuild this worktree, then rerun visual:root-page`)
   }
   console.log(`child alignment ${where}/${id} ${JSON.stringify(probe)}`)
 }

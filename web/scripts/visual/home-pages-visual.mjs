@@ -126,6 +126,19 @@ try {
     assert.ok(!subscriptions.some(frame => /"(?:sessions|quality|trends)"/.test(frame)), `Eager subscription: ${subscriptions}`);
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
     assert.equal(await page.locator('[data-root-session-list] [data-session-id]').count(), 25);
+    // The row is one line in the built app too: the harness mark is beside the
+    // title, and on a desktop the figures share the title's line.
+    const line = await page.evaluate(() => {
+      const row = document.querySelector('[data-root-session-list] tr[data-row-kind="row"]');
+      const box = node => { const { left, right, top, bottom } = node.getBoundingClientRect(); return { left, right, top, bottom }; };
+      const mark = row.querySelector('.trow svg');
+      const title = row.querySelector('.trow a');
+      return { mark: box(mark), title: box(title), figure: box(row.querySelector('td:last-child .tnum')), font: getComputedStyle(title).fontFamily };
+    });
+    const middle = box => (box.top + box.bottom) / 2;
+    assert.ok(line.mark.right <= line.title.left && middle(line.mark) > line.title.top && middle(line.mark) < line.title.bottom, `The harness mark must sit beside the title: ${JSON.stringify(line)}`);
+    assert.ok(!/mono/i.test(line.font), `The title must use the body family; computed ${line.font}`);
+    if (viewport.width >= 768) assert.ok(middle(line.figure) > line.title.top && middle(line.figure) < line.title.bottom, `The figures must share the title's line: ${JSON.stringify(line)}`);
     if (viewport.width < 768) {
       // A phone reads the list without scrolling sideways, in the table or the page.
       const scroll = await page.evaluate(() => {

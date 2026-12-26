@@ -2,7 +2,7 @@
 import { LocalPublicationState as SchemaLocalPublicationState, LocalSyncPublicationFilter as SchemaLocalSyncPublicationFilter } from '@peasant-labs/schema';
 
 import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
-import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { useHomeSessions } from '@/hooks/useHomeSessions';
 import { SkeletonList } from '@/lib/skeleton';
 import { IngestTeach } from '@/components/IngestTeach';
@@ -110,11 +110,6 @@ export interface RootSessionListProps {
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: PageSize) => void;
   loading?: boolean;
-}
-
-/** One level is a mark and its gap, so a child's mark sits under its owner's chevron and title. */
-function childIndent({ depth }: SessionListRow): CSSProperties | undefined {
-  return depth === 0 ? undefined : { paddingInlineStart: `calc(${depth} * (var(--ic-md) + var(--sp-3)))` };
 }
 
 /** Counts read "512"; tokens read "1.2k". */
@@ -288,7 +283,7 @@ export function RootSessionList({
     const group = home.children.get(row.id);
     const expanded = expandedGroups.has(row.id);
     return (
-      <div className="home-session-more" style={childIndent(row)}>
+      <div className="home-session-more">
         {teammate && (
           <span className="home-session-note" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
             teammate {teammate.name}, {teammate.team}
@@ -336,7 +331,6 @@ export function RootSessionList({
             id={child ? `session-group-rows:${row.id}` : undefined}
             data-session-id={child ? undefined : row.id}
             data-session-group-child={child ? row.id : undefined}
-            style={childIndent(row)}
           />
         );
       },
@@ -435,6 +429,7 @@ export function RootSessionList({
           onViewStateChange={(next) => onCollapsedChange(next.collapsed)}
           oneLine
           tools={false}
+          rowDepth={(row) => row.depth}
           rowMore={moreOf}
           onPageChange={onPageChange}
           onPageSizeChange={onPageSizeChange}
