@@ -60,7 +60,7 @@ export function AllSessions({ sessions, title, columns, query = '', titles = NO_
   if (ordered.length === 0) return <IngestTeach />;
   return (
     <div className="home-board" data-tour="all-sessions">
-      <p className="session-count" role="status">{words ? `${sessionCount(found.length)} of ${ordered.length.toLocaleString('en-US')}` : sessionCount(ordered.length)}</p>
+      {words && <p className="session-count" role="status">{sessionCount(found.length)} of {ordered.length.toLocaleString('en-US')}</p>}
       {found.length === 0 ? <p className="home-empty">no sessions match &ldquo;{words}&rdquo;.</p> : (
         <SessionTable
           caption={title}

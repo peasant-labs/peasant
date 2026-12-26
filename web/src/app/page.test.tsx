@@ -516,7 +516,6 @@ describe('HomePage — the changes-first picker', () => {
 
       // ... and every session stays reachable from the same menu, a page at a time.
       await showView(HomeShow.Flat);
-      expect(screen.getByText(`${testCase.sessionCount} sessions`)).toBeInTheDocument();
       const flat = () => document.querySelector('[data-tour="all-sessions"]') as HTMLElement;
       expect(flat().querySelectorAll('tbody tr[data-row-kind="row"]')).toHaveLength(testCase.expectedRenderedRows);
 
