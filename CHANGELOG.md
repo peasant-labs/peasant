@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.43.0] - 2026-12-26
+
+- say less in the terminal, and say who can read a push before it is confirmed (#1532)
+
 ## [0.42.2] - 2026-12-26
 
 - fix the clear flaws in lists, search, broken links and setup (#1529)
