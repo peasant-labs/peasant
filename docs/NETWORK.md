@@ -66,6 +66,13 @@ The push payload is a `multipart/form-data` request with two parts:
 | `git.branch` | `"feat/my-feature"` | Medium | May contain feature descriptions. Plain boolean, **default: omitted** |
 | `git.worktree` | `"/home/<USER>/dev/project"` | Medium | Redacted path |
 | `git.tracking` | `"origin/main"` | Low | |
+| `git.commits[].hash` | `"abc123..."` | Medium | Recorded commit hash; sent so Village can associate the transcript with pull requests |
+| `git.commits[].message` | `"fix: correct ..."` | **HIGH** | Commit message first line. **Redacted by pattern** |
+| `git.commits[].authorName` | `"Ada Lovelace"` | Medium | Commit author display name. Redacted by pattern |
+| `git.commits[].authorEmail` | `"ada@example.com"` | **HIGH** | Commit author email. Redacted to `<EMAIL>` at Standard by pattern |
+| `git.commits[].commitTime` | `1740312100000` | Low | Committer date, Unix milliseconds |
+| `git.commits[].authorTime` | `1740312050000` | Low | Author date, Unix milliseconds |
+| `git.commits[].repository` | `"git@github.com:owner/repo.git"` | **HIGH** | Repository remote for a commit recorded in a nested repository; absent when the commit belongs to the session's own remote. Withheld when `gitRemote` is false. Standard `git` userinfo SSH remotes (`git@host:path`, `ssh://git@host/path`) survive Standard redaction; embedded credentials and configured patterns are still redacted |
 | `git.associations[].id` | `"assoc-..."` | Low | Opaque durable ID for one local session-to-observed-commit fact |
 | `git.associations[].observedCommitHash` | `"abc123..."` | Medium | Commit hash observed during the session; sent so Village can validate later association-target annotations |
 | `project.hash` | `"a1b2c3..."` | **HIGH** | Per-installation salted, non-correlatable identifier. **Always sent**, never field-visibility-gated |
@@ -148,6 +155,13 @@ project path sent in this fallback case is redacted to the canonical form
 `project.hash` (a per-installation salted, non-correlatable identifier) is never
 gated by any of these fields — it is always sent so the village can group a single
 user's sessions by project without recovering any plaintext.
+
+`gitRemote: false` also withholds each `git.commits[].repository` while the
+remaining commit fields (`hash`, `message`, `authorName`, `authorEmail`, and the
+timestamps) are still sent; `authorEmail` and pattern-matching text are redacted at
+Standard. Standard `git` userinfo SSH remotes (`git@host:path`, `ssh://git@host/path`)
+survive Standard redaction in `git.commits[].repository`; embedded credentials and
+configured patterns are still redacted.
 
 A field set to `false` produces `null` or empty values in the JSON — it never
 reaches the network.

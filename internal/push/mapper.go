@@ -3,6 +3,9 @@ package push
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+
+	regexp "github.com/wasilibs/go-re2"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -55,6 +58,10 @@ type MapOptions struct {
 	// The tri-state absent-defaults-to-true resolution happens once at the
 	// caller, so this function never has to reason about nil.
 	Fields config.PushFields
+	// CustomPatterns is the configured redaction pattern list. It is applied to
+	// each commit repository before the email-userinfo mask so a configured
+	// pattern spanning the git@ boundary still matches.
+	CustomPatterns []config.CustomPattern
 	// Redactor redacts the ASSEMBLED document before it is returned.
 	//
 	// It is here rather than at the call site because this function is where the
@@ -137,6 +144,7 @@ func mapMetadataWithPolicy(opts MapOptions, limitBytes int) (_ []byte, err error
 			Remote:       conditionalStringPtr(opts.Fields.GitRemote, meta.Git.Remote),
 			Worktree:     meta.Git.Worktree,
 			Tracking:     meta.Git.Tracking,
+			Commits:      publishCommits(meta.Git.Commits, opts.Fields.GitRemote),
 			Associations: append([]schema.PublishedAssociation(nil), opts.Associations...),
 		},
 		Project: projectContextWire(meta, opts.Fields),
@@ -268,6 +276,15 @@ func mapMetadataWithPolicy(opts MapOptions, limitBytes int) (_ []byte, err error
 			SchemaVersion:   req.Identity.SchemaVersion,
 		},
 	}
+	if opts.Redactor != nil {
+		for index := range document.Git.Commits {
+			repository, patternErr := applyCommitRepositoryCustomPatterns(document.Git.Commits[index].Repository, opts.CustomPatterns)
+			if patternErr != nil {
+				return nil, patternErr
+			}
+			document.Git.Commits[index].Repository = maskRepositoryEmailUserinfo(repository)
+		}
+	}
 	result, err := json.Marshal(document)
 	if err != nil {
 		return nil, fmt.Errorf("marshal publish request: %w", err)
@@ -313,6 +330,9 @@ func mapMetadataWithPolicy(opts MapOptions, limitBytes int) (_ []byte, err error
 			}
 			redactedDocument.Entries[index].Extra = restored
 		}
+	}
+	if err := restoreCommitRepositories(&redactedDocument, len(document.Git.Commits)); err != nil {
+		return nil, err
 	}
 	final, err := json.Marshal(redactedDocument)
 	if err != nil {
@@ -390,6 +410,77 @@ func projectWireLabel(meta *ingest.UnifiedMetadata, fields config.PushFields) (l
 		return "", false
 	}
 	return label, true
+}
+
+// applyCommitRepositoryCustomPatterns applies configured redaction patterns to a
+// commit repository before the email-userinfo mask runs. Configured patterns
+// take priority over the built-in email heuristic: a pattern spanning "git@"
+// must still match the repository text, while the masked document redaction
+// then applies credentials, paths, and secrets to whatever remains.
+func applyCommitRepositoryCustomPatterns(repository string, patterns []config.CustomPattern) (string, error) {
+	if repository == "" || len(patterns) == 0 {
+		return repository, nil
+	}
+	userPatterns, err := config.CustomPatternsToUserPatterns(patterns)
+	if err != nil {
+		return "", fmt.Errorf("apply configured redaction patterns to commit repository: %w; no request was created", err)
+	}
+	for _, pattern := range userPatterns {
+		compiled, compileErr := regexp.Compile(pattern.Pattern)
+		if compileErr != nil {
+			return "", fmt.Errorf("compile configured redaction pattern %q while mapping commit repository: %w; no request was created", pattern.ID, compileErr)
+		}
+		repository = compiled.ReplaceAllString(repository, pattern.Replacement)
+	}
+	return repository, nil
+}
+
+// maskRepositoryEmailUserinfo inserts a NUL between the standard git userinfo
+// "git@" and the host while whole-document redaction runs. The Standard email
+// rule otherwise treats the "git@" inside git@host:path and ssh://git@host/path
+// as an email address and rewrites it to <EMAIL>, even though no credential is
+// present and git remote rules are Maximum-only (Maximum is refused). Masking
+// only the false-positive boundary leaves every real redaction rule running:
+// embedded credentials, paths, secrets, and user-configured patterns still
+// rewrite the rest of the value, and a custom pattern matching the host still
+// matches because the host text is intact.
+func maskRepositoryEmailUserinfo(repository string) string {
+	if !strings.HasPrefix(repository, "git@") && !strings.Contains(repository, "://git@") {
+		return repository
+	}
+	return strings.Replace(repository, "git@", "git@\x00", 1)
+}
+
+// restoreCommitRepositories removes the redaction mask and fails closed when
+// redaction changed the commit count, since commit evidence could no longer be
+// matched safely. The assembled value already carries the gitRemote
+// field-visibility gate, so a hidden remote stays empty.
+func restoreCommitRepositories(redacted *publishMirrorDocument, assembledCount int) error {
+	if len(redacted.Git.Commits) != assembledCount {
+		return fmt.Errorf("restore canonical commit repositories after publish-request redaction: commit count changed from %d to %d; no request was created because commit evidence cannot be matched safely; fix the redaction rule and retry", assembledCount, len(redacted.Git.Commits))
+	}
+	for index := range redacted.Git.Commits {
+		redacted.Git.Commits[index].Repository = strings.ReplaceAll(redacted.Git.Commits[index].Repository, "\x00", "")
+	}
+	return nil
+}
+
+// publishCommits copies the recorded commits onto the publish wire. A commit's
+// Repository is a canonical repository remote, so it is withheld when the
+// gitRemote field is hidden; the rest of the commit evidence stays. The slice
+// is copied so the mapped request never aliases the caller's metadata.
+func publishCommits(commits []schema.CommitInfo, includeRepository bool) []schema.CommitInfo {
+	if len(commits) == 0 {
+		return nil
+	}
+	published := make([]schema.CommitInfo, len(commits))
+	copy(published, commits)
+	if !includeRepository {
+		for i := range published {
+			published[i].Repository = ""
+		}
+	}
+	return published
 }
 
 // conditionalStringPtr returns nil if include is false or val is nil.

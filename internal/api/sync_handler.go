@@ -634,8 +634,10 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 		return reviewDocument{}, err
 	}
 	var fields config.PushFieldVisibility
+	var customPatterns []config.CustomPattern
 	if cfg := h.currentConfig(); cfg != nil {
 		fields = cfg.Push.Fields
+		customPatterns = cfg.Redaction.CustomPatterns
 	}
 	// The review scan must see the exact bytes the publish will carry, so it
 	// builds the same envelope through the shared durable-first builder and
@@ -669,7 +671,7 @@ func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr strin
 	if contentErr != nil {
 		return reviewDocument{}, contentErr
 	}
-	metadata, err := push.MapMetadata(push.MapOptions{Meta: &input.Metadata, Metrics: input.Quality, Entries: input.Entries, Associations: input.Associations, Fields: fields.Resolve()})
+	metadata, err := push.MapMetadata(push.MapOptions{Meta: &input.Metadata, Metrics: input.Quality, Entries: input.Entries, Associations: input.Associations, Fields: fields.Resolve(), CustomPatterns: customPatterns})
 	if err != nil {
 		return reviewDocument{}, err
 	}
