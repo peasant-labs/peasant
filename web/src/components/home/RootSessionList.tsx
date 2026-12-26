@@ -291,7 +291,8 @@ export function RootSessionList({
         )}
         <ArtifactIdentityLine role={ArtifactIdentityRole.Owner} identity={owner} className="home-session-note" maskProps={feedbackMaskProps(MaskCategory.TranscriptContent)} />
         {elsewhere && <span className="home-session-note">in <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{displayProject(row.sync.projectName)}</span></span>}
-        {childCount > 0 && <>
+        {/* One item of the stack: the revealed part is often empty, and a gap before nothing shows. */}
+        {childCount > 0 && <div>
           <SessionChildrenGroup parentId={row.id} childIds={children.map(child => child.sync.id)} count={childCount} pendingTarget expanded={expanded} onToggle={() => home.toggle(row.id)} />
           <div id={`home-children-${row.id}`} aria-owns={expanded ? children.map(child => `session-group-rows:${child.sync.id}`).join(' ') || undefined : undefined}>
             {expanded && <div className="flex items-center gap-2" role="status">
@@ -300,7 +301,7 @@ export function RootSessionList({
               {(group?.pages.at(-1)?.nextItems.length ?? 0) > 0 && <Button variant="secondary" size="sm" disabled={group?.loading} onClick={() => home.more(row.id)}>load more subagents</Button>}
             </div>}
           </div>
-        </>}
+        </div>}
       </div>
     );
   };
@@ -383,7 +384,7 @@ export function RootSessionList({
       unit: (row) => tokensOf(row) === null ? null : 'tokens',
       render: (row) => tokensOf(row) ?? NOT_RECORDED,
     },
-  ], [titles, previews, audience, statusColumn]);
+  ], [titles, previews, audience, automatic, statusColumn]);
 
   // The group header already names the project, so its column shows only when
   // nothing groups the rows.

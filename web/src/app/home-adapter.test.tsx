@@ -8,14 +8,15 @@ import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requir
 import { HomeGroupBy, ALL_HOME_COLUMNS } from '@/components/home/homeColumns';
 import { RootSessionList } from '@/components/home/RootSessionList';
 import { AllSessions } from '@/components/sessions/AllSessions';
-import type { RootSessionRow } from '@/lib/home/publishState';
+import { PUBLISH_FILTER_LABELS, type RootSessionRow } from '@/lib/home/publishState';
 import type { useHomeSessions } from '@/hooks/useHomeSessions';
 
 // The Home adapters mount Fairtrade's shared table. This fixture names the
 // surfaces and the retired local markers, and the test proves both the rendered
 // body and the adapter sources.
 
-vi.mock('@/hooks/usePublicationAudience', () => ({ usePublicationAudience: () => new Map() }));
+const NO_AUDIENCE = vi.hoisted(() => new Map());
+vi.mock('@/hooks/usePublicationAudience', () => ({ usePublicationAudience: () => NO_AUDIENCE }));
 
 type Surface = 'sessions' | 'flat';
 interface AdapterCase {
@@ -53,7 +54,7 @@ if (requiredNames.length !== names.length || requiredNames.some((name) => !names
   throw new Error('home adapter case names do not match their required names');
 }
 
-function sessionRow(id: string): RootSessionRow {
+function sessionRow(id: string, autoPublish = false): RootSessionRow {
   return {
     sync: {
       id,
@@ -69,14 +70,18 @@ function sessionRow(id: string): RootSessionRow {
       syncStatus: 'new',
       previouslyPushed: false,
     },
-    publication: { sessionId: id, state: 'unpublished', autoPublish: false, outsideSelection: false },
+    publication: { sessionId: id, state: 'unpublished', autoPublish, outsideSelection: false },
   } as unknown as RootSessionRow;
 }
 
-function HomeAdapter() {
-  const rows = [sessionRow('root-1'), sessionRow('root-2')];
+const ROWS = [sessionRow('root-1'), sessionRow('root-2')];
+const NO_TITLES = new Map();
+const VIEW = { groupBy: HomeGroupBy.Project, visibleColumns: ALL_HOME_COLUMNS, collapsed: [] };
+const CLOSED: ReadonlySet<string> = new Set();
+
+function HomeAdapter({ rows = ROWS, childGroups, expanded = CLOSED }: { rows?: RootSessionRow[]; childGroups?: ReadonlyMap<string, RootSessionRow[]>; expanded?: ReadonlySet<string> }) {
   const home = {
-    expanded: new Set<string>(),
+    expanded,
     loading: false,
     children: new Map(),
     rootPage: { items: rows, nextItems: [], page: 1, perPage: PageSize.P25, total: rows.length, revision: '0' },
@@ -88,14 +93,15 @@ function HomeAdapter() {
   return (
     <RootSessionList
       rows={rows}
-      titles={new Map()}
-      previews={new Map()}
+      childGroups={childGroups}
+      titles={NO_TITLES}
+      previews={NO_TITLES}
       home={home}
       filter="all"
       page={1}
       pageSize={PageSize.P25}
       total={rows.length}
-      viewState={{ groupBy: HomeGroupBy.Project, visibleColumns: ALL_HOME_COLUMNS, collapsed: [] }}
+      viewState={VIEW}
       onCollapsedChange={() => {}}
       onPageChange={() => {}}
       onPageSizeChange={() => {}}
@@ -118,6 +124,20 @@ describe('home adapters mount the shared table', () => {
       }
     });
   }
+
+  it('a row says its own status again when its project stops saying it for every session', () => {
+    const rows = [sessionRow('root-1', true)];
+    const childGroups = new Map([['root-1', [sessionRow('child-1')]]]);
+    const { container, rerender } = render(<HomeAdapter rows={rows} childGroups={childGroups} />);
+    const said = () => ({
+      project: container.querySelector('[data-row-kind="group"]')?.textContent?.includes(PUBLISH_FILTER_LABELS.auto),
+      row: container.querySelector('[data-row-key="root-1"]')?.textContent?.includes(PUBLISH_FILTER_LABELS.auto),
+    });
+    expect(said()).toEqual({ project: true, row: false });
+    // Only the opened subagent changes: it doesn't publish on its own, so the project no longer speaks for all.
+    rerender(<HomeAdapter rows={rows} childGroups={childGroups} expanded={new Set(['root-1'])} />);
+    expect(said()).toEqual({ project: false, row: true });
+  });
 
   it('says the harness of a session the way the row shows it', () => {
     render(<AllSessions sessions={[{ id: 'flat-1', harness: 'claude-code', startTime: '2026-10-15T10:00:00Z', durationMins: 1, toolCallCount: 0, totalTokens: 10, turnCount: 2, project: 'fixture-project', projectHash: 'a'.repeat(64) } as never]} />);
