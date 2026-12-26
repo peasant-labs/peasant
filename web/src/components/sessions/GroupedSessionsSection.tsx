@@ -31,6 +31,7 @@ import { GroupedItemCell, itemKey, itemProjectKeys, type GroupedSelection } from
 import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 import { hasTokenCount, NotRecorded } from '@/lib/sessions/columns';
+import { helperThreadCount } from '@/lib/sessions/helperThreadWords';
 import { ServerText } from '@/components/ServerText';
 
 export interface GroupedSessionsSectionProps {
@@ -271,7 +272,7 @@ export function GroupedSessionsSection({
             {payload.ordinarySessionTotal.toLocaleString()} session
             {payload.ordinarySessionTotal !== 1 ? 's' : ''}
             {payload.helperThreadTotal > 0
-              ? ` · ${payload.helperThreadTotal.toLocaleString()} helper thread${payload.helperThreadTotal !== 1 ? 's' : ''}`
+              ? ` · ${helperThreadCount(payload.helperThreadTotal)}`
               : ''}
           </span>
         </div>

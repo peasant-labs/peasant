@@ -1,5 +1,6 @@
 import { LocalSyncPublicationFilter as SchemaLocalSyncPublicationFilter } from '@peasant-labs/schema';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
+import { HelperThreadWord } from '@/lib/sessions/helperThreadWords';
 import {
   isPageSize,
   newProjectHash,
@@ -27,7 +28,7 @@ import {
 export const BrowseView = Object.freeze({
   Sessions: closed('sessions', 'sessions'),
   Projects: closed('projects', 'project'),
-  Grouped: closed('grouped', 'helper threads'),
+  Grouped: closed('grouped', HelperThreadWord.Many),
   Flat: closed('flat', 'every session'),
 } as const);
 export type BrowseView = (typeof BrowseView)[keyof typeof BrowseView];
@@ -55,8 +56,8 @@ export const HomeShow = Object.freeze({
   ByProject: closed('by-project', 'sessions, by project'),
   Newest: closed('newest', 'sessions, newest first'),
   Projects: closed('projects', 'projects'),
-  Grouped: closed('grouped', 'sessions with helper threads'),
-  Flat: closed('flat', 'every session and subagent'),
+  Grouped: closed('grouped', `sessions with ${HelperThreadWord.Many}`),
+  Flat: closed('flat', `every session and ${HelperThreadWord.One}`),
 } as const);
 export type HomeShow = (typeof HomeShow)[keyof typeof HomeShow];
 

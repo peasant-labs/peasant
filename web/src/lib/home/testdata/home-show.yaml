@@ -5,10 +5,10 @@ requiredNames:
   - sessions, newest first
   - projects
   - sessions with helper threads
-  - every session and subagent
+  - every session and helper thread
 cases:
   - {name: "sessions, by project", wire: by-project, search: ""}
   - {name: "sessions, newest first", wire: newest, search: groupBy=none}
   - {name: projects, wire: projects, search: browse=projects}
   - {name: sessions with helper threads, wire: grouped, search: browse=grouped}
-  - {name: every session and subagent, wire: flat, search: browse=flat}
+  - {name: every session and helper thread, wire: flat, search: browse=flat}
