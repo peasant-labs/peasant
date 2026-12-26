@@ -4,13 +4,23 @@ import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { CANCELS_CHANNEL, JOBS_POLL_MS, PublishJobsProvider, usePublishJobs, type CancelNotice } from '@/contexts/PublishJobsContext';
 import { MAX_OPEN_PUBLISHES, PublishProvider, usePublishState } from '@/contexts/PublishContext';
 import { PublishJobsDock } from '@/components/share/PublishJobsDock';
+import { buildGroupedSyncResponse } from '@/app/share/testdata/grouped-sync';
+import { loadNamedCases } from '@/test/namedCases';
 
 const SESSION = 'sess-1';
 const TITLE = 'Fix the ledger rounding';
+const SUMMARY = { id: SESSION, harness: 'claude-code', startTime: '2026-02-24T09:00:00Z', durationMins: 1, totalTokens: 1, turnCount: 1, toolCallCount: 0 };
+const PROJECT = 'a'.repeat(64);
+
+interface NameCase { name: string; preview: string; titles: Record<string, string> | null; shown: string }
+const nameCases = loadNamedCases<NameCase>('src/components/share/testdata/publish_job_names.yaml');
 
 /** The parts of the peasant server the list reads. A test moves it; the page only asks. */
 class Server {
   jobs: object[] = [];
+  preview = TITLE;
+  /** The stored titles the project's list carries, or null when it cannot be read. */
+  titles: Record<string, string> | null = {};
   published = false;
   down = false;
   stops: string[] = [];
@@ -21,7 +31,7 @@ class Server {
   reads = 0;
 
   readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const { pathname } = new URL(String(input), 'http://jobs.test');
+    const { pathname, searchParams } = new URL(String(input), 'http://jobs.test');
     if (this.down) throw new TypeError('connection refused');
     switch (pathname) {
       case LocalRoute.ListSyncJobs.path(): this.reads += 1; return Response.json({ jobs: this.jobs });
@@ -29,7 +39,12 @@ class Server {
         expect(init?.method).toBe('DELETE');
         this.stops.push(SESSION);
         return this.onStop();
-      case LocalRoute.GetSessionSummariesByID.path(): return Response.json({ sessions: [{ id: SESSION, harness: 'claude-code', startTime: '2026-02-24T09:00:00Z', durationMins: 1, totalTokens: 1, turnCount: 1, toolCallCount: 0, preview: TITLE, projectHash: 'a'.repeat(64) }] });
+      case LocalRoute.GetSessionSummariesByID.path(): return Response.json({ sessions: [{ ...SUMMARY, preview: this.preview, projectHash: PROJECT }] });
+      case LocalRoute.ListSessions.path():
+        expect(searchParams.get('project')).toBe(PROJECT);
+        return this.titles === null
+          ? Response.json({ error: 'the store is locked by another process' }, { status: 500 })
+          : Response.json(buildGroupedSyncResponse([{ ...SUMMARY, projectHash: PROJECT, title: this.titles[SESSION] }]));
       case LocalRoute.ListPublications.path(): return Response.json({ publications: [{ sessionId: SESSION, autoPublish: false, outsideSelection: false, ...(this.published ? { state: 'published', publishedAt: '2026-02-24T10:00:00Z', transcriptId: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000001', transcriptUrl: 'https://online.example.test/t1' } : { state: 'unpublished' }) }] });
       case LocalRoute.PushSyncSessions.path(): return new Promise((resolve) => {
         this.answerPush = () => resolve(Response.json({ new: 0, updated: 0, skipped: 0, errors: 0, sessions: [{ sessionId: SESSION, status: this.status }] }));
@@ -85,6 +100,18 @@ describe('the list of running publishes', () => {
     await press(within(row()).getAllByRole('button').at(-1)!);
     expect(dock()).toBeNull();
   });
+
+  for (const { name, preview, titles, shown } of nameCases) {
+    it(`calls the session by its name: ${name}`, async () => {
+      server.preview = preview;
+      server.titles = titles;
+      server.jobs = [{ sessionId: SESSION, step: 'uploading' }];
+      open();
+      await tick(0);
+      await press(toggle());
+      expect(within(row()).getByRole('link')).toHaveTextContent(new RegExp(`^${shown}$`));
+    });
+  }
 
   it('lists a publish this page starts, and asks for nothing before that', async () => {
     open();

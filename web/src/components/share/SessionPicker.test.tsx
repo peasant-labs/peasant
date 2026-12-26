@@ -23,7 +23,7 @@ interface PickerFixture {
   };
   chooser: {
     requiredNames: string[];
-    sessions: { id: string; project: string; provider: ShareHierarchySession['provider']; status: ShareHierarchySession['shareStatus']; turns: number; preview: string }[];
+    sessions: { id: string; project: string; provider: ShareHierarchySession['provider']; status: ShareHierarchySession['shareStatus']; turns: number; title?: string; preview: string }[];
     labels: Record<string, { turns: string; status: string }>;
     cases: { name: string; search?: string; status?: string; listed: string[] }[];
   };
@@ -92,7 +92,7 @@ describe('the publish chooser list', () => {
   const sessions: ShareHierarchySession[] = chooser.sessions.map((row) => ({
     id: row.id, provider: row.provider, projectName: row.project, projectHash: `hash-${row.project}`, hostSlug: 'fixture-host',
     startTime: '2026-08-12T00:00:00Z', durationMins: 1, totalTokens: 100, conversationTurns: row.turns, model: 'fixture-model',
-    shareStatus: row.status, preview: row.preview, locationLabel: 'workspace', repositoryLocationId: `location-${row.project}`, branch: 'main',
+    shareStatus: row.status, title: row.title, preview: row.preview, locationLabel: 'workspace', repositoryLocationId: `location-${row.project}`, branch: 'main',
   }));
   const listed = () => screen.queryAllByRole('checkbox', { name: SessionPickerLabels.AnySession }).map((box) => box.getAttribute('aria-label')!.replace(SessionPickerLabels.AnySession, ''));
 

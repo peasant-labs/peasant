@@ -59,7 +59,6 @@ import { loadSettingsResponse } from '@/test/fixtures/settings';
 import { strikeMountedWebFixture } from '@/test/fixtures/strikeMountedWeb';
 import { GRAPH, makeCommitRef, makeSession as makeMapSession, makeTask, NODE_DETAIL, PROJECT_HASH as MAP_PROJECT_HASH, REVIEW, TASKS } from '@/app/map/lib/test-fixtures';
 import { CHANGE_DETAIL_PAYLOAD, REVIEW_LIST_PAYLOAD } from '@/app/review/[[...segments]]/test-fixtures';
-import type { SessionPullRequest } from '@/lib/api/session-extras';
 import type { LocalSessionListItem } from '@/lib/api/grouped';
 
 // -- External environment / transport mocks (never mock subjects under test) --
@@ -196,7 +195,6 @@ import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { NodeRail, ProjectRail } from '@/app/map/[[...segments]]/MapRail';
 import { ReviewSurface } from '@/app/review/[[...segments]]/ReviewSurface';
 import { SessionDetailV2 } from '@/components/session-detail/v2/SessionDetailV2';
-import { DetectedPullRequests } from '@/components/session-detail/v2/panels/DetectedPullRequests';
 import { ChangeGraph } from '@/app/review/[[...segments]]/ChangeGraph';
 import { DiffView as ReviewDiffView } from '@/app/review/[[...segments]]/DiffView';
 import { ChangeDetail as LegacyChangeDetail } from '@/app/review/[[...segments]]/ChangeDetail';
@@ -889,6 +887,38 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
+  'share-session-picker-stored-title': async (c) => {
+    render(
+      <SessionPicker
+        sessions={[
+          {
+            id: 'share-sess-1',
+            provider: Harness.ClaudeCode,
+            projectName: 'alpha-project',
+            projectHash: ALPHA_HASH,
+            hostSlug: 'local',
+            startTime: '2026-08-12T00:00:00Z',
+            durationMins: 5,
+            totalTokens: 1200,
+            conversationTurns: 3,
+            model: 'claude',
+            shareStatus: 'new',
+            title: c.expectedText,
+            preview: '',
+            locationLabel: 'workspace',
+            repositoryLocationId: 'loc-1',
+            branch: 'main',
+          },
+        ]}
+        selectedIds={new Set()}
+        onSelectionChange={() => {}}
+        onNext={() => {}}
+        onFooterActionsChange={() => {}}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
   'share-session-picker-location': async (c) => {
     const { container } = render(
       <SessionPicker
@@ -1042,6 +1072,31 @@ const RENDERERS: Record<string, MountRenderer> = {
           model: 'claude',
           shareStatus: 'new',
           preview: c.expectedText,
+        }]}
+        selectedIds={new Set(['push-sess-1'])}
+        onFooterActionsChange={() => {}}
+      />,
+    );
+    return screen.getByText(c.expectedText);
+  },
+
+  'share-push-step-stored-title': async (c) => {
+    render(
+      <PushStep
+        sessions={[{
+          id: 'push-sess-1',
+          provider: Harness.ClaudeCode,
+          projectName: 'alpha-project',
+          projectHash: ALPHA_HASH,
+          hostSlug: 'local',
+          startTime: '2026-08-12T00:00:00Z',
+          durationMins: 5,
+          totalTokens: 1200,
+          conversationTurns: 3,
+          model: 'claude',
+          shareStatus: 'new',
+          title: c.expectedText,
+          preview: '',
         }]}
         selectedIds={new Set(['push-sess-1'])}
         onFooterActionsChange={() => {}}
@@ -2435,20 +2490,6 @@ const RENDERERS: Record<string, MountRenderer> = {
       </PublishProvider>,
     );
     return screen.findByText(c.expectedText);
-  },
-
-  'session-detail-detected-prs': async (c) => {
-    const prs: SessionPullRequest[] = [
-      {
-        owner: 'storytold',
-        repo: 'photocraft',
-        number: 42,
-        url: 'https://github.com/storytold/photocraft/pull/42',
-        source: 'gh_pr_create',
-      },
-    ];
-    render(<DetectedPullRequests pullRequests={prs} />);
-    return screen.getByText((text) => text.includes(c.expectedText));
   },
 
   'review-change-graph-dormant': async (c) => {

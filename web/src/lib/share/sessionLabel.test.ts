@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { sessionDay, sessionPreviewTitle } from './sessionLabel';
+import { sessionDay, sessionTitle, titleHoldsWords } from './sessionLabel';
 
-interface Case { name: string; preview: string; id: string; title: string; startTime?: string; day?: string }
+interface Case { name: string; stored?: string; preview: string; id: string; title: string; words?: false; startTime?: string; day?: string }
 const fixture = parse(readFileSync(resolve(process.cwd(), 'src/lib/share/testdata/session-labels.yaml'), 'utf8')) as { requiredNames: string[]; cases: Case[] };
 
 describe('session labels', () => {
@@ -13,7 +13,9 @@ describe('session labels', () => {
   });
   for (const row of fixture.cases) {
     it(row.name, () => {
-      expect(sessionPreviewTitle(row.preview, row.id)).toBe(row.title);
+      const session = { id: row.id, title: row.stored, preview: row.preview };
+      expect(sessionTitle(session)).toBe(row.title);
+      expect(titleHoldsWords(session)).toBe(row.words ?? true);
       if (row.startTime) expect(sessionDay(row.startTime)).toBe(row.day);
     });
   }

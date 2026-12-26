@@ -17,7 +17,7 @@ import * as useMockConfig from '@/hooks/useMockConfig';
 vi.mock('@/hooks/useMockConfig');
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
 
-type SessionRow = Record<'id' | 'harness' | 'project' | 'projectHash' | 'startTime' | 'preview' | 'shareStatus', string> & Record<'durationMins' | 'totalTokens' | 'turnCount' | 'toolCallCount', number>;
+type SessionRow = Record<'id' | 'harness' | 'project' | 'projectHash' | 'startTime' | 'preview' | 'shareStatus', string> & Record<'durationMins' | 'totalTokens' | 'turnCount' | 'toolCallCount', number> & { title?: string };
 type DiscoveryRow = Record<'sessionId' | 'locationLabel' | 'repositoryLocationId' | 'branch' | 'selectionStatus', string>;
 interface InvalidCase { name: string; operation: 'remove' | 'duplicate' | 'malformed' | 'unknown-status'; sessionId: string }
 interface Fixture { sessions: SessionRow[]; items: DiscoveryRow[]; invalidCases: InvalidCase[] }
@@ -52,6 +52,7 @@ function groupedSyncPayload() {
     project: session.project,
     projectHash: session.projectHash,
     preview: session.preview,
+    title: session.title,
     syncStatus: syncStatusFor(session.shareStatus),
   })));
 }
@@ -161,6 +162,15 @@ describe('mounted Share production boundary', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(LocalRoute.PushSyncSessions.path()), expect.objectContaining({ body: JSON.stringify({ sessionIds: ['sess-new', 'sess-updated', 'sess-repo-main', 'sess-repo-feature'], redactionLevel: 'standard' }) })));
     expect(await screen.findByRole('heading', { name: '4 published' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: PushStepLabels.OpenOnline })).toHaveAttribute('href', 'https://village.peasantlabs.org');
+  });
+
+  it('names each session by its stored title, else its first message, in the case it was written', async () => {
+    installFetch();
+    render(<PublishProvider><ShareWizardClient /></PublishProvider>);
+    for (const session of fixture.sessions) {
+      const box = await screen.findByRole('checkbox', { name: `select session ${session.id}` });
+      expect(box.closest('.share-session')!.querySelector('.share-session-title')).toHaveTextContent(new RegExp(`^${session.title ?? session.preview}$`));
+    }
   });
 
   it.each(fixture.invalidCases)('fails closed for $name discovery metadata', async ({ operation, sessionId }) => {

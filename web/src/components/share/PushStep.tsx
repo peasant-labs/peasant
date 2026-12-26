@@ -11,7 +11,7 @@ import { pushHeadline, pushRowResult, readerLine, restLine, type PushRowResult }
 import { redactionCacheKey, unreadPartsOf, type RedactionCache } from '@/lib/share/redactionScan';
 import { hiddenDetails } from '@/lib/share/hiddenDetails';
 import { unreadPartsLine } from '@/lib/share/unreadParts';
-import { sessionPreviewTitle } from '@/lib/share/sessionLabel';
+import { sessionTitle, titleHoldsWords } from '@/lib/share/sessionLabel';
 import { SLOW_AFTER_MS, timeSoFar } from '@/lib/share/checkingStage';
 import type { ShareSession } from '@/lib/share/types';
 import { DEFAULT_REDACTION_LEVEL, type SelectableRedactionLevel } from '@/lib/share/redactions';
@@ -123,13 +123,13 @@ function SentRow({ session, hidden, result }: { session: ShareSession; hidden: n
     <li className="share-send-row">
       <ProviderIcon harness={session.provider} accent />
       <div className="share-send-name">
-        <span className="share-send-title" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.preview?.trim()))}>{sessionPreviewTitle(session.preview, session.id)}</span>
+        <span className="share-send-title" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, titleHoldsWords(session))}>{sessionTitle(session)}</span>
         {result?.notes.map((note) => <p key={note} className="share-send-note" data-state={result.state.wire}>{note}</p>)}
       </div>
       {result && Icon
         ? <span className="share-send-state" data-state={result.state.wire}>
           <Icon aria-hidden="true" />{result.state.label}
-          {result.url && <a href={result.url} target="_blank" rel="noopener noreferrer" aria-label={`open ${sessionPreviewTitle(session.preview, session.id)} on peasant online`}><ExternalLink aria-hidden="true" /></a>}
+          {result.url && <a href={result.url} target="_blank" rel="noopener noreferrer" aria-label={`open ${sessionTitle(session)} on peasant online`}><ExternalLink aria-hidden="true" /></a>}
         </span>
         : hidden !== undefined && <span className="share-send-state tabular-nums">{hiddenDetails(hidden)}</span>}
     </li>

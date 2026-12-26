@@ -1,0 +1,19 @@
+# What the list of running publishes calls a session. `titles` is what the
+# project's list answers, by session id; null is a list that could not be read.
+cases:
+  - name: a stored title keeps its small first letter
+    preview: The page overflows on my phone.
+    titles: {sess-1: iPhone layout breaks at 390}
+    shown: iPhone layout breaks at 390
+  - name: no stored title
+    preview: fix the ledger rounding
+    titles: {}
+    shown: fix the ledger rounding
+  - name: the titles cannot be read
+    preview: fix the ledger rounding
+    titles: null
+    shown: fix the ledger rounding
+  - name: neither
+    preview: ''
+    titles: {}
+    shown: sess-1

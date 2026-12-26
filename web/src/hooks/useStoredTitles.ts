@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { cleanSessionTitle } from '@peasant-labs/fairtrade/ui';
 import { PageSize } from '@peasant-labs/schema';
 import { fetchGroupedLocalSessions } from '@/lib/api/grouped';
+import { storedTitlesIn } from '@/lib/sessionName';
 
 const NO_TITLES: ReadonlyMap<string, string> = new Map();
 
@@ -30,10 +30,7 @@ export function useStoredTitles(revision: unknown, everything: boolean): Readonl
         const page = done.current.pages + 1;
         const answer = await fetchGroupedLocalSessions({}, { page, perPage: PageSize.P100 });
         if (!active) return;
-        const found = [...answer.items, ...answer.nextItems].flatMap(({ transcript }): [string, string][] => {
-          const title = cleanSessionTitle(transcript?.title ?? '');
-          return transcript && title ? [[transcript.session.id, title]] : [];
-        });
+        const found = storedTitlesIn([...answer.items, ...answer.nextItems]);
         setTitles((known) => new Map([...known, ...found]));
         const last = answer.items.length === 0 || page * PageSize.P100 >= answer.total;
         done.current = { revision, pages: page, all: done.current.all || last };

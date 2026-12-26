@@ -1,15 +1,16 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { SyncJobStep, zSessionsPayload, type LocalPublication, type SyncJob, type SyncPushResponse, type SyncPushSessionResult } from '@peasant-labs/schema';
+import { PageSize, SyncJobStep, zSessionsPayload, type LocalPublication, type SyncJob, type SyncPushResponse, type SyncPushSessionResult } from '@peasant-labs/schema';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
-import { summarizePrompt } from '@peasant-labs/fairtrade/ui';
 import { fetchPublications } from '@/lib/api/publications';
 import { fetchSyncJobs, stopSyncJob } from '@/lib/api/syncJobs';
 import { decodeLocalAnswer, localRefusal, readLocalAnswer } from '@/lib/api/validated-local';
-import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
+import { parseProjectHash, transcriptHref, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { endedView, runningView, type PublishJobView } from '@/lib/share/publishJobs';
 import { shortSessionId } from '@/lib/share/sessionLabel';
+import { sessionName, storedTitlesIn } from '@/lib/sessionName';
+import { fetchGroupedLocalSessions } from '@/lib/api/grouped';
 
 /** How often the running publishes are read while there is one. */
 export const JOBS_POLL_MS = 1_000;
@@ -85,15 +86,29 @@ async function readPublication(sessionId: string): Promise<LocalPublication | nu
   return (await fetchPublications([sessionId]).catch(() => []))[0] ?? null;
 }
 
+/**
+ * The stored titles of the newest sessions of these projects: the read that
+ * finds a session by its id carries none. An older session, and one whose list
+ * could not be read, goes by its first message.
+ */
+async function readStoredTitles(projects: ReadonlySet<ProjectHash>): Promise<ReadonlyMap<string, string>> {
+  const lists = await Promise.all([...projects].map((projectHash) => (
+    fetchGroupedLocalSessions({ projectHash }, { page: 1, perPage: PageSize.P100 }).then(({ items }) => storedTitlesIn(items), () => [])
+  )));
+  return new Map(lists.flat());
+}
+
 async function readNames(ids: readonly string[]): Promise<Map<string, { title: string; href?: string }>> {
   const path = `${LocalRoute.GetSessionSummariesByID.path()}?${new URLSearchParams({ ids: ids.join(',') })}`;
   const answer = await readLocalAnswer(path);
   if (!answer.ok) throw localRefusal(LocalRoute.GetSessionSummariesByID.path(), answer);
   const { sessions } = decodeLocalAnswer(LocalRoute.GetSessionSummariesByID.path(), answer, zSessionsPayload);
+  const projects = new Set((sessions ?? []).flatMap((session) => parseProjectHash(session.projectHash) ?? []));
+  const titles = await readStoredTitles(projects);
   return new Map((sessions ?? []).map((session) => {
     const project = parseProjectHash(session.projectHash);
     return [session.id, {
-      title: summarizePrompt(session.preview ?? '') || shortSessionId(session.id),
+      title: sessionName(titles.get(session.id), session.preview)?.text ?? shortSessionId(session.id),
       ...(project ? { href: transcriptHref(project, session.id) } : {}),
     }];
   }));
