@@ -135,15 +135,6 @@ const ProjectColumn = Object.freeze({
 } as const);
 type ProjectColumn = (typeof ProjectColumn)[keyof typeof ProjectColumn];
 
-/** The amber bar under a count: the same share, at a glance. */
-function CoverageBar({ recorded, total }: { recorded: number; total: number }) {
-  return (
-    <span className="block h-1 w-16 border border-rule bg-surface-hover overflow-hidden" aria-hidden>
-      <span className="block h-full bg-amber" style={{ width: `${Math.min(100, Math.round((recorded / total) * 100))}%` }} />
-    </span>
-  );
-}
-
 const hasCoverage = (row: PickerRow) => row.recordedFiles !== null && row.totalFiles !== null && row.totalFiles > 0;
 const rowKeyOf = (row: PickerRow) => row.hash ?? row.name;
 
@@ -210,9 +201,8 @@ export function ProjectPicker({
       figure(ProjectColumn.Files, (row) => (hasCoverage(row) ? "files" : null), (row) => {
         if (!hasCoverage(row)) return statsPending ? <Skeleton className="ml-auto h-3 w-12" /> : NOT_RECORDED;
         return (
-          <span className="inline-flex flex-col items-end gap-1" title="files that were edited in an indexed session, out of all files in the project">
+          <span title="files that were edited in an indexed session, out of all files in the project">
             {`${row.recordedFiles!.toLocaleString("en-US")} of ${row.totalFiles!.toLocaleString("en-US")}`}
-            <CoverageBar recorded={row.recordedFiles!} total={row.totalFiles!} />
           </span>
         );
       }),
