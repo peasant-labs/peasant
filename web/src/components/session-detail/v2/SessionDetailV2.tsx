@@ -791,6 +791,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     sessionId,
     heldSession,
     title: sessionTitle ?? UNTITLED_SESSION_TITLE,
+    storedTitle: sessionTitle,
     turns: loadedWireTurns,
     revision: detail?.revision ?? '',
     turnCount: detail?.turnCount,
@@ -1143,6 +1144,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
   const publish = useTranscriptPublish({
     sessionId,
     title: sessionTitle ?? UNTITLED_SESSION_TITLE,
+    storedTitle: sessionTitle,
     turns,
     revision: detail.revision ?? '',
     turnCount: detail.turnCount,

@@ -66,21 +66,21 @@ const NO_COLLECTIVES: ReadonlySet<string> = new Set();
 
 const plural = (count: number, one: string) => `${count.toLocaleString('en-US')} ${one}${count === 1 ? '' : 's'}`;
 
-function usePush(sessionIds: string[], redactionLevel: SelectableRedactionLevel) {
+function usePush(sessions: ShareSession[], redactionLevel: SelectableRedactionLevel) {
   const [push, setPush] = useState<Push>({ phase: 'idle' });
   const running = useRef(false);
   const { watch } = usePublishJobs();
 
   // A new selection is a new push.
-  useEffect(() => { setPush({ phase: 'idle' }); }, [sessionIds]);
+  useEffect(() => { setPush({ phase: 'idle' }); }, [sessions]);
 
   const start = useCallback(async (add: readonly string[]) => {
     if (running.current) return;
     running.current = true;
     setPush((previous) => ({ phase: 'pushing', startedAt: Date.now(), before: lastAnswer(previous) }));
     try {
-      const push = runPush(sessionIds, redactionLevel, { add, remove: [] });
-      watch(sessionIds, push);
+      const push = runPush(sessions.map((session) => session.id), redactionLevel, { add, remove: [] });
+      watch(sessions, push);
       const response = await push;
       setPush({ phase: 'done', response });
     } catch (error: unknown) {
@@ -93,7 +93,7 @@ function usePush(sessionIds: string[], redactionLevel: SelectableRedactionLevel)
     } finally {
       running.current = false;
     }
-  }, [sessionIds, redactionLevel, watch]);
+  }, [sessions, redactionLevel, watch]);
 
   return { push, start };
 }
@@ -165,7 +165,7 @@ export function PushStep({
   const sessionIds = useMemo(() => selected.map((session) => session.id), [selected]);
   const updates = selected.filter((session) => session.shareStatus === 'updated').length;
 
-  const { push, start } = usePush(sessionIds, redactionLevel);
+  const { push, start } = usePush(selected, redactionLevel);
   const startedAt = push.phase === 'pushing' ? push.startedAt : null;
   const answer = push.phase === 'done' ? push.response : null;
   const answered = lastAnswer(push);

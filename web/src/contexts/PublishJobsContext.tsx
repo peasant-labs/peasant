@@ -1,16 +1,15 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { PageSize, SyncJobStep, zSessionsPayload, type LocalPublication, type SyncJob, type SyncPushResponse, type SyncPushSessionResult } from '@peasant-labs/schema';
+import { SyncJobStep, zSessionsPayload, type LocalPublication, type SyncJob, type SyncPushResponse, type SyncPushSessionResult } from '@peasant-labs/schema';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { fetchPublications } from '@/lib/api/publications';
 import { fetchSyncJobs, stopSyncJob } from '@/lib/api/syncJobs';
 import { decodeLocalAnswer, localRefusal, readLocalAnswer } from '@/lib/api/validated-local';
-import { parseProjectHash, transcriptHref, type ProjectHash } from '@/lib/navigation/projectRoutes';
+import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
 import { endedView, runningView, type PublishJobView } from '@/lib/share/publishJobs';
 import { shortSessionId } from '@/lib/share/sessionLabel';
-import { sessionName, storedTitlesIn } from '@/lib/sessionName';
-import { fetchGroupedLocalSessions } from '@/lib/api/grouped';
+import { sessionName } from '@/lib/sessionName';
 
 /** How often the running publishes are read while there is one. */
 export const JOBS_POLL_MS = 1_000;
@@ -43,6 +42,12 @@ export interface PublishJob extends PublishJobView {
   cancelling: boolean;
 }
 
+/** A session of a push, with its stored title when the page that sent it has one. */
+export interface WatchedSession {
+  id: string;
+  title?: string;
+}
+
 export interface PublishJobs {
   /** The running publishes, and those this page saw end, oldest first. */
   jobs: readonly PublishJob[];
@@ -57,8 +62,10 @@ export interface PublishJobs {
   /**
    * This page sent a push of these sessions: forget how their last publish
    * ended, read the list until the answer, and let it say how each one ended.
+   * The list names a session by the stored title given here, else by its first
+   * message: no read it makes carries the stored title.
    */
-  watch: (sessionIds: readonly string[], push: Promise<SyncPushResponse>) => void;
+  watch: (sessions: readonly WatchedSession[], push: Promise<SyncPushResponse>) => void;
   /** Read the list until the returned function is called. */
   follow: () => () => void;
 }
@@ -86,25 +93,11 @@ async function readPublication(sessionId: string): Promise<LocalPublication | nu
   return (await fetchPublications([sessionId]).catch(() => []))[0] ?? null;
 }
 
-/**
- * The stored titles of the newest sessions of these projects: the read that
- * finds a session by its id carries none. An older session, and one whose list
- * could not be read, goes by its first message.
- */
-async function readStoredTitles(projects: ReadonlySet<ProjectHash>): Promise<ReadonlyMap<string, string>> {
-  const lists = await Promise.all([...projects].map((projectHash) => (
-    fetchGroupedLocalSessions({ projectHash }, { page: 1, perPage: PageSize.P100 }).then(({ items }) => storedTitlesIn(items), () => [])
-  )));
-  return new Map(lists.flat());
-}
-
-async function readNames(ids: readonly string[]): Promise<Map<string, { title: string; href?: string }>> {
+async function readNames(ids: readonly string[], titles: ReadonlyMap<string, string>): Promise<Map<string, { title: string; href?: string }>> {
   const path = `${LocalRoute.GetSessionSummariesByID.path()}?${new URLSearchParams({ ids: ids.join(',') })}`;
   const answer = await readLocalAnswer(path);
   if (!answer.ok) throw localRefusal(LocalRoute.GetSessionSummariesByID.path(), answer);
   const { sessions } = decodeLocalAnswer(LocalRoute.GetSessionSummariesByID.path(), answer, zSessionsPayload);
-  const projects = new Set((sessions ?? []).flatMap((session) => parseProjectHash(session.projectHash) ?? []));
-  const titles = await readStoredTitles(projects);
   return new Map((sessions ?? []).map((session) => {
     const project = parseProjectHash(session.projectHash);
     return [session.id, {
@@ -118,6 +111,8 @@ function usePublishJobsStore(): PublishJobs {
   const [tracked, setTracked] = useState<ReadonlyMap<string, Tracked>>(() => new Map());
   const [running, setRunning] = useState<ReadonlyMap<string, SyncJob>>(() => new Map());
   const cancelled = useRef(new Set<string>());
+  /** The stored titles this page's pushes came with. */
+  const titles = useRef(new Map<string, string>());
   // What this page's own pushes say of each session, until it was used.
   const answers = useRef(new Map<string, Promise<SyncPushSessionResult | undefined>>());
   /** The sessions of this page's pushes that have no answer yet. */
@@ -180,7 +175,7 @@ function usePublishJobsStore(): PublishJobs {
         return next;
       });
       if (added.length > 0) {
-        readNames(added.map((job) => job.sessionId))
+        readNames(added.map((job) => job.sessionId), titles.current)
           .then((names) => { for (const [id, name] of names) edit(id, name); })
           // The short id stands in for a title that could not be read.
           .catch(() => {});
@@ -271,13 +266,14 @@ function usePublishJobsStore(): PublishJobs {
     return next;
   }), [change]);
 
-  const watch = useCallback((ids: readonly string[], push: Promise<SyncPushResponse>) => {
+  const watch = useCallback((sessions: readonly WatchedSession[], push: Promise<SyncPushResponse>) => {
     const done = follow();
     void push.then(done, done);
-    for (const id of ids) {
+    for (const { id, title } of sessions) {
+      if (title) titles.current.set(id, title);
       cancelled.current.delete(id);
       dismiss(id);
-      const answer = push.then(({ sessions }) => sessions.find((session) => session.sessionId === id), () => undefined);
+      const answer = push.then((response) => response.sessions.find((session) => session.sessionId === id), () => undefined);
       answers.current.set(id, answer);
       unanswered.current.add(id);
       void answer.then(() => {

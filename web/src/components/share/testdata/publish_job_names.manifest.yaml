@@ -1,5 +1,5 @@
 requiredNames:
-  - a stored title keeps its small first letter
-  - no stored title
-  - the titles cannot be read
-  - neither
+  - sent from this page with a stored title
+  - sent from this page without a stored title
+  - already running when the page opened
+  - no words at all
