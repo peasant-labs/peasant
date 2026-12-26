@@ -84,6 +84,15 @@ describe('GroupedSessionsSection', () => {
     expect(screen.queryByRole('cell', { name: OWNER.harness })).not.toBeInTheDocument();
   });
 
+  it('is a one-line table, so a narrow one puts the harness and the tokens under the title', async () => {
+    const { container } = render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
+    await screen.findByText(OWNER.id);
+    expect(container.querySelector('.libt')).toHaveClass('libt-one-line');
+    // Under the title a column has no head, so its figure says what it counts.
+    const [, , tokens] = [...container.querySelectorAll('.libt-row > .tbl-td')];
+    expect(tokens.querySelector('.libt-unit')).toHaveTextContent('tokens');
+  });
+
   it('says what went wrong without the request line, and reads the list again', async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ error: STORE_LOCKED }, { status: 500 }));
     render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);

@@ -224,6 +224,7 @@ export function GroupedSessionsSection({
       id: GroupedColumn.Harness,
       label: 'harness',
       align: ColumnAlign.Start,
+      unit: (row) => (row.item.transcript ? '' : null),
       render: (row) => row.item.transcript
         ? <span className="whitespace-nowrap"><ProviderName harness={row.item.transcript.session.harness} /></span>
         : <NotRecorded />,
@@ -233,6 +234,7 @@ export function GroupedSessionsSection({
       label: 'tokens',
       align: ColumnAlign.End,
       numeric: true,
+      unit: (row) => (hasTokenCount(row.item.transcript?.session.totalTokens ?? 0) ? 'tokens' : null),
       render: (row) => {
         const tokens = row.item.transcript?.session.totalTokens ?? 0;
         return hasTokenCount(tokens) ? tokens.toLocaleString('en-US') : <NotRecorded />;
@@ -280,6 +282,7 @@ export function GroupedSessionsSection({
       {rows.length === 0 ? emptyState ?? null : (
         <TranscriptLibraryTable<GroupedRow, GroupedGroupBy, GroupedColumn>
           caption={heading ?? 'grouped sessions'}
+          oneLine
           rows={rows}
           rowKey={(row) => row.id}
           columns={columns}
