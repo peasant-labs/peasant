@@ -23,6 +23,7 @@ import {
   PositionedReadFailureKind,
   PositionedReadStatus,
   TranscriptScrollCause,
+  TranscriptTab,
   type AdaptTranscriptOptions,
   type CommitVM,
   type SegmentVM,
@@ -31,7 +32,6 @@ import {
   type TranscriptInitialPosition,
   type TranscriptNotes,
   type TranscriptScrollHandle,
-  type TranscriptTab,
   type TranscriptViewModel,
   type WholeDocument,
 } from '@peasant-labs/fairtrade/ui';
@@ -321,7 +321,7 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
   const pathname = usePathname();
   const router = useRouter();
   const { theme } = useTheme();
-  const [activeTab, setActiveTab] = useState<TranscriptTab>('trace');
+  const [activeTab, setActiveTab] = useState<TranscriptTab>(TranscriptTab.Trace);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const { entryTypes, labelsByEntry, addLabel, annotations, reloadAnnotations } = useEntryLabels(sessionId);
   const notes = useSessionNotes({ sessionId, projectHash, annotations, reload: reloadAnnotations });
@@ -705,7 +705,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   const sourceSequence = useRef(0);
   useEffect(() => setSourcePosition(null), [requestedTurn]);
   const selectSource = useCallback((source: UnverifiedPullRequestSource) => {
-    setActiveTab('trace');
+    setActiveTab(TranscriptTab.Trace);
     sourceSequence.current += 1;
     setSourcePosition({ ...source, requestKey: `source:${sourceSequence.current}` });
   }, [setActiveTab]);
@@ -1104,7 +1104,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
   const sourceSequence = useRef(0);
   useEffect(() => setSourcePosition(null), [requestedTurn]);
   const selectSource = useCallback((source: UnverifiedPullRequestSource) => {
-    setActiveTab('trace');
+    setActiveTab(TranscriptTab.Trace);
     if (filteringScope) router.replace(`${pathname}${clearScopeQuery(searchParams)}`);
     sourceSequence.current += 1;
     setSourcePosition({ ...source, requestKey: `source:${sourceSequence.current}` });
@@ -1318,7 +1318,7 @@ function SessionDetailViewerBody({
         data-tour="transcript-view"
         className={[
           'flex h-full min-h-0 flex-col',
-          activeTab === 'highlights' ? '' : 'txn-hints-hidden',
+          activeTab === TranscriptTab.Highlights ? '' : 'txn-hints-hidden',
         ]
           .filter(Boolean)
           .join(' ')}
