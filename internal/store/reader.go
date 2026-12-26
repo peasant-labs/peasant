@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -1207,7 +1208,7 @@ func sortFieldToColumn(f defaults.SessionSortField) string {
 }
 
 // FirstUserMessage returns the content_preview of the first user message (depth=0)
-// in a session, truncated to SessionPreviewMaxChars Unicode runes. Returns "" if
+// in a session, shortened by listPreview for a list to show. Returns "" if
 // no user entries exist or the session does not exist.
 func (s *Store) FirstUserMessage(ctx context.Context, sessionID string) (_ string, retErr error) {
 	conn, err := s.pool.Take(ctx)
@@ -1247,7 +1248,7 @@ ORDER BY entry_index ASC LIMIT 1`
 		return "", fmt.Errorf("store: FirstUserMessage query for session %q: %w", sessionID, err)
 	}
 
-	return TruncateToRunes(preview, defaults.SessionPreviewMaxChars), nil
+	return listPreview(preview), nil
 }
 
 // FirstUserMessageBulk returns the content_preview of the first user message (depth=0)
@@ -1255,8 +1256,8 @@ ORDER BY entry_index ASC LIMIT 1`
 // user entry are OMITTED from the returned map (the caller should treat a missing key as
 // an empty preview — this matches the current behavior of FirstUserMessage returning "").
 //
-// All previews are truncated to SessionPreviewMaxChars runes for parity with
-// the single-row FirstUserMessage.
+// All previews are shortened by listPreview, as the single-row FirstUserMessage
+// is.
 func (s *Store) FirstUserMessageBulk(ctx context.Context, sessionIDs []string) (_ map[string]string, retErr error) {
 	if len(sessionIDs) == 0 {
 		return map[string]string{}, nil
@@ -1326,7 +1327,7 @@ WHERE role = 'user' AND depth = 0
 				if stmt.ColumnType(1) != sqlite.TypeNull {
 					preview = stmt.ColumnText(1)
 				}
-				result[sid] = TruncateToRunes(preview, defaults.SessionPreviewMaxChars)
+				result[sid] = listPreview(preview)
 				return nil
 			},
 		})
@@ -1381,7 +1382,8 @@ WHERE title IS NOT NULL AND session_id IN (` + strings.Join(placeholders, ", ") 
 // LeadingUserMessagesBulk returns at most perSession leading depth-zero user
 // previews per session, in entry_index order. Sessions without user entries are
 // omitted; NULL previews are empty elements, not missing records. Each element
-// is truncated to SessionPreviewMaxChars runes, like FirstUserMessage.
+// is cut at SessionPreviewMaxChars runes and carries no mark of the cut, because
+// origin rules match on this text; FirstUserMessage is for a list to show.
 func (s *Store) LeadingUserMessagesBulk(ctx context.Context, sessionIDs []string, perSession int) (_ map[string][]string, retErr error) {
 	if perSession < 1 {
 		return nil, fmt.Errorf("store: LeadingUserMessagesBulk cannot read leading previews with perSession=%d: a non-positive cap would discard all evidence while reporting success; no previews were read; pass a per-session cap of at least 1", perSession)
@@ -1460,6 +1462,30 @@ func (s *Store) LeadingUserMessagesBulk(ctx context.Context, sessionIDs []string
 		}
 	}
 	return result, nil
+}
+
+// previewCutMark ends a preview that leaves out the rest of its message.
+const previewCutMark = "…"
+
+// listPreview shortens a first message to one a list can show: at most
+// SessionPreviewMaxChars runes, the mark included, and cut between words where
+// it can. A message that fits is returned as it is, so the mark always means
+// that something is left out. It is display text: nothing matches on it.
+func listPreview(s string) string {
+	if utf8.RuneCountInString(s) <= defaults.SessionPreviewMaxChars {
+		return s
+	}
+	room := defaults.SessionPreviewMaxChars - utf8.RuneCountInString(previewCutMark)
+	cut := TruncateToRunes(s, room)
+	next, _ := utf8.DecodeRuneInString(s[len(cut):])
+	if !unicode.IsSpace(next) {
+		// Without a word to end on in the second half, such as in a long path or
+		// in a language written without spaces, the cut stays where it is.
+		if at := strings.LastIndexFunc(cut, unicode.IsSpace); at >= len(cut)/2 {
+			cut = cut[:at]
+		}
+	}
+	return strings.TrimRightFunc(cut, unicode.IsSpace) + previewCutMark
 }
 
 // TruncateToRunes truncates s to at most maxRunes Unicode code points.

@@ -35,3 +35,8 @@ cases:
     elsewhere: [{id: n9, targetSessionId: there, targetEntryIndex: 2, value: Checklist for retries}]
     act: {search: checklist}
     found: ['/projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/there?turn=2']
+  - name: the name a link writes into a note has no mark of a shortened message
+    hit: 3
+    act: {search: retries}
+    found: ['/projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/there?turn=3']
+    foundTitles: [Add retries to the importer and]

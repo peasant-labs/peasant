@@ -84,15 +84,17 @@ function shortId(id: string): string {
   return id.length > 8 ? id.slice(0, 8) : id;
 }
 
-function rowTitle(session: SessionSummary): string {
-  const preview = session.preview?.trim();
-  return preview || shortId(session.id);
+const NO_TITLES: ReadonlyMap<string, string> = new Map();
+
+/** The session's own words: its stored title, else its first message. Empty when it has neither. */
+function sessionName(session: SessionSummary, titles: ReadonlyMap<string, string>): string {
+  return titles.get(session.id) || (session.preview?.trim() ?? '');
 }
 
-function SessionCell({ session }: { session: SessionSummary }) {
+function SessionCell({ session, name }: { session: SessionSummary; name: string }) {
   const projectHash = parseProjectHash(session.projectHash);
   const project = session.project ? displayProject(session.project) : '—';
-  const primary = rowTitle(session);
+  const primary = name || shortId(session.id);
   const owner = listedOwner(session.owner);
   const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, owner);
   const tokens = hasTokenCount(session.totalTokens) ? `, ${session.totalTokens.toLocaleString()} tokens` : '';
@@ -102,9 +104,9 @@ function SessionCell({ session }: { session: SessionSummary }) {
     <>
       <span className="block min-w-[12rem]">
         <span
-          className={`line-clamp-2 text-base text-ink [overflow-wrap:anywhere] ${session.preview?.trim() ? '' : 'font-mono'}`}
-          title={session.preview?.trim() || session.id}
-          {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.preview?.trim()))}
+          className={`line-clamp-2 text-base text-ink [overflow-wrap:anywhere] ${name ? '' : 'font-mono'}`}
+          title={name || session.id}
+          {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(name))}
         >
           {primary}
         </span>
@@ -147,12 +149,18 @@ export function AllSessions({
   sessions,
   title = 'all sessions',
   titleShown = true,
+  titles = NO_TITLES,
+  onSearch,
 }: {
   sessions: SessionSummary[];
   /** Heading, so a project-scoped view can name the project it is showing. */
   title?: string;
   /** False where the page already shows the title: the heading is then for screen readers only. */
   titleShown?: boolean;
+  /** Stored titles by session id. A session without one is named by its first message. */
+  titles?: ReadonlyMap<string, string>;
+  /** Called when the reader searches, so the caller can read the titles it left out until then. */
+  onSearch?: () => void;
 }) {
   const [query, setQuery] = useState('');
 
@@ -164,27 +172,27 @@ export function AllSessions({
 
   // Match the fields the row actually SHOWS, so a hit is always visible in the
   // result: the short id the cell renders (not the full id, which would match
-  // on characters the user cannot see), the preview, the harness, and both the
+  // on characters the user cannot see), the session's name, the harness, and both the
   // raw and displayed project name.
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return ordered;
     return ordered.filter(
       (s) =>
-        (s.preview?.trim() ?? '').toLowerCase().includes(q) ||
+        sessionName(s, titles).toLowerCase().includes(q) ||
         shortId(s.id).toLowerCase().includes(q) ||
         s.harness.toLowerCase().includes(q) ||
         (s.project ?? '').toLowerCase().includes(q) ||
         (s.project ? displayProject(s.project).toLowerCase().includes(q) : false),
     );
-  }, [ordered, query]);
+  }, [ordered, query, titles]);
 
   const columns = useMemo<TranscriptLibraryColumn<SessionSummary, AllSessionColumn>[]>(() => [
     {
       id: AllSessionColumn.Session,
       label: 'session',
       align: ColumnAlign.Start,
-      render: (session) => <SessionCell session={session} />,
+      render: (session) => <SessionCell session={session} name={sessionName(session, titles)} />,
     },
     {
       id: AllSessionColumn.Project,
@@ -224,7 +232,7 @@ export function AllSessions({
       numeric: true,
       render: (session) => (hasTokenCount(session.totalTokens) ? formatTokens(session.totalTokens) : <NotRecorded />),
     },
-  ], []);
+  ], [titles]);
 
   if (ordered.length === 0) return null;
 
@@ -258,7 +266,10 @@ export function AllSessions({
             type="search"
             iconLeft={SearchIcon}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              onSearch?.();
+            }}
             aria-label="search sessions"
             placeholder="search sessions…"
           />

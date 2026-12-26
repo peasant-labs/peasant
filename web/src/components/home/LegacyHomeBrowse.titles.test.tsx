@@ -1,0 +1,70 @@
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
+import { PageSize } from '@peasant-labs/schema';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
+import LegacyHomeBrowse from './LegacyHomeBrowse';
+import source from './testdata/every_session_titles.yaml?raw';
+
+interface Case {
+  name: string;
+  sessions: { id: string; preview?: string }[];
+  pages: Record<string, string>[];
+  names: string[];
+  reads: number[];
+  search?: { query: string; names: string[]; reads: number[] };
+}
+const fixture = parse(source) as { requiredNames: string[]; cases: Case[] };
+
+const channel = vi.hoisted(() => ({ data: undefined as unknown }));
+vi.mock('@/contexts/WebSocketContext', () => ({
+  useChannel: () => ({ data: channel.data, connected: true, channelFault: null, connectionFault: null, refresh: () => {} }),
+}));
+
+const summary = ({ id, preview }: Case['sessions'][number], index: number) => ({
+  id, harness: 'codex', startTime: `2026-01-0${9 - index}T00:00:00Z`, durationMins: 1, turnCount: 2, totalTokens: 10, toolCallCount: 0,
+  project: 'demo-project', projectHash: 'a'.repeat(64), ...(preview === undefined ? {} : { preview }),
+});
+
+/** Answers the grouped list's pages and records which were asked for. */
+function mount(entry: Case): number[] {
+  const reads: number[] = [];
+  channel.data = { sessions: entry.sessions.map(summary) };
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://mounted.test');
+    if (url.pathname !== LocalRoute.ListSessions.path()) throw new Error(`unexpected request ${url.pathname}`);
+    const page = Number(url.searchParams.get('page'));
+    reads.push(page);
+    const titles = entry.pages[page - 1];
+    if (!titles) return Response.json({ error: 'the store is locked by another process' }, { status: 500 });
+    return Response.json({
+      items: Object.entries(titles).map(([id, title]) => ({ kind: 'transcript', transcript: { session: summary({ id }, 0), title } })),
+      nextItems: [], page, perPage: PageSize.P100, total: (entry.pages.length - 1) * PageSize.P100 + 1, revision: '1',
+      ordinarySessionTotal: entry.sessions.length, helperThreadTotal: 0,
+    });
+  }));
+  render(<LegacyHomeBrowse view="flat" />);
+  return reads;
+}
+
+/** The names on screen, without the date below each one. */
+const names = () => screen.getAllByRole('link').map((link) => link.querySelector('[title]')?.textContent);
+
+describe('the names in "every session"', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it('keeps every required case', () => {
+    expect(fixture.cases.map((entry) => entry.name)).toEqual(fixture.requiredNames);
+  });
+
+  it.each(fixture.cases)('$name', async (entry) => {
+    const reads = mount(entry);
+    await waitFor(() => expect(reads).toEqual(entry.reads));
+    await waitFor(() => expect(names()).toEqual(entry.names));
+    if (!entry.search) return;
+    await userEvent.setup().type(screen.getByRole('searchbox'), entry.search.query);
+    await waitFor(() => expect(names()).toEqual(entry.search!.names));
+    expect(reads).toEqual(entry.search.reads);
+  });
+});

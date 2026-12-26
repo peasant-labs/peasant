@@ -42,6 +42,10 @@ func TestContentModelParityFixtureManifest(t *testing.T) {
 // turn). Exact equality on the whole payload remains; only the count fields
 // moved.
 //
+// The two first-message surfaces moved in unicode-preview-boundary and
+// preview-only-capture-unbounded-shim when a shortened message began to end in
+// "…". The leading messages, which origin rules match on, did not move.
+//
 // A publish surface holds no part peasant can't read; pi-carrier-v1 and
 // retained-unknown-carrier pin that beside the detail and export surfaces, which
 // keep it.

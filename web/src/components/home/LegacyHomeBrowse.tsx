@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useChannel } from '@/contexts/WebSocketContext';
-import type { SessionsPayload } from '@/types/messages';
+import type { SessionsPayload, SessionSummary } from '@/types/messages';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 import { ProjectPicker, rowsFromSummaries, rowsFromSessions } from '@/components/picker/ProjectPicker';
 import { IngestTeach } from '@/components/IngestTeach';
@@ -12,10 +12,18 @@ import { Button, DataState, FeedbackPanel, StatGrid, type TileSpec } from '@/lib
 import { isRetryableConnectionFault } from '@/lib/faults';
 import { FolderOpen, MessageSquare, Sparkles, GitBranch } from 'lucide-react';
 import { AllSessions } from '@/components/sessions/AllSessions';
+import { useStoredTitles } from '@/hooks/useStoredTitles';
 import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSection';
 import { FaultText, ServerText } from '@/components/ServerText';
 
 const CHANNELS: ['sessions'] = ['sessions'];
+
+/** Every session as one flat list, each by the name home gives it. */
+function EverySession({ sessions }: { sessions: SessionSummary[] }) {
+  const [searched, setSearched] = useState(false);
+  const titles = useStoredTitles(sessions, searched);
+  return <AllSessions sessions={sessions} title="every session" titleShown={false} titles={titles} onSearch={() => setSearched(true)} />;
+}
 
 /**
  * Retained full-library browse flows mount only after an explicit disclosure.
@@ -86,7 +94,7 @@ export default function LegacyHomeBrowse({ view }: { view: 'projects' | 'grouped
         <ProjectPicker rows={rows} destination="sessions" statsPending={!settled} />
       </>}
       {view === 'grouped' && <GroupedSessionsSection variant="sessions" invalidationKey={data} heading="all sessions" headingShown={false} />}
-      {view === 'flat' && <AllSessions sessions={sessions} title="every session" titleShown={false} />}
+      {view === 'flat' && <EverySession sessions={sessions} />}
     </DataState>}
   </div>;
 }
