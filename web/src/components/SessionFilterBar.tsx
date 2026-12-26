@@ -154,7 +154,7 @@ export default function SessionFilterBar({
             checked={filters.showSubagents}
             onChange={(checked: boolean) => onChange({ ...filters, showSubagents: checked })}
           >
-            Subagents
+            subagents
           </Checkbox>
         )}
 
