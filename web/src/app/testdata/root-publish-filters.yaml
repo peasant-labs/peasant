@@ -138,12 +138,15 @@ cases:
     sessions:
       - { id: s-approved, project: alpha, syncStatus: synced, state: published, audience: 3, audienceStatuses: [approved, pending, pending] }
       - { id: s-pending, project: beta, syncStatus: synced, state: published, audience: 2, audienceStatuses: [pending, pending] }
+      - { id: s-pending-turns, project: beta, syncStatus: updated, state: published, audience: 1, audienceStatuses: [pending] }
     filter: published
-    expectedCounts: { all: 2, notPublished: 0, published: 2, auto: 0 }
-    expectedRows: [s-approved, s-pending]
+    expectedCounts: { all: 3, notPublished: 0, published: 3, auto: 0 }
+    expectedRows: [s-approved, s-pending, s-pending-turns]
     expectedLabels:
       s-approved: published to 1 collective
       s-pending: waits for approval
+      # New turns are the reader's to send, so they come before what others have still to do.
+      s-pending-turns: needs update
 
   - name: parent-visible-child-grouped
     sessions:

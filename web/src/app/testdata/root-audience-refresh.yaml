@@ -1,16 +1,34 @@
+# One published session across a refresh of the root list. initialSync and nextSync are its sync
+# status before and after; approved is whether the collectives it was shared with approved it.
 requiredNames:
   - a-root-refresh-updates-the-audience-of-the-same-session
   - a-root-refresh-retries-a-failed-audience-read-for-the-same-session
+  - a-sent-update-waits-for-approval-again
 cases:
   - name: a-root-refresh-updates-the-audience-of-the-same-session
+    initialSync: synced
+    nextSync: synced
+    approved: true
     initialCount: 2
     initialStatus: 200
     nextCount: 1
     expectedBefore: published to 2 collectives
     expectedAfter: published to 1 collective
   - name: a-root-refresh-retries-a-failed-audience-read-for-the-same-session
+    initialSync: synced
+    nextSync: synced
+    approved: true
     initialCount: 2
     initialStatus: 502
     nextCount: 1
     expectedBefore: published
     expectedAfter: published to 1 collective
+  - name: a-sent-update-waits-for-approval-again
+    initialSync: updated
+    nextSync: synced
+    approved: false
+    initialCount: 1
+    initialStatus: 200
+    nextCount: 1
+    expectedBefore: needs update
+    expectedAfter: waits for approval

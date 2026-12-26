@@ -260,8 +260,9 @@ export function RootSessionList({
     const state = rowPublishState(row, groupIsAutomatic(row));
     const published = row.publication.state === SchemaLocalPublicationState.Published;
     const { readers = 0, waiting = 0 } = (published && audience.get(row.id)) || {};
-    // Nobody in a collective reads it until one of them approves.
-    if (readers === 0 && waiting > 0) return <PublishStateLabel state="waits-approval" />;
+    // Nobody in a collective reads it until one of them approves. New turns come
+    // first: they are the reader's to send, as the transcript's publish bar says.
+    if (state !== 'new-turns' && readers === 0 && waiting > 0) return <PublishStateLabel state="waits-approval" />;
     // No approved collective is not an audience to count: "published, 0
     // collectives" read as hidden. The label then names the state alone, as
     // the transcript's publish bar does.

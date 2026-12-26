@@ -810,6 +810,9 @@ it('puts the search box one key away, and leaves the key alone while typing', as
 
 interface AudienceRefreshCase {
   name: string;
+  initialSync: SessionSpec['syncStatus'];
+  nextSync: SessionSpec['syncStatus'];
+  approved: boolean;
   initialCount: number;
   initialStatus: number;
   nextCount: number;
@@ -824,6 +827,7 @@ function loadAudienceRefreshCases(): AudienceRefreshCase[] {
   const required = [
     'a-root-refresh-updates-the-audience-of-the-same-session',
     'a-root-refresh-retries-a-failed-audience-read-for-the-same-session',
+    'a-sent-update-waits-for-approval-again',
   ];
   if (!Array.isArray(root.requiredNames) || [...root.requiredNames].sort().join() !== [...required].sort().join()) {
     throw new Error('root audience refresh required names changed');
@@ -832,7 +836,11 @@ function loadAudienceRefreshCases(): AudienceRefreshCase[] {
   const cases = root.cases.map((value, index) => {
     const where = `root audience refresh case ${index}`;
     const row = requireRecord(value, where);
-    requireExactRequiredFields(row, ['name', 'initialCount', 'initialStatus', 'nextCount', 'expectedBefore', 'expectedAfter'], where);
+    requireExactRequiredFields(row, ['name', 'initialSync', 'nextSync', 'approved', 'initialCount', 'initialStatus', 'nextCount', 'expectedBefore', 'expectedAfter'], where);
+    for (const key of ['initialSync', 'nextSync']) {
+      if (!['updated', 'synced'].includes(String(row[key]))) throw new Error(`${where}.${key} is invalid`);
+    }
+    if (typeof row.approved !== 'boolean') throw new Error(`${where}.approved must be a boolean`);
     for (const key of ['initialCount', 'nextCount']) {
       if (!Number.isSafeInteger(row[key]) || Number(row[key]) < 0) throw new Error(`${where}.${key} is not an audience count`);
     }
@@ -848,7 +856,7 @@ function loadAudienceRefreshCases(): AudienceRefreshCase[] {
 describe('root publication refresh also refreshes visible audience counts', () => {
   for (const testCase of loadAudienceRefreshCases()) {
     it(testCase.name, async () => {
-      const specs: SessionSpec[] = [{ id: 'same-published-session', project: 'alpha', syncStatus: 'synced', state: 'published', audience: testCase.initialCount }];
+      const specs: SessionSpec[] = [{ id: 'same-published-session', project: 'alpha', syncStatus: testCase.initialSync, state: 'published', audience: testCase.initialCount, audienceStatuses: testCase.approved ? undefined : Array.from({ length: testCase.initialCount }, () => 'pending' as const) }];
       const options: ServeOptions = { audienceStatus: testCase.initialStatus === 200 ? undefined : testCase.initialStatus };
       const requests = serve(specs, options);
       const audienceReads = () => requests.filter((url) => url.pathname === '/api/v1/publications' && url.searchParams.get('include') === 'audience');
@@ -861,6 +869,7 @@ describe('root publication refresh also refreshes visible audience counts', () =
       // The WS set changes while the actual published REST row remains the
       // same session. This executes the production root refresh boundary.
       specs[0].audience = testCase.nextCount;
+      specs[0].syncStatus = testCase.nextSync;
       options.audienceStatus = undefined;
       topics.sessions = { sessions: [makeSession({ id: 'new-channel-row', project: 'alpha-project' })] };
       fireEvent(window, new Event('focus'));
