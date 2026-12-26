@@ -315,12 +315,14 @@ export function RootSessionList({
       render: (row) => {
         const hash = parseProjectHash(row.sync.projectHash);
         const title = rowTitle(row.id, titles, previews);
+        // Two lines at most, and a button for the rest. The link is one element, so it carries its own note.
+        const words = <>{title.text}{title.untitled && <span className="sr-only">, untitled</span>}</>;
         const link = hash ? (
           <Link href={transcriptHref(hash, row.id)} className="home-session-title focus-mono" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
-            {title.text}
+            {words}
           </Link>
         ) : (
-          <span className="home-session-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{title.text}</span>
+          <span className="home-session-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{words}</span>
         );
         // Not published is the ordinary state, so it goes unsaid.
         const ordinary = row.publication.state === SchemaLocalPublicationState.Unpublished && (!row.publication.autoPublish || groupIsAutomatic(row));
@@ -328,7 +330,8 @@ export function RootSessionList({
         return (
           <TranscriptRowTitle
             harness={row.sync.harness}
-            title={<>{link}{title.untitled && <span className="sr-only">, untitled</span>}</>}
+            title={link}
+            titleText={title.text}
             status={statusColumn || ordinary ? null : stateOf(row)}
             id={child ? `session-group-rows:${row.id}` : undefined}
             data-session-id={child ? undefined : row.id}
@@ -342,7 +345,7 @@ export function RootSessionList({
       label: 'project',
       align: ColumnAlign.Start,
       render: (row) => (
-        <span className="home-project" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(row.sync.projectName))}>
+        <span className="libt-name" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(row.sync.projectName))}>
           {displayProject(row.sync.projectName)}
         </span>
       ),

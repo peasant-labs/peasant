@@ -139,6 +139,14 @@ describe('home adapters mount the shared table', () => {
     expect(said()).toEqual({ project: false, row: true });
   });
 
+  it('a title is one link held to two lines, and an untitled session says so in that link', () => {
+    const { container } = render(<HomeAdapter rows={[sessionRow('root-1')]} />);
+    const title = container.querySelector('.trow-title');
+    expect(title?.children).toHaveLength(1);
+    expect(title).toHaveClass('trow-short');
+    expect(screen.getByRole('link', { name: /, untitled$/ })).toBe(title?.firstElementChild);
+  });
+
   it('says the harness of a session the way the row shows it', () => {
     render(<AllSessions sessions={[{ id: 'flat-1', harness: 'claude-code', startTime: '2026-10-15T10:00:00Z', durationMins: 1, toolCallCount: 0, totalTokens: 10, turnCount: 2, project: 'fixture-project', projectHash: 'a'.repeat(64) } as never]} />);
     expect(screen.getByRole('link', { name: new RegExp(`flat-1, ${harnessName(Harness.ClaudeCode)}, `) })).toBeInTheDocument();
