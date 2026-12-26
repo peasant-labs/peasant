@@ -4,14 +4,13 @@ import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { FileCode, FolderOpen, RotateCw, Upload, X } from 'lucide-react';
-import { TranscriptOutcomeChip as OutcomeChip, cleanSessionTitle, formatRelative, summarizePrompt } from '@peasant-labs/fairtrade/ui';
+import { cleanSessionTitle, formatRelative, summarizePrompt } from '@peasant-labs/fairtrade/ui';
 import { ProviderName, RailSection, Skeleton } from '@/lib/ft-ui';
 import { Skeleton as SkeletonBox } from '@/lib/skeleton';
 import type { DecodedMapNodeDetailPayload, DecodedTaskSummary } from '@/lib/api/map';
 import type { SessionSummary } from '@/types/messages';
 import { harnessName } from '@/lib/harnessName';
 import { displayProject } from '@/lib/quality/utils';
-import { OutcomeHeuristicHelp } from '@/components/OutcomeHeuristicHelp';
 import { RouteOrigin, transcriptHref, type ProjectHash, type ReturnLocation } from '@/lib/navigation/projectRoutes';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
@@ -63,7 +62,7 @@ function commitRowAccessibleName(session: SessionSummary | undefined, name: stri
 export type WorkHighlightHandler = (editedFiles: readonly string[] | null) => void;
 
 /**
- * One task row: outcome glyph, one-line truncated title, the "touched" line
+ * One task row: one-line truncated title, the "touched" line
  * (top modules this task edited) and relative time.
  * Label chips render only with `showLabels`; the node panel keeps them, and
  * the project panel's Recent work dropped them (the touched line says WHAT
@@ -107,7 +106,6 @@ function TaskRow({
           from the demo's task row, which sidesteps this entirely with a CSS
           Grid `minmax(0, 1fr)` middle column (fairtrade's .gmp-task-row). */}
       <span className="flex min-w-0 items-center gap-1.5">
-        <OutcomeChip outcome={task.outcome} />
         <span
           className="min-w-0 flex-1 truncate text-[length:var(--fs-label)] text-ink"
           title={task.title}
@@ -221,9 +219,6 @@ export function ProjectRail({
       </RailSection>
 
       <RailSection title="Recent sessions">
-        {recentTasks?.some((task) => task.outcome) && (
-          <OutcomeHeuristicHelp className="mb-2" />
-        )}
         {recentTasksError ? (
           <p className="text-[length:var(--fs-label)] text-danger">{recentTasksError}</p>
         ) : recentTasksLoading || recentTasks === null ? (
@@ -470,7 +465,6 @@ export function NodeRail({
   returnTo,
 }: NodeRailProps) {
   const shapedRows = detail ? interleaveShapedBy(detail.shapedBy, detail.recentCommits) : [];
-  const hasShapedOutcome = shapedRows.some((row) => row.kind === 'task' && row.task.outcome);
   const contributeIds = detail ? shapedBySessionIds(detail.shapedBy) : [];
   /** sessionId -> SessionSummary, for resolving a commit row's `sessionIds`
    *  into a harness + display name. */
@@ -569,7 +563,6 @@ export function NodeRail({
           </RailSection>
 
           <RailSection title="Sessions that built this">
-            {hasShapedOutcome && <OutcomeHeuristicHelp className="mb-2" />}
             {shapedRows.length === 0 ? (
               <p className="text-[length:var(--fs-label)] text-ink-4">no indexed sessions or updates.</p>
             ) : (

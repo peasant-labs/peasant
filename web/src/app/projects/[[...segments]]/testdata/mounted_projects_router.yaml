@@ -1,4 +1,4 @@
-expectedCaseCount: 11
+expectedCaseCount: 16
 requiredNames:
   - canonical viewer uses resolved display label without hash copy
   - legacy viewer preserves every typed navigation field
@@ -11,15 +11,25 @@ requiredNames:
   - missing project resolution is actionable
   - transient project resolution can retry
   - project name opens the sessions of that project
+  - a link with an unreadable turn still opens the session
+  - a link with an unreadable turn to a session that failed to answer still offers it
+  - a link with an unreadable turn still offers the session when nothing answers
+  - a link with an unreadable turn to no session says so
+  - a link with an unreadable turn and an id no session can have says so
 cases:
-  - {name: canonical viewer uses resolved display label without hash copy, scenario: canonical-viewer, pathname: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1, search: 'turn=42&scope=file&scopeVal=src%2Fapi.ts', resolution: ready, expected: /work/alpha}
-  - {name: legacy viewer preserves every typed navigation field, scenario: legacy-viewer, pathname: /projects/team%20alpha/session-1, search: 'turn=12&origin=Map&originNode=src%2Fapi&originBranch=feat%2Fx&returnTo=v1.%2Fmap%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%3Fnode%3Dsrc%252Fapi', resolution: ready, expected: '/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1?turn=12&origin=Map&originNode=src%2Fapi&originBranch=feat%2Fx&returnTo=v1.%2Fmap%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%3Fnode%3Dsrc%252Fapi'}
-  - {name: malformed percent escape is rejected, scenario: malformed, pathname: '/projects/%/session-1', search: '', resolution: none, expected: malformed percent escape}
-  - {name: double encoded identity is rejected, scenario: malformed, pathname: '/projects/%252E%252E/session-1', search: '', resolution: none, expected: still percent-encoded}
-  - {name: encoded slash identity is rejected, scenario: malformed, pathname: '/projects/team%2Falpha/session-1', search: '', resolution: none, expected: encoded slash}
-  - {name: extra transcript segment is rejected, scenario: malformed, pathname: '/projects/team/session/extra', search: '', resolution: none, expected: exactly one project and one session segment}
-  - {name: project address opens the sessions of that project, scenario: project-detail, pathname: '/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', search: 'node=src%2Fapi&mode=canvas', resolution: ready, expected: '/sessions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}
-  - {name: unknown project address says the project is not found, scenario: missing, pathname: '/projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', search: '', resolution: missing, expected: project not found}
-  - {name: missing project resolution is actionable, scenario: missing, pathname: '/projects/absent/session-1', search: '', resolution: missing, expected: project not found}
-  - {name: transient project resolution can retry, scenario: retry, pathname: '/projects/team/session-1', search: '', resolution: transient, expected: '/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1'}
-  - {name: project name opens the sessions of that project, scenario: project-detail, pathname: '/projects/team%20alpha', search: '', resolution: ready, expected: '/sessions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}
+  - {name: canonical viewer uses resolved display label without hash copy, scenario: canonical-viewer, pathname: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1, search: 'turn=42&scope=file&scopeVal=src%2Fapi.ts', resolution: ready, expected: /work/alpha, session: none}
+  - {name: legacy viewer preserves every typed navigation field, scenario: legacy-viewer, pathname: /projects/team%20alpha/session-1, search: 'turn=12&origin=Map&originNode=src%2Fapi&originBranch=feat%2Fx&returnTo=v1.%2Fmap%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%3Fnode%3Dsrc%252Fapi', resolution: ready, expected: '/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1?turn=12&origin=Map&originNode=src%2Fapi&originBranch=feat%2Fx&returnTo=v1.%2Fmap%2Faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa%3Fnode%3Dsrc%252Fapi', session: none}
+  - {name: malformed percent escape is rejected, scenario: malformed, pathname: '/projects/%/session-1', search: '', resolution: none, expected: malformed percent escape, session: none}
+  - {name: double encoded identity is rejected, scenario: malformed, pathname: '/projects/%252E%252E/session-1', search: '', resolution: none, expected: still percent-encoded, session: none}
+  - {name: encoded slash identity is rejected, scenario: malformed, pathname: '/projects/team%2Falpha/session-1', search: '', resolution: none, expected: encoded slash, session: none}
+  - {name: extra transcript segment is rejected, scenario: malformed, pathname: '/projects/team/session/extra', search: '', resolution: none, expected: exactly one project and one session segment, session: none}
+  - {name: project address opens the sessions of that project, scenario: project-detail, pathname: '/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', search: 'node=src%2Fapi&mode=canvas', resolution: ready, expected: '/sessions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', session: none}
+  - {name: unknown project address says the project is not found, scenario: missing, pathname: '/projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', search: '', resolution: missing, expected: project not found, session: none}
+  - {name: missing project resolution is actionable, scenario: missing, pathname: '/projects/absent/session-1', search: '', resolution: missing, expected: project not found, session: none}
+  - {name: transient project resolution can retry, scenario: retry, pathname: '/projects/team/session-1', search: '', resolution: transient, expected: '/projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1', session: none}
+  - {name: project name opens the sessions of that project, scenario: project-detail, pathname: '/projects/team%20alpha', search: '', resolution: ready, expected: '/sessions/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', session: none}
+  - {name: a link with an unreadable turn still opens the session, scenario: broken-link, pathname: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1, search: turn=abc, resolution: none, expected: open the session from the start, session: 200}
+  - {name: a link with an unreadable turn to a session that failed to answer still offers it, scenario: broken-link, pathname: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1, search: turn=abc, resolution: none, expected: open the session from the start, session: 500}
+  - {name: a link with an unreadable turn still offers the session when nothing answers, scenario: broken-link, pathname: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1, search: turn=abc, resolution: none, expected: open the session from the start, session: unreachable}
+  - {name: a link with an unreadable turn to no session says so, scenario: broken-link-missing, pathname: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/session-1, search: turn=abc, resolution: none, expected: session not found, session: 404}
+  - {name: a link with an unreadable turn and an id no session can have says so, scenario: broken-link-missing, pathname: /projects/team/session-1, search: turn=abc, resolution: none, expected: session not found, session: 400}

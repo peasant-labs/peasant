@@ -56,7 +56,7 @@ rules:
     web/src/app/dev/visual-harness/sample-session.ts: 7
     web/src/app/home-adapter.test.tsx: 1
     web/src/app/map/[[...segments]]/MapPageClient.tsx: 6
-    web/src/app/map/[[...segments]]/MapRail.tsx: 3
+    web/src/app/map/[[...segments]]/MapRail.tsx: 2
     web/src/app/map/[[...segments]]/MapRouter.test.tsx: 1
     web/src/app/map/[[...segments]]/MapShell.realCodeMap.test.tsx: 1
     web/src/app/map/[[...segments]]/MapShell.test.tsx: 1
@@ -197,7 +197,7 @@ rules:
     web/src/components/LocalSidebar.test.tsx: 17
     web/src/components/MultiSelectPopover.test.tsx: 4
     web/src/components/Term.test.tsx: 2
-    web/src/components/command/CommandPalette.test.tsx: 12
+    web/src/components/command/CommandPalette.test.tsx: 3
     web/src/components/dev/DevAnnotateOverlay.test.tsx: 12
     web/src/components/home/LegacyHomeBrowse.faultPlacement.test.tsx: 12
     web/src/components/map/MapCanvas.test.tsx: 9
@@ -275,7 +275,7 @@ rules:
     web/src/components/AppShellGeometry.test.ts: 1
     web/src/components/LayoutShell.capabilities.test.tsx: 1
     web/src/components/LocalOfflineNotice.test.tsx: 2
-    web/src/components/command/CommandPalette.test.tsx: 2
+    web/src/components/command/CommandPalette.test.tsx: 1
     web/src/components/dev/DevAnnotateOverlay.test.tsx: 1
     web/src/components/picker/projectViewerStateFixtures.ts: 1
     web/src/components/session-detail/v2/SessionDetailV2.faultPlacement.test.tsx: 1
@@ -371,7 +371,7 @@ rules:
     web/src/components/LayoutShell.capabilities.test.tsx: 3
     web/src/components/LocalOfflineNotice.test.tsx: 3
     web/src/components/LocalSidebar.test.tsx: 1
-    web/src/components/command/CommandPalette.test.tsx: 19
+    web/src/components/command/CommandPalette.test.tsx: 6
     web/src/components/dev/DevAnnotateOverlay.test.tsx: 1
     web/src/components/dev/DevAnnotateOverlay.tsx: 1
     web/src/components/session-detail/v2/SessionDetailV2.realViewer.test.tsx: 1
@@ -1244,7 +1244,7 @@ rules:
     web/src/app/share/ShareWizardClient.test.tsx: 1
     web/src/components/ConnectionFaultNotice.test.tsx: 6
     web/src/components/LocalOfflineNotice.test.tsx: 1
-    web/src/components/command/CommandPalette.test.tsx: 6
+    web/src/components/command/CommandPalette.test.tsx: 2
     web/src/components/home/LegacyHomeBrowse.faultPlacement.test.tsx: 2
     web/src/components/map/MapCanvas.test.tsx: 2
     web/src/components/map/MapSquareNode.test.tsx: 6

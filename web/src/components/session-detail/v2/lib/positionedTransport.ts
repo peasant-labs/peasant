@@ -293,6 +293,13 @@ function refusedIdAsMissing(response: PositionedHostResponse, query: URLSearchPa
   return response.status === 400 && opening ? { ...response, status: 404 } : response;
 }
 
+/** Whether this computer has no such session. A read that fails throws or answers false: only the server's own answer says a session is missing. */
+export async function sessionIsMissing(sessionId: string, signal: AbortSignal): Promise<boolean> {
+  const route = LocalRoute.GetSessionTranscriptOutline;
+  const response = await fetchPositioned(fetch, getApiBaseUrl(), Date.now, route.path({ id: sessionId }), route.method, signal);
+  return refusedIdAsMissing(response, undefined).status === 404;
+}
+
 /**
  * HTTP-only positioned read transport for Peasant's local v=2 transcript API.
  * Response validation, status interpretation (200/400/404/409/410/503), and

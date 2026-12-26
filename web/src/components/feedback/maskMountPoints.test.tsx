@@ -64,6 +64,7 @@ import type { LocalSessionListItem } from '@/lib/api/grouped';
 
 // -- External environment / transport mocks (never mock subjects under test) --
 
+const PALETTE_TITLE = 'Palette session title';
 const envState = vi.hoisted(() => ({
   searchParams: new URLSearchParams(),
   pathname: `/projects/${'a'.repeat(64)}/sess-1`,
@@ -1155,53 +1156,6 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
-  'grouped-sessions-project-cell': async (c) => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        jsonResponse({
-          page: 1,
-          perPage: 25,
-          total: 1,
-          nextItems: [],
-          revision: '0',
-          ordinarySessionTotal: 1,
-          helperThreadTotal: 0,
-          items: [
-            {
-              kind: 'transcript',
-              transcript: {
-                title: 'Grouped project session',
-                session: {
-                  id: 'grouped-proj-1',
-                  harness: Harness.Codex,
-                  startTime: '2026-08-12T00:00:00Z',
-                  durationMins: 2,
-                  turnCount: 3,
-                  totalTokens: 500,
-                  toolCallCount: 0,
-                  project: `/Users/alice/work/${c.expectedText}`,
-                  projectHash: ALPHA_HASH,
-                },
-                matches: [],
-              },
-              helperGroups: [],
-            },
-          ],
-        }),
-      ),
-    );
-    const { container } = render(<GroupedSessionsSection variant="sessions" heading="grouped sessions" />);
-    const cell = await waitFor(() => {
-      const el = container.querySelector('td .home-project');
-      if (!el) throw new Error('grouped project cell not rendered');
-      return el;
-    });
-    expect(cell.textContent).toBe(c.expectedText);
-    expect(isInsideMaskedElement(container.querySelector('h2')!, MaskMode.Masked)).toBe(false);
-    return cell;
-  },
-
   'grouped-sessions-group-header': async (c) => {
     vi.stubGlobal(
       'fetch',
@@ -1975,6 +1929,7 @@ const RENDERERS: Record<string, MountRenderer> = {
                   session: {
                     id: 'cmd-sess-1',
                     harness: Harness.Codex,
+                    preview: PALETTE_TITLE,
                     startTime: '2026-08-12T00:00:00Z',
                     durationMins: 1,
                     turnCount: 1,
@@ -2000,17 +1955,7 @@ const RENDERERS: Record<string, MountRenderer> = {
             ],
           });
         }
-        return jsonResponse({
-          items: [
-            {
-              sessionId: 'cmd-sess-1',
-              locationLabel: 'alpha-workspace',
-              repositoryLocationId: 'loc-1',
-              branch: 'main',
-              selectionStatus: 'selected',
-            },
-          ],
-        });
+        throw new Error(`unexpected request ${url.pathname}`);
       }),
     );
     render(<CommandPalette />);
@@ -2019,10 +1964,12 @@ const RENDERERS: Record<string, MountRenderer> = {
     });
     const input = await screen.findByRole('combobox');
     fireEvent.change(input, { target: { value: 'Palette' } });
-    return screen.findByText(c.expectedText);
+    const hit = await screen.findByText(c.expectedText);
+    assertMaskedWithCategory(screen.getByText(PALETTE_TITLE), c.category);
+    return hit;
   },
 
-  'command-palette-location': async (c) => {
+  'command-palette-project': async (c) => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -2048,13 +1995,13 @@ const RENDERERS: Record<string, MountRenderer> = {
                     turnCount: 1,
                     totalTokens: 10,
                     toolCallCount: 0,
-                    project: 'alpha-project',
+                    project: `/work/${c.expectedText}`,
                     projectHash: ALPHA_HASH,
                   },
                   matches: [
                     {
                       entryIndex: 0,
-                      project: 'alpha-project',
+                      project: `/work/${c.expectedText}`,
                       projectHash: ALPHA_HASH,
                       role: Role.User,
                       score: 1,
@@ -2068,17 +2015,7 @@ const RENDERERS: Record<string, MountRenderer> = {
             ],
           });
         }
-        return jsonResponse({
-          items: [
-            {
-              sessionId: 'cmd-loc-1',
-              locationLabel: c.expectedText,
-              repositoryLocationId: 'loc-1',
-              branch: '',
-              selectionStatus: 'selected',
-            },
-          ],
-        });
+        throw new Error(`unexpected request ${url.pathname}`);
       }),
     );
     render(<CommandPalette />);
@@ -2088,77 +2025,9 @@ const RENDERERS: Record<string, MountRenderer> = {
     const input = await screen.findByRole('combobox');
     fireEvent.change(input, { target: { value: 'Palette' } });
     const locEl = await screen.findByText(c.expectedText);
-    const annotation = locEl.parentElement!;
-    expect(isInsideMaskedElement(annotation.querySelectorAll('span')[2]!, MaskMode.Masked)).toBe(false);
+    // The day beside it is not content.
+    expect(isInsideMaskedElement(locEl.parentElement!.lastElementChild!, MaskMode.Masked)).toBe(false);
     return locEl;
-  },
-
-  'command-palette-branch': async (c) => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = new URL(String(input), 'http://localhost');
-        if (url.pathname === LocalRoute.SearchMessages.pattern) {
-          return jsonResponse({
-            page: 1,
-            perPage: 25,
-            total: 1,
-            nextItems: [],
-            revision: '0',
-            ordinarySessionTotal: 1,
-            helperThreadTotal: 0,
-            items: [
-              {
-                kind: 'transcript',
-                transcript: {
-                  session: {
-                    id: 'cmd-br-1',
-                    harness: Harness.Codex,
-                    startTime: '2026-08-12T00:00:00Z',
-                    durationMins: 1,
-                    turnCount: 1,
-                    totalTokens: 10,
-                    toolCallCount: 0,
-                    project: 'alpha-project',
-                    projectHash: ALPHA_HASH,
-                  },
-                  matches: [
-                    {
-                      entryIndex: 0,
-                      project: 'alpha-project',
-                      projectHash: ALPHA_HASH,
-                      role: Role.User,
-                      score: 1,
-                      sessionId: 'cmd-br-1',
-                      snippet: 'Palette branch hit',
-                    },
-                  ],
-                },
-                helperGroups: [],
-              },
-            ],
-          });
-        }
-        return jsonResponse({
-          items: [
-            {
-              sessionId: 'cmd-br-1',
-              locationLabel: 'alpha-workspace',
-              repositoryLocationId: 'loc-1',
-              branch: c.expectedText,
-              selectionStatus: 'selected',
-            },
-          ],
-        });
-      }),
-    );
-    render(<CommandPalette />);
-    act(() => {
-      window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT));
-    });
-    const input = await screen.findByRole('combobox');
-    fireEvent.change(input, { target: { value: 'Palette' } });
-    return screen.findByText(c.expectedText);
   },
 
   'breadcrumbs-project-crumb': async (c) => {
@@ -3997,12 +3866,11 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
     const dataRow = container.querySelector('[data-row-kind="row"]') as HTMLElement;
     expect(dataRow).not.toBeNull();
     const cells = dataRow.querySelectorAll('td');
-    expect(cells[2]?.textContent).toBe('codex');
+    expect(cells).toHaveLength(3);
+    expect(cells[1]?.textContent).toMatch(/^codex$/i);
+    expect(isInsideMaskedElement(cells[1]!, MaskMode.Masked)).toBe(false);
     expect(isInsideMaskedElement(cells[2]!, MaskMode.Masked)).toBe(false);
-    expect(isInsideMaskedElement(cells[3]!, MaskMode.Masked)).toBe(false);
-    expect(isInsideMaskedElement(cells[4]!, MaskMode.Masked)).toBe(false);
     assertMaskedWithCategory(within(dataRow).getByText(sessionTitle), MaskCategory.TranscriptContent);
-    assertMaskedWithCategory(within(dataRow).getByText(projectName), MaskCategory.TranscriptContent);
     assertMaskedWithCategory(groupRow, MaskCategory.TranscriptContent);
   },
 

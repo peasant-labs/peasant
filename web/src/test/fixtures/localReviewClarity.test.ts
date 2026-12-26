@@ -24,7 +24,7 @@ describe('local review clarity fixture', () => {
 
   it('rejects a fixture that drops a required outcome state', () => {
     const failedCaseStart = localReviewClarityFixtureSource.indexOf(
-      '\n  - name: mounted failed outcome exposes heuristic help',
+      '\n  - {name: a failed task shows no outcome',
     );
     expect(failedCaseStart).toBeGreaterThan(0);
     expect(() => loadLocalReviewClarityFixture(

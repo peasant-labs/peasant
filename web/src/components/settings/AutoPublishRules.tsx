@@ -637,7 +637,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
                 checked={draft.collectives.includes(id)}
                 onChange={(checked) => setDraft({ ...draft, collectives: checked ? [...draft.collectives, id] : draft.collectives.filter((existing) => existing !== id) })}
               >
-                <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{name}</span>
+                <span className="normal-case" {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{name}</span>
               </Checkbox>
             ))}
           </fieldset>

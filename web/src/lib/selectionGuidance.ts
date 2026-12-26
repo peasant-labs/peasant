@@ -1,6 +1,10 @@
+import { DiscoveryRequestError } from '@/lib/api/errors';
+
+
 /**
  * Render a discovery failure for a surface. The server's message carries the
- * cause; the app adds no recovery instruction of its own.
+ * cause without the request line, which a reader cannot use; the app adds no
+ * recovery instruction of its own.
  *
  * A legacy `selection_visibility` error keeps its place in the typed contract
  * (`DiscoveryErrorCode`), but stored browsing no longer depends on the saved
@@ -9,6 +13,7 @@
  * re-running `peasant kickstart` to reveal projects.
  */
 export function discoveryErrorMessage(error: unknown): string {
+  if (error instanceof DiscoveryRequestError) return error.detail;
   return error instanceof Error
     ? error.message
     : typeof error === 'string'

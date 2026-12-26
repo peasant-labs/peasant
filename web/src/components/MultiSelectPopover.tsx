@@ -55,7 +55,7 @@ export default function MultiSelectPopover({ label, options: rawOptions, selecte
               checked={allSelected || selected.includes(option.value)}
               onChange={() => toggle(option.value)}
             >
-              {option.label}
+              <span className="normal-case">{option.label}</span>
             </Checkbox>
           ))}
         </div>

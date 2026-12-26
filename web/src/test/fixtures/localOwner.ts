@@ -161,3 +161,8 @@ export const artifactIdentityCases: readonly ArtifactIdentityCase[] = [
 export function claimResultFor(status: LocalOwnerStatus, claimed = 3): LocalOwnerClaimResult {
   return { status, claimed, alreadyClaimed: 0, claimId: 'clm_fixture' };
 }
+
+/** The owners a session list names: every kind but this computer's own. */
+export const listedOwnerCases = artifactIdentityCases.filter((entry) => entry.identity.kind !== LocalArtifactIdentityKind.Local);
+/** The owner a session list leaves out. */
+export const unlistedOwnerCases = artifactIdentityCases.filter((entry) => entry.identity.kind === LocalArtifactIdentityKind.Local);

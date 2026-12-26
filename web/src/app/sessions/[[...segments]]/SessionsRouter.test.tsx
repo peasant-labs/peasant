@@ -1,5 +1,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { DOCS } from '@/lib/docs';
+import { SELECTION_ROUTE } from '@/lib/kickstart/entry';
+import { IngestTeachLabels } from '@/components/IngestTeach';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseSessionsRoute, SessionsRouter } from './SessionsRouter';
@@ -135,7 +137,8 @@ describe('SessionsRouter', () => {
     render(<SessionsRouter />);
 
     expect(await screen.findByText('no sessions indexed for this project yet')).toBeInTheDocument();
-    // How to record lives in the docs; the empty state links there and teaches no command.
+    // The way on is the page where sessions are chosen. How indexing works lives in the docs.
+    expect(screen.getByRole('link', { name: IngestTeachLabels.Index })).toHaveAttribute('href', SELECTION_ROUTE);
     expect(screen.getByRole('link', { name: /^how indexing works/ })).toHaveAttribute('href', DOCS.record);
     expect(screen.queryByText('peasant ingest')).not.toBeInTheDocument();
   });

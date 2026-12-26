@@ -1,9 +1,9 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Harness } from '@peasant-labs/schema';
 import { harnessName } from '@/lib/harnessName';
-import { GroupedSessionsSection } from './GroupedSessionsSection';
+import { GroupedSessionsLabels, GroupedSessionsSection } from './GroupedSessionsSection';
 import type { LocalSessionListPayload } from '@/lib/api/grouped';
 
 const PROJECT_HASH = 'a'.repeat(64);
@@ -23,6 +23,7 @@ function session(id: string) {
 
 // The rendered fixture: one owner with one helper group, whose member page
 // holds one helper session.
+const STORE_LOCKED = 'the store is locked by another process';
 const OWNER = { ...session('agent-a1'), harness: Harness.ClaudeCode };
 const MEMBER = session('agent-b1');
 const GROUP_ID = 'hg_p1';
@@ -79,8 +80,18 @@ describe('GroupedSessionsSection', () => {
 
   it('names the harness in its column the way people write it, not by its id', async () => {
     render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
-    expect(await screen.findByRole('cell', { name: harnessName(OWNER.harness) })).toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: new RegExp(`^${harnessName(OWNER.harness)}$`, 'i') })).toBeInTheDocument();
     expect(screen.queryByRole('cell', { name: OWNER.harness })).not.toBeInTheDocument();
+  });
+
+  it('says what went wrong without the request line, and reads the list again', async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ error: STORE_LOCKED }, { status: 500 }));
+    render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
+    expect(await screen.findByText(GroupedSessionsLabels.LoadFailed)).toBeInTheDocument();
+    expect(screen.getByText(STORE_LOCKED)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/view=grouped/);
+    fireEvent.click(screen.getByRole('button', { name: GroupedSessionsLabels.TryAgain }));
+    expect(await screen.findByText(OWNER.id)).toBeInTheDocument();
   });
 
   it('fetches the grouped route and renders its items and counts', async () => {

@@ -266,9 +266,18 @@ function errorCode(body: string): string | undefined {
   }
 }
 
+/** One search match with the session row it was found in, which names its title, project and date. */
+export interface SearchHit extends SearchResult {
+  row: LocalSessionRow;
+}
+
+function rowHits(row: LocalSessionRow | null | undefined): SearchHit[] {
+  return row == null ? [] : (row.matches ?? []).map((match) => ({ ...match, row }));
+}
+
 /** The match rows a grouped search payload carries directly on its items. */
-export function groupedSearchMatches(payload: LocalSessionListPayload): SearchResult[] {
-  return payload.items.flatMap((item) => item.transcript?.matches ?? []);
+export function groupedSearchMatches(payload: LocalSessionListPayload): SearchHit[] {
+  return payload.items.flatMap((item) => rowHits(item.transcript));
 }
 
 /**
@@ -307,7 +316,7 @@ function searchMatchKey(match: SearchResult): string {
 export async function fetchGroupedSearchMatches(
   query: string,
   limit?: number,
-): Promise<SearchResult[]> {
+): Promise<SearchHit[]> {
   const payload = await fetchGroupedLocalSearch(query, limit);
   const rows = groupedSearchMatches(payload);
   const seenMatches = new Set(rows.map(searchMatchKey));
@@ -336,7 +345,7 @@ export async function fetchGroupedSearchMatches(
           perPage: SEARCH_MEMBER_PER_PAGE,
         });
         for (const member of members.members) {
-          for (const match of member.transcript?.matches ?? []) {
+          for (const match of rowHits(member.transcript)) {
             const key = searchMatchKey(match);
             if (!seenMatches.has(key)) {
               seenMatches.add(key);

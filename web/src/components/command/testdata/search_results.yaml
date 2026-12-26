@@ -1,0 +1,77 @@
+# What the search window shows for each transcript hit: the session's title, the
+# matched text, then the project and the day. `about` is read without its spaces, and
+# {time} stands for the start time on the reader's clock.
+cases:
+  - name: a text match is named by its session
+    query: pipeline
+    results:
+      - match: {sessionId: sess-one, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 6, role: user, snippet: "fix the [pipeline]\n retry", score: 2}
+        preview: make the nightly import retry
+        startTime: 2026-06-01T12:00:00Z
+      - match: {sessionId: sess-two, project: /work/beta-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 7, role: assistant, snippet: "<script>alert('unsafe')</script> pipeline", score: 1}
+        preview: review the release notes
+        startTime: 2026-05-20T12:00:00Z
+    shows:
+      - {title: make the nightly import retry, detail: "fix the [pipeline] retry", about: "alpha-project·Jun 1, 2026"}
+      - {title: review the release notes, detail: "<script>alert('unsafe')</script> pipeline", about: "beta-project·May 20, 2026"}
+    open: {row: 1, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sess-two?turn=7}
+  - name: a typed session id finds that session
+    query: 11111111-1111-1111-1111-111111111111
+    results:
+      - match: {sessionId: 11111111-1111-1111-1111-111111111111, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 0, role: user, snippet: "", score: 1}
+        preview: rename the cache key
+        startTime: 2026-06-01T12:00:00Z
+      - match: {sessionId: sess-whitespace, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 4, role: user, snippet: "   ", score: 1}
+        preview: split the retry loop
+        startTime: 2026-06-01T12:00:00Z
+    shows:
+      - {title: rename the cache key, detail: session 11111111-1111-1111-1111-111111111111, about: "alpha-project·Jun 1, 2026"}
+      - {title: split the retry loop, detail: session sess-whitespace, about: "alpha-project·Jun 1, 2026"}
+    open: {row: 0, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/11111111-1111-1111-1111-111111111111?turn=0}
+  - name: a typed project hash finds its newest session
+    query: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    results:
+      - match: {sessionId: sess-from-hash, project: "", projectHash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, entryIndex: 3, role: user, snippet: "", score: 1}
+        preview: tidy the build script
+        startTime: 2026-06-01T12:00:00Z
+    shows:
+      - {title: tidy the build script, detail: session sess-from-hash, about: "bbbbbbbb·Jun 1, 2026"}
+    open: {row: 0, href: /projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/sess-from-hash?turn=3}
+  - name: a session with no title is named by its short id
+    query: retry
+    results:
+      - match: {sessionId: sess-untitled, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 2, role: user, snippet: "[retry] twice", score: 1}
+        startTime: 2026-06-01T12:00:00Z
+    shows:
+      - {title: sess-unt, detail: "[retry] twice", about: "alpha-project·Jun 1, 2026"}
+    open: {row: 0, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sess-untitled?turn=2}
+  - name: two sessions that read the same also show their time
+    query: deploy
+    results:
+      - match: {sessionId: sess-morning, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        preview: deploy the site
+        startTime: 2026-06-01T12:00:00Z
+      - match: {sessionId: sess-later, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        preview: deploy the site
+        startTime: 2026-06-01T12:20:00Z
+      - match: {sessionId: sess-other, project: /work/beta-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        preview: deploy the site
+        startTime: 2026-06-01T12:40:00Z
+    shows:
+      - {title: deploy the site, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026, {time}"}
+      - {title: deploy the site, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026, {time}"}
+      - {title: deploy the site, detail: "[deploy] again", about: "beta-project·Jun 1, 2026"}
+    open: {row: 1, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sess-later?turn=1}
+  - name: two matches in one session show no time
+    query: deploy
+    results:
+      - match: {sessionId: sess-morning, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        preview: deploy the site
+        startTime: 2026-06-01T12:00:00Z
+      - match: {sessionId: sess-morning, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 5, role: user, snippet: "[deploy] again", score: 1}
+        preview: deploy the site
+        startTime: 2026-06-01T12:00:00Z
+    shows:
+      - {title: deploy the site, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026"}
+      - {title: deploy the site, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026"}
+    open: {row: 1, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sess-morning?turn=5}

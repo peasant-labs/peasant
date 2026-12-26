@@ -12,14 +12,14 @@ import {
   type TranscriptLibraryColumn,
 } from '@/lib/ft-ui';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
-import { formatTokens } from '@/lib/sessions/columns';
+import { formatTokens, hasTokenCount, NotRecorded } from '@/lib/sessions/columns';
 import { harnessName } from '@/lib/harnessName';
-import { displayProject } from '@/lib/quality/utils';
+import { displayProject, projectNameParts } from '@/lib/quality/utils';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
-import { ArtifactIdentityRole, formatArtifactIdentity } from '@/lib/identity/artifactIdentity';
+import { ArtifactIdentityRole, formatArtifactIdentity, listedOwner } from '@/lib/identity/artifactIdentity';
 import type { SessionSummary } from '@/types/messages';
 
 /**
@@ -93,24 +93,26 @@ function SessionCell({ session }: { session: SessionSummary }) {
   const projectHash = parseProjectHash(session.projectHash);
   const project = session.project ? displayProject(session.project) : '—';
   const primary = rowTitle(session);
-  const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, session.owner);
-  const label = `${primary}, ${harnessName(session.harness)}, ${displayedTurnCount(session)} turns, ${session.totalTokens.toLocaleString()} tokens${session.project ? `, ${project}` : ''}${ownerText ? `, ${ownerText}` : ''}`;
+  const owner = listedOwner(session.owner);
+  const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, owner);
+  const tokens = hasTokenCount(session.totalTokens) ? `, ${session.totalTokens.toLocaleString()} tokens` : '';
+  const label = `${primary}, ${harnessName(session.harness)}, ${displayedTurnCount(session)} turns${tokens}${session.project ? `, ${project}` : ''}${ownerText ? `, ${ownerText}` : ''}`;
 
   const body = (
     <>
-      <span className="min-w-0">
+      <span className="block min-w-[12rem]">
         <span
-          className={`block text-[13px] text-ink truncate ${session.preview?.trim() ? '' : 'font-mono'}`}
+          className={`line-clamp-2 text-base text-ink [overflow-wrap:anywhere] ${session.preview?.trim() ? '' : 'font-mono'}`}
           title={session.preview?.trim() || session.id}
           {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.preview?.trim()))}
         >
           {primary}
         </span>
-        <span className="block text-[11px] text-ink-4 truncate">{sessionDate(session.startTime)}</span>
+        <span className="block text-[length:var(--fs-label)] text-ink-3">{sessionDate(session.startTime)}</span>
         <ArtifactIdentityLine
           role={ArtifactIdentityRole.Owner}
-          identity={session.owner}
-          className="block text-[11px] text-ink-4 truncate"
+          identity={owner}
+          className="block text-[length:var(--fs-label)] text-ink-3 [overflow-wrap:anywhere]"
           maskProps={feedbackMaskProps(MaskCategory.TranscriptContent)}
         />
       </span>
@@ -144,10 +146,13 @@ function SessionCell({ session }: { session: SessionSummary }) {
 export function AllSessions({
   sessions,
   title = 'all sessions',
+  titleShown = true,
 }: {
   sessions: SessionSummary[];
   /** Heading, so a project-scoped view can name the project it is showing. */
   title?: string;
+  /** False where the page already shows the title: the heading is then for screen readers only. */
+  titleShown?: boolean;
 }) {
   const [query, setQuery] = useState('');
 
@@ -187,11 +192,11 @@ export function AllSessions({
       align: ColumnAlign.Start,
       render: (session) => (
         <span
-          className="min-w-0 text-xs text-ink-3 truncate"
+          className="line-clamp-2 min-w-[11rem] max-w-[12rem] text-[length:var(--fs-label)] text-ink-3 [overflow-wrap:anywhere]"
           title={session.project ?? undefined}
           {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.project))}
         >
-          {session.project ? displayProject(session.project) : '—'}
+          {session.project ? projectNameParts(session.project).withOwner : <NotRecorded />}
         </span>
       ),
     },
@@ -200,7 +205,7 @@ export function AllSessions({
       label: 'harness',
       align: ColumnAlign.Start,
       render: (session) => (
-        <span className="min-w-0 text-[13px] text-ink-2">
+        <span className="whitespace-nowrap text-[length:var(--fs-label)] text-ink-2">
           <ProviderName harness={session.harness} />
         </span>
       ),
@@ -217,7 +222,7 @@ export function AllSessions({
       label: 'tokens',
       align: ColumnAlign.End,
       numeric: true,
-      render: (session) => formatTokens(session.totalTokens),
+      render: (session) => (hasTokenCount(session.totalTokens) ? formatTokens(session.totalTokens) : <NotRecorded />),
     },
   ], []);
 
@@ -236,10 +241,11 @@ export function AllSessions({
     // .cmg-page, .gan-root); peasant's home page is in none of them. The rule
     // lives in @layer base, so these utilities (@layer utilities) win.
     <section
-      className="flex flex-col gap-2 w-full max-w-none mx-0 px-0"
+      // The table's caption repeats the heading, so it stays for screen readers only.
+      className="flex flex-col gap-2 w-full max-w-none mx-0 px-0 [&_.tbl-caption]:sr-only"
       data-tour="all-sessions"
     >
-      <h2 className="font-[family-name:var(--font-display)] text-lg font-semibold text-ink">
+      <h2 className={titleShown ? 'font-[family-name:var(--font-display)] text-lg font-semibold text-ink' : 'sr-only'}>
         {title}
       </h2>
 
