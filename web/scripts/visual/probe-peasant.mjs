@@ -1,9 +1,9 @@
 /* Probe the peasant visual-harness route DOM so the capture script targets the right selectors:
-   prints the tab + view-toggle labels, the composite box sizes, and the transcript stream scroll
+   prints the places of the bottom bar and the open one, the composite box sizes, and the transcript stream scroll
    metrics. The shared `<TranscriptViewer>` composite peasant's `SessionDetailV2` adapter renders
    (via the same `adaptTranscript` wire adapter, `@peasant-labs/fairtrade/ui`) uses `.txn-*` classes
    (the `.txn-app` root, `.txn-body-grid` layout, `.txn-center` trace column, `.txn-scorecard`,
-   `.txn-graphslot`, the `bs-seg-opt` list/graph toggle, the `.txn-sticky` condensed header) and owns
+   `.txn-graphslot`, the places in `.txn-tab`, the pinned `.txn-minimap`) and owns
    exactly ONE bounded inner scroller — `.txn-stream` — rather than scrolling the page (correction: the
    composite used to be `transcript-browser`'s own `<SessionDetail>`, an implementation that
    drifted from the canonical demo and scrolled the page; `SessionDetailV2` moved onto the shared
@@ -39,7 +39,7 @@ const report = await page.evaluate(() => {
   const box = (sel) => { const el = document.querySelector(sel); if (!el) return null; const b = el.getBoundingClientRect(); return { w: Math.round(b.width), h: Math.round(b.height), y: Math.round(b.y) } }
   const count = (sel) => document.querySelectorAll(sel).length
   const tabs = [...document.querySelectorAll('.txn-tab')].map((t) => t.textContent.trim())
-  const viewtoggle = [...document.querySelectorAll('.txn-graphslot ~ * [aria-pressed], .txn-center button[aria-pressed]')].map((t) => (t.getAttribute('aria-pressed') === 'true' ? '*' : '') + (t.textContent.trim() || t.getAttribute('aria-label') || '?'))
+  const place = document.querySelector('.txn-tab[aria-selected="true"]')?.textContent.trim() ?? null
   const themeBtn = !!document.querySelector('.theme-btn')
   const dataTheme = document.documentElement.getAttribute('data-theme')
   const stream = document.querySelector('.txn-stream')
@@ -61,11 +61,11 @@ const report = await page.evaluate(() => {
       '.txn-tab': count('.txn-tab'),
       '.txn-viewsw': count('.txn-viewsw'),
       '.txn-scorecard': count('.txn-scorecard'),
-      '.txn-sticky': count('.txn-sticky'),
+      '.txn-trace .txn-minimap': count('.txn-trace .txn-minimap'),
       'label btns': count('button[aria-label="Label this turn"]'),
     },
     tabs,
-    viewtoggle,
+    place,
     // The composite owns exactly one bounded inner scroller (`.txn-stream`) — the page itself does
     // NOT overflow. `.txn-stream-prelude`'s computed position must never be fixed/sticky, or peasant's
     // toolbar/explanation/steps content would stop scrolling away with the transcript.

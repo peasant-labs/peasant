@@ -123,24 +123,24 @@ const resetView = async () => {
   await page.evaluate(() => window.scrollTo(0, 0))
   await pause(150)
 }
+// A place of the bottom bar, or the row of a list that waits behind `more` beside it.
 const txnTab = async (label) => {
-  const ok = await page.evaluate((label) => {
-    const b = [...document.querySelectorAll('.txn-tab')].find((x) => x.textContent.toLowerCase().includes(label))
-    if (!b) return false; b.click(); return true
+  const ok = await page.evaluate(async (label) => {
+    const named = (nodes) => [...nodes].find((x) => (x.textContent || '').trim().toLowerCase().startsWith(label))
+    const tab = named(document.querySelectorAll('.txn-tab'))
+    if (tab) { tab.click(); return true }
+    document.querySelector('.txn-foot-more .menu-trigger')?.click()
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const row = named(document.querySelectorAll('.txn-foot-more [role="menuitem"]'))
+    if (!row) return false; row.click(); return true
   }, label)
-  if (!ok) throw new Error(`tab "${label}" not found`)
-  await pause(450)
-}
-// the list/graph view-mode toggle: the composite's own scoped segmented control (.txn-viewtoggle .bs-seg-opt).
-const viewMode = async (mode) => {
-  const ok = await page.evaluate((mode) => {
-    const btns = [...document.querySelectorAll('.txn-viewtoggle .bs-seg-opt')]
-    let b = btns.find((x) => (x.textContent || '').toLowerCase().includes(mode))
-    if (!b) b = btns[mode === 'graph' ? 1 : 0]
-    if (!b) return false; b.click(); return true
-  }, mode)
-  if (!ok) throw new Error(`view-mode "${mode}" not found`)
+  if (!ok) throw new Error(`place "${label}" not found in the bottom bar or behind more`)
   await pause(550)
+}
+// the filters panel starts closed; the expand-all switch and the right rail are in it
+const openFilters = async () => {
+  await page.evaluate(() => document.querySelector('.txn-rail-reopen[aria-label^="expand filters"]')?.click())
+  await pause(350)
 }
 // Best-effort: expanding tool calls enriches the trace shot but is not essential; a miss warns, never aborts.
 const expandAllTools = async () => {
@@ -161,9 +161,9 @@ const revealTimeline = async () => {
     sc.dispatchEvent(new Event('scroll', { bubbles: true })) // dispatch synchronously so React's onScroll fires
     return true
   })
-  if (!scrolled) throw new Error('.txn-stream not found — cannot reveal the pinned timeline (is "full trace" + list view-mode active?)')
-  const minimap = await waitFor('.txn-sticky .txn-minimap', 2000).catch(() => null)
-  if (!minimap) throw new Error('.txn-sticky .txn-minimap did not mount after scrolling .txn-stream past the 56px sticky threshold — the fixture stream may be too short')
+  if (!scrolled) throw new Error('.txn-stream not found — cannot reveal the pinned timeline (is "full trace" open?)')
+  const minimap = await waitFor('.txn-trace .txn-minimap', 2000).catch(() => null)
+  if (!minimap) throw new Error('.txn-trace .txn-minimap did not mount after scrolling .txn-stream past the 56px sticky threshold — the fixture stream may be too short')
   await pause(200)
 }
 // reset the inner stream scroll to top and wait for the sticky header to clear.
@@ -174,7 +174,7 @@ const resetStreamScroll = async () => {
   })
   const cleared = await page.evaluate(() => new Promise((resolve) => {
     let n = 0
-    const check = () => { if (!document.querySelector('.txn-sticky')) return resolve(true); if (++n > 40) return resolve(false); setTimeout(check, 25) }
+    const check = () => { if (!document.querySelector('.txn-trace .txn-minimap')) return resolve(true); if (++n > 40) return resolve(false); setTimeout(check, 25) }
     check()
   }))
   if (!cleared) await pause(400)
@@ -262,7 +262,7 @@ await surface('txn-scorecard', async () => { await shotFull('txn-scorecard', '.t
 // bounded inner scroller, not a page-flow element.
 await surface('txn-trace-canvas', async () => {
   await resetView()
-  await txnTab('full trace'); await viewMode('list'); await expandAllTools()
+  await txnTab('full trace'); await openFilters(); await expandAllTools()
   await shotTall('txn-trace-canvas')
 })
 
@@ -270,15 +270,15 @@ await surface('txn-trace-canvas', async () => {
 // past the 56px threshold. Clips the minimap inside the pinned header directly.
 await surface('txn-timeline', async () => {
   await resetView()
-  await txnTab('full trace'); await viewMode('list'); await pause(300)
+  await txnTab('full trace'); await pause(300)
   await revealTimeline()
-  await shotFold('txn-timeline', '.txn-sticky .txn-minimap')
+  await shotFold('txn-timeline', '.txn-trace .txn-minimap')
   await resetStreamScroll()
 })
 
 // rails — the left outline + right filters rail alongside the trace, at scroll-top
 await surface('txn-rails', async () => {
-  await txnTab('full trace'); await viewMode('list'); await resetStreamScroll()
+  await txnTab('full trace'); await openFilters(); await resetStreamScroll()
   await shotFull('txn-rails', '.txn-app')
 })
 
@@ -288,7 +288,7 @@ await surface('txn-rails', async () => {
 // viewer with the popover overlay open (pairing with the demo's whole-app-with-popover shot).
 await surface('txn-label-popover', async () => {
   await resetView()
-  await txnTab('full trace'); await viewMode('list'); await resetStreamScroll()
+  await txnTab('full trace'); await resetStreamScroll()
   const opened = await page.evaluate(() => {
     const b = document.querySelector('button[aria-label="Label this turn"]')
     if (!b) return false; b.scrollIntoView({ block: 'center' }); b.click(); return true
@@ -301,7 +301,7 @@ await surface('txn-label-popover', async () => {
   await page.keyboard.press('Escape'); await pause(250)
 })
 
-// trajectory graph view-mode (fairtrade's `/graph` @xyflow engine in the composite's graph slot).
+// the graph place (fairtrade's `/graph` @xyflow engine in the composite's graph slot).
 // Captures the WHOLE composite (.txn-app), not the inner .txn-graphslot sub-region: every sibling
 // surface below shoots .txn-app, and fairtrade's own shootdemo.mjs does the same for its txn-graph
 // shot (`shot('txn-graph')` with no selector override -> its default `.txn-app`) — so this pairs
@@ -310,10 +310,8 @@ await surface('txn-label-popover', async () => {
 // slot in graph mode (a separate, pre-existing layout characteristic of the composite itself, not
 // something this capture script should crop around).
 await surface('txn-graph', async () => {
-  await txnTab('full trace'); await resetView()
-  await viewMode('graph'); await pause(600)
+  await resetView(); await txnTab('graph'); await pause(600)
   await shotFull('txn-graph', '.txn-app')
-  await viewMode('list')
 })
 
 // remaining tabs

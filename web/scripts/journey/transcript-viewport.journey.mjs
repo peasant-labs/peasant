@@ -71,9 +71,10 @@ test('recorded pull request opens its original command and result', async ({ pag
       url: source.result, source: { turnIndex: source.turnIndex, toolCallIndex: source.toolCallIndex, toolCallId: source.toolCallId } }],
   } }));
   await page.goto(`/projects/${fixture.project}/${fixture.session}/?scope=task&scopeVal=0`);
-  const evidence = page.getByRole('region', { name: 'unverified pull requests' });
-  await expect(evidence).toBeVisible();
-  await evidence.getByRole('button', { name: 'view source' }).click();
+  const facts = page.getByRole('group', { name: 'about this session' });
+  await expect(facts.getByRole('link', { name: 'pull request example-org/example-repo#42' })).toBeVisible();
+  await facts.getByRole('button', { name: 'not verified' }).click();
+  await page.getByRole('menuitem', { name: 'show where it was recorded' }).click();
   await expect.poll(() => new URL(page.url()).searchParams.has('scope')).toBe(false);
   const turn = page.locator(`#turn-${source.turnIndex}`);
   await expect(turn.getByRole('button', { name: `Bash ${source.command}` })).toHaveAttribute('aria-expanded', 'true');
@@ -119,14 +120,15 @@ test('canonical compact tools preserve reading width and visible keyboard tabs',
   await tabs.getByRole('tab').first().evaluate(element => element.focus({ preventScroll: true }));
   const pagePosition = await page.evaluate(() => ({ x: scrollX, y: scrollY }));
   await page.keyboard.press('End');
-  await expect(tabs.getByRole('tab', { name: /^annotations/ })).toBeFocused();
+  // a compact viewer keeps two places in the bar; the lists wait behind `more views`
+  await expect(tabs.getByRole('tab', { name: 'graphs', exact: true })).toBeFocused();
   await expect.poll(() => tabs.evaluate(strip => {
     const tab = document.activeElement, box = tab.getBoundingClientRect(), clip = strip.getBoundingClientRect();
     const style = getComputedStyle(tab), extent = Math.max(0, parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth));
     return box.left - extent >= clip.left - 1 && box.right + extent <= clip.right + 1 && box.top - extent >= clip.top - 1 && box.bottom + extent <= clip.bottom + 1;
   }), 'focused tab and its ring remain visible inside the local footer').toBe(true);
   await page.keyboard.press('Home');
-  await expect(tabs.getByRole('tab', { name: /^highlights/ })).toBeFocused();
+  await expect(tabs.getByRole('tab', { name: 'trace', exact: true })).toBeFocused();
   expect(await page.evaluate(() => ({ x: scrollX, y: scrollY }))).toEqual(pagePosition);
   expect(await viewer.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
 });
