@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.45.0] - 2026-12-26
+
+- write new references in lowercase (#1548)
+- one line for each session at home, and one view menu (#1550)
+
 ## [0.44.0] - 2026-12-26
 
 - show a change on one page (#1546)
