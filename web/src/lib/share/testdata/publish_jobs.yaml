@@ -66,9 +66,9 @@ running:
   - {name: sharing, job: {step: sharing, collectives: {add: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]}}, line: 'online, sharing with 2 collectives'}
   - {name: removing-readers, job: {step: sharing, collectives: {remove: [11111111-1111-4111-8111-111111111111]}}, line: 'online, changing who can read it'}
 steps:
-  - {name: private, job: {step: confirming}, hidden: 14, rows: [[done, 'privacy check, 14 matches hidden'], [active, 'sent, waiting for peasant online']]}
+  - {name: private, job: {step: confirming}, hidden: 14, rows: [[done, 'privacy check, 14 details hidden'], [active, 'sent, waiting for peasant online']]}
   - {name: nothing-to-hide, job: {step: preparing}, hidden: 0, rows: [[done, 'privacy check, nothing to hide'], [active, redacting on this computer]]}
-  - {name: unlisted-yet, hidden: 1, adds: [Acme Platform], rows: [[done, 'privacy check, 1 match hidden'], [active, sending to peasant online], [waiting, share with Acme Platform]]}
+  - {name: unlisted-yet, hidden: 1, adds: [Acme Platform], rows: [[done, 'privacy check, 1 detail hidden'], [active, sending to peasant online], [waiting, share with Acme Platform]]}
   - {name: waits, job: {step: waiting}, rows: [[done, privacy check], [active, waiting for the publish before it]]}
   - {name: redacts, job: {step: preparing}, rows: [[done, privacy check], [active, redacting on this computer]]}
   - name: uploads

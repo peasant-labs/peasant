@@ -187,11 +187,11 @@ rules:
     web/src/app/settings/SettingsPageClient.test.tsx: 86
     web/src/app/share/ShareWizardClient.helper-groups.test.tsx: 19
     web/src/app/share/ShareWizardClient.linked-sessions.test.tsx: 1
-    web/src/app/share/ShareWizardClient.mounted.test.tsx: 27
-    web/src/app/share/ShareWizardClient.redaction-flow.test.tsx: 26
+    web/src/app/share/ShareWizardClient.mounted.test.tsx: 26
+    web/src/app/share/ShareWizardClient.redaction-flow.test.tsx: 25
     web/src/app/share/ShareWizardClient.test.tsx: 22
     web/src/app/share/ShareWizardClient.wire-decode.test.tsx: 3
-    web/src/app/share/publishPopupStates.mounted.test.tsx: 27
+    web/src/app/share/publishPopupStates.mounted.test.tsx: 26
     web/src/components/LayoutShell.capabilities.test.tsx: 7
     web/src/components/LocalOfflineNotice.test.tsx: 7
     web/src/components/LocalSidebar.test.tsx: 17
@@ -220,8 +220,8 @@ rules:
     web/src/components/sessions/GroupedLocalSessions.test.tsx: 34
     web/src/components/sessions/GroupedSessionsSection.test.tsx: 19
     web/src/components/settings/VillageAccountRow.test.tsx: 3
-    web/src/components/share/PushStep.test.tsx: 10
-    web/src/components/share/RedactionStep.test.tsx: 51
+    web/src/components/share/PushStep.test.tsx: 9
+    web/src/components/share/RedactionStep.test.tsx: 45
     web/src/contexts/__tests__/PublishContext.test.tsx: 3
     web/src/hooks/useTheme.test.tsx: 4
     web/src/lib/sessions/displayedTurnCount.test.tsx: 3

@@ -8,6 +8,7 @@
    each capture the page is read back: every caption names a range that ends at
    or below the header's total, against that same total. The home session list
    is captured too, showing the session's conversation turn count.
+   At phone width, the button that labels a turn must not add a line to any turn.
    assertServedBuild runs before any capture, against the transcript route itself: the chunks the
    projects page loads must be served as this checkout exported them and carry the markers.
    Transient PNGs stay under review-capture/ and are not committed.
@@ -40,6 +41,11 @@ const PROVENANCE_MARKERS = [MARKER, 'data-segment-boundaries', 'data-mounted-tur
 // again at another size for the shot, which starts the outline rail's width
 // transition, so the image shows a rail the page never rests at.
 const IN_VIEWPORT = { captureBeyondViewport: false }
+const PHONE = { width: 390, height: 844 }
+// fairtrade's comfortable target for a finger, in pixels
+const FINGER = 44
+// the button's accessible name (TurnLabelPopover's LABEL_THIS_TURN)
+const LABEL_BUTTON = 'Label this turn'
 const RANGE = /^turns? ([\d,]+)(?:–([\d,]+))? of ([\d,]+)$/
 const integer = (text) => Number(String(text).replaceAll(',', ''))
 
@@ -168,8 +174,40 @@ try {
     headless: true,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
   })
+  // On a phone the button that labels a turn stands on the turn's own line: no line may be taller
+  // for it, and it keeps its name, a finger's size and its place on the screen.
+  const checkLabelButton = async (theme) => {
+    const page = await browser.newPage()
+    await page.setViewport({ ...PHONE, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    await page.evaluateOnNewDocument((value) => { localStorage.setItem('peasant-theme', value) }, theme)
+    await page.goto(url, { waitUntil: 'networkidle0', timeout: 60_000 })
+    await page.waitForSelector(`button[aria-label="${LABEL_BUTTON}"]`, { timeout: 30_000 })
+    const read = () => page.$$eval('.txn-turnhead', (heads, name) => heads.flatMap((head) => {
+      const button = head.querySelector(`button[aria-label="${name}"]`)
+      if (!button) return []
+      const { width, height, right } = button.getBoundingClientRect()
+      return [{ turn: head.querySelector('.txn-turnnum')?.textContent ?? '', line: Math.round(head.getBoundingClientRect().height), width, height, right, word: button.innerText.trim() }]
+    }), LABEL_BUTTON)
+    const shown = await read()
+    const hide = await page.addStyleTag({ content: `.txn-turnhead button[aria-label="${LABEL_BUTTON}"] { display: none !important; }` })
+    const without = await read()
+    await hide.evaluate((style) => style.remove())
+    const step = `checking the label button on a phone in ${theme}`
+    const taller = shown.filter((head, at) => head.line !== without[at].line).map((head) => head.turn)
+    if (shown.length < 2) throw fail(step, `only ${shown.length} turn(s) offer the button`)
+    if (taller.length > 0) throw fail(step, `${taller.length} of ${shown.length} turns are taller with the button: ${taller.slice(0, 5).join(', ')}`)
+    for (const { turn, width, height, right, word } of shown) {
+      if (word !== '') throw fail(step, `${turn} still prints ${JSON.stringify(word)}`)
+      if (Math.min(width, height) < FINGER || right > PHONE.width) throw fail(step, `${turn}: the button is ${width}x${height} and ends at ${right}`)
+    }
+    const shot = resolve(OUT, `transcript-label-button-${theme}.png`)
+    await page.screenshot({ path: shot })
+    await page.close()
+    return { path: shot, turns: shown.length }
+  }
   const captures = []
   try {
+    for (const theme of ['dark', 'light']) captures.push({ theme, labelButton: await checkLabelButton(theme) })
     for (const theme of ['dark', 'light']) {
       const page = await browser.newPage()
       await page.setViewport({ width: 1440, height: 1100, deviceScaleFactor: 1 })

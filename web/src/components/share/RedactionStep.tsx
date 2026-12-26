@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { guardReviewMatches, reviewMatches } from '@/lib/share/reviewMatches';
 import { RedactionReview } from '@/lib/ft-ui';
 import { Info, LoaderIcon } from 'lucide-react';
@@ -15,6 +15,7 @@ import {
   type RedactionCache,
   type RedactionCacheUpdate,
 } from '@/lib/share/redactionScan';
+import { HiddenDetailLabels, HiddenDetailSummaryUnit } from '@/lib/share/hiddenDetails';
 import { unreadPartsLine } from '@/lib/share/unreadParts';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
@@ -61,7 +62,7 @@ interface RedactionStepProps {
 }
 
 /** The words this step's footer carries. */
-export const RedactionStepLabels = Object.freeze({ Next: 'next: publish' } as const);
+export const RedactionStepLabels = Object.freeze({ Review: 'redaction review', Next: 'next: publish' } as const);
 
 export function RedactionStep({
   sessions,
@@ -97,6 +98,7 @@ export function RedactionStep({
     scannedCount,
     failureCount,
     sessionRedactions,
+    sessionMatchCounts,
     sessionUnreadParts,
     counting,
     scanError,
@@ -104,33 +106,15 @@ export function RedactionStep({
     isReviewReady,
   } = useRedactionPipeline(selectedSessions, redactionLevel, useMock, cache, onCacheChange);
 
-  // Per-match opt-out state. `kept` = the user opted this match OUT of
-  // redaction, so the secret would leave the machine as-is (the loud,
-  // safe-by-default warning case). This is local UI state — the same as the
-  // prior surface, the web push sends the chosen level, not per-match edits.
-  const [kept, setKept] = useState<Set<string>>(() => new Set());
-
-  // Reset opt-outs when the level changes — the match set is rescanned, so a
-  // stale opt-out would no longer point at a shown match.
-  useEffect(() => {
-    setKept(new Set());
-  }, [redactionLevel]);
-
-  const handleToggle = useCallback((id: string, keptNext: boolean) => {
-    setKept((prev) => {
-      const next = new Set(prev);
-      if (keptNext) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
-
   // Flatten every selected session's findings into one match list — the
-  // composite is a single safe-by-default review surface.
+  // composite is a single safe-by-default review surface. It is read-only: the
+  // publish sends a level, and every match at that level is hidden.
   const adaptation = guardReviewMatches(() => selectedSessions.flatMap((session) =>
-    reviewMatches(session.id, sessionRedactions.get(session.id) ?? []).map((match) => ({ ...match, kept: kept.has(match.id) })),
+    reviewMatches(session.id, sessionRedactions.get(session.id) ?? []),
   ));
   const { matches } = adaptation;
+  // Each session's own count, added up: the list itself stops at the first findings of a rule.
+  const found = [...sessionMatchCounts.values()].reduce((sum, count) => sum + count, 0);
   const leftOut = unreadPartsLine([...sessionUnreadParts.values()]);
   // A failed scan shows the popup's line, and a reason the line does not say
   // waits behind details, as it does in the popup. A failure no scan can
@@ -206,7 +190,7 @@ export function RedactionStep({
       ) : hasOnlyFailedEmptyResults ? (
         <section
           className="flex flex-col gap-4 border border-rule bg-surface p-5"
-          aria-label="redaction review"
+          aria-label={RedactionStepLabels.Review}
         >
           <div className="flex items-start gap-3 border border-rule-strong bg-surface-raised p-4" role="alert">
             <div>
@@ -241,6 +225,7 @@ export function RedactionStep({
         </section>
       ) : (
         <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>
+          {matches.length > 0 && <p className="share-send-fact"><Info aria-hidden="true" /><span>{HiddenDetailLabels.CountsOnce}</span></p>}
           {leftOut && <p className="share-send-fact"><Info aria-hidden="true" /><span>{leftOut}</span></p>}
           <RedactionReview
             className="w-full"
@@ -248,7 +233,9 @@ export function RedactionStep({
             availableLevels={SELECTABLE_REDACTION_LEVELS}
             onLevel={handleLevelChange}
             matches={matches}
-            onToggle={handleToggle}
+            readOnly
+            unit={HiddenDetailSummaryUnit}
+            found={found}
             scanned={scannedCount}
             total={sessionCount}
             failure={reviewError ?? false}

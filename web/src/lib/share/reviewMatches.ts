@@ -8,7 +8,6 @@ export interface ReviewMatch {
   confidence: number;
   before: string;
   after: string;
-  kept: boolean;
 }
 
 export function reviewMatches(sessionId: string, redactions: readonly Redaction[]): ReviewMatch[] {
@@ -18,7 +17,6 @@ export function reviewMatches(sessionId: string, redactions: readonly Redaction[
     confidence: redaction.confidence / 100,
     before: redaction.originalText,
     after: redaction.redactedReplacement,
-    kept: false,
   }));
 }
 

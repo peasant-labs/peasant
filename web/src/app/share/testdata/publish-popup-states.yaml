@@ -301,7 +301,7 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['10 matches hidden', show 4 examples, Acme Platform, linked to acme/ingest-api, Acme Company, github org acme, ML Reading Group, an owner approves first, automatic publishing, nothing leaves your machine until you publish.]
+        texts: ['10 details hidden', show 4 examples, Acme Platform, linked to acme/ingest-api, Acme Company, github org acme, ML Reading Group, an owner approves first, automatic publishing, nothing leaves your machine until you publish.]
         link: { text: privacy notice, href: 'https://village.peasantlabs.org/privacy' }
         primary: { label: publish to 2 collectives, enabled: true }
       request: null
@@ -317,7 +317,7 @@ cases:
       bar: { state: publishing, text: publishing to 2 collectives, action: publish }
       popup:
         heading: publishing to 2 collectives
-        texts: ['privacy check, 10 matches hidden', sending to peasant online, share with Acme Platform and Acme Company, you can close this., cancel publish]
+        texts: ['privacy check, 10 details hidden', sending to peasant online, share with Acme Platform and Acme Company, you can close this., cancel publish]
         primary: { label: keep going in the background, enabled: true }
       request: { add: [Acme Platform, Acme Company], remove: [] }
 
@@ -407,7 +407,7 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['10 matches hidden', Acme Platform, Acme Company]
+        texts: ['10 details hidden', Acme Platform, Acme Company]
         primary: { label: publish to 2 collectives, enabled: true }
       request: null
 
@@ -677,7 +677,7 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['10 matches hidden', Acme Platform]
+        texts: ['10 details hidden', Acme Platform]
         primary: { label: publish to 2 collectives, enabled: true }
       request: null
 

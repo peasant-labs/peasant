@@ -46,7 +46,7 @@ export default function MultiSelectPopover({ label, options: rawOptions, selecte
       content={
         <div className="flex flex-col gap-0.5">
           <Checkbox checked={allSelected} onChange={() => onChange([])}>
-            All {label.toLowerCase()}
+            all {label.toLowerCase()}
           </Checkbox>
           <div className="border-t border-rule my-1" />
           {options.map((option) => (

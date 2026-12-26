@@ -11,6 +11,7 @@ import fixtureSource from './testdata/mounted-share.yaml?raw';
 import { buildGroupedSyncResponse } from './testdata/grouped-sync';
 import { ShareWizardClient } from './ShareWizardClient';
 import { PublishProvider } from '@/contexts/PublishContext';
+import { hiddenDetails } from '@/lib/share/hiddenDetails';
 import * as useMockConfig from '@/hooks/useMockConfig';
 
 vi.mock('@/hooks/useMockConfig');
@@ -153,7 +154,7 @@ describe('mounted Share production boundary', () => {
     expect(screen.getAllByRole('button', { name: RedactionStepLabels.Next })).toHaveLength(1);
     await user.click(continueRedaction);
     // The scans of the Redact step carry over: each session says what it has hidden.
-    expect(await screen.findAllByText('0 hidden')).toHaveLength(4);
+    expect(await screen.findAllByText(hiddenDetails(0))).toHaveLength(4);
     // No collective is needed to publish.
     expect(await screen.findByText('only you can read the new ones until you add a collective. an update keeps its readers.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: PushStepLabels.Publish }));

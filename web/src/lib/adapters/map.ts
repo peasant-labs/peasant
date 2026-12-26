@@ -39,7 +39,8 @@ export function adaptCodeMap(wire: DecodedMapGraphPayload): CodeMapPayload {
   const topology = mapGraphToData(wire);
   return {
     repoFound: wire.repoFound,
-    nodes: topology.nodes,
+    // The server sends 0 for a file whose lines it did not read; the map then states no count.
+    nodes: topology.nodes.map((node) => ({ ...node, loc: node.loc || undefined })),
     structureEdges: topology.structureEdges,
     violations: topology.violations,
   };

@@ -34,8 +34,8 @@ export function projectLabels(sessions: readonly SessionSummary[]): ReadonlyMap<
 /**
  * The sessions the metrics page counts. The session list says when each one
  * started and in which harness; the quality list adds the tokens it wrote. A
- * session the quality list does not hold keeps no output tokens, and the page
- * then leaves that total out rather than undercount it.
+ * session the quality list does not hold keeps no output tokens. The page adds
+ * up the others and says how many sessions that total covers.
  *
  * `committed` says which sessions are linked to a commit. Only a project's own
  * read knows that, so the page for every project passes none and shows no such

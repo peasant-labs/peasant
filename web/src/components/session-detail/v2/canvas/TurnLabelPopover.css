@@ -18,6 +18,16 @@
   }
 }
 
+/* A phone has no room for the word, so the button would start a second line under every assistant
+   turn. The icon stays, on the turn's own line. The button is still as wide as a finger needs: the
+   empty half after its icon rests in the card's edge padding, so the line only makes room for the
+   icon itself. */
+@media (width < 768px) {
+  .peasant-turn-label { margin-inline-end: calc(var(--ic-sm) - var(--control-h-sm)); }
+  .peasant-turn-label-trigger { inline-size: var(--control-h-sm); padding-inline: 0; }
+  .peasant-turn-label-word { display: none; }
+}
+
 .peasant-turn-label-popover {
   left: auto;
   right: 0;

@@ -8,6 +8,7 @@ import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { PushStep, PushStepLabels } from '@/components/share/PushStep';
 import type { ShareFooterActions } from '@/components/share/footer-actions';
 import { SLOW_AFTER_MS } from '@/lib/share/checkingStage';
+import { hiddenDetails } from '@/lib/share/hiddenDetails';
 import type { RedactionCache } from '@/lib/share/redactionScan';
 import type { ShareSession, ShareStatus } from '@/lib/share/types';
 import { unreadPartsLine } from '@/lib/share/unreadParts';
@@ -246,7 +247,7 @@ describe('the publish step', () => {
   it('says how much each session has hidden, and where it goes', async () => {
     vi.stubEnv('NEXT_PUBLIC_COMMONS_URL', 'https://configured.example.test');
     mount({ cache: new Map([['standard:sess-0', { status: 'success', redactions: [], matchCount: 6 }]]) });
-    expect(await screen.findByText('6 hidden')).toBeInTheDocument();
+    expect(await screen.findByText(hiddenDetails(6))).toBeInTheDocument();
     expect(screen.getByText(/the originals stay on this computer/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'peasant online' })).toHaveAttribute('href', 'https://configured.example.test');
   });

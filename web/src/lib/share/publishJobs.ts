@@ -11,6 +11,7 @@ import {
 } from '@peasant-labs/schema';
 import { PublishStepState } from '@peasant-labs/fairtrade/ui';
 import { PublishJobState, type PublishStep } from '@/lib/ft-ui';
+import { hiddenDetails } from './hiddenDetails';
 import { plainReason } from './publishFailure';
 import { PushRowState } from './pushSummary';
 
@@ -98,7 +99,7 @@ export function publishSteps({ job, answered, hidden, adds, removes, automatic, 
   const facts = { ...(start ? { start } : {}), ...(size && left ? { end: left } : {}) };
   const readers = [adds.length > 0 && `share with ${list.format(adds)}`, removes.length > 0 && `take it back from ${list.format(removes)}`].filter(Boolean).join(', ');
   return [
-    { id: 'check', label: hidden === undefined ? 'privacy check' : `privacy check, ${hidden === 0 ? 'nothing to hide' : `${hidden} ${hidden === 1 ? 'match' : 'matches'} hidden`}`, state: stateAt(0) },
+    { id: 'check', label: hidden === undefined ? 'privacy check' : `privacy check, ${hidden === 0 ? 'nothing to hide' : hiddenDetails(hidden)}`, state: stateAt(0) },
     {
       id: 'send',
       label: at > 1 ? 'sent to peasant online' : parts ? 'uploading in parts' : (job && SENT_LABELS[job.step]) ?? 'sending to peasant online',

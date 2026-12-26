@@ -203,23 +203,6 @@ describe('RedactionStep → RedactionReview', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('marks an explicitly kept match as content that will be sent', async () => {
-    render(<Harness useMock />);
-    await screen.findByRole('region', { name: 'redaction review' });
-
-    const keepToggles = screen.getAllByRole('button', { name: 'keep' });
-    expect(keepToggles.length).toBeGreaterThan(0);
-    expect(screen.queryByText('will be sent')).not.toBeInTheDocument();
-
-    await userEvent.click(keepToggles[0]);
-    await waitFor(() => expect(screen.getByText('will be sent')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'revert' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect(screen.getByText(/kept un-redacted/)).toBeInTheDocument();
-  });
-
   it('says how many parts peasant can’t read are left out', async () => {
     fetchPreview.mockResolvedValue([REDACTION_STEP_MATCH]);
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ retainedUnknown: [{}, {}] })));
