@@ -409,6 +409,7 @@ describe('SessionDetailV2 progressive subagents and Download JSON (progressive_s
     // Partial-evidence notice points to Download JSON; no retained-evidence drawer exists.
     const notice = view.container.querySelector('[data-partial-evidence-notice="true"]');
     expect(notice).toBeTruthy();
+    expect(notice).toHaveTextContent('some records of this session are not shown here.');
     expect(notice?.textContent).toContain('download json');
     expect(view.container.querySelector('[data-retained-evidence-drawer]')).toBeNull();
 

@@ -74,14 +74,13 @@ import { peasantPositionedTarget, peasantPositionedTransport, type PositionedIni
 import { useSessionChildren } from './lib/useSessionChildren';
 import { downloadSessionJson } from './lib/downloadSessionJson';
 import { TurnLabelPopover } from './canvas/TurnLabelPopover';
-import { DetectedPullRequests } from './panels/DetectedPullRequests';
 import { useTranscriptPublish } from './publish/useTranscriptPublish';
 import { SessionNotFound } from './SessionNotFound';
 import { SessionNotIndexed } from './SessionNotIndexed';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
-import { ArtifactIdentityRole, formatAdapterVersion, formatArtifactIdentity } from '@/lib/identity/artifactIdentity';
+import { ArtifactIdentityRole, formatAdapterVersion, formatArtifactIdentity, listedOwner } from '@/lib/identity/artifactIdentity';
 import { FaultText, ServerText } from '@/components/ServerText';
 
 /**
@@ -264,7 +263,6 @@ interface SharedSessionState {
   refreshDetail: () => void;
   sessionCommits: ReturnType<typeof useSessionExtras>['commits'];
   pullRequests: ReturnType<typeof useSessionExtras>['pullRequests'];
-  unverifiedPullRequests: ReturnType<typeof useSessionExtras>['unverifiedPullRequests'];
   filters: TranscriptFilters;
   changeFilters: (next: TranscriptFilters) => void;
   activeTab: TranscriptTab;
@@ -317,7 +315,7 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
   // The canonical wire permits `null` for an empty turn collection. Normalize
   // once at the mounted app boundary so every view/filter sees one stable list.
   const turns = useMemo(() => detail?.turns ?? [], [detail?.turns]);
-  const { commits: sessionCommits, pullRequests, unverifiedPullRequests } = useSessionExtras(sessionId);
+  const { commits: sessionCommits, pullRequests } = useSessionExtras(sessionId);
 
   const searchParams = useSearchParams();
   const pathname = usePathname();
@@ -460,7 +458,6 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
     refreshDetail,
     sessionCommits,
     pullRequests,
-    unverifiedPullRequests,
     filters,
     changeFilters,
     activeTab,
@@ -502,7 +499,7 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
  * the harness nor the session origin names one.
  */
 function sessionIdentityLines(detail: SessionDetailWire | null | undefined): React.ReactNode {
-  const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, detail?.owner);
+  const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, listedOwner(detail?.owner));
   const adapterText = formatAdapterVersion(detail?.adapterVersion);
   if (ownerText === null && adapterText === null) return null;
   return (
@@ -518,6 +515,18 @@ function sessionIdentityLines(detail: SessionDetailWire | null | undefined): Rea
         </span>
       )}
     </p>
+  );
+}
+
+/** Says that the page leaves out records peasant kept but cannot show, and hands over the file that has them. */
+function PartialRecordsNote({ onDownload, downloading }: { onDownload: () => void; downloading: boolean }) {
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-2 font-mono text-[14px] text-ink-2" data-partial-evidence-notice="true">
+      <span>some records of this session are not shown here.</span>
+      <Button variant="secondary" size="sm" onClick={onDownload} disabled={downloading}>
+        {SESSION_DETAIL_ACTIONS.DownloadJson}
+      </Button>
+    </div>
   );
 }
 
@@ -963,15 +972,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       </p>
     ),
     detail?.diagnostics?.partial && (
-      <div role="status" data-partial-evidence-notice="true">
-        <FeedbackPanel variant="empty" title="partial transcript evidence">
-          this session includes additional raw records not shown inline; use download json for the complete lossless file.
-          {' '}
-          <Button variant="secondary" size="sm" onClick={downloadJson} disabled={downloadingJson}>
-            {SESSION_DETAIL_ACTIONS.DownloadJson}
-          </Button>
-        </FeedbackPanel>
-      </div>
+      <PartialRecordsNote onDownload={downloadJson} downloading={downloadingJson} />
     ),
     sessionChildren.hasMore && (
       <div className="flex items-center gap-2 font-mono text-[13px] text-ink-2" data-subagents-paging="true">
@@ -1183,15 +1184,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
       </p>
     ),
     detail.diagnostics?.partial && (
-      <div role="status" data-partial-evidence-notice="true">
-        <FeedbackPanel variant="empty" title="partial transcript evidence">
-          this session includes additional raw records not shown inline; use download json for the complete lossless file.
-          {' '}
-          <Button variant="secondary" size="sm" onClick={downloadJson} disabled={downloadingJson}>
-            {SESSION_DETAIL_ACTIONS.DownloadJson}
-          </Button>
-        </FeedbackPanel>
-      </div>
+      <PartialRecordsNote onDownload={downloadJson} downloading={downloadingJson} />
     ),
     filteringScope && scope.scope && (
       <ScopeChipRow
@@ -1270,7 +1263,6 @@ function SessionDetailViewerBody({
   detailFault,
   refreshDetail,
   pullRequests,
-  unverifiedPullRequests,
   filters,
   changeFilters,
   activeTab,
@@ -1380,10 +1372,8 @@ function SessionDetailViewerBody({
             headerActions={headerActions}
             utilityActions={publish.utilities}
             pullRequests={
-              unverifiedPullRequests !== undefined ? (
-                <UnverifiedPullRequests pullRequests={unverifiedPullRequests} onSourceSelect={selectSource} />
-              ) : pullRequests.length > 0 ? (
-                <DetectedPullRequests pullRequests={pullRequests} />
+              pullRequests.length > 0 ? (
+                <UnverifiedPullRequests pullRequests={pullRequests} onSourceSelect={selectSource} />
               ) : undefined
             }
             showTail={false}

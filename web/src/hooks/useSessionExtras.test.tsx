@@ -26,7 +26,7 @@ const PULL_REQUEST = {
   repo: 'photocraft',
   number: 42,
   url: 'https://github.com/storytold/photocraft/pull/42',
-  source: 'gh_pr_create',
+  source: { turnIndex: 1, toolCallIndex: 0, toolCallId: 'call-pr' },
 };
 
 const NEXT_COMMIT = {
@@ -50,7 +50,7 @@ const NEXT_PULL_REQUEST = {
   repo: 'photocraft',
   number: 7,
   url: 'https://github.com/storytold/photocraft/pull/7',
-  source: 'gh_pr_create',
+  source: { turnIndex: 1, toolCallIndex: 0, toolCallId: 'call-pr' },
 };
 
 function json(body: unknown, status = 200): Response {
@@ -85,7 +85,7 @@ describe('useSessionExtras', () => {
   it('reads the session commits and detected pull requests independently', async () => {
     const fetcher = stubEndpoints(
       () => Promise.resolve(json({ commits: [COMMIT] })),
-      () => Promise.resolve(json({ pullRequests: [PULL_REQUEST] })),
+      () => Promise.resolve(json({ pullRequests: [], unverified_pull_requests: [PULL_REQUEST] })),
     );
 
     const { result } = renderHook(() => useSessionExtras('sess-extras-1'));
@@ -103,7 +103,7 @@ describe('useSessionExtras', () => {
   it('leaves one piece empty when its read fails, without failing the other', async () => {
     stubEndpoints(
       () => Promise.resolve(json({ error: 'store not available' }, 503)),
-      () => Promise.resolve(json({ pullRequests: [PULL_REQUEST] })),
+      () => Promise.resolve(json({ pullRequests: [], unverified_pull_requests: [PULL_REQUEST] })),
     );
 
     const { result } = renderHook(() => useSessionExtras('sess-extras-2'));
@@ -137,7 +137,7 @@ describe('useSessionExtras', () => {
     rerender({ sessionId: 'sess-extras-4' });
     await act(async () => {
       pending['sess-extras-4'].commits.resolve(json({ commits: [NEXT_COMMIT] }));
-      pending['sess-extras-4'].pullRequests.resolve(json({ pullRequests: [NEXT_PULL_REQUEST] }));
+      pending['sess-extras-4'].pullRequests.resolve(json({ pullRequests: [], unverified_pull_requests: [NEXT_PULL_REQUEST] }));
     });
     await waitFor(() => {
       expect(result.current.commits).toEqual([DECODED_NEXT_COMMIT]);
@@ -155,7 +155,7 @@ describe('useSessionExtras', () => {
     // and must not overwrite it either.
     await act(async () => {
       pending['sess-extras-3'].commits.resolve(json({ commits: [COMMIT] }));
-      pending['sess-extras-3'].pullRequests.resolve(json({ pullRequests: [PULL_REQUEST] }));
+      pending['sess-extras-3'].pullRequests.resolve(json({ pullRequests: [], unverified_pull_requests: [PULL_REQUEST] }));
       await settle();
     });
     expect(result.current.commits).toEqual([]);
@@ -163,7 +163,7 @@ describe('useSessionExtras', () => {
 
     await act(async () => {
       pending['sess-extras-5'].commits.resolve(json({ commits: [NEXT_COMMIT] }));
-      pending['sess-extras-5'].pullRequests.resolve(json({ pullRequests: [NEXT_PULL_REQUEST] }));
+      pending['sess-extras-5'].pullRequests.resolve(json({ pullRequests: [], unverified_pull_requests: [NEXT_PULL_REQUEST] }));
     });
     await waitFor(() => {
       expect(result.current.commits).toEqual([DECODED_NEXT_COMMIT]);

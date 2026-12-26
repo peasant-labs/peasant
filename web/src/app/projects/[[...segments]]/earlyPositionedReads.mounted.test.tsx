@@ -62,7 +62,7 @@ const CHANNEL_DATA = {
   turnCount: 2,
   turns: [],
 };
-const EMPTY_EXTRAS = { commits: [], pullRequests: [], unverifiedPullRequests: [] };
+const EMPTY_EXTRAS = { commits: [], pullRequests: [] };
 const EMPTY_LABELS = { entryTypes: [], labelsByEntry: new Map(), addLabel: vi.fn() };
 const THEME_MOCK = { theme: 'dark', setTheme: vi.fn(), toggle: vi.fn() };
 const ROUTER_MOCK = { push: vi.fn(), replace: vi.fn() };

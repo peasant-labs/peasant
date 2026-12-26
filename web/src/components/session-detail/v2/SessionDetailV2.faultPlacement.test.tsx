@@ -41,7 +41,7 @@ vi.mock('./lib/useEntryLabels', () => ({
   useEntryLabels: () => ({ entryTypes: [], labelsByEntry: new Map(), addLabel: vi.fn() }),
 }));
 vi.mock('@/hooks/useSessionExtras', () => ({
-  useSessionExtras: () => ({ commits: [], pullRequests: [], unverifiedPullRequests: [] }),
+  useSessionExtras: () => ({ commits: [], pullRequests: [] }),
 }));
 
 // Theme persistence is unrelated to this suite.

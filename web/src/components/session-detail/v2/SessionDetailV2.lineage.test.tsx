@@ -7,7 +7,7 @@ import { SessionDetailV2, SessionDetailTestId } from './SessionDetailV2';
 import { formatArtifactIdentity, ArtifactIdentityRole } from '@/lib/identity/artifactIdentity';
 import { parseTranscriptRouteQuery, transcriptHref, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
-import { artifactIdentityCases } from '@/test/fixtures/localOwner';
+import { listedOwnerCases, unlistedOwnerCases } from '@/test/fixtures/localOwner';
 
 /**
  * The transcript prelude's host-owned lineage line, driven by the flat local
@@ -162,7 +162,7 @@ describe('transcript prelude lineage', () => {
 describe('transcript prelude projected identity', () => {
   const noLineage: LineageCase = { name: 'identity-only', teammate: null, parentSessionId: null };
 
-  for (const testCase of artifactIdentityCases) {
+  for (const testCase of listedOwnerCases) {
     it(`${testCase.name} renders owner and producer adapter, stripped from the durable payload`, () => {
       channelData = detailFor(noLineage, { owner: testCase.identity, adapterVersion: 3 });
       render(<TestDetail />);
@@ -181,6 +181,14 @@ describe('transcript prelude projected identity', () => {
         expect(payload).not.toHaveProperty('owner');
         expect(payload).not.toHaveProperty('adapterVersion');
       }
+    });
+  }
+
+  for (const testCase of unlistedOwnerCases) {
+    it(`${testCase.name} names no owner: the session is this computer's own`, () => {
+      channelData = detailFor(noLineage, { owner: testCase.identity });
+      render(<TestDetail />);
+      expect(screen.queryByTestId(SessionDetailTestId.Owner.wire)).not.toBeInTheDocument();
     });
   }
 

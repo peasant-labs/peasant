@@ -43,7 +43,7 @@ const PULL_REQUEST = {
   repo: 'photocraft',
   number: 42,
   url: 'https://github.com/storytold/photocraft/pull/42',
-  source: 'gh_pr_create',
+  source: { turnIndex: 1, toolCallIndex: 0, toolCallId: 'call-pr' },
 };
 
 let sessionDetailData: unknown;
@@ -195,11 +195,10 @@ const SOURCE_COMMAND = 'gh pr create --title canvas';
 describe('the place a pull request was recorded', () => {
   for (const entry of SOURCE_CASES) {
     it(entry.name, async () => {
-      const call = { id: 'call-pr', name: 'Bash', arguments: JSON.stringify({ command: SOURCE_COMMAND }), result: PULL_REQUEST.url };
+      const call = { id: PULL_REQUEST.source.toolCallId, name: 'Bash', arguments: JSON.stringify({ command: SOURCE_COMMAND }), result: PULL_REQUEST.url };
       const detail = sessionDetailData as { turns: Record<string, unknown>[] };
       sessionDetailData = { ...detail, toolCallCount: 1, turns: detail.turns.map((turn) => (turn.index === 1 ? { ...turn, toolCalls: [call] } : turn)) };
-      const { source: _source, ...pull } = PULL_REQUEST;
-      extras.pullRequests.body = { pullRequests: [], unverified_pull_requests: [{ ...pull, source: { turnIndex: 1, toolCallIndex: 0, toolCallId: call.id } }] };
+      extras.pullRequests.body = { pullRequests: [], unverified_pull_requests: [PULL_REQUEST] };
       stubLocalApi();
 
       const view = render(<TestDetail />);
@@ -228,7 +227,7 @@ describe('SessionDetailV2 — session commits and detected pull requests', () =>
   it('renders the commit count, a checkpoint marker, and the detected pull request', async () => {
     extras = {
       commits: { status: 200, body: { commits: [COMMIT] } },
-      pullRequests: { status: 200, body: { pullRequests: [PULL_REQUEST] } },
+      pullRequests: { status: 200, body: { pullRequests: [], unverified_pull_requests: [PULL_REQUEST] } },
     };
     stubLocalApi();
 
@@ -240,9 +239,9 @@ describe('SessionDetailV2 — session commits and detected pull requests', () =>
     expect(view.container.querySelector('.txn-checkpoint')?.textContent).toContain('9f3c1ad');
 
     await waitFor(() => expect(view.container.querySelector('.txn-prs')).toBeInTheDocument());
-    const link = screen.getByRole('link', { name: /storytold\/photocraft #42/i });
+    const link = screen.getByRole('link', { name: 'pull request storytold/photocraft#42' });
     expect(link).toHaveAttribute('href', 'https://github.com/storytold/photocraft/pull/42');
-    expect(view.container.querySelector('.txn-prs')).toHaveTextContent('detected from gh pr create; not verified by village.');
+    expect(view.container.querySelector('.txn-prs')).toHaveTextContent('not verified');
 
     openGraphs();
     expect(overviewOf(view.container)).toHaveTextContent('1 commit');
