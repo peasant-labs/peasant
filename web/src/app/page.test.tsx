@@ -27,7 +27,8 @@ import {
 } from '@/test/strictYaml';
 import { projectViewerStateFixture } from '@/components/picker/projectViewerStateFixtures';
 import { localReviewClarityFixture, makeClarityProjectSummaries } from '@/test/fixtures/localReviewClarity';
-import { browseBy, browseTrigger } from '@/test/homeMenus';
+import { showChoice, showView } from '@/test/homeMenus';
+import { HomeShow } from '@/lib/home/viewState';
 
 // Home's picker rows are the only route into a project; no embedded graph
 // mounts here any more, so no app router is required. Mock it anyway so a
@@ -64,13 +65,6 @@ vi.mock('@/lib/api/publications', async (importOriginal) => {
   return { ...actual, ...listApi };
 });
 
-/** Switches Home to one of its retained views from the `browse by` menu. */
-async function openView(name: string): Promise<void> {
-  await browseBy(name);
-}
-const PROJECTS_VIEW = 'project';
-const GROUPED_VIEW = 'helper threads';
-const FLAT_VIEW = 'every session';
 
 // REST stubs — the home fetches per-project summaries (picker rows) only.
 const api = vi.hoisted(() => ({
@@ -353,7 +347,7 @@ describe('HomePage — the changes-first picker', () => {
     channelData = { sessions: [makeSession({ id: 'clarity-home', project: testCase.targetProject })] };
     api.fetchProjectSummaries.mockResolvedValue(makeSummaries(makeClarityProjectSummaries(testCase)));
     render(<HomePage />);
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
 
     const search = await screen.findByRole('searchbox', { name: localReviewClarityFixture.copy.searchAccessibleName });
     expect(search).toHaveClass('input', 'is-input');
@@ -374,7 +368,7 @@ describe('HomePage — the changes-first picker', () => {
     api.fetchProjectSummaries.mockResolvedValue(fixture.summary);
     render(<HomePage />);
     // The empty state names what is missing, opens the page that indexes, and links to the docs.
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
     expect(await screen.findByText('no sessions indexed yet')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: IngestTeachLabels.Index })).toHaveAttribute('href', SELECTION_ROUTE);
     expect(screen.getByRole('link', { name: /^how indexing works/ })).toHaveAttribute('href', DOCS.record);
@@ -394,7 +388,7 @@ describe('HomePage — the changes-first picker', () => {
         testCase.selection,
       ));
       render(<HomePage />);
-      await openView(PROJECTS_VIEW);
+      await showView(HomeShow.Projects);
 
       for (const project of testCase.expectedProjects) {
         expect(await screen.findByRole('link', { name: `Open the sessions of ${project}` })).toBeInTheDocument();
@@ -434,7 +428,7 @@ describe('HomePage — the changes-first picker', () => {
 
     expect(api.fetchProjectSummaries).not.toHaveBeenCalled();
     expect(screen.queryByText(/sessions on this machine/)).not.toBeInTheDocument();
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
 
     // Rows link into /sessions/{projectHash} — that project's session list.
     const alpha = await screen.findByRole('link', {
@@ -477,7 +471,7 @@ describe('HomePage — the changes-first picker', () => {
       }),
     ]));
     render(<HomePage />);
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
 
     // StatGrid labels are lowercase chrome; values are data (pre-formatted).
     // 2 projects, coverage (34+6)/(37+63)=40%, open 2+1=3.
@@ -496,7 +490,7 @@ describe('HomePage — the changes-first picker', () => {
     api.fetchProjectSummaries.mockResolvedValue(makeSummaries([makeSummary({ project: 'alpha-project' })]));
     groupedApi.fetchGroupedLocalSessions.mockResolvedValue(GROUPED_HOME_PAYLOAD);
     render(<HomePage />);
-    await openView(GROUPED_VIEW);
+    await showView(HomeShow.Grouped);
 
     expect(await screen.findByRole('heading', { name: 'all sessions' })).toBeInTheDocument();
     expect(await screen.findByText('2 helper threads')).toBeInTheDocument();
@@ -548,13 +542,13 @@ describe('HomePage — the changes-first picker', () => {
 
       render(<HomePage />);
       // The grouped list stays reachable with its own helper counts ...
-      await openView(GROUPED_VIEW);
+      await showView(HomeShow.Grouped);
       expect(await screen.findByText('2 helper threads')).toBeInTheDocument();
       expect(groupedApi.fetchGroupedLocalSessions).toHaveBeenCalledTimes(1);
 
       // ... and the flat filter stays reachable from the same menu. The list
       // is complete, so it renders every matching row and shows no pager.
-      await openView(FLAT_VIEW);
+      await showView(HomeShow.Flat);
       expect(screen.getByText(`${testCase.sessionCount} sessions`)).toBeInTheDocument();
       const flat = () => document.querySelector('[data-tour="all-sessions"]') as HTMLElement;
       expect(flat().querySelectorAll('tbody tr[data-row-kind="row"]')).toHaveLength(testCase.expectedRenderedRows);
@@ -585,7 +579,7 @@ describe('HomePage — the changes-first picker', () => {
       ],
     };
     render(<HomePage />);
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
 
     const alpha = screen.getByRole('link', { name: 'Open the sessions of alpha-project' });
     expect(alpha).toHaveAttribute('href', `/sessions/${ALPHA_HASH}`);
@@ -605,7 +599,7 @@ describe('HomePage — the changes-first picker', () => {
       ],
     };
     render(<HomePage />);
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
     expect(screen.getAllByText('unmerged branches').length).toBeGreaterThan(0);
     const diagnostics = consoleError.mock.calls.flat().map(String).join('\n');
     expect(diagnostics).not.toMatch(/cannot be a descendant|hydration/i);
@@ -621,7 +615,7 @@ describe('HomePage — the changes-first picker', () => {
       ],
     };
     render(<HomePage />);
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
 
     expect(
       await screen.findByRole('link', { name: 'Open the sessions of alpha-project' }),
@@ -640,7 +634,7 @@ describe('HomePage — the changes-first picker', () => {
       'selection_visibility',
     ));
     render(<HomePage />);
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
 
     // The failure is reported, with a retry, as the ordinary error it is. The
     // stored project from the sessions channel stays browsable, and the page
@@ -651,7 +645,7 @@ describe('HomePage — the changes-first picker', () => {
     expect(screen.getByRole('link', { name: 'Open the sessions of stored-project' })).toBeInTheDocument();
     expect(screen.queryByText(/peasant kickstart/)).not.toBeInTheDocument();
     expect(screen.queryByText(/hidden by a saved selection/)).not.toBeInTheDocument();
-    expect(browseTrigger()).toHaveTextContent(`browse by: ${PROJECTS_VIEW}`);
+    expect(await showChoice(HomeShow.Projects)).toBeChecked();
   });
 
   it('retries a genuine summary failure and replaces the fallback rows', async () => {
@@ -661,7 +655,7 @@ describe('HomePage — the changes-first picker', () => {
       .mockRejectedValueOnce(new Error('database unavailable'))
       .mockReturnValueOnce(retry.promise);
     render(<HomePage />);
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
 
     expect(await screen.findByText(/database unavailable/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open the sessions of stored-project' })).toBeInTheDocument();
@@ -678,7 +672,7 @@ describe('HomePage — the changes-first picker', () => {
     channelErrorCode = 'selection_visibility';
     channelData = undefined;
     render(<HomePage />);
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
 
     expect(await screen.findByText(/live session updates failed/)).toBeInTheDocument();
     expect(screen.queryByText(/peasant kickstart/)).not.toBeInTheDocument();
@@ -688,7 +682,7 @@ describe('HomePage — the changes-first picker', () => {
     channelData = { sessions: [makeSession({ id: 's1', project: 'alpha-project' })] };
     api.fetchProjectSummaries.mockResolvedValue(makeSummaries([makeSummary({ project: 'alpha-project' })]));
     render(<HomePage />);
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
 
     const row = await screen.findByRole('link', { name: 'Open the sessions of alpha-project' });
     expect(row).toHaveAttribute('href', `/sessions/${ALPHA_HASH}`);
@@ -704,7 +698,7 @@ describe('HomePage — the changes-first picker', () => {
     api.fetchProjectSummaries.mockRejectedValue(new Error('boom'));
     channelData = { sessions: [makeSession({ id: 's1', project: 'alpha-project' })] };
     render(<HomePage />);
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
 
     const row = await screen.findByRole('link', { name: 'Open the sessions of alpha-project' });
     expect(row).toHaveAttribute('href', `/sessions/${ALPHA_HASH}`);
@@ -719,7 +713,7 @@ describe('HomePage — the changes-first picker', () => {
     api.fetchProjectSummaries.mockRejectedValue(new Error('down'));
     render(<HomePage />);
     // DataState disconnected panel copy (connection ≠ content principle).
-    await openView(PROJECTS_VIEW);
+    await showView(HomeShow.Projects);
     expect(await screen.findByText(/lost connection to the local program/i)).toBeInTheDocument();
   });
 });

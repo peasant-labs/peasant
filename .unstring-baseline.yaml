@@ -99,7 +99,6 @@ rules:
     web/src/components/LocalSidebar.test.tsx: 1
     web/src/components/ProjectIdentityProblem.tsx: 1
     web/src/components/home/LegacyHomeBrowse.tsx: 5
-    web/src/components/home/RootSessionList.tsx: 2
     web/src/components/map/MapCanvas.tsx: 1
     web/src/components/map/MapSquareNode.test.tsx: 1
     web/src/components/map/MapSquareNode.tsx: 5
@@ -169,9 +168,9 @@ rules:
     web/src/app/map/[[...segments]]/MapShell.realCodeMap.test.tsx: 41
     web/src/app/map/[[...segments]]/MapShell.test.tsx: 77
     web/src/app/not-found.test.tsx: 2
-    web/src/app/page.cache.test.tsx: 68
+    web/src/app/page.cache.test.tsx: 66
     web/src/app/page.pages.test.tsx: 114
-    web/src/app/page.root-list.test.tsx: 38
+    web/src/app/page.root-list.test.tsx: 34
     web/src/app/page.test.tsx: 51
     web/src/app/page.unknown-address.test.tsx: 3
     web/src/app/projects/[[...segments]]/ProjectsRouter.test.tsx: 3
@@ -265,7 +264,7 @@ rules:
     web/src/app/noFullQualityTopic.test.ts: 1
     web/src/app/page.cache.test.tsx: 1
     web/src/app/page.pages.test.tsx: 1
-    web/src/app/page.root-list.test.tsx: 3
+    web/src/app/page.root-list.test.tsx: 2
     web/src/app/page.test.tsx: 3
     web/src/app/share/publishPopupStates.mounted.test.tsx: 3
     web/src/app/share/testdata/grouped-wire-cases.ts: 1
@@ -345,7 +344,7 @@ rules:
     web/src/app/map/[[...segments]]/MapShell.test.tsx: 2
     web/src/app/page.cache.test.tsx: 6
     web/src/app/page.pages.test.tsx: 6
-    web/src/app/page.root-list.test.tsx: 13
+    web/src/app/page.root-list.test.tsx: 12
     web/src/app/page.test.tsx: 1
     web/src/app/page.unknown-address.test.tsx: 1
     web/src/app/projects/[[...segments]]/ProjectsRouter.test.tsx: 2

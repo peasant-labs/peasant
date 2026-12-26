@@ -7,7 +7,8 @@
 # read it" lists from that, as "collective: line", and afterwards its one line when
 # it lists none, or its line under them; with neither, nothing is online and the part
 # is gone. public says which sessions peasant online has as public. retry is the
-# refusal the second try gets.
+# refusal the second try gets. noAutomatic marks a push that put nothing online, so the line
+# about automatic publishing stays away.
 requiredNames:
   - none-ticked-is-private
   - one-ticked
@@ -134,6 +135,7 @@ cases:
       sessions:
         - {status: error, transcriptUrl: 'https://online.example.test/t1', error: sharing stopped, steps: [{collective: Acme Platform, outcome: succeeded}, {collective: ML Reading Group, outcome: failed, reason: it did not answer}]}
     headline: 1 failed
+    noAutomatic: true
     rows: [failed]
     notes: [sharing stopped.]
     online: [{Acme Platform: approved, ML Reading Group: approved}]
@@ -189,6 +191,7 @@ cases:
     expectedAdd: []
     response: {sessions: [{status: held}]}
     headline: 1 still indexing
+    noAutomatic: true
     rows: ['not sent, still indexing']
     online: [null]
   - name: nothing-new
@@ -199,6 +202,7 @@ cases:
     expectedAdd: []
     response: {skipped: 1, sessions: [{status: skipped}]}
     headline: 1 already up to date
+    noAutomatic: true
     rows: [already up to date]
     online: [{}]
     afterwards: only you can read it until you add a collective.

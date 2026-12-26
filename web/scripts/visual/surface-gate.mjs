@@ -30,6 +30,8 @@ export const BYTE_FLOORS = {
   'context-teammate-prelude': 400, // a crop of the transcript prelude line (identity text + parent link), small but real
   'offline-home-short': 8 * 1024, // a 320x256 frame (~6% of a desktop frame's pixels); real captures are ~14KB, a blank one ~1KB
   'offline-transcript-short': 8 * 1024, // the same 320x256 frame, on the transcript
+  'dark/phone/empty/content': 8 * 1024, // a 390x376 crop (~11% of a desktop frame's pixels): a title, one box and its two buttons; real captures are ~15KB
+  'light/phone/empty/content': 8 * 1024, // the same crop in the other theme
   'offline-share-mobile': 8 * 1024, // a 320x568 frame (~14% of a desktop frame's pixels); a blank one ~2KB
 }
 export const MIN_NONBG_RATIO = 0.012 // blank = 0.00%; the least-busy real surface diverges from its background by >= 2.46%

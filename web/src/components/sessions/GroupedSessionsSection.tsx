@@ -31,6 +31,7 @@ import { GroupedItemCell, itemKey, itemProjectKeys, type GroupedSelection } from
 import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 import { hasTokenCount, NotRecorded } from '@/lib/sessions/columns';
+import { helperThreadCount } from '@/lib/sessions/helperThreadWords';
 import { ServerText } from '@/components/ServerText';
 
 export interface GroupedSessionsSectionProps {
@@ -223,6 +224,7 @@ export function GroupedSessionsSection({
       id: GroupedColumn.Harness,
       label: 'harness',
       align: ColumnAlign.Start,
+      unit: (row) => (row.item.transcript ? '' : null),
       render: (row) => row.item.transcript
         ? <span className="whitespace-nowrap"><ProviderName harness={row.item.transcript.session.harness} /></span>
         : <NotRecorded />,
@@ -232,6 +234,7 @@ export function GroupedSessionsSection({
       label: 'tokens',
       align: ColumnAlign.End,
       numeric: true,
+      unit: (row) => (hasTokenCount(row.item.transcript?.session.totalTokens ?? 0) ? 'tokens' : null),
       render: (row) => {
         const tokens = row.item.transcript?.session.totalTokens ?? 0;
         return hasTokenCount(tokens) ? tokens.toLocaleString('en-US') : <NotRecorded />;
@@ -271,7 +274,7 @@ export function GroupedSessionsSection({
             {payload.ordinarySessionTotal.toLocaleString()} session
             {payload.ordinarySessionTotal !== 1 ? 's' : ''}
             {payload.helperThreadTotal > 0
-              ? ` · ${payload.helperThreadTotal.toLocaleString()} helper thread${payload.helperThreadTotal !== 1 ? 's' : ''}`
+              ? ` · ${helperThreadCount(payload.helperThreadTotal)}`
               : ''}
           </span>
         </div>
@@ -279,6 +282,7 @@ export function GroupedSessionsSection({
       {rows.length === 0 ? emptyState ?? null : (
         <TranscriptLibraryTable<GroupedRow, GroupedGroupBy, GroupedColumn>
           caption={heading ?? 'grouped sessions'}
+          oneLine
           rows={rows}
           rowKey={(row) => row.id}
           columns={columns}

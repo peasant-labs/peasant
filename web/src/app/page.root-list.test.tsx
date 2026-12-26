@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AutoPublishTipLabels } from '@/components/home/AutoPublishTip';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -11,10 +10,13 @@ import type { DecodedProjectSummariesPayload } from '@/lib/api/map';
 import { ALPHA_HASH, BETA_HASH, makeSession } from '@/app/review/[[...segments]]/test-fixtures';
 import { formatMinutes } from '@/lib/home/rootStats';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
-import { choiceRows } from '@/test/homeMenus';
+import { choiceRows, columnChoices, showView, toggleColumn } from '@/test/homeMenus';
+import { HomeColumn } from '@/components/home/homeColumns';
+import { UNTITLED_NOTE } from '@/components/home/RootSessionList';
+import { readHomeDeviceView } from '@/lib/home/deviceView';
 import { listedOwnerCases, unlistedOwnerCases } from '@/test/fixtures/localOwner';
 import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
-import { BrowseView } from '@/lib/home/viewState';
+import { BrowseView, HomeShow } from '@/lib/home/viewState';
 import type { LocalArtifactIdentity } from '@peasant-labs/schema';
 import {
   parseStrictYAML,
@@ -65,6 +67,9 @@ const FILTER_KEYS: Record<string, CountKey> = {
   published: 'published',
   auto: 'auto',
 };
+
+/** The name of an untitled row's link. Its note is out of the flow, so a space comes before it. */
+const untitledLink = (title: string) => `${title} ${UNTITLED_NOTE}`;
 
 interface SessionSpec {
   id: string;
@@ -437,12 +442,8 @@ describe('root page publish filters', () => {
         const parentId = group.getAttribute('data-session-group');
         const parent = list.querySelector(`[data-session-id="${parentId}"], [data-session-group-child="${parentId}"]`);
         expect(parent, `parent content for ${parentId}`).not.toBeNull();
-        const cell = parent!.closest('td');
-        expect(cell, `primary cell for ${parentId}`).not.toBeNull();
-        expect(group.closest('td')).toBe(cell);
-        expect(cell!.parentElement!.firstElementChild).toBe(cell);
-        expect(parent!.nextElementSibling).toBe(group);
-        expect(parent!.contains(group)).toBe(false);
+        // The disclosure is on the line right under its session.
+        expect(group.closest('tr')).toBe(parent!.closest('tr')!.nextElementSibling);
         expect(group.querySelector('[data-session-id]')).toBeNull();
         expect(group.querySelector('.sgd')).toHaveClass('sgd-bare');
         expect(group.querySelector('.sgd')).not.toHaveClass('sgd-indent');
@@ -504,8 +505,6 @@ describe('root page publish filters', () => {
         for (const child of children) {
           const spec = specs.find((row) => row.id === child.getAttribute('data-session-group-child'))!;
           expect(child).not.toHaveAttribute('data-session-id');
-          // The state has its own column, so the title cell carries no state.
-          expect(child.querySelector('.pub-state')).toBeNull();
           const link = within(child as HTMLElement).getByRole('link');
           expect(link).toHaveAttribute('href', `/projects/${PROJECTS[spec.project].hash}/${spec.id}`);
           expect(link.textContent?.trim()).not.toBe('');
@@ -514,20 +513,23 @@ describe('root page publish filters', () => {
           // every column showing the child's own served values.
           const row = child.closest('tr')!;
           const cells = [...row.querySelectorAll('td')];
-          expect(cells).toHaveLength(5);
+          expect(cells).toHaveLength(4);
           const served = syncRow(spec, specs.indexOf(spec));
           // The header names the group's project; a row says its own only when it differs.
           const group = [...list.querySelectorAll('tr')].slice(0, [...list.querySelectorAll('tr')].indexOf(row)).reverse().find((entry) => entry.matches('[data-row-kind="group"]'))!;
           const own = PROJECTS[spec.project].name;
-          expect(child.querySelector('.home-session-project')?.textContent ?? null).toBe(group.textContent!.includes(own) ? null : own);
-          expect(cells[1].textContent?.trim()).toBe(served.turnCount.toLocaleString('en-US'));
+          const more = row.nextElementSibling?.matches('[data-row-kind="more"]') ? row.nextElementSibling : null;
+          expect(more?.querySelector('.home-session-note')?.textContent ?? null).toBe(group.textContent!.includes(own) ? null : `in ${own}`);
+          expect(cells[1].querySelector('.tnum')?.textContent).toBe(served.turnCount.toLocaleString('en-US'));
           expect(cells[2].textContent?.trim()).toBe(formatMinutes(served.durationMs / 60_000));
           const started = Date.parse(served.startTime);
           expect(cells[3].textContent?.trim()).toBe(Number.isNaN(started) ? '—' : formatRelative(started));
           expect(child.id).toBe(`session-group-rows:${spec.id}`);
           const parentRow = list.querySelector(`[data-session-id="${spec.parentSessionId}"], [data-session-group-child="${spec.parentSessionId}"]`)!.closest('tr');
-          if (row.previousElementSibling !== parentRow) {
-            const prevId = row.previousElementSibling?.querySelector('[data-session-group-child]')?.getAttribute('data-session-group-child');
+          let before = row.previousElementSibling;
+          if (before?.matches('[data-row-kind="more"]')) before = before.previousElementSibling;
+          if (before !== parentRow) {
+            const prevId = before?.querySelector('[data-session-group-child]')?.getAttribute('data-session-group-child');
             expect(prevId).toBeTruthy();
             expect(specs.find((entry) => entry.id === prevId)?.parentSessionId).toBe(spec.parentSessionId);
           }
@@ -593,9 +595,9 @@ describe('root page list reads', () => {
     serve(SPECS);
     render(<HomePage />);
     const list = await screen.findByRole('region', { name: 'sessions' });
-    await screen.findByRole('link', { name: 's-pub' });
+    await screen.findByRole('link', { name: untitledLink('s-pub') });
     const row = list.querySelector('[data-session-id="s-pub"]')!.closest('tr')!;
-    expect(within(row).getByRole('link', { name: 's-pub' })).toHaveAttribute('href', `/projects/${BETA_HASH}/s-pub`);
+    expect(within(row).getByRole('link', { name: untitledLink('s-pub') })).toHaveAttribute('href', `/projects/${BETA_HASH}/s-pub`);
     expect(within(row).getAllByRole('link')).toHaveLength(1);
     expect(within(row).queryByText('beta-project')).toBeNull();
     expect(within(list).getByRole('button', { name: /beta-project/ })).toBeInTheDocument();
@@ -627,27 +629,55 @@ describe('root page list reads', () => {
       serve([row]);
       render(<HomePage />);
       const list = await screen.findByRole('region', { name: BrowseView.Sessions.label });
-      await within(list).findByRole('link', { name: row.id });
+      await within(list).findByRole('link', { name: untitledLink(row.id) });
       expect(within(list).queryByTestId(ArtifactIdentityTestId.Owner.wire)).toBeNull();
     });
   }
 
-  it('states tokens on a row that has a count, and leaves out a zero', async () => {
+  it('states tokens in the column a reader adds, with a dash for a session without a count', async () => {
     serve([
       { id: 's-1', title: 'a counted session', project: 'alpha', syncStatus: 'new', state: 'unpublished' },
       { id: 's-2', title: 'an uncounted session', project: 'alpha', syncStatus: 'new', state: 'unpublished', totalTokens: 0 },
     ]);
     render(<HomePage />);
-    const facts = async (title: string) => (await screen.findByRole('link', { name: title })).closest('.home-session')?.textContent;
-    expect(await facts('a counted session')).toMatch(/12k tokens/);
-    expect(await facts('an uncounted session')).not.toMatch(/token/);
+    const tokens = async (title: string) => (await screen.findByRole('link', { name: title })).closest('tr')?.lastElementChild?.querySelector('.tnum')?.textContent;
+    expect(await tokens('a counted session')).not.toBe('12k');
+    await toggleColumn(HomeColumn.Tokens);
+    expect(await tokens('a counted session')).toBe('12k');
+    expect(await tokens('an uncounted session')).toBe('—');
+  });
+
+  it('keeps the columns a reader chooses, and only a choice', async () => {
+    serve(SPECS);
+    render(<HomePage />);
+    const stored = () => readHomeDeviceView().visibleColumns;
+    fireEvent.click(await screen.findByRole('button', { name: /alpha-project/ }));
+    expect(stored()).toBeNull();
+    // Grouped by project, the header names it, so there is no column to choose.
+    expect(await columnChoices()).toEqual([HomeColumn.Turns, HomeColumn.Duration, HomeColumn.When, HomeColumn.State, HomeColumn.Tokens].map(({ label }) => label));
+    await toggleColumn(HomeColumn.Turns);
+    expect(stored()).toEqual([HomeColumn.Session, HomeColumn.Project, HomeColumn.Duration, HomeColumn.When].map(({ wire }) => wire));
+    await showView(HomeShow.Newest);
+    expect((await columnChoices())[0]).toBe(HomeColumn.Project.label);
+    expect(screen.getByRole('columnheader', { name: HomeColumn.Project.label })).toBeInTheDocument();
+  });
+
+  it('says a status once: beside the title, or in its own column', async () => {
+    serve(SPECS);
+    render(<HomePage />);
+    const row = (await screen.findByRole('link', { name: untitledLink(SPECS[1].id) })).closest('tr')!;
+    await waitFor(() => expect(row.querySelectorAll('.pub-state')).toHaveLength(1));
+    expect(row.querySelector('.trow .pub-state')).not.toBeNull();
+    await toggleColumn(HomeColumn.State);
+    expect(row.querySelectorAll('.pub-state')).toHaveLength(1);
+    expect(row.querySelector('.trow .pub-state')).toBeNull();
   });
 
   it('renders no owner line when the server projected none', async () => {
     serve(SPECS);
     render(<HomePage />);
     const list = await screen.findByRole('region', { name: BrowseView.Sessions.label });
-    await screen.findByRole('link', { name: SPECS[0].id });
+    await screen.findByRole('link', { name: untitledLink(SPECS[0].id) });
     expect(within(list).queryByTestId(ArtifactIdentityTestId.Owner.wire)).toBeNull();
   });
 
@@ -663,7 +693,7 @@ describe('root page list reads', () => {
     const requests = serve(SPECS);
     const view = render(<HomePage />);
     await screen.findByRole('region', { name: 'sessions' });
-    await screen.findByRole('link', { name: 's-new' });
+    await screen.findByRole('link', { name: untitledLink('s-new') });
     const syncReads = () => requests.filter((url) => url.pathname === '/api/v1/sync/sessions' && url.searchParams.get('view') === 'home').length;
     const before = syncReads();
 
@@ -720,7 +750,7 @@ describe('root page list reads', () => {
     serve(SPECS);
     render(<HomePage />);
     await screen.findByRole('region', { name: 'sessions' });
-    await screen.findByRole('link', { name: 's-new' });
+    await screen.findByRole('link', { name: untitledLink('s-new') });
     expect(screen.queryByRole('list', { name: 'your sessions in numbers' })).not.toBeInTheDocument();
     expect(screen.queryByText(/the rest stay on this machine/)).not.toBeInTheDocument();
   });
@@ -782,38 +812,11 @@ it('puts the search box one key away, and leaves the key alone while typing', as
   expect(search.closest('label')!.querySelector('kbd')).toBeNull();
 });
 
-const tipRoot = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/app/testdata/root-auto-publish-tip.yaml'), 'utf8'), 'root automatic publishing tip'), 'root automatic publishing tip');
-requireExactRequiredFields(tipRoot, ['requiredNames', 'cases'], 'root automatic publishing tip');
-const requiredTipNames = ['home-guidance-can-be-dismissed-without-changing-the-transcript-exit'];
-if (!Array.isArray(tipRoot.requiredNames) || [...tipRoot.requiredNames].sort().join() !== requiredTipNames.sort().join() || !Array.isArray(tipRoot.cases)) throw new Error('automatic publishing tip fixture requires its named mounted case');
-const tipCases = tipRoot.cases.map((row) => requireRecord(row, 'root automatic publishing tip case'));
-requireUniqueNames(tipCases, 'root automatic publishing tip cases');
-if (tipCases.map((row) => row.name).sort().join() !== requiredTipNames.sort().join()) throw new Error('automatic publishing tip cases differ from the required names');
-for (const row of tipCases) {
-  requireExactRequiredFields(row, ['name', 'session', 'copy', 'settings', 'dismiss'], 'root automatic publishing tip case');
-  const spec = requireRecord(row.session, 'automatic publishing tip session') as unknown as SessionSpec;
-  it(String(row.name), async () => {
-    const requests = serve([spec]);
-    render(<HomePage />);
-    const list = await screen.findByRole('region', { name: 'sessions' });
-    const tip = screen.getByRole('complementary', { name: AutoPublishTipLabels.Tip });
-    expect(tip.textContent?.replace(/\s+/g, ' ').trim()).toBe(row.copy);
-    // It is set up in the settings: the tip opens them here and teaches no command.
-    const settings = within(tip).getByRole('link', { name: String(row.settings) });
-    expect(settings).toHaveAttribute('href', '/settings?section=automatic-publishing');
-    expect(settings).not.toHaveAttribute('target');
-    expect(tip.querySelector('code')).toBeNull();
-    const exit = await within(list).findByRole('link', { name: spec.id });
-    expect(exit).toHaveAttribute('href', `/projects/${PROJECTS[spec.project].hash}/${spec.id}`);
-    fireEvent.click(within(tip).getByRole('button', { name: String(row.dismiss) }));
-    expect(screen.queryByRole('complementary', { name: AutoPublishTipLabels.Tip })).not.toBeInTheDocument();
-    expect(exit).toHaveAttribute('href', `/projects/${PROJECTS[spec.project].hash}/${spec.id}`);
-    expect(requests.every((url) => !url.pathname.startsWith('/api/v1/settings'))).toBe(true);
-  });
-}
-
 interface AudienceRefreshCase {
   name: string;
+  initialSync: SessionSpec['syncStatus'];
+  nextSync: SessionSpec['syncStatus'];
+  approved: boolean;
   initialCount: number;
   initialStatus: number;
   nextCount: number;
@@ -828,6 +831,7 @@ function loadAudienceRefreshCases(): AudienceRefreshCase[] {
   const required = [
     'a-root-refresh-updates-the-audience-of-the-same-session',
     'a-root-refresh-retries-a-failed-audience-read-for-the-same-session',
+    'a-sent-update-waits-for-approval-again',
   ];
   if (!Array.isArray(root.requiredNames) || [...root.requiredNames].sort().join() !== [...required].sort().join()) {
     throw new Error('root audience refresh required names changed');
@@ -836,7 +840,11 @@ function loadAudienceRefreshCases(): AudienceRefreshCase[] {
   const cases = root.cases.map((value, index) => {
     const where = `root audience refresh case ${index}`;
     const row = requireRecord(value, where);
-    requireExactRequiredFields(row, ['name', 'initialCount', 'initialStatus', 'nextCount', 'expectedBefore', 'expectedAfter'], where);
+    requireExactRequiredFields(row, ['name', 'initialSync', 'nextSync', 'approved', 'initialCount', 'initialStatus', 'nextCount', 'expectedBefore', 'expectedAfter'], where);
+    for (const key of ['initialSync', 'nextSync']) {
+      if (!['updated', 'synced'].includes(String(row[key]))) throw new Error(`${where}.${key} is invalid`);
+    }
+    if (typeof row.approved !== 'boolean') throw new Error(`${where}.approved must be a boolean`);
     for (const key of ['initialCount', 'nextCount']) {
       if (!Number.isSafeInteger(row[key]) || Number(row[key]) < 0) throw new Error(`${where}.${key} is not an audience count`);
     }
@@ -852,7 +860,7 @@ function loadAudienceRefreshCases(): AudienceRefreshCase[] {
 describe('root publication refresh also refreshes visible audience counts', () => {
   for (const testCase of loadAudienceRefreshCases()) {
     it(testCase.name, async () => {
-      const specs: SessionSpec[] = [{ id: 'same-published-session', project: 'alpha', syncStatus: 'synced', state: 'published', audience: testCase.initialCount }];
+      const specs: SessionSpec[] = [{ id: 'same-published-session', project: 'alpha', syncStatus: testCase.initialSync, state: 'published', audience: testCase.initialCount, audienceStatuses: testCase.approved ? undefined : Array.from({ length: testCase.initialCount }, () => 'pending' as const) }];
       const options: ServeOptions = { audienceStatus: testCase.initialStatus === 200 ? undefined : testCase.initialStatus };
       const requests = serve(specs, options);
       const audienceReads = () => requests.filter((url) => url.pathname === '/api/v1/publications' && url.searchParams.get('include') === 'audience');
@@ -865,6 +873,7 @@ describe('root publication refresh also refreshes visible audience counts', () =
       // The WS set changes while the actual published REST row remains the
       // same session. This executes the production root refresh boundary.
       specs[0].audience = testCase.nextCount;
+      specs[0].syncStatus = testCase.nextSync;
       options.audienceStatus = undefined;
       topics.sessions = { sessions: [makeSession({ id: 'new-channel-row', project: 'alpha-project' })] };
       fireEvent(window, new Event('focus'));

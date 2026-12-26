@@ -63,6 +63,11 @@ export function publishFilterCounts(rows: readonly RootSessionRow[]): Record<Pub
   return counts;
 }
 
+/** Whether a published session has turns its published copy does not. */
+export function hasNewTurns(row: RootSessionRow): boolean {
+  return row.publication.state === SchemaLocalPublicationState.Published && row.sync.syncStatus === SchemaSyncStatus.Updated;
+}
+
 /**
  * The state a row's label shows. A published session says so first, because
  * who can read it is the fact that matters; a session that is not published
@@ -71,7 +76,7 @@ export function publishFilterCounts(rows: readonly RootSessionRow[]): Record<Pub
  */
 export function rowPublishState(row: RootSessionRow, groupSaysAutomatic = false): RowPublishState {
   if (row.publication.state === SchemaLocalPublicationState.Published) {
-    return row.sync.syncStatus === SchemaSyncStatus.Updated ? 'new-turns' : 'published';
+    return hasNewTurns(row) ? 'new-turns' : 'published';
   }
   return row.publication.autoPublish && !groupSaysAutomatic ? 'auto-publish' : 'not-published';
 }

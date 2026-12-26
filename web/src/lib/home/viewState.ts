@@ -1,5 +1,6 @@
 import { LocalSyncPublicationFilter as SchemaLocalSyncPublicationFilter } from '@peasant-labs/schema';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
+import { HelperThreadWord } from '@/lib/sessions/helperThreadWords';
 import {
   isPageSize,
   newProjectHash,
@@ -22,12 +23,12 @@ import {
 /**
  * What Home lists. `sessions` is the session table; the others are the retained
  * browse flows (the project picker, sessions with their helper threads, the flat
- * filterable list), reached from the same `browse by` menu.
+ * filterable list), reached from the view menu.
  */
 export const BrowseView = Object.freeze({
   Sessions: closed('sessions', 'sessions'),
   Projects: closed('projects', 'project'),
-  Grouped: closed('grouped', 'helper threads'),
+  Grouped: closed('grouped', HelperThreadWord.Many),
   Flat: closed('flat', 'every session'),
 } as const);
 export type BrowseView = (typeof BrowseView)[keyof typeof BrowseView];
@@ -44,6 +45,49 @@ const _allBrowseViews: MissingBrowseView extends never ? true : never = true;
 
 export function parseBrowseView(raw: unknown): BrowseView {
   return ALL_BROWSE_VIEWS.find((member) => member.wire === raw) ?? BrowseView.Sessions;
+}
+
+/**
+ * What the view menu's "show" offers: one choice for the browse view and, in
+ * the session list, its grouping. The URL still carries the two on their own,
+ * so an address saved before this menu opens the same view.
+ */
+export const HomeShow = Object.freeze({
+  ByProject: closed('by-project', 'sessions, by project'),
+  Newest: closed('newest', 'sessions, newest first'),
+  Projects: closed('projects', 'projects'),
+  Grouped: closed('grouped', `sessions with ${HelperThreadWord.Many}`),
+  Flat: closed('flat', `every session and ${HelperThreadWord.One}`),
+} as const);
+export type HomeShow = (typeof HomeShow)[keyof typeof HomeShow];
+
+type HomeShowView = Pick<HomeViewState, 'browse'> & Partial<Pick<HomeViewState, 'groupBy'>>;
+
+/** The view each choice opens, in menu order. The retained views keep the grouping the session list had. */
+const HOME_SHOW_VIEWS: ReadonlyMap<HomeShow, HomeShowView> = new Map<HomeShow, HomeShowView>([
+  [HomeShow.ByProject, { browse: BrowseView.Sessions, groupBy: HomeGroupBy.Project }],
+  [HomeShow.Newest, { browse: BrowseView.Sessions, groupBy: HomeGroupBy.None }],
+  [HomeShow.Projects, { browse: BrowseView.Projects }],
+  [HomeShow.Grouped, { browse: BrowseView.Grouped }],
+  [HomeShow.Flat, { browse: BrowseView.Flat }],
+]);
+
+export const ALL_HOME_SHOWS: readonly HomeShow[] = Object.freeze([...HOME_SHOW_VIEWS.keys()]);
+
+export function homeShowView(show: HomeShow): HomeShowView {
+  const view = HOME_SHOW_VIEWS.get(show);
+  if (!view) throw new Error(`home has no view for "${show.wire}"`);
+  return view;
+}
+
+/** The choice that is showing. */
+export function homeShowOf(view: Pick<HomeViewState, 'browse' | 'groupBy'>): HomeShow {
+  const show = ALL_HOME_SHOWS.find((member) => {
+    const shown = homeShowView(member);
+    return shown.browse === view.browse && (shown.groupBy === undefined || shown.groupBy === view.groupBy);
+  });
+  if (!show) throw new Error(`home cannot show "${view.browse.wire}" by "${view.groupBy.wire}"`);
+  return show;
 }
 
 /** The filters over the list, re-exported from the one generated-name alias. */

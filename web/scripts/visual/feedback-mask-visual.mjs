@@ -22,21 +22,23 @@ assert.notEqual(port, 8690, 'Feedback evidence must never use the user server po
 const origin = `http://localhost:${port}`;
 const fixture = YAML.parse(readFileSync(join(repo, 'web/src/components/feedback/testdata/mask_pixels.yaml'), 'utf8'));
 assert.deepEqual(fixture.cases.map(row => row.name).sort(), [...fixture.requiredNames].sort(), 'mask_pixels.yaml cases must match requiredNames');
-for (const row of fixture.cases) assert.equal(row.titles[0].length, row.titles[1].length, `${row.name}: the two titles must have the same length`);
+for (const { name, titles, projects = ['', ''] } of fixture.cases) {
+  for (const [first, second] of [titles, projects]) assert.equal(first.length, second.length, `${name}: the two hidden texts must have the same length`);
+}
 const engines = (process.env.FEEDBACK_MASK_BROWSERS || 'chromium').split(',');
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
-function homeRow(title) {
+function homeRow({ title, project = 'fixture-project', state = 'unpublished' }) {
   return {
-    sync: { id: 'mask-proof', harness: 'claude-code', projectName: 'fixture-project', projectHash: fixture.projectHash, hostSlug: 'fixture-host', startTime: '2026-10-15T10:00:00Z', durationMs: 60000, totalTokens: 10, turnCount: 2, model: 'fixture', syncStatus: 'new', previouslyPushed: false },
-    publication: { sessionId: 'mask-proof', state: 'unpublished', autoPublish: false, outsideSelection: false },
+    sync: { id: 'mask-proof', harness: 'claude-code', projectName: project, projectHash: fixture.projectHash, hostSlug: 'fixture-host', startTime: '2026-10-15T10:00:00Z', durationMs: 60000, totalTokens: 10, turnCount: 2, model: 'fixture', syncStatus: 'new', previouslyPushed: false },
+    publication: { sessionId: 'mask-proof', state, autoPublish: false, outsideSelection: false },
     title,
     preview: '',
     childCount: 0,
   };
 }
 
-async function openHome(browser, title) {
+async function openHome(browser, row) {
   // Below 1200px the panel lies over the page, so opening it does not move the title.
   const page = await browser.newPage({ viewport: { width: 1180, height: 800 }, reducedMotion: 'reduce' });
   // Nothing is sent: the filled-in issue is read from the panel's own link.
@@ -45,13 +47,14 @@ async function openHome(browser, title) {
     const url = new URL(route.request().url());
     const view = url.searchParams.get('view');
     if (url.pathname === '/api/v1/sync/sessions' && view === 'project-options') return route.fulfill({ json: { projects: [] } });
-    if (url.pathname === '/api/v1/sync/sessions' && view === 'home') return route.fulfill({ json: { items: [homeRow(title)], nextItems: [], page: 1, perPage: 25, total: 1, revision: '0' } });
+    if (url.pathname === '/api/v1/sync/sessions' && view === 'home') return route.fulfill({ json: { items: [homeRow(row)], nextItems: [], page: 1, perPage: 25, total: 1, revision: '0' } });
     if (url.pathname === '/api/v1/sync/auth') return route.fulfill({ json: { authenticated: false } });
     if (url.pathname === '/api/v1/publications') return route.fulfill({ json: { publications: [] } });
     return route.continue();
   });
-  await page.goto(`${origin}/`, { waitUntil: 'networkidle' });
-  await page.getByRole('link', { name: title, exact: true }).waitFor();
+  await page.goto(`${origin}${row.path ?? '/'}`, { waitUntil: 'networkidle' });
+  await page.getByRole('link', { name: row.title, exact: true }).waitFor();
+  if (row.state === 'published') await page.locator('.trow .pub-state').waitFor();
   return page;
 }
 
@@ -81,7 +84,7 @@ function crop({ pixels, width }, box) {
   return Buffer.concat(rows);
 }
 
-/** The part of both pictures where the title is, as wide as the narrower of the two. */
+/** The part of both pictures where the title is, or the project's name when that is what differs, as wide as the narrower of the two. */
 function titleBoxes(taken, kind) {
   if (kind === 'close-up') {
     const box = { x: 0, y: 0, width: Math.min(...taken.map(({ images }) => images[kind].width)), height: Math.min(...taken.map(({ images }) => images[kind].height)) };
@@ -93,9 +96,11 @@ function titleBoxes(taken, kind) {
 }
 
 /** Takes the page and a close-up of the title, hidden and then shown. */
-async function takeScreenshots(browser, title, name) {
-  const page = await openHome(browser, title);
-  const titleBox = await page.getByRole('link', { name: title, exact: true }).boundingBox();
+async function takeScreenshots(browser, shown, name) {
+  const { title } = shown;
+  const page = await openHome(browser, shown);
+  const hidden = shown.project ? page.locator('.libt-row').getByText(shown.project, { exact: true }) : page.getByRole('link', { name: title, exact: true });
+  const titleBox = await hidden.boundingBox();
   await page.getByRole('button', { name: 'feedback', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'feedback' });
   // Opening the panel takes the page by itself.
@@ -129,7 +134,7 @@ try {
     try {
       for (const row of fixture.cases) {
         const taken = [];
-        for (const [index, title] of row.titles.entries()) taken.push(await takeScreenshots(browser, title, `${engine}-${row.name}-${index + 1}`));
+        for (const [index, title] of row.titles.entries()) taken.push(await takeScreenshots(browser, { title, project: row.projects?.[index], state: row.state, path: row.path }, `${engine}-${row.name}-${index + 1}`));
         const [first, second] = taken;
         const same = kind => first.images[kind].pixels.equals(second.images[kind].pixels);
         for (const kind of ['close-up', 'page']) {
@@ -142,7 +147,7 @@ try {
         // Without this, two blank pictures would pass.
         const shownBoxes = titleBoxes(taken, 'shown page');
         if (crop(first.images['shown page'], shownBoxes[0]).equals(crop(second.images['shown page'], shownBoxes[1]))) failures.push(`${engine} ${row.name}: the shown titles give the same picture, so this check proves nothing`);
-        for (const [index, { issue }] of taken.entries()) if (issue.includes(row.titles[index])) failures.push(`${engine} ${row.name}: the hidden title is in the issue text`);
+        for (const [index, { issue }] of taken.entries()) if (issue.includes(row.titles[index]) || (row.projects && issue.includes(row.projects[index]))) failures.push(`${engine} ${row.name}: the hidden text is in the issue text`);
       }
     } finally {
       await browser.close();

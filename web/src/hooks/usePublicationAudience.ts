@@ -4,14 +4,22 @@ import { VillageShareStatus as SchemaVillageShareStatus } from '@peasant-labs/sc
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchPublications } from '@/lib/api/publications';
 
+/** How many collectives can read a session, and how many have still to approve it. */
+export interface PublicationAudience { readonly readers: number; readonly waiting: number }
+
+function audienceOf(members: readonly { status: string }[]): PublicationAudience {
+  const having = (status: string) => members.filter((member) => member.status === status).length;
+  return { readers: having(SchemaVillageShareStatus.Approved), waiting: having(SchemaVillageShareStatus.Pending) };
+}
+
 /**
  * How many collectives can read each of the named published sessions, read
  * from Village through the publications read (`include=audience`). Only the
  * rows on screen are asked for, once per successful root-list refresh. A failed read leaves
  * those sessions out, so their label states no count rather than a wrong one.
  */
-export function usePublicationAudience(sessionIds: readonly string[], revision: unknown): ReadonlyMap<string, number> {
-  const [counts, setCounts] = useState<ReadonlyMap<string, number>>(() => new Map());
+export function usePublicationAudience(sessionIds: readonly string[], revision: unknown): ReadonlyMap<string, PublicationAudience> {
+  const [counts, setCounts] = useState<ReadonlyMap<string, PublicationAudience>>(() => new Map());
   const asked = useRef(new Set<string>());
   const generation = useRef(0);
   const mounted = useRef(true);
@@ -43,7 +51,7 @@ export function usePublicationAudience(sessionIds: readonly string[], revision: 
         setCounts((previous) => {
           const next = new Map(previous);
           for (const publication of publications) {
-            if (publication.audience) next.set(publication.sessionId, publication.audience.filter((member) => member.status === SchemaVillageShareStatus.Approved).length);
+            if (publication.audience) next.set(publication.sessionId, audienceOf(publication.audience));
           }
           return next;
         });

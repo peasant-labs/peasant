@@ -1,12 +1,14 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
+import type { HomeColumn } from '@/components/home/homeColumns';
+import type { HomeShow } from '@/lib/home/viewState';
 
 /**
- * Home's two radio menus, driven the way a person drives them: open the menu
- * from its trigger, then pick a row. The rows of a closed menu are hidden, so
+ * Home's two menus, driven the way a person drives them: open the menu from its
+ * trigger, then pick a row. The rows of a closed menu are hidden, so
  * a test that only reads them passes `{ hidden: true }` through `choiceRow`.
  */
 
-const BROWSE_TRIGGER = /^browse by:/;
+const VIEW_TRIGGER = 'view';
 const FILTERS_TRIGGER = /^filters/;
 
 function menuOf(trigger: HTMLElement): HTMLElement {
@@ -22,14 +24,32 @@ async function pick(trigger: HTMLElement, name: string | RegExp): Promise<void> 
   await act(async () => { fireEvent.click(row); });
 }
 
-/** The `browse by` trigger, named by the view it shows. */
-export function browseTrigger(): HTMLElement {
-  return screen.getByRole('button', { name: BROWSE_TRIGGER });
+async function openViewMenu(): Promise<HTMLElement> {
+  const trigger = await screen.findByRole('button', { name: VIEW_TRIGGER });
+  if (trigger.getAttribute('aria-expanded') !== 'true') await act(async () => { fireEvent.click(trigger); });
+  return menuOf(trigger);
 }
 
-/** Switches Home to one of its views: `sessions`, `project`, `helper threads`, `every session`. */
-export async function browseBy(view: string | RegExp): Promise<void> {
-  await pick(await screen.findByRole('button', { name: BROWSE_TRIGGER }), view);
+/** The view menu's choice for one of home's views; it opens the menu. */
+export async function showChoice(show: HomeShow): Promise<HTMLElement> {
+  return within(await openViewMenu()).getByRole('radio', { name: show.label });
+}
+
+/** Switches Home to one of its views. */
+export async function showView(show: HomeShow): Promise<void> {
+  const choice = await showChoice(show);
+  await act(async () => { fireEvent.click(choice); });
+}
+
+/** Adds a column to the session table, or takes it away. */
+export async function toggleColumn(column: HomeColumn): Promise<void> {
+  const choice = within(await openViewMenu()).getByRole('checkbox', { name: column.label });
+  await act(async () => { fireEvent.click(choice); });
+}
+
+/** The columns the view menu offers, in order. */
+export async function columnChoices(): Promise<string[]> {
+  return within(await openViewMenu()).getAllByRole('checkbox').map((choice) => choice.closest('label')?.textContent ?? '');
 }
 
 /** The `filters` trigger; its name counts the filters that are set. */

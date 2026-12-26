@@ -114,6 +114,7 @@ cssCases:
     - mask-css-contains-important-override
     - mask-css-hides-media-descendants
     - transcript-mask-preserves-backgrounds-and-icons
+    - a-bar-has-no-width-from-its-text
     - unmasked-css-omits-transcript-selectors
   cases:
     - name: mask-css-contains-important-override
@@ -152,6 +153,12 @@ cssCases:
       mustNotContain:
         - '[data-feedback-mask="transcript-content"] svg,'
         - '[data-feedback-mask="transcript-content"] * {'
+    - name: a-bar-has-no-width-from-its-text
+      mode: masked
+      mustContain:
+        - '.trow-title:has([data-feedback-mask="transcript-content"]) { flex-grow: 1 !important; width: 60% !important; }'
+        - '.libt-name[data-feedback-mask="transcript-content"] { width: 20ch !important; }'
+      mustNotContain: []
     - name: unmasked-css-omits-transcript-selectors
       mode: unmasked
       mustContain:
@@ -161,6 +168,8 @@ cssCases:
         - 'background: var(--surface-2) !important;'
       mustNotContain:
         - '[data-feedback-mask="transcript-content"]'
+        - '.trow-title'
+        - '.libt-name'
         - '[data-turn]'
         - '.txn-title'
         - '.txn-body'

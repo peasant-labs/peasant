@@ -113,6 +113,11 @@ import {
   CopyIconButton,
   CommandBlock,
   Menu as FtMenu,
+  // the one-line session row and the menu for how a list is shown
+  TranscriptRowTitle,
+  ViewMenu,
+  ViewMenuMany,
+  ViewMenuOne,
   PublishBar as FtPublishBar,
   PublishDialog as FtPublishDialog,
   PUBLISH_STATES as FT_PUBLISH_STATES,
@@ -281,6 +286,7 @@ export { DiffView, PROVIDER_ACCENT, resolveBrand, WHEAT_LOGO, Progress, PublishJ
 // `data-*` attributes pass through to its element at runtime.
 export const SETTING_ROW_STATES = FT_SETTING_ROW_STATES;
 export { SettingRow, SettingGroup, CopyIconButton, CommandBlock };
+export { TranscriptRowTitle, ViewMenu, ViewMenuMany, ViewMenuOne };
 
 /**
  * A single-color real brand mark for a harness (never a generic glyph);
@@ -964,7 +970,8 @@ export type PublishState =
   | 'published'
   | 'new-turns'
   | 'auto-publish'
-  | 'outside-lists';
+  | 'outside-lists'
+  | 'waits-approval';
 
 /** A transcript's publish state: an icon and its words. */
 export interface PublishStateLabelProps extends HTMLAttributes<HTMLSpanElement> {

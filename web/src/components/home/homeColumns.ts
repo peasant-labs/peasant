@@ -39,6 +39,7 @@ export const HomeColumn = Object.freeze({
   Duration: closed('duration', 'duration'),
   When: closed('when', 'when'),
   State: closed('state', 'status'),
+  Tokens: closed('tokens', 'tokens'),
 } as const);
 export type HomeColumn = (typeof HomeColumn)[keyof typeof HomeColumn];
 
@@ -49,7 +50,17 @@ export const ALL_HOME_COLUMNS = Object.freeze([
   HomeColumn.Duration,
   HomeColumn.When,
   HomeColumn.State,
+  HomeColumn.Tokens,
 ] as const);
+
+/** The columns home starts with. A status shows beside the title, so its column is the reader's to add. */
+export const DEFAULT_HOME_COLUMNS: readonly HomeColumn[] = Object.freeze([
+  HomeColumn.Session,
+  HomeColumn.Project,
+  HomeColumn.Turns,
+  HomeColumn.Duration,
+  HomeColumn.When,
+]);
 
 export type HomeColumnWire = HomeColumn['wire'];
 
