@@ -3,15 +3,19 @@
 # screenshot of either. `sameLayout` says that the whole pictures are equal too. They are
 # not when a box or a column shrinks to its text, or when a text wraps: the size and the
 # number of lines still follow the real text, and depend on the fonts of the computer.
-# Every text is made up.
+# `state` is the row's publication: a published row says so beside its title. `projects` are
+# two project names in a column of their own, at `path`; the titles are then equal, and the
+# names are what the pictures are compared on. Every text is made up.
 projectHash: a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90
 requiredNames:
   - narrow-and-wide-letters
   - words-in-other-places
   - long-enough-to-wrap
+  - title-beside-a-status
+  - project-in-its-own-column
 cases:
   - name: narrow-and-wide-letters
-    sameLayout: false
+    sameLayout: true
     titles: [illicit little list, WWWWWWW MMMMMM WWWW]
   - name: words-in-other-places
     sameLayout: true
@@ -21,3 +25,12 @@ cases:
     titles:
       - move the orchard ledger to the new rounding rules and check every old invoice against them before the harvest report
       - acknowledgement correspondence infrastructure reconfiguration notwithstanding organizational misunderstandings, okay
+  - name: title-beside-a-status
+    sameLayout: true
+    state: published
+    titles: [illicit little list, WWWWWWW MMMMMM WWWW]
+  - name: project-in-its-own-column
+    sameLayout: true
+    path: /?groupBy=none
+    projects: [illicit-little, WWWWW-MM-WWWWW]
+    titles: [fix the ledger bug, fix the ledger bug]

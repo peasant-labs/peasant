@@ -45,6 +45,18 @@ const EXTRA_SELECTORS_BY_CATEGORY: Readonly<Record<MaskCategory['wire'], readonl
 });
 
 /**
+ * Boxes of fairtrade's session row that are as wide as their text. The copy a screenshot
+ * is drawn from keeps the width of every box, so a bar in one of them would end where the
+ * hidden text does. While a screenshot is taken they get a width that no text decides.
+ */
+const FIXED_WIDTHS: readonly string[] = Object.freeze([
+  // All of the line but its status. Below the row's narrow width it has a line of its own already.
+  `.trow-title:has(${maskAttributeSelector(MaskCategory.TranscriptContent)}) { flex-grow: 1 !important; width: 60% !important; }`,
+  // The most the column gives a name.
+  `.libt-name${maskAttributeSelector(MaskCategory.TranscriptContent)} { width: 20ch !important; }`,
+]);
+
+/**
  * Canonical CSS selectors masked during capture, derived from `ALL_MASK_CATEGORIES`.
  * `TranscriptContent` is masked by default and toggleable after explicit warning;
  * `SensitiveInputs` stays masked in every mode.
@@ -154,6 +166,7 @@ function buildCategoryMaskRules(category: MaskCategory): string {
         `${mediaTargets} {`,
         '  visibility: hidden !important;',
         '}',
+        ...FIXED_WIDTHS,
       ].join('\n');
     }
     case MaskCategory.SensitiveInputs.wire: {
