@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -115,6 +116,10 @@ type harvestDiagnosticsCase struct {
 	// carries an index log only for work that happened, so a refusal must NOT
 	// grow one.
 	WantIndexLog bool `yaml:"wantIndexLog"`
+	// WantShown is everything the terminal shows once the interactive run has
+	// ended, and WantReport is its standard output without the harvest log line.
+	WantShown  string `yaml:"wantShown"`
+	WantReport string `yaml:"wantReport"`
 	// WantStructuredLog says whether this run emits a structured WARN at all.
 	// The document surface suppresses nothing, so this is a statement about the
 	// run, and it is declared per case rather than inferred from what happens to
@@ -283,19 +288,10 @@ func (w harvestDiagnosticsWorld) args(fixture harvestDiagnosticsCase, asJSON boo
 	return args
 }
 
-// diagnosticsSurface names the two output surfaces a harvest can end on. They
-// differ in what "said nothing" can mean: a document surface writes no bytes at
-// all, while an interactive one has already written the frames of its render.
-type diagnosticsSurface int
-
-const (
-	diagnosticsSurfaceDocument diagnosticsSurface = iota
-	diagnosticsSurfaceInteractive
-)
-
-// assertWarning holds the refusal's user-facing half: the session, the version it
-// needs, and the upgrade that fixes it, or no such claim for compatible input.
-func (w harvestDiagnosticsWorld) assertWarning(t *testing.T, fixture harvestDiagnosticsCase, shown string, surface diagnosticsSurface) {
+// assertWarning holds the refusal's user-facing half on the document surface:
+// the session, the version it needs, and the upgrade that fixes it, or no such
+// claim for compatible input. The run log carries the same lines.
+func (w harvestDiagnosticsWorld) assertWarning(t *testing.T, fixture harvestDiagnosticsCase, shown string) {
 	t.Helper()
 	if fixture.WantWarning {
 		for _, want := range []string{string(w.session), "999", "upgrade Peasant"} {
@@ -303,47 +299,55 @@ func (w harvestDiagnosticsWorld) assertWarning(t *testing.T, fixture harvestDiag
 				t.Fatalf("the post-render warning must name %q: %q", want, shown)
 			}
 		}
-		// One piece of evidence, one line. The interactive surface writes its
-		// render into the same stream, so only the document surface can be read
-		// line by line.
-		if surface == diagnosticsSurfaceDocument {
-			var printed []harvestWarningLine
-			for _, line := range strings.Split(shown, "\n") {
-				if !strings.HasPrefix(line, "warning:") {
-					continue
-				}
-				identity, err := identifyHarvestWarning(line)
-				if err != nil {
-					t.Fatal(err)
-				}
-				printed = append(printed, identity)
+		// One piece of evidence, one line.
+		var printed []harvestWarningLine
+		for _, line := range strings.Split(shown, "\n") {
+			if !strings.HasPrefix(line, "warning:") {
+				continue
 			}
-			want := slices.Clone(fixture.WantWarningLines)
-			slices.Sort(printed)
-			slices.Sort(want)
-			if !slices.Equal(printed, want) {
-				t.Fatalf("the command printed the warning lines %v, want %v: one refused session must be reported once per piece of evidence, whatever the reporting path: %q", printed, want, shown)
+			identity, err := identifyHarvestWarning(line)
+			if err != nil {
+				t.Fatal(err)
 			}
+			printed = append(printed, identity)
+		}
+		want := slices.Clone(fixture.WantWarningLines)
+		slices.Sort(printed)
+		slices.Sort(want)
+		if !slices.Equal(printed, want) {
+			t.Fatalf("the command printed the warning lines %v, want %v: one refused session must be reported once per piece of evidence, whatever the reporting path: %q", printed, want, shown)
 		}
 		return
 	}
-	if surface == diagnosticsSurfaceDocument {
-		if strings.TrimSpace(shown) != "" {
-			t.Fatalf("compatible input produced a false warning: %q", shown)
-		}
+	if strings.TrimSpace(shown) != "" {
+		t.Fatalf("compatible input produced a false warning: %q", shown)
+	}
+}
+
+// assertInteractive holds what a person sees once the run has ended: the exact
+// text left on the terminal, the exact report, and the run log the report names,
+// which has the warning in full.
+func (w harvestDiagnosticsWorld) assertInteractive(t *testing.T, fixture harvestDiagnosticsCase, terminal, report string) {
+	t.Helper()
+	if shown := strings.TrimSpace(screenText(terminal)); shown != fixture.WantShown {
+		t.Fatalf("the terminal shows\n%s\nwant\n%s", shown, fixture.WantShown)
+	}
+	report, logPath, logged := strings.Cut(report, "harvest log: ")
+	report = regexp.MustCompile(`in \S+s\.`).ReplaceAllString(strings.TrimSpace(report), "in TIME.")
+	if report != fixture.WantReport {
+		t.Fatalf("the report is\n%s\nwant\n%s", report, fixture.WantReport)
+	}
+	if logged != fixture.WantWarning {
+		t.Fatalf("the report names a harvest log: %v, want %v", logged, fixture.WantWarning)
+	}
+	if !logged {
 		return
 	}
-	// The render's own control sequences are not a warning. What must be absent
-	// is the refusal itself, in any of the words it is made of.
-	//
-	// The "warning:" prefix is live, not decoration: the harvest prints every
-	// diagnostic as "warning: <location>: <message>" on the command's error
-	// stream, which a refusal case on this same surface is observed to produce.
-	for _, forbidden := range []string{"upgrade Peasant", "warning:", "999"} {
-		if strings.Contains(shown, forbidden) {
-			t.Fatalf("compatible input produced a false warning naming %q: %q", forbidden, shown)
-		}
+	content, err := os.ReadFile(strings.TrimSpace(logPath))
+	if err != nil {
+		t.Fatal(err)
 	}
+	w.assertWarning(t, fixture, strings.ReplaceAll(string(content), "\n  ", "\n"))
 }
 
 // assertOutcome holds what the run owed this session afterwards.
@@ -462,7 +466,7 @@ func TestHarvestMetadataDiagnosticsJSON(t *testing.T) {
 			if got := strings.Contains(logged.String(), "level=WARN"); got != fixture.WantStructuredLog {
 				t.Fatalf("structured WARN present=%v, want %v on the document surface; this surface suppresses nothing, so the value is whatever the run emits: %q", got, fixture.WantStructuredLog, logged.String())
 			}
-			world.assertWarning(t, fixture, stderr.String(), diagnosticsSurfaceDocument)
+			world.assertWarning(t, fixture, stderr.String())
 			var result map[string]json.RawMessage
 			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
 				t.Fatalf("JSON stdout changed: %v; %s", err, &stdout)
@@ -566,7 +570,7 @@ func TestHarvestMetadataDiagnosticsTTY(t *testing.T) {
 					t.Fatalf("a structured log line reached the rendered frames (%q): %q", leaked, visible)
 				}
 			}
-			world.assertWarning(t, fixture, visible, diagnosticsSurfaceInteractive)
+			world.assertInteractive(t, fixture, visible, stdout.String())
 			world.assertOutcome(t, fixture)
 		})
 	}

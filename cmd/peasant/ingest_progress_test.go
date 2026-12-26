@@ -324,7 +324,7 @@ func newPausedProgressCapture(w *signalWriter, resume <-chan struct{}) *pausedPr
 
 func (w *pausedProgressCapture) Write(p []byte) (int, error) {
 	n, err := w.signalWriter.Write(p)
-	if strings.Contains(w.String(), "stopping, ") {
+	if strings.Contains(screenText(w.String()), "stopping, once the current work is done") {
 		w.ackOnce.Do(func() { close(w.acknowledged) })
 		<-w.resume
 	}
@@ -386,7 +386,6 @@ func TestProgressRendererCancellationAcknowledgment(t *testing.T) {
 				}
 			}
 			if c.Key || c.External {
-				// The diff renderer reuses the initial 'c' from the old hint.
 				testwait.Receive(t, capture.acknowledged, "the progress renderer acknowledged cancellation and paused")
 				// The mounted renderer must recognize cancellation from ticks
 				// before its separate notification watcher is allowed to proceed.
@@ -424,12 +423,15 @@ func TestProgressRendererCancellationAcknowledgment(t *testing.T) {
 			if copyErr != nil && !errors.Is(copyErr, syscall.EIO) {
 				t.Fatalf("read progress program output through PTY shutdown: %v", copyErr)
 			}
+			shown := screenText(out.String())
 			if c.Key || c.External {
-				if !strings.Contains(out.String(), "stopped") || !strings.Contains(out.String(), "4/10") {
-					t.Fatalf("lost final snapshot: %s", out.String())
+				// The program clears its last row when it ends, and the command
+				// writes its closing line there. The progress above it stays.
+				if !strings.Contains(shown, "4/10") || strings.Contains(shown, "stopping") || strings.Contains(shown, "ctrl+c") {
+					t.Fatalf("lost final snapshot:\n%s", shown)
 				}
-			} else if strings.Contains(out.String(), "stopped") {
-				t.Fatal("success labeled canceled")
+			} else if strings.TrimSpace(shown) != "" {
+				t.Fatalf("a finished harvest left its progress on the screen:\n%s", shown)
 			}
 		})
 	}
@@ -1182,7 +1184,7 @@ func TestHarvestInterruptMounted(t *testing.T) {
 						err = nil
 					}
 				}
-				if err == nil && (!c.Terminal || c.JSON || strings.Contains(stderr.String(), "ctrl+c stop")) {
+				if err == nil && (!c.Terminal || c.JSON || strings.Contains(screenText(stderr.String()), "ctrl+c stop")) {
 					break
 				}
 				select {
@@ -1222,7 +1224,7 @@ func TestHarvestInterruptMounted(t *testing.T) {
 				// Cancellation cannot interrupt an in-flight OS read. Retain the
 				// renderer until the dependency returns, then require bounded exit
 				// without another key. Backend tests cover cancellation between Stats.
-				for !strings.Contains(stderr.String(), "stopping, ") {
+				for !strings.Contains(screenText(stderr.String()), "stopping, once the current work is done") {
 					select {
 					case <-ctx.Done():
 						t.Fatalf("DIFF did not acknowledge first key: %s", stderr.String())
@@ -1269,15 +1271,13 @@ func TestHarvestInterruptMounted(t *testing.T) {
 			if (!c.Terminal || c.JSON) && strings.Contains(stderr.String(), "\x1b[") {
 				t.Fatalf("non-terminal harvest animated progress: %q", stderr.String())
 			}
-			if c.Terminal && !c.JSON && !strings.Contains(stderr.String(), "stopped") {
-				t.Fatalf("terminal cancellation lost final progress: %s", stderr.String())
+			shown := screenText(stderr.String())
+			if c.Terminal && strings.Contains(shown, "stopping") {
+				t.Fatalf("an ended harvest still says it is stopping:\n%s", shown)
 			}
 			if c.DiffSession != "" {
-				// This checks the PTY transcript, not an emulated final screen;
-				// the frozen model and mounted screenshot tests check final layout.
-				plain := ansi.Strip(stderr.String())
-				if !strings.Contains(plain, "diff") || !strings.Contains(plain, "0/1") {
-					t.Fatalf("canceled DIFF lost its incomplete snapshot: %s", plain)
+				if !strings.Contains(shown, "diff") || !strings.Contains(shown, "0/1") {
+					t.Fatalf("canceled DIFF lost its incomplete snapshot:\n%s", shown)
 				}
 			}
 		})

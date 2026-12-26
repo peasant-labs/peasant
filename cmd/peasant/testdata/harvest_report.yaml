@@ -17,6 +17,12 @@ requiredNames:
   - two-failed
   - many-failed
   - places-and-warnings
+  - one-needs-a-newer-peasant
+  - only-ones-that-need-a-newer-peasant
+  - index-one-that-needs-a-newer-peasant
+  - index-others-while-many-need-a-newer-peasant
+  - index-with-a-warning
+  - dry-run-with-a-warning
   - dry-run
   - dry-run-with-nothing-to-do
   - index-again
@@ -147,7 +153,7 @@ cases:
           b
         codex session-3
           c
-        and 2 more. `peasant harvest --verbose` lists them all.
+        and 2 more. the harvest log lists them all.
   - name: places-and-warnings
     new: 1
     diagnostics: 2
@@ -158,9 +164,70 @@ cases:
       couldn't read codex in /b: permission denied
       couldn't read codex in /c: permission denied
       couldn't read 1 more place.
-      2 warnings. `peasant harvest --verbose` shows them.
+      2 warnings. the harvest log shows them.
       indexed 1 new session in 1s.
       see them with `peasant web start`.
+  # The summary counts these as unchanged. Nobody read them, so the report
+  # doesn't say that they had not changed.
+  - name: one-needs-a-newer-peasant
+    new: 1
+    unchanged: 4
+    needNewer: 1
+    diagnostics: 1
+    took: "1s"
+    want: |
+      session 11111111-1111-1111-1111-111111111111 needs a newer peasant to read it again. the saved copy is kept.
+      run `peasant upgrade`, then harvest again.
+      1 warning. the harvest log shows it.
+      indexed 1 new session in 1s. 3 had not changed.
+      see them with `peasant web start`.
+  - name: only-ones-that-need-a-newer-peasant
+    unchanged: 2
+    needNewer: 2
+    took: "1s"
+    want: |
+      2 sessions need a newer peasant to read them again. the saved copies are kept.
+      run `peasant upgrade`, then harvest again.
+      nothing new was indexed.
+      see them with `peasant web start`.
+  - name: index-one-that-needs-a-newer-peasant
+    indexOnly: true
+    needNewer: 1
+    unchanged: 1
+    took: "1s"
+    want: |
+      session 11111111-1111-1111-1111-111111111111 needs a newer peasant to read it again. the saved copy is kept.
+      run `peasant upgrade`, then harvest again.
+      nothing was indexed again.
+      see them with `peasant web start`.
+  # Some were indexed, so the report doesn't say that nothing was.
+  - name: index-others-while-many-need-a-newer-peasant
+    indexOnly: true
+    indexed: 3
+    needNewer: 9
+    unchanged: 9
+    took: "1s"
+    want: |
+      9 sessions need a newer peasant to read them again. the saved copies are kept.
+      run `peasant upgrade`, then harvest again.
+      indexed 3 sessions again in 1s.
+      see them with `peasant web start`.
+  - name: index-with-a-warning
+    indexOnly: true
+    diagnostics: 1
+    took: "1s"
+    want: |
+      1 warning. the harvest log shows it.
+      nothing was indexed again.
+  - name: dry-run-with-a-warning
+    new: 1
+    dryRun: true
+    diagnostics: 1
+    took: "0s"
+    want: |
+      1 warning. `peasant harvest --dry-run --verbose` shows it.
+      a harvest would index 1 new session.
+      nothing was changed. run `peasant harvest` to do it.
   - name: dry-run
     new: 4
     updated: 1

@@ -793,11 +793,12 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 
 	// 10. Output results.
 	short := !options.flags.verbose && !options.flags.jsonOutput
+	facts := harvestReportFacts{mode: options.mode, dryRun: options.flags.dryRun, includeActive: options.flags.includeActive}
 	if result.Summary.StoreError != nil {
 		fmt.Fprintf(os.Stderr, "warning: %v\n", result.Summary.StoreError)
 	}
 	if short {
-		printShortWarnings(cmd.ErrOrStderr(), result)
+		printShortWarnings(cmd.ErrOrStderr(), result, facts)
 	} else {
 		for _, diagnostic := range result.Diagnostics {
 			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: %s\n", diagnostic.Location, diagnostic.Message)
@@ -832,7 +833,7 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 			fmt.Fprintf(cmd.OutOrStdout(), "%d sessions do not have their full text stored yet. The next harvest continues this. Run `peasant harvest index` to finish it now.\n", remaining)
 		}
 	} else {
-		printHarvestReport(cmd.OutOrStdout(), result, harvestReportFacts{mode: options.mode, dryRun: options.flags.dryRun, includeActive: options.flags.includeActive})
+		printHarvestReport(cmd.OutOrStdout(), result, facts)
 	}
 	if options.rebuildAll {
 		skipped := "0 saved copies were damaged or stale and skipped."

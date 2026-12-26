@@ -17,6 +17,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/testutil"
@@ -275,7 +276,7 @@ func (w *signalWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	n, err := w.buf.Write(p)
-	if !w.fired && strings.Contains(w.buf.String(), w.needle) {
+	if !w.fired && strings.Contains(ansi.Strip(w.buf.String()), w.needle) {
 		w.fired = true
 		close(w.seen)
 	}

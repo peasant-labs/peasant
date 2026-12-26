@@ -40,6 +40,7 @@ func TestHarvestReport(t *testing.T) {
 			RefusedKinds  int      `yaml:"refusedKinds"`
 			Failures      []string `yaml:"failures"`
 			Diagnostics   int      `yaml:"diagnostics"`
+			NeedNewer     int      `yaml:"needNewer"`
 			Unreadable    []string `yaml:"unreadable"`
 			Kept          int      `yaml:"kept"`
 			Want          string   `yaml:"want"`
@@ -75,6 +76,11 @@ func TestHarvestReport(t *testing.T) {
 			for _, place := range c.Unreadable {
 				result.DiscoveryDiagnostics = append(result.DiscoveryDiagnostics, ingest.DiscoveryDiagnostic{Provider: ingest.HarnessCodex, Location: place, Summary: "permission denied", Detail: "a long story"})
 			}
+			for i := range c.NeedNewer {
+				id := ingest.SessionID(fmt.Sprintf("11111111-1111-1111-1111-11111111111%d", i+1))
+				result.Sessions = append(result.Sessions, ingest.SessionResult{SessionID: id, Harness: ingest.HarnessCodex, Status: ingest.DiffUnchanged})
+				result.Diagnostics = append(result.Diagnostics, ingest.MetadataRefusal(string(id), &ingest.UnsupportedMetadataVersionError{Path: string(id), Version: 999}))
+			}
 			mode := harvestAll
 			switch {
 			case c.IndexOnly:
@@ -83,8 +89,9 @@ func TestHarvestReport(t *testing.T) {
 				mode = harvestLogsOnly
 			}
 			var out bytes.Buffer
-			printShortWarnings(&out, result)
-			printHarvestReport(&out, result, harvestReportFacts{mode: mode, dryRun: c.DryRun, includeActive: c.IncludeActive})
+			facts := harvestReportFacts{mode: mode, dryRun: c.DryRun, includeActive: c.IncludeActive}
+			printShortWarnings(&out, result, facts)
+			printHarvestReport(&out, result, facts)
 			if got := out.String(); got != c.Want {
 				t.Errorf("got\n%s\nwant\n%s", got, c.Want)
 			}
