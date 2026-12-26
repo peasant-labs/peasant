@@ -220,7 +220,7 @@ func mountedScreenAsyncCase(t *testing.T, row screenAsyncCase) (Screen, *Draft, 
 	}
 	registry := Registry{Sections: []Section{
 		{Key: "selection", Title: "selection", Fields: []Field{tree}},
-		{Key: "connection", Title: "connection", Fields: []Field{text}},
+		{Key: "connection", Title: "connection", Fields: []Field{text, toggle}},
 	}}
 	screen := NewScreen(theme.New(theme.ModeDark), registry, draft)
 	screen.SetSize(100, 28)
@@ -235,6 +235,10 @@ func TestScreenRoutesOwnedAsyncBeforeDiscardModalAndPreservesText(t *testing.T) 
 		t.Run(row.Name, func(t *testing.T) {
 			screen, draft, field, source, before, result := mountedScreenAsyncCase(t, row)
 			if row.Scenario == screenAsyncDiscardModal {
+				// Leaving asks only when there is a change to lose.
+				accessor := screenAsyncToggleAccessor()
+				accessor.Set(draft.Working(), !accessor.Get(draft.Working()))
+				before = marshalScreenWorking(t, draft)
 				screen, _ = screen.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 				if !screen.confirming {
 					t.Fatal("screen did not open discard confirmation")

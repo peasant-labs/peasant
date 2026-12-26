@@ -180,7 +180,7 @@ are replayed once through the ordinary push candidate path.
 | `--source-path <path>` | Override the named harness's source paths (requires `--source-harness`; replaces config, not additive) |
 | `--output <path>` | Override output base path |
 | `--json` | Output as JSON instead of human-readable |
-| `--verbose` | Show file-level detail |
+| `--verbose` | Show the full report, with file-level detail |
 | `--profile-index` | Print INDEX parse/write timing diagnostics |
 | `--detect-commits` | Detect and store git commits linked to each session (default on; pass `--detect-commits=false` to skip) |
 | `--refresh-commits` | For a named unchanged session, refresh its commit rows without re-extracting or re-indexing (default off) |
@@ -310,11 +310,10 @@ command opens the browser itself, so a caller must not open the address again.
 When a step fails, the command prints one line on stderr and exits 1:
 
 ```
-peasant: <step> failed: <reason>; fix: <action>
+peasant: <what happened>. <what to do>
 ```
 
-The step is one of `session check`, `harvest`, `session lookup`, `dashboard start`, or
-`dashboard check`. A command in the fix carries whichever of `--config`, `--config-dir`,
+A command in the line carries whichever of `--config`, `--config-dir`,
 `--data-dir`, and `--state-dir` the run was given. The command never opens the dashboard root in place of the
 session.
 

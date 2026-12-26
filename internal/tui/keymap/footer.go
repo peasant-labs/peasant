@@ -3,32 +3,32 @@ package keymap
 import (
 	"strings"
 
+	"charm.land/lipgloss/v2"
+
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 )
 
-// FooterView renders the bottom hint bar for km restricted to avail's
-// currently available actions, styled from t - "key: description" pairs,
-// in avail.AvailableActions() order, separated by two spaces (matching the
-// single-line grouped-help-bar format docs/TUI.md already documents for the
-// legacy pages this package supersedes).
+// FooterHints renders the bottom hints for km restricted to avail's currently
+// available actions, in that order: each is a key and what it does. The page
+// joins as many as fit (see kit.Frame.WithHints).
 //
 // It calls the exact same [dispatchableEntries] derivation [Match] and
 // [HelpEntries] use, so the footer can never show a hint for an action
-// Match could not also resolve. Colors come from t.Styles() ONLY - never a
-// raw lipgloss.Color or hex literal - which is what lets the
-// internal/tui/gates color grep gate treat this file the same as every
-// other kit component.
-func FooterView(t theme.Theme, km Keymap, avail Availability) string {
+// Match could not also resolve. Colors come from the theme only.
+func FooterHints(t theme.Theme, km Keymap, avail Availability) []string {
+	key := lipgloss.NewStyle().Foreground(t.Color(t.Palette.Ink2)).Bold(true)
+	label := lipgloss.NewStyle().Foreground(t.Color(t.Palette.Ink4))
 	entries := dispatchableEntries(km, footerAvailability(avail))
-	if len(entries) == 0 {
-		return ""
-	}
-	styles := t.Styles()
-	parts := make([]string, 0, len(entries))
+	hints := make([]string, 0, len(entries))
 	for _, e := range entries {
-		parts = append(parts, styles.Base.Render(e.Help.Key)+styles.Muted.Render(": "+e.Help.Desc))
+		hints = append(hints, key.Render(e.Help.Key)+label.Render(" "+e.Help.Desc))
 	}
-	return strings.Join(parts, styles.Muted.Render("  "))
+	return hints
+}
+
+// FooterView is every hint on one line, for a surface that is not a full page.
+func FooterView(t theme.Theme, km Keymap, avail Availability) string {
+	return strings.Join(FooterHints(t, km, avail), "   ")
 }
 
 // FooterActionsProvider is an optional refinement an Availability may implement

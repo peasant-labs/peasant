@@ -44,7 +44,7 @@ func TestHarvestSummary_ReportsSessionsThatImportedButWereNotIndexed(t *testing.
 	}
 
 	var out strings.Builder
-	printSummary(&out, result, false, false, t.TempDir(), "", nil, 0)
+	printSummary(&out, result, false, t.TempDir(), "", nil, 0)
 	printed := out.String()
 
 	if !strings.Contains(printed, "NOT indexed") {
@@ -70,7 +70,7 @@ func TestHarvestSummary_SaysNothingExtraWhenIndexingSucceeded(t *testing.T) {
 		IndexLog: []ingest.IndexLogEntry{{SessionID: "s1", Outcome: ingest.IndexOutcomeIndexed}},
 	}
 	var out strings.Builder
-	printSummary(&out, result, false, false, t.TempDir(), "", nil, 0)
+	printSummary(&out, result, false, t.TempDir(), "", nil, 0)
 	if printed := out.String(); strings.Contains(printed, "NOT indexed") {
 		t.Errorf("a fully indexed run still warns about unindexed sessions:\n%s", printed)
 	}
@@ -128,7 +128,7 @@ func TestHarvestSummary_PrintsTheNumberOfSessionsItCounted(t *testing.T) {
 			}
 
 			var out strings.Builder
-			printSummary(&out, result, false, false, t.TempDir(), "", nil, 0)
+			printSummary(&out, result, false, t.TempDir(), "", nil, 0)
 			printed := out.String()
 
 			if testCase.WantCount == 0 {

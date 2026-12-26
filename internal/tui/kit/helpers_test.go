@@ -202,7 +202,7 @@ func buildComponent(t *testing.T, component string, th theme.Theme, width, heigh
 	t.Helper()
 	switch component {
 	case "frame":
-		f := kit.NewFrame(th).WithTitle("settings").WithFooter("esc back  enter confirm")
+		f := kit.NewFrame(th).WithTitle("settings").WithHints([]string{"esc back", "enter confirm"})
 		f.SetContent("display theme: dark\nredact secrets: on\nprojects tracked: 3")
 		f.SetSize(width, height)
 		return f.View()

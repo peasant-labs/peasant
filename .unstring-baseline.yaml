@@ -444,7 +444,7 @@ rules:
     cmd/peasant/cmd_config_test.go: 9
     cmd/peasant/cmd_export.go: 1
     cmd/peasant/cmd_export_refusal_test.go: 1
-    cmd/peasant/cmd_harvest_scope_test.go: 5
+    cmd/peasant/cmd_harvest_scope_test.go: 4
     cmd/peasant/cmd_harvest_test.go: 1
     cmd/peasant/cmd_kickstart_commit_gate_test.go: 2
     cmd/peasant/cmd_kickstart_guided_test.go: 1
@@ -455,8 +455,7 @@ rules:
     cmd/peasant/cmd_push_selected_sessions_test.go: 4
     cmd/peasant/cmd_push_test.go: 1
     cmd/peasant/cmd_service.go: 1
-    cmd/peasant/cmd_service_test.go: 1
-    cmd/peasant/cmd_service_unit_e2e_test.go: 3
+    cmd/peasant/cmd_service_unit_e2e_test.go: 2
     cmd/peasant/cmd_sessions_context_test.go: 1
     cmd/peasant/cmd_sessions_prompts_test.go: 2
     cmd/peasant/cmd_sessions_review_test.go: 3
@@ -471,17 +470,17 @@ rules:
     cmd/peasant/documented_selection_examples_test.go: 2
     cmd/peasant/harvest_selection_delegation_test.go: 1
     cmd/peasant/harvester_summary_test.go: 2
-    cmd/peasant/import_profile_entrypoints_test.go: 3
+    cmd/peasant/import_profile_entrypoints_test.go: 1
     cmd/peasant/ingest_progress_test.go: 11
     cmd/peasant/interrupted_pair_install_test.go: 3
     cmd/peasant/kickstart_consent_test.go: 3
     cmd/peasant/migrate_interrupt_test.go: 1
     cmd/peasant/mockflag.go: 1
-    cmd/peasant/open_commit_refresh_test.go: 8
+    cmd/peasant/open_commit_refresh_test.go: 7
     cmd/peasant/opencode_cwd_wiring_test.go: 1
     cmd/peasant/opencode_legacy_sqlite_mount_test.go: 1
     cmd/peasant/opencode_session_clock_mount_test.go: 1
-    cmd/peasant/output_paths_test.go: 4
+    cmd/peasant/output_paths_test.go: 3
     cmd/peasant/pi_ingestion_test.go: 2
     cmd/peasant/publication_readiness_test.go: 2
     cmd/peasant/store_upgrade.go: 2
@@ -593,7 +592,7 @@ rules:
     internal/ingest/cursor_session_locator_test.go: 2
     internal/ingest/cursor_test.go: 2
     internal/ingest/duplicate_sessions_internal_test.go: 1
-    internal/ingest/forced_repair_outcome_test.go: 5
+    internal/ingest/forced_repair_outcome_test.go: 4
     internal/ingest/image_blocks.go: 1
     internal/ingest/image_blocks_test.go: 4
     internal/ingest/image_persist_test.go: 1
@@ -696,7 +695,7 @@ rules:
     internal/store/content_corruption_retained_test.go: 1
     internal/store/content_enospc_test.go: 2
     internal/store/content_migration_convert_test.go: 6
-    internal/store/content_migration_enospc_test.go: 2
+    internal/store/content_migration_enospc_test.go: 1
     internal/store/content_one_copy_test.go: 3
     internal/store/content_promotion_test.go: 1
     internal/store/content_release_guard_test.go: 3

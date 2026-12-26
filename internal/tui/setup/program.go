@@ -201,6 +201,7 @@ type Program struct {
 	use    string
 	saving bool
 	saved  bool
+	saves  saves
 
 	page     Page
 	starting bool
@@ -779,13 +780,43 @@ func (p *Program) loginDone(m loginDoneMsg) tea.Cmd {
 	return nil
 }
 
+// saves runs one save at a time, off the screen's goroutine.
+type saves struct {
+	mu     sync.Mutex
+	closed bool
+	// done is set once a save wrote the settings.
+	done bool
+}
+
+func (s *saves) run(save func() (savedNote, error)) (savedNote, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", errClosed
+	}
+	note, err := save()
+	s.done = s.done || err == nil
+	return note, err
+}
+
+var errClosed = errors.New("setup is closed, so nothing was saved")
+
+// Close waits for a save that is running and starts no other. It reports
+// whether this setup saved any settings. Call it when the program has ended.
+func (p *Program) Close() bool {
+	p.saves.mu.Lock()
+	defer p.saves.mu.Unlock()
+	p.saves.closed = true
+	return p.saves.done
+}
+
 func (p *Program) save() tea.Cmd {
 	p.saving = true
 	// The context is taken now: what a scan finds later must not change what the
 	// review showed.
 	ctx, answers, shown := p.deps.Context, p.answers, p.answers.context()
 	return func() tea.Msg {
-		note, err := answers.save(ctx, shown)
+		note, err := p.saves.run(func() (savedNote, error) { return answers.save(ctx, shown) })
 		return savedMsg{note: note, err: err}
 	}
 }
@@ -797,7 +828,7 @@ func (p *Program) saveChoice(ids []string) tea.Cmd {
 	p.saving = true
 	ctx, choice := p.deps.Context, p.choice
 	return func() tea.Msg {
-		note, err := choice.save(ctx, ids)
+		note, err := p.saves.run(func() (savedNote, error) { return choice.save(ctx, ids) })
 		return savedMsg{note: note, err: err, chosen: ids}
 	}
 }

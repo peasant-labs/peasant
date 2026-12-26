@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/tui/kit"
@@ -277,6 +278,8 @@ func (m Model) currentEstimate() estimate {
 	return estimate{}
 }
 
+// View is every stage of the run with its counts and times, for a person who
+// asked for the details.
 func (m Model) View() string {
 	now := m.now
 	if now.Before(m.startedAt) {
@@ -371,30 +374,82 @@ func (m Model) View() string {
 	return strings.Join(window, "\n")
 }
 
-// Phase is one stage of a run, for a screen that draws its own rows.
-type Phase struct {
-	Stage    ingest.Stage
-	Progress ingest.StageProgress
-	// Elapsed is how long the stage has run, or ran. It is zero before the
-	// stage starts.
-	Elapsed time.Duration
+// summaryBarWidth is the widest the one bar gets.
+const summaryBarWidth = 48
+
+// Summary is the whole run as one bar and one sentence, at width cells.
+//
+// The bar counts indexed sessions. A run reads, saves and indexes its sessions
+// side by side, and nearly all of its time goes there, so that count is the
+// run's own progress. The steps before it have nothing to count yet and the
+// ones after it are short.
+func (m Model) Summary(width int) (bar, sentence string) {
+	done, total, state := m.counted()
+	filled, empty := kit.ProgressTrackWidth(min(width, summaryBarWidth), done, total, state == runFinishing)
+	styles := m.theme.Styles()
+	return styles.Header.Render(filled) + styles.Muted.Render(empty),
+		styles.Base.Render(ansi.Truncate(m.sentence(done, total, state), max(width, 0), "…"))
 }
 
-// Phases returns every stage in run order, started or not.
-func (m Model) Phases() []Phase {
-	phases := make([]Phase, 0, len(ingest.StageOrder))
-	for _, stage := range ingest.StageOrder {
-		phase := Phase{Stage: stage}
-		if o, ok := m.observations[stage]; ok && o.progress.Started {
-			end := m.now
-			if o.progress.Ended && o.lastAt.Before(end) {
-				end = o.lastAt
+type runState uint8
+
+const (
+	runLooking runState = iota
+	runReading
+	runIndexing
+	runFinishing
+)
+
+// counted is how many sessions are indexed, of how many, and how far the run
+// is. A run that only copies files, or has not begun to index, counts the
+// sessions it read.
+func (m Model) counted() (done, total int, state runState) {
+	for _, stage := range []ingest.Stage{ingest.StageIndex, ingest.StageExtract} {
+		if sp := m.observations[stage].progress; sp.Started && sp.Total > 0 {
+			if sp.Ended && stage == ingest.StageIndex {
+				return sp.Total, sp.Total, runFinishing
 			}
-			phase.Progress, phase.Elapsed = o.progress, max(end.Sub(o.startedAt), 0)
+			state = runReading
+			if stage == ingest.StageIndex {
+				state = runIndexing
+			}
+			return min(sp.Done, sp.Total), sp.Total, state
 		}
-		phases = append(phases, phase)
 	}
-	return phases
+	for _, stage := range []ingest.Stage{ingest.StageCompute, ingest.StageAnnotate, ingest.StageCleanup, ingest.StageReport} {
+		if m.observations[stage].progress.Started {
+			return 0, 0, runFinishing
+		}
+	}
+	return 0, 0, runLooking
+}
+
+func (m Model) sentence(done, total int, state runState) string {
+	if m.waiting != "" {
+		return m.waiting
+	}
+	text := "looking for sessions"
+	switch state {
+	case runReading:
+		text = fmt.Sprintf("read %d of %d %s", done, total, defaults.SessionWord(total))
+	case runIndexing:
+		text = fmt.Sprintf("indexed %d of %d %s", done, total, defaults.SessionWord(total))
+	case runFinishing:
+		text = "finishing up"
+	}
+	switch {
+	case m.retaining && m.final:
+		return text
+	case m.retaining:
+		return "stopping, " + text
+	}
+	if remaining, ok := m.Remaining(); ok && total > 0 && state != runFinishing {
+		return text + ", about " + displayDuration(max(remaining, time.Second)) + " left"
+	}
+	if elapsed := m.Elapsed(); elapsed >= 3*time.Second {
+		return text + ", " + displayDuration(elapsed) + " so far"
+	}
+	return text
 }
 
 // Elapsed is how long the whole run has taken.

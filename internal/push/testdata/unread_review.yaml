@@ -1,11 +1,14 @@
-# What the wizard's consent page says about the parts peasant can't read.
+# What the wizard's consent page says about the parts peasant can't read: short
+# on the page, want in its full text.
 requiredNames: [several-parts, one-part, no-parts, count-failed]
 cases:
   - name: several-parts
     parts: 6
+    short: "left out 6 parts peasant can't read."
     want: "6 parts peasant can't read are left out of what you publish."
   - name: one-part
     parts: 1
+    short: "left out 1 part peasant can't read."
     want: "1 part peasant can't read is left out of what you publish."
   - name: no-parts
     parts: 0
@@ -13,4 +16,5 @@ cases:
   # A count that failed is said, never shown as zero.
   - name: count-failed
     fails: true
+    short: "left out parts peasant can't read. it couldn't count them."
     want: "peasant couldn't count the parts it can't read. they are left out of what you publish."

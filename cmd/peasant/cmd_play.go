@@ -33,7 +33,7 @@ func BuildPlayIngestCommand() *cobra.Command {
 			renderer.Wait()
 			renderer.Clear()
 
-			fmt.Fprintln(cmd.OutOrStdout(), "peasant harvest: 10 sessions (8 new, 2 updated, 0 unchanged, 0 errors) [4.2s]")
+			fmt.Fprintln(cmd.OutOrStdout(), "indexed 8 new sessions and updated 2 in 4.2s.")
 			return nil
 		},
 	}

@@ -180,6 +180,10 @@ func assertSessionScopeErrorPane(t *testing.T, scopeErr *ingest.SessionScopeErro
 		t.Fatalf("FixLine() carries a label or a second line:\n%s", fix)
 	}
 
+	if short, wantShort := scopeErr.Short(), "peasant: "+want.Reason+"\n  "+want.Fix; short != wantShort {
+		t.Fatalf("Short() mismatch\n--- got ---\n%s\n--- want ---\n%s", short, wantShort)
+	}
+
 	block := scopeErr.Error()
 	if block != want.Block {
 		t.Fatalf("Error() mismatch\n--- got ---\n%s\n--- want ---\n%s", block, want.Block)
@@ -371,13 +375,6 @@ func TestUnstatedSearchMethodStillNamesItsHarness(t *testing.T) {
 		}},
 	}
 	harness := string(ingest.HarnessCodex)
-	reason := scopeErr.Reason()
-	if !strings.Contains(reason, "search state unstated: "+harness) {
-		t.Fatalf("Reason() drops an unstated-method harness:\n%s", reason)
-	}
-	if strings.Contains(reason, "searched store, "+harness) {
-		t.Fatalf("Reason() claims the harness searched:\n%s", reason)
-	}
 	block := scopeErr.Error()
 	if !strings.Contains(block, harness) || !strings.Contains(block, "search state unstated") {
 		t.Fatalf("Error() drops an unstated-method harness:\n%s", block)

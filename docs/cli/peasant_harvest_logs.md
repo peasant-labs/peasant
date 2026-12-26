@@ -26,7 +26,7 @@ peasant harvest logs [flags]
       --since string            Only sessions newer than this (positive Go duration (e.g. 30m, 1h30m), integer d, w, mo (months), y, YYYY-MM-DD (UTC), or RFC3339)
       --source-harness string   Limit discovery to one harness, using its configured or default path (antigravity-cli, claude-code, codex, cursor, opencode, pi, strike)
       --source-path string      Override source paths for the harness (replaces config, not additive)
-      --verbose                 Show file-level detail
+      --verbose                 Show the full report, with file-level detail
 ```
 
 ### Options inherited from parent commands

@@ -235,7 +235,7 @@ func TestLegacyOpenCodeSQLiteMountedHarvestCreatesManagedIndexedAnalyticsState(t
 			before := mustReadFile(t, materialized.Path)
 			commandRoot := t.TempDir()
 			outputRoot := filepath.Join(commandRoot, "managed")
-			args := []string{"--source-harness=" + defaults.HarnessOpenCode.String(), "--source-path=" + filepath.Dir(materialized.Path), "--output=" + outputRoot}
+			args := []string{"--verbose", "--source-harness=" + defaults.HarnessOpenCode.String(), "--source-path=" + filepath.Dir(materialized.Path), "--output=" + outputRoot}
 			output, err := executeHarvestCmd(t, commandRoot, args)
 			if testCase.Harvest == legacySQLiteHarvestSessionError {
 				if err == nil || !errors.Is(err, errSessionsFailed) {

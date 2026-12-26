@@ -23,11 +23,11 @@ The state reads "published" when the store holds a publication receipt for the s
 
 A failed step prints one line on stderr and exits 1:
 
-  peasant: <step> failed: <reason>; fix: <action>
+  peasant: <what happened>. <what to do>
 
-The steps are "session check", "harvest", "session lookup", "dashboard start" and "dashboard check". open never opens the dashboard root in place of the session.
+open never opens the dashboard root in place of the session.
 
-open never asks a question. When the local store needs an upgrade that peasant asks about first, the harvest step fails and names `peasant migrate --schema-only`, and nothing is changed.
+open never asks a question. When the local store needs an upgrade that peasant asks about first, open stops and names `peasant migrate --schema-only`, and nothing is changed.
 
 Ctrl-C (SIGINT) or SIGTERM cancels open: the step it interrupts, including the wait for a dashboard open started, fails with a reason that says it was canceled, not timed out. A dashboard open started keeps running in the background with its PID file, so `peasant web stop` can stop it.
 

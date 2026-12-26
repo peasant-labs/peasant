@@ -227,7 +227,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: harvest failed: peasant open refused to run: the maximum redaction level is not supported in this version; fix: run `{peasant} harvest --session {session_id} --detect-commits --refresh-commits --json` to see the reason for each session'
+        - 'peasant: the session couldn''t be indexed: peasant open refused to run: the maximum redaction level is not supported in this version. run `{peasant} harvest --session {session_id} --detect-commits --refresh-commits --json` to see the reason for each session'
 
   - name: malformed-transcript
     session: known
@@ -240,7 +240,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: harvest failed: record session {session_id}: capture transcript source for {session_id}: capture JSONL record 2: malformed complete JSON; prior stored snapshot was retained; repair this record and retry ingest; fix: run `{peasant} harvest --session {session_id} --detect-commits --refresh-commits --json` to see the reason for each session'
+        - 'peasant: the session couldn''t be indexed: record session {session_id}: capture transcript source for {session_id}: capture JSONL record 2: malformed complete JSON; prior stored snapshot was retained; repair this record and retry ingest. run `{peasant} harvest --session {session_id} --detect-commits --refresh-commits --json` to see the reason for each session'
 
   - name: server-start-failure
     session: known
@@ -254,7 +254,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: dashboard start failed: failed to start background server: fork/exec peasant: permission denied; fix: run `{peasant} web start --port {port}` to see why, or pass --port with a free port'
+        - 'peasant: the dashboard didn''t start: failed to start background server: fork/exec peasant: permission denied. run `{peasant} web start --port {port}` to see why, or pass --port with a free port'
       commits: true
 
   - name: server-never-ready
@@ -268,7 +268,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: dashboard start failed: no Peasant server answered http://localhost:{port}/api/v1/health within 1s of the start, and another program may hold port {port}; fix: run `{peasant} web start --port {port}` to see why, or pass --port with a free port'
+        - 'peasant: the dashboard didn''t start: no Peasant server answered http://localhost:{port}/api/v1/health within 1s of the start, and another program may hold port {port}. run `{peasant} web start --port {port}` to see why, or pass --port with a free port'
       commits: true
       started: true
       stopped: true
@@ -285,7 +285,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: dashboard start failed: no Peasant server answered http://localhost:{port}/api/v1/health within 1s of the start, and another program may hold port {port}; the started server (PID 4242) could not be stopped (operation not permitted), so its PID file was kept; fix: run `{peasant} web start --port {port}` to see why, or pass --port with a free port'
+        - 'peasant: the dashboard didn''t start: no Peasant server answered http://localhost:{port}/api/v1/health within 1s of the start, and another program may hold port {port}; the started server (PID 4242) could not be stopped (operation not permitted), so its PID file was kept. run `{peasant} web start --port {port}` to see why, or pass --port with a free port'
       commits: true
       started: true
       stopped: true
@@ -305,7 +305,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: dashboard start failed: canceled while waiting for the server it started to answer http://localhost:{port}/api/v1/health (context canceled), and that server keeps running in the background; fix: run `{peasant} open --session {session_id} --port {port}` again when it is ready, or stop it with `{peasant} web stop --port {port}`'
+        - 'peasant: the dashboard didn''t start: canceled while waiting for the server it started to answer http://localhost:{port}/api/v1/health (context canceled), and that server keeps running in the background. run `{peasant} open --session {session_id} --port {port}` again when it is ready, or stop it with `{peasant} web stop --port {port}`'
       commits: true
       started: true
       pid_file: kept
@@ -321,7 +321,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: dashboard check failed: the dashboard on port {port} does not serve session {session_id}, so it reads another data directory or mock data; fix: stop it with `{peasant} web stop --port {port}` and run open again, or pass --port with a free port'
+        - 'peasant: the dashboard can''t show the session: the dashboard on port {port} does not serve session {session_id}, so it reads another data directory or mock data. stop it with `{peasant} web stop --port {port}` and run open again, or pass --port with a free port'
       commits: true
 
   - name: api-dashboard-session
@@ -349,7 +349,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: dashboard check failed: the dashboard on port {port} does not serve session {session_id}, so it reads another data directory or mock data; fix: stop it with `{peasant} web stop --port {port}` and run open again, or pass --port with a free port'
+        - 'peasant: the dashboard can''t show the session: the dashboard on port {port} does not serve session {session_id}, so it reads another data directory or mock data. stop it with `{peasant} web stop --port {port}` and run open again, or pass --port with a free port'
       commits: true
 
   - name: api-dashboard-summaries-error
@@ -363,7 +363,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: dashboard check failed: the dashboard on port {port} did not answer the session lookup: /api/v1/session-summaries answered 503 Service Unavailable; fix: stop it with `{peasant} web stop --port {port}` and run open again, or pass --port with a free port'
+        - 'peasant: the dashboard can''t show the session: the dashboard on port {port} did not answer the session lookup: /api/v1/session-summaries answered 503 Service Unavailable. stop it with `{peasant} web stop --port {port}` and run open again, or pass --port with a free port'
       commits: true
 
   - name: unknown-session
@@ -377,7 +377,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: harvest failed: session 6b2e... was not found, so nothing was recorded; searched store, claude-code; not enabled: codex, opencode, cursor, strike, pi, antigravity-cli; fix: check the id with `{peasant} sessions list`, or run `{peasant} harvest` once without --session, then retry'
+        - 'peasant: session 6b2e... was not found, so nothing was indexed. check the id with `{peasant} sessions list`, or run `{peasant} harvest` once without --session, then retry'
 
   - name: missing-session
     session: missing
@@ -390,7 +390,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: session check failed: no session id was given; fix: pass the session to open as `{peasant} open --session <id>`'
+        - 'peasant: no session id was given. pass the session to open as `{peasant} open --session <id>`'
 
   - name: malformed-session
     session: malformed
@@ -403,7 +403,7 @@ cases:
     want:
       failed: true
       lines:
-        - 'peasant: session check failed: "not/a-session" is not a session id: contains path separator or traversal; fix: pass the session to open as `{peasant} open --session <id>`'
+        - 'peasant: "not/a-session" is not a session id: contains path separator or traversal. pass the session to open as `{peasant} open --session <id>`'
 
   - name: hook-mode
     session: known

@@ -201,10 +201,9 @@ func TestAutoPublishAnswerRecordsIntentAndInstallsNothing(t *testing.T) {
 // shows the section titled title.
 func goToSection(t *testing.T, p kickstart.Program, title string) kickstart.Program {
 	t.Helper()
-	marker := "─ " + title + " ─"
 	for _, key := range []tea.KeyPressMsg{{Code: tea.KeyTab}, {Code: tea.KeyTab, Mod: tea.ModShift}} {
 		for step := 0; step < 12; step++ {
-			if firstLine(stripRender(p.View())) != "" && strings.Contains(firstLine(stripRender(p.View())), marker) {
+			if firstText(stripRender(p.View())) == title {
 				return p
 			}
 			if key.Mod == 0 && p.OnReceipt() {
@@ -264,9 +263,10 @@ func chooseRadioLabel(t *testing.T, p kickstart.Program, label string) kickstart
 	return p
 }
 
-func firstLine(view string) string {
-	line, _, _ := strings.Cut(view, "\n")
-	return line
+// firstText is the first line with text: the title of the page.
+func firstText(view string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(view), "\n")
+	return strings.TrimSpace(line)
 }
 
 // initRepository creates an empty git repository at dir.

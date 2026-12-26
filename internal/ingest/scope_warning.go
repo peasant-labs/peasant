@@ -168,6 +168,16 @@ func unreadableFix(member LocatedMember, prefix string, index bool) string {
 // dashboard logs, for a selected session whose source could not be read again.
 // The empty string means the member is readable, so there is nothing to say.
 func (m LocatedMember) UnreadableOpenLine() string {
+	return m.unreadableLine("showing its stored transcript")
+}
+
+// UnreadableLine is the same line for a harvest, which keeps the stored copy
+// and shows nothing.
+func (m LocatedMember) UnreadableLine() string {
+	return m.unreadableLine("its stored transcript is kept")
+}
+
+func (m LocatedMember) unreadableLine(kept string) string {
 	if m.Outcome != LocateStoredUnreadable {
 		return ""
 	}
@@ -183,7 +193,7 @@ func (m LocatedMember) UnreadableOpenLine() string {
 		}
 		clause = "its source could not be read: " + detail
 	}
-	return fmt.Sprintf("peasant: session %s was not read again; showing its stored transcript (%s)", id, clause)
+	return fmt.Sprintf("peasant: session %s was not read again; %s (%s)", id, kept, clause)
 }
 
 // SelectedMember returns the report member for one selected id, and whether the

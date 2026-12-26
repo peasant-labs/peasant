@@ -51,7 +51,7 @@ func TestHarvestAndKickstartCensusSummary(t *testing.T) {
 				}
 			}
 			var output bytes.Buffer
-			printSummaryWithForecast(&output, result, false, false, "", "", nil, 0, row.Forecast)
+			printSummaryWithForecast(&output, result, false, "", "", nil, 0, row.Forecast)
 			var jsonOutput bytes.Buffer
 			if err := printJSON(&jsonOutput, result); err != nil {
 				t.Fatal(err)

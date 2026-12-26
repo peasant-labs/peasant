@@ -37,7 +37,7 @@ laneCases:
     queued: 3
     candidatesKnown: true
     candidates: 7
-    contains: ["extract candidates: 7 sessions (not confirmed refreshes)", harvest canceled]
+    contains: ["extract candidates: 7 sessions (not confirmed refreshes)", stopped]
     absent: ["7 refreshed", "writer lane:"]
 requiredCensusCases: [unavailable, empty, singular, indexed-and-unmeasured]
 censusCases:

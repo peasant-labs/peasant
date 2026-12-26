@@ -1,0 +1,263 @@
+# What a harvest prints without --verbose, from the result of a run. Versions,
+# sources, ids and paths must not come back here: the output is compared whole.
+requiredNames:
+  - a-first-run
+  - one-new-session
+  - new-and-updated
+  - only-updated
+  - nothing-new
+  - nothing-found
+  - a-named-session-whose-source-is-gone
+  - one-is-still-being-written
+  - active-ones-are-included
+  - some-were-not-chosen
+  - text-still-to-store
+  - parts-peasant-cannot-read
+  - empty-and-kept-sessions
+  - two-failed
+  - many-failed
+  - places-and-warnings
+  - one-needs-a-newer-peasant
+  - only-ones-that-need-a-newer-peasant
+  - index-one-that-needs-a-newer-peasant
+  - index-others-while-many-need-a-newer-peasant
+  - index-with-a-warning
+  - dry-run-with-a-warning
+  - dry-run
+  - dry-run-with-nothing-to-do
+  - index-again
+  - index-up-to-date
+  - files-only
+cases:
+  - name: a-first-run
+    new: 12
+    indexed: 12
+    took: "1.52s"
+    want: |
+      indexed 12 new sessions in 1.5s.
+      see them with `peasant web start`.
+  - name: one-new-session
+    new: 1
+    indexed: 1
+    unchanged: 30
+    took: "900ms"
+    want: |
+      indexed 1 new session in 900ms. 30 had not changed.
+      see them with `peasant web start`.
+  - name: new-and-updated
+    new: 2
+    updated: 1
+    unchanged: 9
+    took: "75s"
+    want: |
+      indexed 2 new sessions and updated 1 in 1m15s. 9 had not changed.
+      see them with `peasant web start`.
+  - name: only-updated
+    updated: 3
+    took: "2s"
+    want: |
+      updated 3 sessions in 2s.
+      see them with `peasant web start`.
+  - name: nothing-new
+    unchanged: 500
+    took: "2s"
+    want: |
+      nothing new. 500 sessions had not changed.
+      see them with `peasant web start`.
+  - name: nothing-found
+    took: "10ms"
+    want: |
+      no sessions found. `peasant config` shows where peasant looks.
+  - name: a-named-session-whose-source-is-gone
+    kept: 1
+    took: "10ms"
+    want: |
+      nothing new was indexed.
+      see them with `peasant web start`.
+  - name: one-is-still-being-written
+    new: 1
+    active: 1
+    took: "1s"
+    want: |
+      indexed 1 new session in 1s.
+      1 session is still being written. a later harvest reads it.
+      see them with `peasant web start`.
+  - name: active-ones-are-included
+    active: 2
+    indexed: 2
+    includeActive: true
+    took: "1s"
+    want: |
+      indexed 2 sessions in 1s.
+      2 sessions are still being written, and were read as far as they go.
+      see them with `peasant web start`.
+  - name: some-were-not-chosen
+    new: 1
+    excluded: 240
+    took: "1s"
+    want: |
+      indexed 1 new session in 1s.
+      240 sessions are left out, because you didn't choose them. `peasant config` changes that.
+      see them with `peasant web start`.
+  - name: text-still-to-store
+    unchanged: 5
+    remaining: 3
+    took: "1s"
+    want: |
+      nothing new. 5 sessions had not changed.
+      3 sessions are without their full text yet. the next harvest continues, or run `peasant harvest index`.
+      see them with `peasant web start`.
+  - name: parts-peasant-cannot-read
+    new: 2
+    refusedKinds: 2
+    took: "1s"
+    want: |
+      indexed 2 new sessions in 1s.
+      some sessions have parts peasant can't read yet. `peasant harvest --verbose` names them.
+      see them with `peasant web start`.
+  - name: empty-and-kept-sessions
+    new: 4
+    empty: 1
+    retained: 2
+    took: "1s"
+    want: |
+      indexed 4 new sessions in 1s.
+      1 session is empty: no text is stored, here or in what you publish. `peasant harvest --json` says why.
+      2 sessions couldn't be indexed again. the earlier copy is kept. `peasant harvest --json` says why.
+      see them with `peasant web start`.
+  - name: two-failed
+    new: 1
+    failures: ["the file is damaged", "two files claim it\ndo not delete one"]
+    took: "1s"
+    want: |
+      indexed 1 new session in 1s.
+
+      2 sessions failed:
+        codex session-1
+          the file is damaged
+        codex session-2
+          two files claim it
+          do not delete one
+
+      see them with `peasant web start`.
+  - name: many-failed
+    failures: ["a", "b", "c", "d", "e"]
+    took: "1s"
+    want: |
+      nothing new was indexed.
+
+      5 sessions failed:
+        codex session-1
+          a
+        codex session-2
+          b
+        codex session-3
+          c
+        and 2 more. the harvest log lists them all.
+  - name: places-and-warnings
+    new: 1
+    diagnostics: 2
+    unreadable: ["/a", "/b", "/c", "/d"]
+    took: "1s"
+    want: |
+      couldn't read codex in /a: permission denied
+      couldn't read codex in /b: permission denied
+      couldn't read codex in /c: permission denied
+      couldn't read 1 more place.
+      2 warnings. the harvest log shows them.
+      indexed 1 new session in 1s.
+      see them with `peasant web start`.
+  # The summary counts these as unchanged. Nobody read them, so the report
+  # doesn't say that they had not changed.
+  - name: one-needs-a-newer-peasant
+    new: 1
+    unchanged: 4
+    needNewer: 1
+    diagnostics: 1
+    took: "1s"
+    want: |
+      session 11111111-1111-1111-1111-111111111111 needs a newer peasant to read it again. the saved copy is kept.
+      run `peasant upgrade`, then harvest again.
+      1 warning. the harvest log shows it.
+      indexed 1 new session in 1s. 3 had not changed.
+      see them with `peasant web start`.
+  - name: only-ones-that-need-a-newer-peasant
+    unchanged: 2
+    needNewer: 2
+    took: "1s"
+    want: |
+      2 sessions need a newer peasant to read them again. the saved copies are kept.
+      run `peasant upgrade`, then harvest again.
+      nothing new was indexed.
+      see them with `peasant web start`.
+  - name: index-one-that-needs-a-newer-peasant
+    indexOnly: true
+    needNewer: 1
+    unchanged: 1
+    took: "1s"
+    want: |
+      session 11111111-1111-1111-1111-111111111111 needs a newer peasant to read it again. the saved copy is kept.
+      run `peasant upgrade`, then harvest again.
+      nothing was indexed again.
+      see them with `peasant web start`.
+  # Some were indexed, so the report doesn't say that nothing was.
+  - name: index-others-while-many-need-a-newer-peasant
+    indexOnly: true
+    indexed: 3
+    needNewer: 9
+    unchanged: 9
+    took: "1s"
+    want: |
+      9 sessions need a newer peasant to read them again. the saved copies are kept.
+      run `peasant upgrade`, then harvest again.
+      indexed 3 sessions again in 1s.
+      see them with `peasant web start`.
+  - name: index-with-a-warning
+    indexOnly: true
+    diagnostics: 1
+    took: "1s"
+    want: |
+      1 warning. the harvest log shows it.
+      nothing was indexed again.
+  - name: dry-run-with-a-warning
+    new: 1
+    dryRun: true
+    diagnostics: 1
+    took: "0s"
+    want: |
+      1 warning. `peasant harvest --dry-run --verbose` shows it.
+      a harvest would index 1 new session.
+      nothing was changed. run `peasant harvest` to do it.
+  - name: dry-run
+    new: 4
+    updated: 1
+    dryRun: true
+    took: "0s"
+    want: |
+      a harvest would index 4 new sessions and update 1.
+      nothing was changed. run `peasant harvest` to do it.
+  - name: dry-run-with-nothing-to-do
+    unchanged: 4
+    dryRun: true
+    took: "0s"
+    want: |
+      nothing new. 4 sessions had not changed.
+  - name: index-again
+    indexOnly: true
+    indexed: 9
+    took: "3s"
+    want: |
+      indexed 9 sessions again in 3s.
+      see them with `peasant web start`.
+  - name: index-up-to-date
+    indexOnly: true
+    took: "3s"
+    want: |
+      the index is up to date.
+  - name: files-only
+    logsOnly: true
+    new: 2
+    took: "1s"
+    want: |
+      saved 2 new sessions in 1s.
+      they are not indexed yet. run `peasant harvest index` to do it.

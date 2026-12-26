@@ -27,8 +27,8 @@ import (
 var wizardRenderData []byte
 
 const (
-	expectedWizardRenderCaseCount      = 19
-	expectedWizardRenderAssertionCount = 10
+	expectedWizardRenderCaseCount      = 21
+	expectedWizardRenderAssertionCount = 11
 )
 
 // wizardRenderState is the closed set of screens the goldens capture.
@@ -40,12 +40,9 @@ const (
 	wizardRenderSessionPreview wizardRenderState = "session-preview"
 	wizardRenderEmptyPreview   wizardRenderState = "empty-preview"
 	wizardRenderConsent        wizardRenderState = "consent"
-	// wizardRenderConsentScrolled captures the consent page scrolled to its
-	// last line. The consent copy (config.ProjectIdentitySentence plus the
-	// existing redaction hedge) no longer fits an 80x24 viewport in one
-	// screen alongside the closing "deselect it" guidance, so that guidance
-	// is verified reachable via scroll here instead of unreachably required
-	// of the top-of-page capture.
+	// The full consent text behind d, at its top and at its last line. It is
+	// longer than an 80x24 window.
+	wizardRenderConsentDetails  wizardRenderState = "consent-details"
 	wizardRenderConsentScrolled wizardRenderState = "consent-scrolled"
 	wizardRenderReceipt         wizardRenderState = "receipt"
 	// The two pages that say how many parts peasant can't read are left out.
@@ -57,7 +54,7 @@ const (
 func (s wizardRenderState) valid() bool {
 	switch s {
 	case wizardRenderStart, wizardRenderSelection, wizardRenderSessionPreview,
-		wizardRenderEmptyPreview, wizardRenderConsent, wizardRenderConsentScrolled,
+		wizardRenderEmptyPreview, wizardRenderConsent, wizardRenderConsentDetails, wizardRenderConsentScrolled,
 		wizardRenderReceipt, wizardRenderConsentUnread, wizardRenderReceiptUnread, wizardRenderHelp:
 		return true
 	default:
@@ -180,7 +177,7 @@ func twoPerSession(sessionIDs []string) (int, error) { return 2 * len(sessionIDs
 // state and returns it ready to render.
 func buildWizardScreen(t *testing.T, c wizardRenderCase) PushWizardModel {
 	t.Helper()
-	m := NewPushWizard(theme.New(c.Theme.mode()), testSessions(), testPublishedTurns(), LicenseChoice{License: config.LicenseCCBY})
+	m := NewPushWizard(theme.New(c.Theme.mode()), testSessions(), testPublishedTurns(), privateRun(LicenseChoice{License: config.LicenseCCBY}))
 	updated, _ := m.Update(windowSize(c.Width, c.Height))
 	m = updated.(PushWizardModel)
 	switch c.State {
@@ -201,8 +198,9 @@ func buildWizardScreen(t *testing.T, c wizardRenderCase) PushWizardModel {
 	case wizardRenderConsent:
 		return pressKey(acceptStart(m), keyEnter())
 	case wizardRenderConsentScrolled:
-		// keyRune('G') is the footer's "shift+g: go to bottom" action.
-		return pressKey(pressKey(acceptStart(m), keyEnter()), keyRune('G'))
+		return pressKey(pressKey(pressKey(acceptStart(m), keyEnter()), keyRune('d')), keyRune('G'))
+	case wizardRenderConsentDetails:
+		return pressKey(pressKey(acceptStart(m), keyEnter()), keyRune('d'))
 	case wizardRenderReceipt:
 		return pressKey(pressKey(acceptStart(m), keyEnter()), keyEnter())
 	case wizardRenderConsentUnread:

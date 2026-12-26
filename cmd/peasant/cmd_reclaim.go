@@ -60,7 +60,7 @@ func BuildReclaimCommand() *cobra.Command {
 			cfgPath := resolveConfigPath(cmd)
 			cfg, err := loadCommandConfig(cmd, cfgPath)
 			if err != nil {
-				return fmt.Errorf("load config: %w", err)
+				return settingsError(cfgPath, err)
 			}
 			ownedRoot, err := ingest.NewResolvedPath(cfg.Output.BasePath)
 			if err != nil {

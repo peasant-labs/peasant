@@ -25,7 +25,7 @@ execution:
   required_cases: [startup-cancel-before-pipeline-run, completion-committed-before-late-cancel, failure-committed-before-late-cancel, cancel-ack-before-nil-pipeline-return, success-commit-cancel-tick-before-final-delivery, failed-commit-cancel-tick-before-final-delivery, cancellation-over-pipeline-error, ui-error-over-success, ui-error-over-failure, ui-error-over-cancellation, session-failure-summary, json-session-failure-payload]
   cases:
     - {name: startup-cancel-before-pipeline-run, cancel_at: startup, want: canceled, want_error: context, json: true}
-    - {name: completion-committed-before-late-cancel, cancel_at: wait, want: succeeded, contains: ["peasant harvest: 7 sessions", "duration: 2.3s"]}
+    - {name: completion-committed-before-late-cancel, cancel_at: wait, want: succeeded, contains: [indexed 7 new sessions in 2.3s]}
     - {name: failure-committed-before-late-cancel, run_error: true, cancel_at: wait, want: failed, want_error: pipeline}
     - {name: cancel-ack-before-nil-pipeline-return, cancel_at: pipeline, nil_result: true, want: canceled, want_error: context}
     - {name: success-commit-cancel-tick-before-final-delivery, cancel_at: before-final, want: succeeded, json: true, contains: ['"New": 7', '"duration": "2.3s"']}
@@ -34,7 +34,7 @@ execution:
     - {name: ui-error-over-success, cancel_at: wait, ui_error: true, want: succeeded, want_error: ui}
     - {name: ui-error-over-failure, cancel_at: before-final, run_error: true, ui_error: true, want: failed, want_error: ui, json: true}
     - {name: ui-error-over-cancellation, cancel_at: pipeline, run_error: true, ui_error: true, want: canceled, want_error: ui}
-    - {name: session-failure-summary, cancel_at: none, session_errors: 2, want: succeeded, want_error: sessions, contains: ["peasant harvest: 9 sessions", "duration: 2.3s"]}
+    - {name: session-failure-summary, cancel_at: none, session_errors: 2, want: succeeded, want_error: sessions, contains: [indexed 7 new sessions in 2.3s]}
     - {name: json-session-failure-payload, cancel_at: none, session_errors: 2, want: succeeded, want_error: sessions, json: true, contains: ['"New": 7', '"Errors": 2', '"duration": "2.3s"']}
 command_startup:
   required_cases: [command-pre-canceled-before-setup, command-pre-canceled-json-before-setup]
@@ -87,6 +87,14 @@ interrupt:
       interrupt: sigint
 inline:
   required_cases:
+    - one-bar-and-one-sentence
+    - one-bar-on-a-wide-light-screen
+    - a-short-window-drops-the-picture
+    - one-row-keeps-the-key
+    - a-narrow-window-cuts-the-sentence
+    - stopping-says-so
+    - stopped-keeps-the-count
+    - one-row-stopping
     - dark-standard
     - light-wide
     - short-retains-focus-and-timings
@@ -96,57 +104,117 @@ inline:
     - short-canceled-retains-timings
     - one-row-canceling-status
   cases:
+    - name: one-bar-and-one-sentence
+      theme: dark
+      width: 80
+      height: 24
+      contains: ["_|||_", "█", "indexed 4 of 10 sessions, 8s so far", "ctrl+c stop"]
+      absent: ["4/10", "harvest progress", "estimate unavailable"]
+    - name: one-bar-on-a-wide-light-screen
+      theme: light
+      width: 120
+      height: 40
+      contains: ["_|||_", "indexed 4 of 10 sessions, 8s so far", "ctrl+c stop"]
+      absent: ["4/10"]
+    - name: a-short-window-drops-the-picture
+      theme: dark
+      width: 80
+      height: 6
+      contains: ["indexed 4 of 10 sessions, 8s so far", "ctrl+c stop"]
+      absent: ["_|||_"]
+    - name: one-row-keeps-the-key
+      theme: light
+      width: 80
+      height: 1
+      contains: ["ctrl+c stop"]
+      absent: ["indexed", "_|||_"]
+    - name: a-narrow-window-cuts-the-sentence
+      theme: dark
+      width: 24
+      height: 24
+      contains: ["indexed 4 of 10", "ctrl+c stop"]
+      absent: ["so far"]
+    - name: stopping-says-so
+      theme: dark
+      width: 80
+      height: 24
+      cancel: true
+      contains: ["stopping, indexed 4 of 10 sessions"]
+      absent: ["ctrl+c stop", "so far"]
+    - name: stopped-keeps-the-count
+      theme: light
+      width: 120
+      height: 40
+      cancel: true
+      stop: true
+      contains: ["indexed 4 of 10 sessions"]
+      absent: ["ctrl+c stop", "stopping"]
+    - name: one-row-stopping
+      theme: light
+      width: 80
+      height: 1
+      cancel: true
+      contains: ["stopping, indexed 4 of 10 sessions"]
+      absent: ["ctrl+c stop"]
     - name: dark-standard
       theme: dark
       width: 80
       height: 24
-      contains: [local import progress, 4/10, "total elapsed: 8s", estimate unavailable, ctrl+c to cancel]
+      detailed: true
+      contains: ["harvest progress", "4/10", "total elapsed: 8s", "estimate unavailable", "ctrl+c stop"]
       absent: []
     - name: light-wide
       theme: light
       width: 120
       height: 40
-      contains: [local import progress, 4/10, "total elapsed: 8s", estimate unavailable, ctrl+c to cancel]
+      detailed: true
+      contains: ["harvest progress", "4/10", "total elapsed: 8s", "estimate unavailable", "ctrl+c stop"]
       absent: []
     - name: short-retains-focus-and-timings
       theme: dark
       width: 80
       height: 6
-      contains: [index, 4/10, "total elapsed: 8s", estimate unavailable, ctrl+c to cancel]
-      absent: [_|||_]
+      detailed: true
+      contains: ["index", "4/10", "total elapsed: 8s", "estimate unavailable", "ctrl+c stop"]
+      absent: ["_|||_"]
     - name: one-row-retains-interrupt
       theme: light
       width: 80
       height: 1
-      contains: [ctrl+c to cancel]
-      absent: [local import progress, _|||_]
+      detailed: true
+      contains: ["ctrl+c stop"]
+      absent: ["harvest progress", "_|||_"]
     - name: canceling-retains-stage-and-clock
       theme: dark
       width: 80
       height: 24
+      detailed: true
       cancel: true
-      contains: [local import progress, 4/10, "total elapsed: 8s", canceling harvest]
-      absent: [ctrl+c to cancel, harvest canceled]
+      contains: ["harvest progress", "4/10", "total elapsed: 8s", "stopping, once the current work is done"]
+      absent: ["ctrl+c stop"]
     - name: canceled-retains-stage-and-clock
       theme: light
       width: 120
       height: 40
+      detailed: true
       cancel: true
       stop: true
-      contains: [local import progress, 4/10, "total elapsed: 8s", harvest canceled]
-      absent: [ctrl+c to cancel, canceling harvest]
+      contains: ["harvest progress", "4/10", "total elapsed: 8s", "stopped"]
+      absent: ["ctrl+c stop", "stopping"]
     - name: short-canceled-retains-timings
       theme: dark
       width: 80
       height: 6
+      detailed: true
       cancel: true
       stop: true
-      contains: [index, 4/10, "total elapsed: 8s", harvest canceled]
-      absent: [_|||_, ctrl+c to cancel]
+      contains: ["index", "4/10", "total elapsed: 8s", "stopped"]
+      absent: ["_|||_", "ctrl+c stop"]
     - name: one-row-canceling-status
       theme: light
       width: 80
       height: 1
+      detailed: true
       cancel: true
-      contains: [canceling harvest]
-      absent: [local import progress, _|||_, ctrl+c to cancel]
+      contains: ["stopping, once the current work is done"]
+      absent: ["harvest progress", "_|||_", "ctrl+c stop"]

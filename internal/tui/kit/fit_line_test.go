@@ -230,10 +230,12 @@ func TestFitLineFixtureRejectsANSIWidthMutation(t *testing.T) {
 	}
 }
 
-func TestFrameRestoresCanvasBehindTransparentStyledRows(t *testing.T) {
+// TestFramePaintsEveryCell proves a styled row, or a styled key hint, leaves no
+// cell of the page on the terminal's own background: every reset inside a line
+// is followed by the page's.
+func TestFramePaintsEveryCell(t *testing.T) {
 	document := loadFitLineDocument(t)
 	for _, renderTheme := range document.Themes {
-		renderTheme := renderTheme
 		t.Run(string(renderTheme), func(t *testing.T) {
 			mode, ok := renderTheme.mode()
 			if !ok {
@@ -241,79 +243,34 @@ func TestFrameRestoresCanvasBehindTransparentStyledRows(t *testing.T) {
 			}
 			th := theme.New(mode)
 			styles := th.Styles()
-			frame := kit.NewFrame(th)
-			frame.SetSize(12, 4)
-			frame.SetContent(styles.Muted.Render("hint"))
+			frame := kit.NewFrame(th).WithTitle("title").WithHints([]string{
+				styles.Header.Render("ctrl+s") + styles.Muted.Render(" save"), styles.Muted.Render("esc back")})
+			frame.SetSize(40, 16)
+			frame.SetContent(styles.Muted.Render("hint") + "\nplain\n" + styles.Warning.Render("one") + " two")
+			canvas := lipgloss.NewStyle().Background(th.Color(th.Palette.Canvas)).Render("x")
+			background := strings.TrimSuffix(strings.TrimPrefix(canvas[:strings.Index(canvas, "x")], "\x1b["), "m")
 			lines := strings.Split(frame.View(), "\n")
-			if len(lines) != 4 {
-				t.Fatalf("Frame rendered %d lines, want 4", len(lines))
+			if len(lines) != 16 {
+				t.Fatalf("Frame rendered %d lines, want 16", len(lines))
 			}
-
-			baseProbe := styles.Base.Render("x")
-			baseAt := strings.Index(baseProbe, "x")
-			basePrefix, baseSuffix := baseProbe[:baseAt], baseProbe[baseAt+1:]
-			muted := strings.TrimSuffix(styles.Muted.Render("hint"), baseSuffix)
-			wantRun := basePrefix + muted + strings.Repeat(" ", 6) + baseSuffix
-			if !strings.Contains(lines[1], wantRun) {
-				t.Errorf("Frame did not restore its Canvas style after the muted row reset through the final cell: %q", lines[1])
-			}
-			if surfaceProbe := styles.Surface.Render("hint"); strings.Contains(lines[1], surfaceProbe) {
-				t.Errorf("Frame changed a transparent muted row into a Surface row")
-			}
-		})
-	}
-}
-
-func TestFrameRestoresCanvasAfterEveryPrestyledFooterReset(t *testing.T) {
-	document := loadFitLineDocument(t)
-	for _, renderTheme := range document.Themes {
-		renderTheme := renderTheme
-		t.Run(string(renderTheme), func(t *testing.T) {
-			mode, ok := renderTheme.mode()
-			if !ok {
-				t.Fatalf("unknown fit-line theme %q", renderTheme)
-			}
-			th := theme.New(mode)
-			styles := th.Styles()
-			canvas := th.Color(th.Palette.Canvas)
-			parent := styles.Muted.Background(canvas)
-			footerKey := styles.Header.Render("ctrl+s")
-			footerDescription := styles.Muted.Render(": save")
-			frame := kit.NewFrame(th).WithFooter(footerKey + footerDescription)
-			frame.SetSize(24, 4)
-			lines := strings.Split(frame.View(), "\n")
-			if len(lines) != 4 {
-				t.Fatalf("Frame rendered %d lines, want 4", len(lines))
-			}
-
-			parentProbe := parent.Render("x")
-			parentAt := strings.Index(parentProbe, "x")
-			if parentAt < 0 {
-				t.Fatalf("parent style probe does not contain its marker: %q", parentProbe)
-			}
-			parentPrefix, parentSuffix := parentProbe[:parentAt], parentProbe[parentAt+1:]
-			if parentPrefix == "" || parentSuffix == "" {
-				t.Fatalf("parent style probe has no ANSI envelope: %q", parentProbe)
-			}
-			if !strings.HasSuffix(footerKey, parentSuffix) || !strings.HasSuffix(footerDescription, parentSuffix) {
-				t.Fatalf("nested footer styles do not end in the parent reset %q: key=%q description=%q", parentSuffix, footerKey, footerDescription)
-			}
-			keyBody := strings.TrimSuffix(footerKey, parentSuffix)
-			descriptionBody := strings.TrimSuffix(footerDescription, parentSuffix)
-			paddingWidth := frame.InnerWidth() - ansi.StringWidth(footerKey+footerDescription)
-			if paddingWidth <= 0 {
-				t.Fatalf("footer fixture needs trailing padding, got width %d", paddingWidth)
-			}
-			wantInterior := parentPrefix +
-				keyBody + parentSuffix + parentPrefix +
-				descriptionBody + strings.Repeat(" ", paddingWidth) + parentSuffix
-			borderCell := lipgloss.NewStyle().
-				Foreground(th.Color(th.Palette.Rule)).
-				Background(canvas).
-				Render("│")
-			wantLine := borderCell + wantInterior + borderCell
-			if lines[2] != wantLine {
-				t.Errorf("Frame footer ANSI sequence did not preserve Canvas through every reset, trailing padding, and final inner cell:\n got: %q\nwant: %q", lines[2], wantLine)
+			for i, line := range lines {
+				if width := ansi.StringWidth(line); width != 40 {
+					t.Errorf("line %d is %d cells, want 40: %q", i, width, line)
+				}
+				painted := false
+				for _, run := range strings.Split(line, "\x1b[") {
+					codes, text, found := strings.Cut(run, "m")
+					if !found {
+						text = run
+					} else if codes == "" || codes == "0" {
+						painted = false
+					} else if strings.Contains(codes, background) {
+						painted = true
+					}
+					if text != "" && !painted {
+						t.Errorf("line %d leaves %q on the terminal's background: %q", i, text, line)
+					}
+				}
 			}
 		})
 	}

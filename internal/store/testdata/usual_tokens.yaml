@@ -1,0 +1,35 @@
+# The usual token figures cover only the sessions that have a token count. A
+# session a harness wrote no count for is stored with 0 tokens. It still counts
+# in the sessions, and in the other figures.
+#
+# tokens has one session per entry. count, median and p90 are
+# sessionStats.totalTokens; an absent median or p90 is null. total is every
+# token together.
+requiredNames:
+  - every-session-has-a-count
+  - most-sessions-have-none
+  - one-session-has-a-count
+  - no-session-has-a-count
+cases:
+  - name: every-session-has-a-count
+    tokens: [1000, 2000, 3000]
+    count: 3
+    median: 2000
+    p90: 2800
+    total: 6000
+  - name: most-sessions-have-none
+    tokens: [0, 1000, 0, 0, 3000, 0]
+    count: 2
+    median: 2000
+    p90: 2800
+    total: 4000
+  - name: one-session-has-a-count
+    tokens: [0, 0, 500]
+    count: 1
+    median: 500
+    p90: 500
+    total: 500
+  - name: no-session-has-a-count
+    tokens: [0, 0]
+    count: 0
+    total: 0

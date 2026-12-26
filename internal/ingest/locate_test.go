@@ -103,6 +103,7 @@ type locateStepCase struct {
 			Harness string `yaml:"harness"`
 		} `yaml:"misses"`
 		ReasonContains []string `yaml:"reasonContains"`
+		BlockContains  []string `yaml:"blockContains"`
 		Members        []struct {
 			ID             string `yaml:"id"`
 			Role           string `yaml:"role"`
@@ -328,6 +329,11 @@ func assertLocateMisses(t *testing.T, testCase locateStepCase, runErr error) {
 		}
 	}
 	block := scopeErr.Error()
+	for _, substring := range testCase.Want.BlockContains {
+		if !strings.Contains(block, substring) {
+			t.Errorf("block is missing %q:\n%s", substring, block)
+		}
+	}
 	if got := strings.Count(block, "peasant: harvest failed:"); got != 1 {
 		t.Errorf("block carries %d headline(s), want 1:\n%s", got, block)
 	}

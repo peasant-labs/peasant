@@ -8,28 +8,37 @@ import (
 	"github.com/peasant-labs/peasant/internal/tui/theme"
 )
 
-// FrameMinSize is the smallest outer size a Frame can draw its full chrome
-// (top border, one content row, bottom border, and the two side borders)
-// into. Below it Frame renders a truncation-safe fallback instead of
-// panicking or drawing overlapping borders.
+// FrameMinSize is the smallest outer size a Frame can draw its title, one row
+// of content and its footer into. Below it Frame renders one clipped line.
 var FrameMinSize = Size{Width: 4, Height: 3}
 
-// Frame is the single bordered container the whole kit draws inside, and the
-// ONE place chrome-height accounting lives. A caller sets Frame's OUTER size
-// (the region the terminal gives it) with [Frame.SetSize]; Frame subtracts
-// its own border, title, and footer rows exactly once and exposes the
-// remaining INNER content size via [Frame.InnerWidth]/[Frame.InnerHeight].
-// Every child component is then sized from those inner values and never
-// subtracts a border constant itself - this is what retires the per-surface
-// -3/-4/-10/-12 fudge constants the audit catalogued.
+const (
+	// frameRoomyHeight is the shortest window with an empty row under the title
+	// and above the footer, and frameTallHeight the shortest with rows to spare
+	// above the title.
+	frameRoomyHeight = 14
+	frameTallHeight  = 28
+	// hintGap is the space between two key hints, and tightHintGap that of a
+	// window too narrow for it.
+	hintGap      = 4
+	tightHintGap = 2
+)
+
+// Frame lays out one full page: a title, the content, and a row of key hints,
+// with air around them and no lines. It is the ONE place page-chrome accounting
+// lives. A caller sets Frame's OUTER size (the region the terminal gives it)
+// with [Frame.SetSize]; Frame takes its margins, title, and footer off exactly
+// once and exposes the remaining INNER content size via
+// [Frame.InnerWidth]/[Frame.InnerHeight]. Every child component is sized from
+// those inner values and never subtracts a margin itself.
 //
 // Frame renders whatever content string it is handed via [Frame.SetContent]
 // (typically a child component's View()). It does not own the child; it owns
-// the box around it.
+// the page around it.
 type Frame struct {
 	theme   theme.Theme
 	title   string
-	footer  string
+	hints   []string
 	content string
 
 	// outerWidth/outerHeight are the full region the frame occupies.
@@ -37,45 +46,33 @@ type Frame struct {
 	outerHeight int
 }
 
-// NewFrame builds a Frame over theme t. Optional title and footer are set via
-// the returned value's setters; a Frame with neither still draws its border.
-func NewFrame(t theme.Theme) Frame {
-	return Frame{theme: t}
-}
+// NewFrame builds a Frame over theme t. Title and hints are optional.
+func NewFrame(t theme.Theme) Frame { return Frame{theme: t} }
 
-// WithTitle returns a copy of f with its top-border title set. An empty title
-// draws a plain top border.
+// WithTitle returns a copy of f with its title set.
 func (f Frame) WithTitle(title string) Frame {
 	f.title = title
 	return f
 }
 
-// WithFooter returns a copy of f with its footer line set. An empty footer
-// means no footer row, and InnerHeight reclaims that row for content.
-func (f Frame) WithFooter(footer string) Frame {
-	f.footer = footer
+// WithHints returns a copy of f with its row of key hints, the most important
+// one first. Hints that don't fit are left out whole, from the end, so no hint
+// is ever cut; put the key that shows the others early.
+func (f Frame) WithHints(hints []string) Frame {
+	f.hints = hints
 	return f
 }
 
-// SetContent sets the body string Frame draws inside its border. The content
-// is expected to already be sized to InnerWidth x InnerHeight (Frame clips
-// and pads defensively, but sizing is the child's job via the inner size
-// Frame reports).
+// SetContent sets the body string Frame draws. The content is expected to
+// already be sized to InnerWidth x InnerHeight (Frame clips and pads
+// defensively, but sizing is the child's job via the inner size Frame reports).
 func (f *Frame) SetContent(content string) { f.content = content }
 
 // SetSize sets Frame's OUTER width and height (the region the terminal gave
 // it). This is the only size a caller sets on a Frame; children are sized
-// from InnerWidth/InnerHeight. Non-positive values are clamped to zero and
-// handled by the truncation-safe fallback in View.
+// from InnerWidth/InnerHeight.
 func (f *Frame) SetSize(width, height int) {
-	if width < 0 {
-		width = 0
-	}
-	if height < 0 {
-		height = 0
-	}
-	f.outerWidth = width
-	f.outerHeight = height
+	f.outerWidth, f.outerHeight = max(width, 0), max(height, 0)
 }
 
 // SetSize on a Frame satisfies Sizeable, but note the semantics differ from
@@ -83,144 +80,100 @@ func (f *Frame) SetSize(width, height int) {
 // down. That asymmetry is the whole point of the type.
 var _ Sizeable = (*Frame)(nil)
 
-// chromeHeight is the number of vertical cells Frame's own chrome consumes:
-// the top and bottom border rows always, plus one footer row when a footer
-// is set. This is the single definition of vertical chrome accounting for
-// the entire kit.
-func (f Frame) chromeHeight() int {
-	h := 2 // top + bottom border
-	if f.footer != "" {
-		h++ // footer row inside the box
+// frameRows is where the page's rows go, from the top.
+type frameRows struct{ top, title, afterTitle, beforeHints, hints, bottom int }
+
+func (f Frame) rows() frameRows {
+	r := frameRows{title: 1, hints: 1}
+	if f.title == "" {
+		r.title = 0
 	}
-	return h
+	if f.outerHeight >= frameRoomyHeight {
+		r.afterTitle, r.beforeHints = r.title, 1
+	}
+	if f.outerHeight >= frameTallHeight {
+		r.top = min((f.outerHeight-26)/2, 5)
+		r.bottom = r.top / 2
+	}
+	return r
 }
 
-// chromeWidth is the horizontal cells Frame's chrome consumes: the two side
-// border columns.
-func (f Frame) chromeWidth() int { return 2 }
+func (r frameRows) sum() int {
+	return r.top + r.title + r.afterTitle + r.beforeHints + r.hints + r.bottom
+}
+
+// margin is the empty columns on each side.
+func (f Frame) margin() int {
+	if f.outerWidth <= 84 {
+		return 1
+	}
+	return 3
+}
 
 // InnerWidth is the content width a child should be sized to. It is always
 // >= 0; a frame too narrow for any content reports 0 and relies on the
 // child's truncation-safe fallback.
 func (f Frame) InnerWidth() int {
-	w := f.outerWidth - f.chromeWidth()
-	if w < 0 {
-		return 0
-	}
-	return w
+	return max(f.outerWidth-2*f.margin(), 0)
 }
 
-// InnerHeight is the content height a child should be sized to, after Frame
-// subtracts its border and footer rows exactly once.
-func (f Frame) InnerHeight() int {
-	h := f.outerHeight - f.chromeHeight()
-	if h < 0 {
-		return 0
-	}
-	return h
-}
+// InnerHeight is the content height a child should be sized to.
+func (f Frame) InnerHeight() int { return max(f.outerHeight-f.rows().sum(), 0) }
 
-// View renders the bordered frame. Below FrameMinSize it returns a
-// truncation-safe fallback (a single clipped line) rather than drawing
-// overlapping or negative-width borders.
+// View renders the page, every cell painted. Below FrameMinSize it returns a
+// truncation-safe fallback, a single clipped line.
 func (f Frame) View() string {
 	styles := f.theme.Styles()
 	if !FrameMinSize.fitsWithin(f.outerWidth, f.outerHeight) {
-		// Truncation-safe fallback: one clipped line of whatever we can show,
-		// never a broken box.
-		w := f.outerWidth
-		if w <= 0 {
+		if f.outerWidth <= 0 {
 			return ""
 		}
 		label := f.title
 		if label == "" {
 			label = f.content
 		}
-		return styles.Muted.Render(truncateLine(label, w))
+		return styles.Muted.Render(truncateLine(label, f.outerWidth))
 	}
 
-	inner := f.InnerWidth()
-	// The border characters are drawn by hand (so the title can be embedded in
-	// the top run), which means lipgloss's BorderForeground does not apply -
-	// that setting only colors a border lipgloss itself draws. Color the glyphs
-	// through the Rule token via the theme's sanctioned Color accessor so the
-	// border stays tokens-only. The Canvas background is painted onto the border
-	// and corner glyphs too so the themed background fills EVERY cell of the
-	// frame region - the border and footer rows are no longer left on the
-	// terminal's default background, which read as an inconsistent backdrop that
-	// stopped at the last content character.
-	canvas := f.theme.Color(f.theme.Palette.Canvas)
-	border := lipgloss.NewStyle().
-		Foreground(f.theme.Color(f.theme.Palette.Rule)).
-		Background(canvas)
-	// The horizontal run of border cells between the two corners.
-	horiz := inner
-
-	top := f.borderTop(border, horiz)
-	bottom := border.Render("└" + strings.Repeat("─", horiz) + "┘")
-
-	var b strings.Builder
-	b.WriteString(top)
-	b.WriteString("\n")
-
-	contentLines := f.bodyLines(styles, inner)
-	for _, line := range contentLines {
-		b.WriteString(border.Render("│"))
-		b.WriteString(line)
-		b.WriteString(border.Render("│"))
-		b.WriteString("\n")
-	}
-
-	if f.footer != "" {
-		b.WriteString(border.Render("│"))
-		b.WriteString(fitRenderedLine(styles.Muted.Background(canvas), f.footer, inner))
-		b.WriteString(border.Render("│"))
-		b.WriteString("\n")
-	}
-
-	b.WriteString(bottom)
-	return b.String()
-}
-
-// borderTop draws the top border with the title embedded, truncating the
-// title so the border stays exactly horiz cells wide between the corners.
-func (f Frame) borderTop(border lipgloss.Style, horiz int) string {
-	if f.title == "" {
-		return border.Render("┌" + strings.Repeat("─", horiz) + "┐")
-	}
-	// "┌─ title ─...─┐" : one leading dash, a space, the title, a space,
-	// then filler dashes. Title is clipped so the total fill stays == horiz.
-	title := f.title
-	// cells the decorated title occupies inside the run: "─ " + title + " "
-	const fixed = 3 // "─", " ", " "
-	avail := horiz - fixed
-	if avail < 1 {
-		// No room for a title; plain border.
-		return border.Render("┌" + strings.Repeat("─", horiz) + "┐")
-	}
-	title = truncateLine(title, avail)
-	used := lipgloss.Width(title) + fixed
-	fill := horiz - used
-	if fill < 0 {
-		fill = 0
-	}
-	run := "─ " + title + " " + strings.Repeat("─", fill)
-	return border.Render("┌"+run) + border.Render("┐")
-}
-
-// bodyLines returns exactly InnerHeight lines, each exactly inner cells wide,
-// splitting the content string and clipping/padding every line so no row can
-// overflow the box or leave a ragged right edge.
-func (f Frame) bodyLines(styles theme.Styles, inner int) []string {
-	height := f.InnerHeight()
-	lines := make([]string, 0, height)
-	src := strings.Split(f.content, "\n")
-	for i := 0; i < height; i++ {
-		var raw string
-		if i < len(src) {
-			raw = src[i]
+	rows, inner := f.rows(), f.InnerWidth()
+	panel := NewPanel(f.theme)
+	panel.SetSize(f.outerWidth, f.outerHeight)
+	put := func(line string) { panel.Rendered(Indent(f.margin()) + line) }
+	blank := func(count int) {
+		for range count {
+			panel.Blank()
 		}
-		lines = append(lines, fitRenderedLine(styles.Base, raw, inner))
 	}
-	return lines
+	blank(rows.top)
+	if rows.title > 0 {
+		put(fitRenderedLine(styles.Base, styles.Header.Render(truncateLine(f.title, inner)), inner))
+	}
+	blank(rows.afterTitle)
+	content := strings.Split(f.content, "\n")
+	for i := range f.InnerHeight() {
+		line := ""
+		if i < len(content) {
+			line = content[i]
+		}
+		put(fitRenderedLine(styles.Base, line, inner))
+	}
+	blank(rows.beforeHints)
+	put(f.hintRow(inner))
+	blank(rows.bottom)
+	return panel.View()
+}
+
+// hintRow joins the hints that fit.
+func (f Frame) hintRow(width int) string {
+	for _, gap := range []int{hintGap, tightHintGap} {
+		if row := strings.Join(f.hints, Indent(gap)); lipgloss.Width(row) <= width {
+			return row
+		}
+	}
+	for count := len(f.hints) - 1; count > 0; count-- {
+		if row := strings.Join(f.hints[:count], Indent(tightHintGap)); lipgloss.Width(row) <= width {
+			return row
+		}
+	}
+	return ""
 }

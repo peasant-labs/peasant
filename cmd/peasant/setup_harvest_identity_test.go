@@ -153,7 +153,7 @@ func TestSetupAndHarvestGiveAProjectOneID(t *testing.T) {
 			}
 			first := publicationOf(t, open, village.server.URL, owner, published)
 
-			text, err := executeHarvestCmd(t, root, []string{"--config", configPath})
+			text, err := executeHarvestCmd(t, root, []string{"--config", configPath, "--verbose"})
 			if err != nil {
 				t.Fatalf("harvest: %v\n%s", err, text)
 			}

@@ -80,7 +80,7 @@ func mountWizard(sessions []PushWizardSession) PushWizardModel {
 
 // mountWizardSize mounts the wizard into an exact terminal region.
 func mountWizardSize(sessions []PushWizardSession, width, height int) PushWizardModel {
-	m := NewPushWizard(testTheme(), sessions, testPublishedTurns(), LicenseChoice{})
+	m := NewPushWizard(testTheme(), sessions, testPublishedTurns(), privateRun(LicenseChoice{}))
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: height})
 	return updated.(PushWizardModel)
 }
@@ -163,9 +163,8 @@ func TestWizard_Start_Accept(t *testing.T) {
 
 func TestWizard_Start_Decline(t *testing.T) {
 	t.Parallel()
-	m := mountWizard(testSessions())
-	// The prompt opens on "no", so enter alone declines.
-	m = pressKey(m, keyEnter())
+	// Yes comes first: it publishes nothing, it only opens the list.
+	m := pressKey(pressKey(mountWizard(testSessions()), keyDown()), keyEnter())
 	if !m.quitting {
 		t.Fatal("expected quitting after declining the start prompt")
 	}
@@ -366,13 +365,13 @@ func TestWizard_Selection_FooterNamesTheKitKeys(t *testing.T) {
 	t.Parallel()
 	m := acceptStart(mountWizard(testSessions()))
 	view := ansi.Strip(m.viewString())
-	for _, want := range []string{"tab", "prev field"} {
+	for _, want := range []string{"space", "enter continue", "? help"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the selection footer must name %q; got:\n%s", want, view)
 		}
 	}
-	// The footer is truncated from the right, so the help key is asserted on the
-	// dispatchable set the footer and the overlay are both derived from.
+	// The footer leaves out the keys that don't fit, so the help key is asserted
+	// on the dispatchable set the footer and the overlay are both derived from.
 	found := false
 	for _, action := range m.availableActions() {
 		if action == keymap.ActionHelp {
@@ -623,6 +622,7 @@ func TestWizard_Notice_MakesNoPromiseItCannotKeep(t *testing.T) {
 	// sentence keeps together. Stripping leaves the visible text this screen
 	// prints, which is what these claims are about.
 	screen := strings.Join(strings.Fields(ansi.Strip(m.noticePanel(wizardTestWidth).View())), " ")
+	short := strings.Join(strings.Fields(ansi.Strip(m.summaryPanel(wizardTestWidth).View())), " ")
 
 	// The over-claims come from the SHARED corpus, not from a list written here.
 	//
@@ -645,6 +645,9 @@ func TestWizard_Notice_MakesNoPromiseItCannotKeep(t *testing.T) {
 		t.Fatal("the shared over-claim corpus is empty, so this screen is being checked against nothing")
 	}
 	for _, claim := range overclaims {
+		if claim.Asserts(short) {
+			t.Errorf("the short consent text makes the over-claim %q:\n%s", claim.Needle, short)
+		}
 		if claim.Asserts(screen) {
 			t.Errorf("the consent screen makes the over-claim %q.\n%s\nThis is the screen a user reads at the moment "+
 				"they decide what to publish, so a completeness promise here is the most expensive one in the "+
@@ -675,7 +678,7 @@ func TestWizard_Notice_MakesNoPromiseItCannotKeep(t *testing.T) {
 		"an older rule set",
 		"at the current rule set",
 	} {
-		if strings.Contains(screen, forbidden) {
+		if strings.Contains(screen+" "+short, forbidden) {
 			t.Errorf("the consent screen must not promise %q: redaction finds known patterns in metadata and content, so an "+
 				"absolute claim of completeness is one it cannot keep whatever it covers; got:\n%s", forbidden, screen)
 		}
@@ -691,15 +694,15 @@ func TestWizard_Notice_MakesNoPromiseItCannotKeep(t *testing.T) {
 	// behaviour it describes moves, or it holds the copy to the old behaviour
 	// while every test stays green.
 	for _, required := range []string{
-		"metadata",                                   // what is redacted, still
-		"file paths and diagnostic locations",        // fields the configured level actually rewrites
-		"conversation content",                       // and what now is too
-		"known patterns",                             // the hedge, which must survive every rewording
-		"not a guarantee",                            // said outright rather than implied
-		"can differ from what you see locally",       // the consequence of redacting content
-		"deselect it",                                // the remedy that is one keystroke away here
-		"before it publishes them to peasant online", // what replaced the stored-copy counts
-		"go back with esc to review one",             // where the user sees the published text
+		"metadata",                              // what is redacted, still
+		"file paths and diagnostic locations",   // fields the configured level actually rewrites
+		"conversation content",                  // and what now is too
+		"known patterns",                        // the hedge, which must survive every rewording
+		"not a guarantee",                       // said outright rather than implied
+		"can differ from what you see locally",  // the consequence of redacting content
+		"deselect it",                           // the remedy that is one keystroke away here
+		"before it publishes to peasant online", // what replaced the stored-copy counts
+		"go back with esc to review one",        // where the user sees the published text
 	} {
 		if !strings.Contains(screen, required) {
 			t.Errorf("the consent screen must state %q so the user can see what leaves and what to do about it; got:\n%s",
@@ -757,10 +760,9 @@ func TestWizard_Receipt_CountsThePushAndNotADeletion(t *testing.T) {
 	}
 	screen := strings.Join(strings.Fields(ansi.Strip(m.viewString())), " ")
 	for _, want := range []string{
-		"publish 2 session(s) to peasant online.",
-		"1 session(s) are not selected and are not published.",
-		"nothing is removed from this machine.",
-		wizardReceiptDetails,
+		"publish 2 sessions now?",
+		"1 session not selected, so not published.",
+		"nothing is removed from this computer.",
 	} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("the receipt must state %q; got:\n%s", want, screen)
@@ -782,10 +784,10 @@ func TestWizard_Receipt_OmitsTheSkippedLineWhenNothingIsSkipped(t *testing.T) {
 	m = pressKey(m, keyEnter())
 	m = pressKey(m, keyEnter())
 	screen := strings.Join(strings.Fields(ansi.Strip(m.viewString())), " ")
-	if !strings.Contains(screen, "publish 3 session(s) to peasant online.") {
+	if !strings.Contains(screen, "publish 3 sessions now?") {
 		t.Errorf("the receipt must count the whole push; got:\n%s", screen)
 	}
-	if strings.Contains(screen, "are not selected and are not published") {
+	if strings.Contains(screen, "not selected") {
 		t.Errorf("the receipt must not report a skipped set that is empty; got:\n%s", screen)
 	}
 }

@@ -14,7 +14,7 @@ import (
 
 const (
 	screenTitle         = "config"
-	screenDiscardPrompt = "discard changes and leave config?"
+	screenDiscardPrompt = "leave without saving your changes?"
 	screenMinNavWidth   = 16
 	screenMaxNavWidth   = 28
 )
@@ -177,6 +177,9 @@ func (s Screen) Update(msg tea.Msg) (Screen, tea.Cmd) {
 			s.helping = true
 			return s, nil
 		case keymap.ActionBack, keymap.ActionQuit:
+			if !s.Dirty() {
+				return s, tea.Quit
+			}
 			s.confirming = true
 			s.confirm = kit.NewConfirm(s.th, screenDiscardPrompt)
 			s.confirm.Focus()
@@ -247,6 +250,10 @@ func (s Screen) save() (Screen, tea.Cmd) {
 	draft := s.draft
 	return s, func() tea.Msg { return SavedMsg{draft: draft} }
 }
+
+// Saved reports whether the screen saved the settings. It is true from the
+// moment the file is written, before the SavedMsg arrives.
+func (s Screen) Saved() bool { return s.savePending }
 
 func (s Screen) updateConfirm(msg tea.Msg) (Screen, tea.Cmd) {
 	var cmd tea.Cmd
@@ -495,13 +502,31 @@ func (a screenAvailability) AvailableActions() []keymap.ActionID {
 	return effectiveAvailability(dedupeActions(out), s.focusedFieldCapturesPrintableInput())
 }
 
-// View renders the section jump list and selected section inside one kit Frame.
+// FooterActions puts the keys a person needs first, so a narrow window drops
+// the others. The help overlay lists them all.
+func (a screenAvailability) FooterActions() []keymap.ActionID {
+	s := a.screen
+	if s.confirming || s.focusedFieldCapturesPrintableInput() {
+		return a.AvailableActions()
+	}
+	return []keymap.ActionID{
+		keymap.ActionConfirm, keymap.ActionToggle, keymap.ActionSearch, keymap.ActionNextField,
+		keymap.ActionSave, keymap.ActionHelp, keymap.ActionQuit,
+	}
+}
+
+var (
+	_ keymap.Availability          = screenAvailability{}
+	_ keymap.FooterActionsProvider = screenAvailability{}
+)
+
+// View renders the section jump list and selected section on one kit Frame.
 func (s Screen) View() string {
 	if s.err != nil && !s.th.Mode.IsValid() {
 		return s.err.Error()
 	}
-	frame := kit.NewFrame(s.th).WithTitle(screenTitle).WithFooter(
-		keymap.FooterView(s.th, keymap.Default(), s.availability()),
+	frame := kit.NewFrame(s.th).WithTitle(screenTitle).WithHints(
+		keymap.FooterHints(s.th, keymap.Default(), s.availability()),
 	)
 	frame.SetSize(s.width, s.height)
 	frame.SetContent(s.body(frame.InnerWidth(), frame.InnerHeight()))
@@ -510,18 +535,26 @@ func (s Screen) View() string {
 		return s.overlay.Push(helpLayer{th: s.th, entries: keymap.HelpEntries(keymap.Default(), s.availability())}).View(base)
 	}
 	if s.confirming {
-		s.confirm.SetSize(kit.ConfirmMinSize.Width, kit.ConfirmMinSize.Height)
+		s.confirm.SizeWithin(s.width)
 		return s.overlay.Push(screenConfirmLayer{confirm: s.confirm}).View(base)
 	}
 	return base
 }
+
+// roomyBodyHeight is the page height from which an empty row sets the summary
+// line apart from the sections.
+const roomyBodyHeight = 12
 
 func (s Screen) body(width, height int) string {
 	if width <= 0 || height <= 0 {
 		return ""
 	}
 	summary := s.renderSaveSummary(width)
-	contentHeight := height - 1
+	head := []string{summary}
+	if height >= roomyBodyHeight {
+		head = append(head, "")
+	}
+	contentHeight := height - len(head)
 	if contentHeight <= 0 {
 		return summary
 	}
@@ -551,19 +584,19 @@ func (s Screen) body(width, height int) string {
 			Render(s.renderSection(bodyWidth, contentHeight))
 		content = lipgloss.JoinHorizontal(lipgloss.Top, nav, s.th.Styles().Muted.Render(divider), body)
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, summary, content)
+	return lipgloss.JoinVertical(lipgloss.Left, append(head, content)...)
 }
 
 // renderSaveSummary is Screen-owned chrome, not a canonical registry field.
 // It states the one save action the dense presentation actually dispatches.
 func (s Screen) renderSaveSummary(width int) string {
-	text := "ctrl+s saves visible settings"
+	text := "change what you like, then save with ctrl+s."
 	style := s.th.Styles().Muted
 	if s.savePending {
-		text = "saving settings; input is paused"
+		text = "saving"
 		style = s.th.Styles().Header
 	} else if s.Dirty() {
-		text = "visible changes are buffered; " + text
+		text = "not saved yet. ctrl+s saves."
 		style = s.th.Styles().Warning
 	}
 	return style.Render(clip(text, width))

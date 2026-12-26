@@ -64,7 +64,7 @@ func TestPushCmd_QuietDoesNotAnnounceAnUnconfiguredInstall(t *testing.T) {
 	dir := t.TempDir() // no config.yaml, which is what a fresh install looks like
 	writeTestCredentials(t, dir)
 
-	const notice = "no config found at"
+	const notice = "uses the defaults"
 	quietOut, quietErr, _ := executePushCmdSeparate(t, dir, []string{"--non-interactive", "--quiet"})
 	if strings.Contains(quietErr, notice) || strings.Contains(quietOut, notice) {
 		t.Errorf("--quiet printed the unconfigured notice into every commit; stdout=%s\nstderr=%s", quietOut, quietErr)

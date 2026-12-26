@@ -1,0 +1,15 @@
+# Which sessions a push sends when somebody chose them first. Two sessions are
+# ready, a and b. chosen is the choice; a case without it had none to make.
+requiredNames:
+  - without-a-choice-everything-is-sent
+  - an-empty-choice-sends-nothing
+  - only-the-chosen-session-is-sent
+cases:
+  - name: without-a-choice-everything-is-sent
+    wantSent: [a, b]
+  - name: an-empty-choice-sends-nothing
+    chosen: []
+    wantSent: []
+  - name: only-the-chosen-session-is-sent
+    chosen: [b]
+    wantSent: [b]

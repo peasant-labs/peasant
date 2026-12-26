@@ -35,14 +35,22 @@ func stoppable(parent context.Context) (context.Context, context.CancelCauseFunc
 // runProgram runs a program on the terminal until it ends itself. When ctrl+c
 // from outside or a terminate signal ends it, the error is an
 // *ask.InterruptedError and the model holds no answer.
-func runProgram(ctx context.Context, model tea.Model) (tea.Model, error) {
+func runProgram(ctx context.Context, model tea.Model, options ...tea.ProgramOption) (tea.Model, error) {
 	ctx, end := stoppable(ctx)
 	defer end(nil)
-	final, err := tea.NewProgram(model, tea.WithContext(ctx), tea.WithoutSignalHandler()).Run()
+	final, err := tea.NewProgram(model, append(options, tea.WithContext(ctx), tea.WithoutSignalHandler())...).Run()
 	if cause := context.Cause(ctx); ask.Interrupted(cause) {
 		return final, cause
 	}
 	return final, err
+}
+
+// settingsHold is what a stopped settings editor says about the settings.
+func settingsHold(saved bool) string {
+	if saved {
+		return "your settings are saved"
+	}
+	return "no settings were saved"
 }
 
 // stopped ends the output of a command a person stopped: one line that says

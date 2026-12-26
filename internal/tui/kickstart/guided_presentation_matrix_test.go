@@ -13,6 +13,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/tui/kickstart"
+	"github.com/peasant-labs/peasant/internal/tui/kit"
 	"github.com/peasant-labs/peasant/internal/tui/settings"
 	"github.com/peasant-labs/peasant/internal/tui/settings/scannerfix"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
@@ -269,7 +270,9 @@ func TestGuidedPresentationMatrixMountsEverySectionInBothThemesAndSizes(t *testi
 			}
 
 			th := guidedPresentationTheme(t, row.Theme)
-			innerWidth := row.Width - 2
+			frame := kit.NewFrame(th)
+			frame.SetSize(row.Width, row.Height)
+			innerWidth := frame.InnerWidth()
 			fittedIntro := fixture.Intro + strings.Repeat(" ", innerWidth-ansi.StringWidth(fixture.Intro))
 			insetRun := strings.TrimSuffix(th.Styles().Inset.Render(fittedIntro), "\x1b[m")
 			rawIntro := strings.Split(view, "\n")[introAt]

@@ -469,12 +469,12 @@ func (f Flow) dispatchAvailability(keyMsg tea.KeyPressMsg) flowAvailability {
 // View renders the current step (or receipt) inside a kit.Frame, overlaying the
 // active save or exit confirmation when one is shown.
 func (f Flow) View() string {
-	layout := kit.NewFrame(f.th).WithTitle(f.title()).WithFooter(" ")
+	layout := kit.NewFrame(f.th).WithTitle(f.title())
 	layout.SetSize(f.width, f.height)
 	body := f.renderBody(layout.InnerWidth(), layout.InnerHeight())
 	state := viewportStateFor(body, layout.InnerHeight(), f.viewOffset)
 	availability := flowAvailability{flow: &f, viewport: &state}
-	frame := kit.NewFrame(f.th).WithTitle(f.title()).WithFooter(f.footer(availability))
+	frame := kit.NewFrame(f.th).WithTitle(f.title()).WithHints(f.footer(availability))
 	frame.SetSize(f.width, f.height)
 	frame.SetContent(windowBodyAt(body, frame.InnerHeight(), state.offset))
 	base := frame.View()
@@ -487,7 +487,7 @@ func (f Flow) View() string {
 		return f.overlay.Push(noProjectsConfirmLayer{th: f.th, c: f.noProjectsConfirm}).View(base)
 	}
 	if f.confirmingExit {
-		f.exitConfirm.SetSize(kit.ConfirmMinSize.Width, kit.ConfirmMinSize.Height)
+		f.exitConfirm.SizeWithin(f.width)
 		return f.overlay.Push(confirmLayer{c: f.exitConfirm}).View(base)
 	}
 	return base
@@ -549,8 +549,8 @@ func (f Flow) actionKeymap() keymap.Keymap {
 	return keymap.Default()
 }
 
-func (f Flow) footer(availability keymap.Availability) string {
-	return keymap.FooterView(f.th, f.actionKeymap(), availability)
+func (f Flow) footer(availability keymap.Availability) []string {
+	return keymap.FooterHints(f.th, f.actionKeymap(), availability)
 }
 
 // body renders the current step's fields, or the receipt, through Flow's
@@ -622,7 +622,7 @@ type flowViewportState struct {
 }
 
 func (f Flow) viewportState() flowViewportState {
-	frame := kit.NewFrame(f.th).WithTitle(f.title()).WithFooter(" ")
+	frame := kit.NewFrame(f.th).WithTitle(f.title())
 	frame.SetSize(f.width, f.height)
 	page := frame.InnerHeight()
 	if page < 0 {

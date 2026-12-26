@@ -110,14 +110,14 @@ cases:
     in: plain
     environment: {OPENCODE_SESSION_ID: "=ses_neverwritten"}
     indexed: []
-    line_contains: was not found, so nothing was recorded; searched store
+    line_contains: was not found, so nothing was indexed
   - name: invalid-id-from-environment
     sessions:
       - {name: newer, harness: claude-code, folder: plain, minutes_ago: 1}
     in: plain
     environment: {CLAUDE_CODE_SESSION_ID: "=not/a-session"}
     indexed: []
-    line: 'peasant: session check failed: CLAUDE_CODE_SESSION_ID is set, but "not/a-session" is not a session id: contains path separator or traversal; fix: pass the session to open as `{peasant} open --session <id>`, or unset CLAUDE_CODE_SESSION_ID to open the newest session of this folder'
+    line: 'peasant: CLAUDE_CODE_SESSION_ID is set, but "not/a-session" is not a session id: contains path separator or traversal. pass the session to open as `{peasant} open --session <id>`, or unset CLAUDE_CODE_SESSION_ID to open the newest session of this folder'
   - name: blank-variable-is-not-an-id
     sessions:
       - {name: newer, harness: claude-code, folder: plain, minutes_ago: 1}
@@ -167,7 +167,7 @@ cases:
     in: plain
     arguments: [--session, ""]
     indexed: []
-    line: 'peasant: session check failed: no session id was given; fix: pass the session to open as `{peasant} open --session <id>`'
+    line: 'peasant: no session id was given. pass the session to open as `{peasant} open --session <id>`'
   - name: hook
     sessions:
       - {name: newer, harness: claude-code, folder: plain, minutes_ago: 1}
@@ -181,4 +181,4 @@ cases:
       - {name: another, harness: codex, folder: elsewhere, minutes_ago: 1}
     in: plain
     indexed: []
-    line: 'peasant: session check failed: no session was found for {folder}; fix: find the session with `{peasant} sessions list` and open it with `{peasant} open --session <id>`, or browse every session with `{peasant} web start`'
+    line: 'peasant: no session was found for {folder}. find the session with `{peasant} sessions list` and open it with `{peasant} open --session <id>`, or browse every session with `{peasant} web start`'

@@ -20,7 +20,7 @@ func takeHarvestRunLock(cmd *cobra.Command, command string) (func(), error) {
 		ctx = context.Background()
 	}
 	release, err := ingest.AcquireRunLock(ctx, path, func() {
-		fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s\n", command, ingest.RunLockWaitNotice)
+		fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s. ctrl+c stops.\n", command, ingest.RunLockWaitNotice)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%s: nothing was changed: %w", command, err)

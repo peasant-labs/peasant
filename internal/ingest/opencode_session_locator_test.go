@@ -1113,7 +1113,8 @@ func assertOpenCodeLookupRendersAsMiss(t *testing.T, tree string, id ingest.Sess
 		Command: "harvest",
 		Store:   ingest.StoreAttached,
 	}
-	reason := scopeErr.Reason()
+	_, reason, _ := strings.Cut(scopeErr.Error(), "lookup failed: ")
+	reason, _, _ = strings.Cut("lookup failed: "+reason, "\n")
 
 	database := openCodeLocatorPath(tree, lookup.WantOpens[0])
 	wanted := strings.ReplaceAll(lookup.WantMiss, "{database}", database)

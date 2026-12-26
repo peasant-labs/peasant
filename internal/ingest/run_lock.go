@@ -33,7 +33,7 @@ func WithRunLock(path string) PipelineOption {
 // RunLockWaitNotice is the reason a waiting run reports through its
 // ProgressState, so a full-screen view such as kickstart can say why it is
 // not moving. It fits an 80-column terminal with the view's indent.
-const RunLockWaitNotice = "waiting: another harvest is running on this data dir; ctrl+c cancels"
+const RunLockWaitNotice = "another harvest is running. waiting for it to finish"
 
 // ErrHarvestRunning is Run's error when WithRunLockNoWait is set and another
 // harvest holds the data dir's lock.

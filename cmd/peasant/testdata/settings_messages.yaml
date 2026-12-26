@@ -1,0 +1,25 @@
+requiredNames:
+  - a-value-this-version-refuses
+  - no-file-was-read
+  - not-set-up
+  - a-path-the-person-chose
+  - set-up
+cases:
+  - name: a-value-this-version-refuses
+    path: config.yaml
+    err: 'config: unknown redaction level "loud"'
+    want_err: "your settings can't be used: unknown redaction level \"loud\"\nfix ~/config.yaml, then try again"
+  - name: no-file-was-read
+    err: broken
+    want_err: "your settings can't be used: broken"
+  - name: not-set-up
+    path: config.yaml
+    notice: "peasant isn't set up yet, so it uses the defaults. run `peasant kickstart`."
+  - name: a-path-the-person-chose
+    path: config.yaml
+    flag: config
+    notice: there is no settings file at ~/config.yaml, so peasant uses the defaults.
+  - name: set-up
+    path: config.yaml
+    exists: true
+    notice: ""

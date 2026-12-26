@@ -23,7 +23,7 @@ import (
 
 const (
 	expectedScreenSeedRows       = 4
-	expectedScreenBehaviorRows   = 9
+	expectedScreenBehaviorRows   = 10
 	expectedScreenPopulateRows   = 2
 	expectedFlowScreenParityRows = 2
 )
@@ -71,6 +71,7 @@ const (
 	screenBehaviorVisibleTransient screenBehaviorOperation = "visible-transient-dirty"
 	screenBehaviorHiddenSave       screenBehaviorOperation = "hidden-transient-save"
 	screenBehaviorDiscard          screenBehaviorOperation = "discard"
+	screenBehaviorLeaveUnchanged   screenBehaviorOperation = "leave-unchanged"
 	screenBehaviorSave             screenBehaviorOperation = "save"
 	screenBehaviorJump             screenBehaviorOperation = "jump-navigation"
 	screenBehaviorHiddenField      screenBehaviorOperation = "hidden-field-save"
@@ -81,7 +82,7 @@ const (
 
 func (o screenBehaviorOperation) valid() bool {
 	switch o {
-	case screenBehaviorVisibleTransient, screenBehaviorHiddenSave, screenBehaviorDiscard,
+	case screenBehaviorVisibleTransient, screenBehaviorHiddenSave, screenBehaviorDiscard, screenBehaviorLeaveUnchanged,
 		screenBehaviorSave, screenBehaviorJump, screenBehaviorHiddenField,
 		screenBehaviorHiddenCascade, screenBehaviorSavePending, screenBehaviorHiddenValidation:
 		return true
@@ -351,6 +352,11 @@ func TestScreen_BehaviorFixtures(t *testing.T) {
 				}
 				if !bytes.Equal(before, after) {
 					t.Fatal("confirmed discard changed config bytes")
+				}
+			case screenBehaviorLeaveUnchanged:
+				left, cmd := screen.Update(screenKey("esc"))
+				if _, quit := runResult(cmd).(tea.QuitMsg); !quit || left.confirming {
+					t.Fatalf("leaving an unchanged screen asked first: confirming=%t", left.confirming)
 				}
 			case screenBehaviorSave:
 				screen = sendScreenKeys(screen, screenKey("enter"), screenKey("space"))

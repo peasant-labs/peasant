@@ -308,7 +308,7 @@ func TestFlowViewportKeepsGuidanceAndReceiptRecoveryReachable(t *testing.T) {
 		row := row
 		t.Run(row.Name, func(t *testing.T) {
 			flow, draft := mountFlowViewportCase(t, document, row.State)
-			layout := kit.NewFrame(theme.New(theme.ModeDark)).WithTitle(flow.title()).WithFooter(" ")
+			layout := kit.NewFrame(theme.New(theme.ModeDark)).WithTitle(flow.title())
 			layout.SetSize(80, 24)
 			raw := stripANSIForSettings(flow.renderBody(layout.InnerWidth(), layout.InnerHeight()))
 			before := stripANSIForSettings(flow.View())

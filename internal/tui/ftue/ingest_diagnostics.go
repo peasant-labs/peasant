@@ -50,7 +50,7 @@ type IngestCompletion struct {
 // NewIngestCompletion composes the shared kit frame over trusted presentation
 // content. Source-derived diagnostic values must pass IngestDiagnosticsText.
 func NewIngestCompletion(th theme.Theme, title, content, footer string, width, height int) IngestCompletion {
-	frame := kit.NewFrame(th).WithTitle(title).WithFooter(footer)
+	frame := kit.NewFrame(th).WithTitle(title).WithHints([]string{footer})
 	frame.SetSize(width, height)
 	panel := kit.NewPanel(th)
 	panel.SetSize(frame.InnerWidth(), frame.InnerHeight())

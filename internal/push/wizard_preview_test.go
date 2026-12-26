@@ -433,7 +433,7 @@ func TestWizardPreview_NeedsIngestShowsTheAvailableTranscript(t *testing.T) {
 	screen := strings.Join(strings.Fields(ansi.Strip(body.Render(previewPaneWidth))), " ")
 	// The repair note, the redacted transcript, and the header all survive
 	// together; the recorded secret does not reach the pane either way.
-	for _, want := range []string{"publication needs database metadata", "redacts them", "<ANTHROPIC_KEY>", "session: " + session.Row.SessionID} {
+	for _, want := range []string{"peasant has to index this session again", "redacts them", "<ANTHROPIC_KEY>", "session: " + session.Row.SessionID} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("the preview of a session that needs ingest must show %q; got:\n%s", want, screen)
 		}

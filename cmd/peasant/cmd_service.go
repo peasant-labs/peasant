@@ -553,7 +553,7 @@ func runServiceInstall(cmd *cobra.Command, deps serviceDeps, flags serviceInstal
 	configPath := resolveConfigPath(cmd)
 	cfg, err := loadRunConfig(cmd, configPath, true)
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
+		return settingsError(configPath, err)
 	}
 	if err := checkIngestRedactionLevel(cfg, configPath, "peasant service install"); err != nil {
 		return err

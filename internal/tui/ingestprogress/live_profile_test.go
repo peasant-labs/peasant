@@ -78,7 +78,7 @@ func TestMountedHarvestLaneAndCensus(t *testing.T) {
 			}
 			source.Update(ingest.ProgressEvent{Kind: ingest.KindStart, Stage: ingest.StageFilter, Total: 2})
 			now := time.Unix(100, 0)
-			model := harvestprogress.New(harvestprogress.Options{Progress: source, Theme: theme.New(theme.ModeDark), StartedAt: now})
+			model := harvestprogress.New(harvestprogress.Options{Progress: source, Theme: theme.New(theme.ModeDark), StartedAt: now, Detailed: true})
 			updated, _ := model.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 			if row.FinalCanceled {
 				source.Update(ingest.ProgressEvent{Kind: ingest.KindEnd, Stage: ingest.StageFilter, Done: 2, Total: 2})

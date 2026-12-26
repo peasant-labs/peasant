@@ -59,7 +59,7 @@ func TestFooterRenderFixtureRejectsCoordinatedGlobalSearchRemoval(t *testing.T) 
 	mutated := mutateFixtureFragment(t, "testdata/footer_render.yaml", footerRenderFixtureData,
 		[]byte("expectedCaseCount: 4"), []byte("expectedCaseCount: 3"))
 	mutated = mutateFixtureFragment(t, "testdata/footer_render.yaml", mutated,
-		[]byte("  - name: tree-global-search\n    available: [search, clear-filter]\n    wantPlainText: \"/: search  esc: clear filter\"\n"), nil)
+		[]byte("  - name: tree-global-search\n    available: [search, clear-filter]\n    wantPlainText: \"/ search   esc clear filter\"\n"), nil)
 	if _, err := loadFooterRenderFixture(mutated); err == nil {
 		t.Fatal("footer fixture accepted removal of the global-search regression row coordinated with its declared count")
 	}

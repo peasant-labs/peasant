@@ -317,8 +317,8 @@ func screenNavigationText(view string) string {
 	var navigation []string
 	for _, line := range strings.Split(view, "\n") {
 		parts := strings.Split(line, "│")
-		if len(parts) >= 4 {
-			navigation = append(navigation, parts[1])
+		if len(parts) >= 2 {
+			navigation = append(navigation, parts[0])
 		}
 	}
 	return strings.Join(navigation, "\n")

@@ -29,7 +29,7 @@ error. The kit now owns the repair one time.
 | `kit.FitCell` | One unstyled column cell fitted to a width. |
 | `kit.Center` / `kit.CenterOnTheme` | To center content and paint the region around it. |
 | `kit.Indent` | A plain-text column offset. |
-| `kit.Frame` | The bordered container, with title and footer rows. |
+| `kit.Frame` | The page: an empty margin, a title row and a footer row. No border. |
 
 ### Panel
 

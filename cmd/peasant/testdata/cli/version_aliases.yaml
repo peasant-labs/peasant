@@ -43,7 +43,7 @@ cases:
     sentinel_error: true
 
   - name: root_help_lists_version_alias
-    args: ["--help"]
+    args: ["help", "--all"]
     output_contains: ["-v, --version"]
 
   - name: version_subcommand_help

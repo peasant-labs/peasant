@@ -1,6 +1,7 @@
 # Each harvest run writes exactly one log, $STATE/peasant/logs/harvest--<unix>.log,
-# and prints its path: the last stdout line in human mode, the "runLog" key of
-# the --json document. Every case seeds one Claude Code source with a
+# and names it: the last stdout line in human mode, the "runLog" key of the
+# --json document. A clean run without --verbose has no more to say than its
+# short report, so it leaves the path out. Every case seeds one Claude Code source with a
 # good session (aaaa...) and a session whose second record is malformed
 # (dddd...), so a run that reads the source fails one session with a reason.
 #
@@ -8,13 +9,15 @@
 #   setup_harvest  - run a plain harvest first, under a different state dir, so
 #                    peasant-sync/ holds the good session for `harvest index`.
 #   want_error     - the run exits non-zero (the existing exit-code rule).
-#   want_log       - the run writes a log and prints its path.
+#   want_log       - the run writes a log.
+#   unnamed        - the run does not name that log.
 #   json_stdout    - stdout must stay one parseable JSON document naming the log.
 #   log_contains   - substrings the log must hold.
 required_names:
   - harvest names the failed session and its reason
   - harvest logs names the failed session and its reason
   - harvest index logs a rebuild with no failures
+  - a verbose run without failures names its log
   - json run keeps stdout parseable and still logs
   - dry run writes no log
 cases:
@@ -46,10 +49,18 @@ cases:
     setup_harvest: true
     want_error: false
     want_log: true
+    unnamed: true
     log_contains:
       - "command: peasant harvest index\n"
       - "  errors: 0\n"
       - "warnings: 0\n  (none)\n"
+      - "failed sessions: 0\n  (none)\n"
+  - name: a verbose run without failures names its log
+    args: [index, --all, --verbose]
+    setup_harvest: true
+    want_error: false
+    want_log: true
+    log_contains:
       - "failed sessions: 0\n  (none)\n"
   - name: json run keeps stdout parseable and still logs
     args: [--json]

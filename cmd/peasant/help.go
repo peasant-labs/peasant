@@ -47,6 +47,50 @@ func (h helpScreen) write(out io.Writer) {
 	}
 }
 
+// rootHelp is what `peasant` alone prints: where to start and the commands of
+// an ordinary day. It fits an 80x24 window with room for the prompt.
+func rootHelp() helpScreen {
+	return helpScreen{
+		intro: []string{"peasant keeps your coding sessions on this computer. you choose what to publish."},
+		groups: []helpGroup{
+			{"start here", []helpRow{
+				{"peasant kickstart", "set up peasant, step by step"},
+				{"peasant web start", "see your sessions in your browser"},
+			}},
+			{"every day", []helpRow{
+				{"peasant harvest", "index new sessions now"},
+				{"peasant open", "open this folder's newest session"},
+				{"peasant village push", "publish sessions"},
+				{"peasant config", "change settings"},
+				{"peasant upgrade", "update peasant"},
+			}},
+			{"more", []helpRow{
+				{"peasant help --all", "every command"},
+				{"peasant <command> --help", "one command"},
+				{"peasantlabs.org/docs", "the docs"},
+			}},
+		},
+	}
+}
+
+// showAllCommands gives `peasant help` an --all flag for the complete page.
+func showAllCommands(root *cobra.Command) {
+	root.InitDefaultHelpCmd()
+	help, _, err := root.Find([]string{"help"})
+	if err != nil || help == root {
+		return
+	}
+	all := help.Flags().Bool("all", false, "Show every command")
+	standard := help.Run
+	help.Run = func(cmd *cobra.Command, args []string) {
+		if *all && len(args) == 0 {
+			allHelp().write(cmd.OutOrStdout())
+			return
+		}
+		standard(cmd, args)
+	}
+}
+
 // rootHelpCommands lists every command a person can run. Each term starts with
 // the command's path; what follows it is an example of its flags.
 var rootHelpCommands = []helpGroup{
@@ -56,7 +100,7 @@ var rootHelpCommands = []helpGroup{
 	}},
 	{"your sessions", []helpRow{
 		{"open --session <id>", "open one session in your browser"},
-		{"harvest", "import new sessions now"},
+		{"harvest", "index new sessions now"},
 		{"sessions", "list, find and tag sessions"},
 		{"annotate", "add notes to your sessions"},
 		{"export", "export sessions and notes"},
@@ -77,7 +121,7 @@ var rootHelpCommands = []helpGroup{
 	{"maintenance", []helpRow{
 		{"migrate", "upgrade the local store"},
 		{"reclaim", "free space from old copies"},
-		{"service", "import on a schedule, linux only"},
+		{"service", "harvest on a schedule, linux only"},
 		{"layout", "map tools peasant does not read yet"},
 		{"models", "model reference data"},
 		{"user", "who owns local sessions"},
@@ -85,7 +129,8 @@ var rootHelpCommands = []helpGroup{
 	}},
 }
 
-func rootHelp() helpScreen {
+// allHelp is every command and the flags all of them share.
+func allHelp() helpScreen {
 	return helpScreen{
 		intro: []string{
 			"peasant keeps your coding sessions on this computer. you choose what to publish.",

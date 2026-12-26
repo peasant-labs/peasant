@@ -1,6 +1,8 @@
 package push
 
 import (
+	"strings"
+
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/schema"
 )
@@ -27,6 +29,22 @@ func NewLicenseChoice(runCfg PipelineConfig, cfg *config.Config) LicenseChoice {
 		return LicenseChoice{License: runCfg.License, Explicit: runCfg.ChangeLicense}
 	}
 	return LicenseChoice{License: cfg.Push.License}
+}
+
+// summary is the decision in one short text, for a page that names the license
+// beside it.
+func (c LicenseChoice) summary() string {
+	name, named := strings.CutPrefix(config.PublishConsentPhrase(c.License), "publish under ")
+	switch {
+	case c.License == "":
+		name = "none"
+	case !named:
+		return c.ConsentLine()
+	}
+	if c.Explicit {
+		return name + ", also for the published sessions this updates."
+	}
+	return name + " for a session published for the first time. an update keeps its license."
 }
 
 // ConsentLine restates the decision for a consent screen, in lowercase chrome.

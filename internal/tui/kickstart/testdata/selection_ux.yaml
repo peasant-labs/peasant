@@ -29,8 +29,8 @@ cases:
     keys: []
     wantContains: [acme/alpha, acme/beta]
     wantMissing: [alpha session, beta session]
-    footerContains: ["tab: next step", "a: toggle all", "?: help"]
-    footerMissing: ["space: select", "down", "select all"]
+    footerContains: ["tab next step", "a toggle all", "? help"]
+    footerMissing: ["space select", "down", "select all"]
 
   # Only the alpha root holds an imported session, so it opens expanded while
   # the untouched beta root stays folded.
@@ -46,8 +46,8 @@ cases:
     ingested: [a-1, b-1]
     keys: []
     wantContains: [alpha session, beta session]
-    footerContains: ["tab: next step", "a: toggle all", "?: help"]
-    footerMissing: ["space: select", "select all", "collapse", "next project"]
+    footerContains: ["tab next step", "a toggle all", "? help"]
+    footerMissing: ["space select", "select all", "collapse", "next project"]
 
   # The select-all cycle's first ring step ("select all") is a no-op on an
   # already fully-selected forest (the first-run forest opens fully selected),

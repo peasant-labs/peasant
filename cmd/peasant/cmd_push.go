@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -347,7 +349,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 
 				cfg, err := loadRunConfig(cmd, cfgPath, dryRun)
 				if err != nil {
-					return fmt.Errorf("load config: %w", err)
+					return settingsError(cfgPath, err)
 				}
 
 				// A configured level this version cannot apply refuses the push
@@ -386,8 +388,8 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// hook runs — this printed on every commit and every push, and
 				// named a remedy that needs a terminal a hook does not have.
 				if cfgPath != "" && level != outputQuiet {
-					if _, statErr := os.Stat(cfgPath); os.IsNotExist(statErr) {
-						fmt.Fprintf(cmd.ErrOrStderr(), "notice: no config found at %s — using defaults. Run 'peasant kickstart' to configure.\n", cfgPath)
+					if notice := noSettingsNotice(cmd, cfgPath); notice != "" {
+						fmt.Fprintln(cmd.ErrOrStderr(), notice)
 					}
 				}
 
@@ -560,6 +562,11 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					return fmt.Errorf("create push redactor: %w", err)
 				}
 
+				event := schema.AutoPublishEvent(autoPublishEvent)
+				if event != "" && (!requireAutoPublishRule || !event.IsValid()) {
+					return fmt.Errorf("village push: --auto-publish-event requires --require-auto-publish-rule and a supported hook event; nothing was uploaded")
+				}
+
 				// Run the push wizard for interactive confirmation.
 				// Skipped for --dry-run, --json, non-TTY, --non-interactive/--yes,
 				// or --last-good. The last-good flag skips it because the wizard
@@ -575,19 +582,30 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						Method:         cfg.Push.Method,
 						Sources:        cfg.Push.Sources,
 					}
-					// The license line restates the pipeline's own decision. A
-					// --collective push narrows the audience below, so its
-					// wizard already shows the narrowed decision.
-					wizLicenseCfg, wizLicenseRun := cfg, runCfg
-					if explicitCollective {
-						wizLicenseCfg, wizLicenseRun = push.CollectiveAudience(cfg, runCfg)
+					// The consent page restates the run's own decisions: the
+					// rules are matched against the picked sessions, as below.
+					// A --collective push names its sessions, so it never
+					// opens the wizard and asks its own question.
+					audience := func(sessionIDs []string) (push.Audience, error) {
+						picked := runCfg
+						picked.FilterSessionIDs = sessionIDs
+						plan, err := planAutoPublish(ctx, cmd, db, cfg, picked, requireAutoPublishRule, event)
+						if err != nil {
+							return push.Audience{}, err
+						}
+						if !plan.bound() {
+							return push.NewAudience(picked, cfg), nil
+						}
+						readers := push.NewRuleAudience(picked, cfg, savedCollectiveNames(ctx, db, configDirOverride(cmd), plan.sharedWith()))
+						readers.Held = slices.Sorted(maps.Keys(plan.held))
+						return readers, nil
 					}
 					wizardIDs, wizErr := runPushWizard(
 						ctx, db, cfg,
 						wizQuery, runCfg.Selection,
 						push.NewPublishedTurns(storedSessionEntries(ctx, db), pushRedactor),
 						func(sessionIDs []string) (int, error) { return push.CountUnreadParts(ctx, db, sessionIDs) },
-						push.NewLicenseChoice(wizLicenseRun, wizLicenseCfg),
+						audience,
 					)
 					if ask.Interrupted(wizErr) {
 						return stopped(cmd.ErrOrStderr(), wizErr, "nothing was published")
@@ -607,10 +625,6 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// no license, and shares each transcript it sends with its rule's
 				// collectives. The sessions this push would send are matched
 				// here, after every narrowing, so the rules see what is sent.
-				event := schema.AutoPublishEvent(autoPublishEvent)
-				if event != "" && (!requireAutoPublishRule || !event.IsValid()) {
-					return fmt.Errorf("village push: --auto-publish-event requires --require-auto-publish-rule and a supported hook event; nothing was uploaded")
-				}
 				var autoPublish autoPublishPlan
 				var collectiveIDs []schema.VillageUUID
 				var collectiveNames []string
@@ -2425,7 +2439,7 @@ func runPushWizard(
 	selection *push.SessionSelection,
 	turns push.PublishedTurnsFunc,
 	unread push.UnreadPartsFunc,
-	license push.LicenseChoice,
+	audience push.AudienceFunc,
 ) ([]string, error) {
 	wizSessions, err := buildPushWizardSessions(ctx, db, q, selection)
 	if err != nil {
@@ -2437,13 +2451,16 @@ func runPushWizard(
 	}
 
 	finalModel, err := runProgram(ctx, themedModel(cfg, terminalAnswers(), func(th theme.Theme) tea.Model {
-		return push.NewPushWizard(th, wizSessions, turns, license).WithUnreadParts(unread)
+		return push.NewPushWizard(th, wizSessions, turns, audience).WithUnreadParts(unread)
 	}))
 	if err != nil {
 		return nil, fmt.Errorf("push wizard: %w", err)
 	}
 
 	result := termtheme.Unwrap(finalModel).(push.PushWizardModel)
+	if err := result.Err(); err != nil {
+		return nil, err
+	}
 	if !result.Confirmed() {
 		return nil, nil
 	}
@@ -2674,7 +2691,7 @@ func printRedactionReport(w io.Writer, record redactionRecord) {
 	}
 	if record.MissingMetadataCount > 0 {
 		entries = append(entries, redactionRecordEntry("note:",
-			fmt.Sprintf("%d session(s) need database metadata and matching entries - run 'peasant ingest' with the stored source available before upload",
+			fmt.Sprintf("%d session(s) have to be indexed again before you can publish them - run 'peasant harvest' while their transcripts are still on this computer",
 				record.MissingMetadataCount)))
 	}
 	fmt.Fprintln(w, strings.Join(entries, redactionRecordEntrySeparator))

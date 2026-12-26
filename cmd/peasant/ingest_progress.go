@@ -39,6 +39,8 @@ type progressProgram struct {
 	state *ingest.ProgressState
 	anim  *animation.Animation
 	isTTY bool
+	// detailed draws every stage in place of the one bar.
+	detailed bool
 	// cfg names the theme, or leaves it to the terminal.
 	cfg          *config.Config
 	wg           sync.WaitGroup
@@ -227,7 +229,7 @@ func (r *progressProgram) themedModel(ctx context.Context, startedAt time.Time) 
 }
 
 func (r *progressProgram) newModel(ctx context.Context, startedAt time.Time, th theme.Theme) harvestprogress.Model {
-	return harvestprogress.New(harvestprogress.Options{Progress: r.state, Theme: th, Animation: r.anim, StartedAt: startedAt, Cancel: r.cancel, ContextErr: ctx.Err})
+	return harvestprogress.New(harvestprogress.Options{Progress: r.state, Theme: th, Animation: r.anim, StartedAt: startedAt, Cancel: r.cancel, ContextErr: ctx.Err, Detailed: r.detailed})
 }
 
 // Finish publishes the command-owned final outcome. Cancellation alone must not

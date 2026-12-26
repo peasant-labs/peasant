@@ -70,8 +70,8 @@ keeps running after the command returns, and "peasant web stop" stops it.`,
 			// Both modes ask about the port first. In the background the
 			// readiness probe accepts any answer on the port, so an earlier
 			// server that still holds it would be reported as the new one.
-			if addr, served := api.ServedLoopbackAddr(webPort); served {
-				return fmt.Errorf("web start: port %d already answers at %s, so no server was started. %s", webPort, addr, api.PortServedHint(webPort))
+			if _, served := api.ServedLoopbackAddr(webPort); served {
+				return fmt.Errorf("port %d is already in use, so nothing was started.\n%s", webPort, api.PortServedHint(webPort))
 			}
 			// The command a person runs upgrades a behind store, because its
 			// terminal can show the upgrade. The server it then becomes, or
@@ -509,6 +509,7 @@ func stopWebWithDeps(port int, deps webStopDependencies) error {
 	shutdownURL := dashboardBaseURL(port) + defaults.RouteShutdown.String()
 	resp, err := client.Post(shutdownURL, defaults.ContentJSON.String(), nil)
 	shutdownDelivered := false
+	var refused string
 	if err == nil {
 		defer resp.Body.Close()
 		if resp.StatusCode == http.StatusOK {
@@ -516,12 +517,12 @@ func stopWebWithDeps(port int, deps webStopDependencies) error {
 			os.Remove(pidFile)
 			return nil
 		}
-		fmt.Fprintf(os.Stderr, "Unexpected response: %d, falling back to %s\n", resp.StatusCode, terminateActionName)
+		refused = fmt.Sprintf("it answered %d", resp.StatusCode)
 	} else {
 		// An EOF after sending the request means the server accepted the
 		// shutdown request and exited before finishing its HTTP response.
 		shutdownDelivered = errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
-		fmt.Fprintf(os.Stderr, "HTTP shutdown failed: %v, falling back to %s\n", err, terminateActionName)
+		refused = err.Error()
 	}
 
 	// Fallback: read the PID file and stop the process directly. A server
@@ -540,10 +541,13 @@ func stopWebWithDeps(port int, deps webStopDependencies) error {
 			fmt.Println("Peasant web dashboard stopped")
 			return nil
 		}
-		return fmt.Errorf("cannot contact server and no PID file at %s: %w", pidFile, readErr)
+		if _, served := deps.portServed(port); !served {
+			return fmt.Errorf("the dashboard isn't running on port %d, so there is nothing to stop", port)
+		}
+		return fmt.Errorf("the program on port %d did not stop (%s), and peasant has no record of starting it.\nstop that program where it was started", port, refused)
 	}
 	if readErr != nil {
-		return fmt.Errorf("cannot contact server and cannot read its PID file %s: %w", pidFile, readErr)
+		return fmt.Errorf("the dashboard on port %d did not stop (%s), and its PID file could not be read: %w", port, refused, readErr)
 	}
 	pid, parseErr := strconv.Atoi(strings.TrimSpace(string(data)))
 	if parseErr != nil {

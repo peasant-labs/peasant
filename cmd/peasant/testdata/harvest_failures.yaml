@@ -10,11 +10,11 @@ cases:
   - name: a-session-could-not-be-read
     failed: unreadable
     wantError: 1 session(s) failed
-    wantShown: [1     errors, ERROR, the source can't be read]
+    wantShown: ["1 session failed:", claude-code agent-a1, the source can't be read]
   - name: the-disk-filled-up
     failed: disk
     wantError: "1 session(s) failed: the disk is full. free some space, then run 'peasant harvest' again"
-    wantShown: [0     new, 1     errors, ERROR, no space left on device]
+    wantShown: [nothing new was indexed., "1 session failed:", no space left on device]
   - name: there-was-no-room-to-start
     ended: disk
     wantError: "the disk is full. free some space, then run 'peasant harvest' again: mkdir /data/peasant: no space left on device"

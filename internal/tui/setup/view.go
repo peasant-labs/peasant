@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -20,7 +19,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/filelock"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/onboarding"
-	"github.com/peasant-labs/peasant/internal/tui/ingestprogress"
 	"github.com/peasant-labs/peasant/internal/tui/keymap"
 	"github.com/peasant-labs/peasant/internal/tui/kickstart"
 	"github.com/peasant-labs/peasant/internal/tui/kit"
@@ -690,106 +688,28 @@ func (p *Program) importPage(out *page) {
 	out.rail = p.steps()
 	out.left, out.right = []hint{{action: keymap.ActionStop, label: "stop"}}, nil
 	b := &out.body
-	title := fmt.Sprintf("importing %d %s", p.importCount, defaults.SessionWord(p.importCount))
+	title := "importing your sessions"
 	if p.stopping {
 		title = "stopping"
 		out.left = []hint{{action: keymap.ActionStop, label: "leave now"}}
 	}
-	head := p.working() + p.look.strong.Render(title)
-	rows := p.phaseRows()
-	elapsed, left := seconds(p.progress.Elapsed()), ""
-	if remaining, ok := p.progress.Remaining(); ok {
-		left = "about " + seconds(remaining) + " left"
-	}
-	if waiting := p.progress.Waiting(); waiting != "" {
-		left = waiting
-	}
-	var frame []string
+	b.add(p.working() + p.look.strong.Render(title))
+	b.gap()
+	// The picture stays only in a window with room for it, the bar and the
+	// sentence, each with an empty row above.
+	const barRows, gaps = 2, 2
 	if art := p.deps.Animation; art != nil && len(art.Frames) > 0 {
-		frame = art.Frames[p.frame%len(art.Frames)]
-	}
-	// The totals under the phases need two rows, and the picture, the phases and
-	// the totals each need an empty row above them. A window without those rows
-	// has the totals beside the title, and one too short for that has no picture.
-	const totals, gaps = 2, 3
-	room := p.geometry().bodyHeight(0) - 1 - len(rows) - len(frame)
-	beside := len(frame) > 0 && room >= 0 && room < totals+gaps
-	if beside {
-		time := " · " + elapsed + " so far"
-		if left != "" {
-			time += " · " + left
+		frame := art.Frames[p.frame%len(art.Frames)]
+		if p.geometry().bodyHeight(0)-1-len(frame) >= barRows+gaps {
+			for _, row := range frame {
+				b.add(p.look.ink4.Render(ansi.Truncate(row, b.width, "")))
+			}
+			b.wideGap()
 		}
-		head += p.look.ink4.Render(ansi.Truncate(time, max(b.width-ansi.StringWidth(head), 0), "…"))
 	}
-	b.add(head)
-	b.gap()
-	if room >= 0 && len(frame) > 0 {
-		for _, row := range frame {
-			b.add(p.look.ink4.Render(ansi.Truncate(row, b.width, "")))
-		}
-		b.wideGap()
-	}
-	b.lines = append(b.lines, rows...)
-	if beside {
-		return
-	}
-	if left == "" {
-		left = "working it out"
-	}
-	b.gap()
-	b.add(kit.Indent(3) + p.look.ink4.Render("total elapsed ") + p.look.ink.Render(elapsed))
-	b.add(kit.Indent(3) + p.look.ink4.Render("estimate"+kit.Indent(6)) + p.look.ink.Render(ansi.Truncate(left, max(b.width-17, 1), "…")))
-}
-
-func seconds(d time.Duration) string { return d.Round(time.Second).String() }
-
-// phaseRows is one row for each phase of the import, with only what the
-// pipeline reports about it.
-func (p *Program) phaseRows() []line {
-	const nameWidth, countWidth = 13, 11
-	focus, focused := p.progress.FocusedStage()
-	var rows []line
-	for _, phase := range p.progress.Phases() {
-		if !phase.Progress.Started && startsOnlyWhenNeeded(phase.Stage) {
-			continue
-		}
-		rows = append(rows, line{text: p.phaseRow(phase, nameWidth, countWidth), focus: focused && phase.Stage == focus})
-	}
-	return rows
-}
-
-// startsOnlyWhenNeeded names the stages most imports never run. A row for one
-// that will not start would read as work still to come.
-func startsOnlyWhenNeeded(stage ingest.Stage) bool {
-	return stage == ingest.StageRecover || stage == ingest.StageReconcile
-}
-
-func (p *Program) phaseRow(phase ingestprogress.Phase, nameWidth, countWidth int) string {
-	now := phase.Progress
-	style, mark := p.look.ink4, " "
-	switch {
-	case now.HasErr:
-		style, mark = p.look.danger, "✗"
-	case now.Ended:
-		style, mark = p.look.done, "✓"
-	case now.Started:
-		style, mark = p.look.amber, p.workingFrame()
-	}
-	filled, empty := kit.ProgressTrack(now.Done, now.Total, now.Ended)
-	count := ""
-	if now.Total > 0 {
-		count = fmt.Sprintf("%d/%d", now.Done, now.Total)
-	}
-	text := kit.Indent(1) + style.Render(ansi.Truncate(mark, 1, "")) + kit.Indent(1) +
-		style.Render(kit.FitCell(strings.ToLower(phase.Stage.String()), nameWidth)) + kit.Indent(1) +
-		p.look.strong.UnsetBold().Render(filled) + p.look.rule.Render(empty) + kit.Indent(2) + style.Render(kit.FitCell(count, countWidth))
-	if now.Started {
-		text += p.look.ink4.Render(seconds(phase.Elapsed))
-	}
-	if now.BytesTotal > 0 {
-		text += p.look.ink4.Render(kit.Indent(3) + defaults.HumanByteSize(now.BytesDone) + "/" + defaults.HumanByteSize(now.BytesTotal))
-	}
-	return ansi.Truncate(text, p.geometry().content, "")
+	bar, sentence := p.progress.Summary(b.width)
+	b.add(bar)
+	b.add(sentence)
 }
 
 func (p *Program) doneOptions() []option {

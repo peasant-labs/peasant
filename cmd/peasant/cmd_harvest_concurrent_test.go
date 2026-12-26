@@ -126,7 +126,7 @@ func TestConcurrentHarvestsOnOneDataDirRunOneAtATime(t *testing.T) {
 	if a.err != nil || b.err != nil {
 		t.Fatalf("harvests failed: first=%v second=%v\n%s\n%s", a.err, b.err, a.out, b.out)
 	}
-	if !strings.Contains(a.out, "3     active") || !strings.Contains(b.out, "3     unchanged") {
+	if !strings.Contains(a.out, "3 sessions are still being written") || !strings.Contains(b.out, "3 sessions had not changed") {
 		t.Fatalf("want the first run to store the 3 (just-written, so active) sessions and the second to find them unchanged:\n--- first\n%s\n--- second\n%s", a.out, b.out)
 	}
 }

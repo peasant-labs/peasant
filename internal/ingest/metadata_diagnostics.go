@@ -28,16 +28,52 @@ func ReportWriteAdvisory(ctx context.Context, diagnostic DiagnosticEntry) bool {
 	return true
 }
 
-// reportMetadataRefusal retains nonfatal warnings independently from slog,
-// which interactive callers may suppress while rendering progress.
-func (p *Pipeline) reportMetadataRefusal(location string, err error) {
+// newerPeasantRemedy is the remedy of a refusal that only a newer build ends.
+const newerPeasantRemedy = "Upgrade Peasant to a build compatible with the recorded producer/schema version."
+
+// NewerPeasantSessions names the sessions a run did not read again because a
+// newer build saved them. Their stored artifacts were not replaced.
+func NewerPeasantSessions(diagnostics []DiagnosticEntry) []SessionID {
+	var ids []SessionID
+	for _, diagnostic := range diagnostics {
+		if id, ok := newerPeasantSession(diagnostic); ok && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// OtherDiagnostics are the ones NewerPeasantSessions does not stand for.
+func OtherDiagnostics(diagnostics []DiagnosticEntry) []DiagnosticEntry {
+	return slices.DeleteFunc(slices.Clone(diagnostics), func(diagnostic DiagnosticEntry) bool {
+		_, ok := newerPeasantSession(diagnostic)
+		return ok
+	})
+}
+
+func newerPeasantSession(diagnostic DiagnosticEntry) (SessionID, bool) {
+	if diagnostic.Remediation != newerPeasantRemedy {
+		return "", false
+	}
+	id, err := NewSessionID(diagnostic.Location)
+	return id, err == nil
+}
+
+// MetadataRefusal is the entry for managed metadata this build does not read.
+func MetadataRefusal(location string, err error) DiagnosticEntry {
 	remedy := "Restore readable, compatible managed metadata and retry."
 	var schemaErr *UnsupportedMetadataVersionError
 	var adapterErr *AdapterVersionError
 	if errors.As(err, &schemaErr) || errors.As(err, &adapterErr) && adapterErr.Version > 0 {
-		remedy = "Upgrade Peasant to a build compatible with the recorded producer/schema version."
+		remedy = newerPeasantRemedy
 	}
-	diagnostic := DiagnosticEntry{ErrorType: "metadata_refused", Location: location, Message: err.Error(), Remediation: remedy}
+	return DiagnosticEntry{ErrorType: "metadata_refused", Location: location, Message: err.Error(), Remediation: remedy}
+}
+
+// reportMetadataRefusal retains nonfatal warnings independently from slog,
+// which interactive callers may suppress while rendering progress.
+func (p *Pipeline) reportMetadataRefusal(location string, err error) {
+	diagnostic := MetadataRefusal(location, err)
 	p.reportDiagnostic(diagnostic)
 	// Only a literal session identity is associated here; managed paths are
 	// intentionally not parsed to infer ownership.

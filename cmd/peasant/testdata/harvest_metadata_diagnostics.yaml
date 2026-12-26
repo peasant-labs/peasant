@@ -37,6 +37,9 @@ expectedRootKeys: [census_stored, duration, indexCoverage, runLog, sessions, sum
 #                       must name at least one line; one that does not must
 #                       name none.
 #
+#   wantShown         - what the terminal shows after the interactive run.
+#   wantReport        - the interactive run's report, without the log's path.
+#
 # Every refusal here reports ONCE. Two earlier duplicates are gone and stay
 # gone because this corpus names lines rather than counting them:
 #   - the managed-metadata scan and the index selection both refuse the same
@@ -57,6 +60,8 @@ cases:
     wantIndexLog: false
     wantStructuredLog: true
     wantWarningLines: [managed-metadata-file]
+    wantShown: "session 11111111-1111-1111-1111-111111111111 needs a newer peasant to read it again. the saved copy is kept.\nrun `peasant upgrade`, then harvest again."
+    wantReport: "nothing was indexed again."
   - name: forced refusal stays nonfatal and keeps last-good state
     schemaVersion: 999
     reindex: true
@@ -65,6 +70,8 @@ cases:
     wantIndexLog: false
     wantStructuredLog: true
     wantWarningLines: [managed-metadata-file]
+    wantShown: "session 11111111-1111-1111-1111-111111111111 needs a newer peasant to read it again. the saved copy is kept.\nrun `peasant upgrade`, then harvest again."
+    wantReport: "nothing was indexed again."
   # This refusal is reported to the user but logs nothing structured today.
   - name: stored schema refusal stays nonfatal and keeps last-good state
     schemaVersion: 9
@@ -75,6 +82,8 @@ cases:
     wantIndexLog: false
     wantStructuredLog: false
     wantWarningLines: [stored-metadata-row]
+    wantShown: "session 11111111-1111-1111-1111-111111111111 needs a newer peasant to read it again. the saved copy is kept.\nrun `peasant upgrade`, then harvest again."
+    wantReport: "nothing was indexed again."
   # The only case that indexes anything, so the only one whose document carries
   # an index log.
   - name: compatible metadata has no false warning
@@ -82,3 +91,4 @@ cases:
     wantWarning: false
     wantIndexLog: true
     wantStructuredLog: false
+    wantReport: "updated 1 session in TIME.\nsee them with `peasant web start`."

@@ -62,6 +62,7 @@ func buildRootCommand() *cobra.Command {
 	// inside execute(). Those groups get a help-printing RunE below, so the
 	// version alias reaches `peasant web`, `peasant metrics`, and every other
 	// parent exactly like it reaches a leaf command.
+	showAllCommands(rootCmd)
 	makeGroupCommandsRunnable(rootCmd)
 	quietInterruptedQuestions(rootCmd)
 	return rootCmd

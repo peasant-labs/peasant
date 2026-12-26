@@ -10,7 +10,7 @@
 # added to the enum without a Default() binding AND without a row here fails
 # in two independent places (this fixture's count guard, and
 # TestDefault_Bindings' per-action lookup).
-expectedBindingCount: 36
+expectedBindingCount: 37
 bindings:
   - action: quit
     keys: ["q", "ctrl+c"]
@@ -156,3 +156,7 @@ bindings:
     keys: ["c"]
     helpKey: "c"
     helpDesc: "copy the address"
+  - action: details
+    keys: ["d"]
+    helpKey: "d"
+    helpDesc: "details"

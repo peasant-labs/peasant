@@ -1,0 +1,99 @@
+# Who can read what a push publishes, on the consent page at 80x24. "only you"
+# is for a private run that shares with nobody, and for no other.
+#
+# configured is cfg.Push.Visibility, flag is --visibility. rule says an
+# auto-publish rule binds a picked session, and collectives are the names of
+# the collectives it shares with ("" for one this computer has no name for).
+# held is how many of the 3 picked sessions a paused rule keeps out, and
+# published how many are left. Every count of what is published leaves the held
+# ones out, and heldLine says so. With none left, the last page never opens.
+# readers and license are the page's text. The full text behind d has the
+# readers word for word.
+requiredNames:
+  - private-by-default
+  - private-asked-for
+  - public-configured
+  - public-asked-for
+  - a-visibility-this-version-cannot-apply
+  - a-rule-with-one-collective
+  - a-rule-with-two-collectives
+  - a-rule-with-many-collectives
+  - a-rule-with-a-collective-without-a-name
+  - a-rule-with-collectives-without-names
+  - a-rule-without-a-collective
+  - a-rule-over-a-public-setting
+  - a-collective-name-with-an-escape
+  - a-paused-rule-holds-one
+  - a-paused-rule-holds-everything
+cases:
+  - name: private-by-default
+    readers: "only you, until you share it. an update keeps its readers."
+    license: "CC BY 4.0 for a session published for the first time. an update keeps its license."
+  - name: private-asked-for
+    flag: private
+    readers: "only you. a published session this updates becomes private too."
+    license: "CC BY 4.0 for a session published for the first time. an update keeps its license."
+  - name: public-configured
+    configured: public
+    readers: "anyone, for a session published for the first time. an update keeps its readers."
+    license: "CC BY 4.0 for a session published for the first time. an update keeps its license."
+  - name: public-asked-for
+    flag: public
+    readers: "anyone, also for the published sessions this updates."
+    license: "CC BY 4.0 for a session published for the first time. an update keeps its license."
+  # The run publishes it as private, and says so elsewhere.
+  - name: a-visibility-this-version-cannot-apply
+    configured: group
+    readers: "only you, until you share it. an update keeps its readers."
+    license: "CC BY 4.0 for a session published for the first time. an update keeps its license."
+  - name: a-rule-with-one-collective
+    rule: true
+    collectives: ["Seed Keepers"]
+    readers: "you and the members of Seed Keepers, or anyone if it is a public collective. an update keeps its other readers."
+    license: "none, because an auto-publish rule applies. an update keeps its license."
+  - name: a-rule-with-two-collectives
+    rule: true
+    collectives: ["Seed Keepers", "Barley Study"]
+    readers: "you and the members of Seed Keepers and Barley Study, or anyone if one is a public collective. an update keeps its other readers."
+    license: "none, because an auto-publish rule applies. an update keeps its license."
+  - name: a-rule-with-many-collectives
+    rule: true
+    collectives: ["Seed Keepers", "Barley Study", "Night Shift", ""]
+    readers: "you and the members of Seed Keepers, Barley Study and 2 more collectives, or anyone if one is a public collective. an update keeps its other readers."
+    license: "none, because an auto-publish rule applies. an update keeps its license."
+  - name: a-rule-with-a-collective-without-a-name
+    rule: true
+    collectives: [""]
+    readers: "you and the members of your auto-publish rule's collective, or anyone if it is a public collective. an update keeps its other readers."
+    license: "none, because an auto-publish rule applies. an update keeps its license."
+  - name: a-rule-with-collectives-without-names
+    rule: true
+    collectives: ["", ""]
+    readers: "you and the members of your auto-publish rules' 2 collectives, or anyone if one is a public collective. an update keeps its other readers."
+    license: "none, because an auto-publish rule applies. an update keeps its license."
+  - name: a-rule-without-a-collective
+    rule: true
+    readers: "only you, until you share it. an update keeps its readers."
+    license: "none, because an auto-publish rule applies. an update keeps its license."
+  - name: a-rule-over-a-public-setting
+    configured: public
+    rule: true
+    readers: "only you, until you share it. an update keeps its readers."
+    license: "none, because an auto-publish rule applies. an update keeps its license."
+  - name: a-collective-name-with-an-escape
+    rule: true
+    collectives: ["Seed\e[2J\nKeepers"]
+    readers: "you and the members of Seed Keepers, or anyone if it is a public collective. an update keeps its other readers."
+    license: "none, because an auto-publish rule applies. an update keeps its license."
+  - name: a-paused-rule-holds-one
+    rule: true
+    collectives: ["Seed Keepers"]
+    held: 1
+    published: 2
+    heldLine: "1 session held by a paused auto-publish rule, not published."
+    readers: "you and the members of Seed Keepers, or anyone if it is a public collective. an update keeps its other readers."
+    license: "none, because an auto-publish rule applies. an update keeps its license."
+  - name: a-paused-rule-holds-everything
+    rule: true
+    held: 3
+    heldLine: "3 sessions held by a paused auto-publish rule, not published. there is nothing else to publish."

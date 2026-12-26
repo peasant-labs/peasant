@@ -39,8 +39,7 @@ type piLocatorFixture struct {
 // piLocatorMiss is the exact wording a Pi miss renders: one searched row and the
 // one-clause summary an `open` line carries.
 type piLocatorMiss struct {
-	Line   string `yaml:"line"`
-	Clause string `yaml:"clause"`
+	Line string `yaml:"line"`
 }
 
 // piLocatorGap declares one difference a located build can still have from a
@@ -119,7 +118,7 @@ func loadPiLocatorFixture(t *testing.T) piLocatorFixture {
 	if fixture.AncestorProbe != "absent" {
 		t.Fatalf("ancestorProbe = %q; Pi records no parent it can derive a location for, so the one declared probe is absent", fixture.AncestorProbe)
 	}
-	if fixture.Miss.Line == "" || fixture.Miss.Clause == "" {
+	if fixture.Miss.Line == "" {
 		t.Fatal("the fixture states no miss line or clause; a Pi miss must be pinned by its exact words")
 	}
 	if len(fixture.KnownGaps) == 0 {
@@ -287,7 +286,7 @@ func runPiLocatorLookup(t *testing.T, mfs *testutil.MemFS, tree string, miss piL
 	}
 
 	// The exact words the user sees: one searched row naming pi and the
-	// limitation, and the one-clause summary enough for a one-line renderer.
+	// limitation.
 	scopeErr := &ingest.SessionScopeError{
 		Misses:  []ingest.ScopeMiss{{ID: id, Reason: ingest.MissNotFound, Searched: lookup.Searched}},
 		Command: "harvest",
@@ -299,9 +298,6 @@ func runPiLocatorLookup(t *testing.T, mfs *testutil.MemFS, tree string, miss piL
 	}
 	if got, want := piLocatorSearchedRow(block, string(ingest.HarnessPi)), normalizedWords(string(ingest.HarnessPi)+" "+miss.Line); got != want {
 		t.Errorf("miss block searched row = %q, want %q", got, want)
-	}
-	if reason := scopeErr.Reason(); strings.Count(reason, miss.Clause) != 1 {
-		t.Errorf("miss reason %q does not carry the clause %q exactly once", reason, miss.Clause)
 	}
 }
 

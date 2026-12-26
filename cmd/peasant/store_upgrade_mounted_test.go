@@ -17,8 +17,8 @@ import (
 	"github.com/peasant-labs/peasant/internal/store"
 )
 
-// harvestRendererHeader is the first line the mounted harvest renderer draws.
-const harvestRendererHeader = "local import progress"
+// harvestRendererHeader is on the first screen the mounted harvest renderer draws.
+const harvestRendererHeader = "looking for sessions"
 
 // TestOpenRunStoreWithMountedRendererWritesNothing pins the guard that keeps a
 // schema-upgrade plan, prompt or progress line off a terminal a renderer owns:

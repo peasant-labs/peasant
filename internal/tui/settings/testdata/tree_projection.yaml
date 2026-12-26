@@ -6,7 +6,7 @@ expectedSessionCount: 4
 expectedCaseCount: 14
 expectedAnchorMutationProbeCount: 1
 expectedDuplicateAnchorProbeCount: 1
-width: 128
+width: 134
 height: 28
 savedSelection:
   mode: selected
@@ -75,7 +75,7 @@ cases:
   - name: harness-projection-preserves-a-visible-canonical-cursor-and-offset
     keys: [down, down, f]
     anchorMutationProbe: true
-    height: 10
+    height: 9
     expectPane: left
     expectCursorID: cc-1
     expectPreviewID: cc-1
@@ -183,7 +183,7 @@ cases:
     checkHiddenSelected: true
     expectHiddenSelected: 0
     wantViewContains: ["search:"]
-    wantViewMissing: ["/: search"]
+    wantViewMissing: ["/ search"]
 
   - name: preview-focus-keeps-active-filter-and-clear-return-path-visible
     keys: ["/", i, n, g, e, s, t, enter, ctrl+l]
@@ -197,7 +197,7 @@ cases:
     wantVisibleRows: [ingest pipeline refactor]
     wantMissingRows: [commit detector fix, share bridge scan, governance audit trigger]
     wantViewContains: ["search: ingest"]
-    wantViewMissing: ["/: search", "esc: clear filter", "preview focused", "returns to tree"]
+    wantViewMissing: ["/ search", "esc clear filter", "preview focused", "returns to tree"]
 
   - name: returning-to-tree-restores-current-scope-search-dispatch
     keys: [ctrl+l, ctrl+h, "/"]
@@ -206,7 +206,7 @@ cases:
     expectSelected: [oc-1]
     checkHiddenSelected: true
     expectHiddenSelected: 0
-    wantViewContains: ["search: ▏", "backspace: delete", "enter: keep filter", "esc: clear filter"]
+    wantViewContains: ["search: ▏", "backspace delete", "enter keep filter", "esc clear filter"]
 
   - name: ctrl-h-terminal-backspace-deletes-while-tree-search-has-focus
     keys: ["/", s, h, a, ctrl+h, enter]

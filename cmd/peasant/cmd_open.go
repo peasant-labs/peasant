@@ -26,8 +26,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// openStep names the step of `peasant open` that failed, so the one failure
-// line says where the command stopped.
+// openStep says what a failed step of `peasant open` means for the person, so
+// the one failure line opens with what happened. A session that was not found
+// says it all in its reason.
 type openStep string
 
 // openCommandName is the command name `peasant open` registers. Internal
@@ -35,11 +36,11 @@ type openStep string
 const openCommandName = "open"
 
 const (
-	openStepSession        openStep = "session check"
-	openStepHarvest        openStep = "harvest"
-	openStepLookup         openStep = "session lookup"
-	openStepDashboardStart openStep = "dashboard start"
-	openStepDashboardCheck openStep = "dashboard check"
+	openStepSession        openStep = ""
+	openStepHarvest        openStep = "the session couldn't be indexed"
+	openStepLookup         openStep = "the session couldn't be opened"
+	openStepDashboardStart openStep = "the dashboard didn't start"
+	openStepDashboardCheck openStep = "the dashboard can't show the session"
 )
 
 // publishState is the publication state the first output line reports. It is
@@ -60,7 +61,11 @@ type openFailure struct {
 }
 
 func (f *openFailure) line() string {
-	return oneLine(fmt.Sprintf("peasant: %s failed: %s; fix: %s", f.step, strings.TrimRight(f.reason, ". "), f.fix))
+	what := strings.TrimRight(f.reason, ". ")
+	if f.step != openStepSession {
+		what = string(f.step) + ": " + what
+	}
+	return oneLine(fmt.Sprintf("peasant: %s. %s", what, f.fix))
 }
 
 // openFailedError carries a failure to main as a non-zero exit. The command has
@@ -139,11 +144,10 @@ func buildOpenCommand(deps openDependencies) *cobra.Command {
 			"The state reads \"published\" when the store holds a publication receipt for the session. " +
 			"open opens the browser itself, so a caller must not open the address again.\n\n" +
 			"A failed step prints one line on stderr and exits 1:\n\n" +
-			"  peasant: <step> failed: <reason>; fix: <action>\n\n" +
-			"The steps are \"session check\", \"harvest\", \"session lookup\", \"dashboard start\" and \"dashboard check\". " +
+			"  peasant: <what happened>. <what to do>\n\n" +
 			"open never opens the dashboard root in place of the session.\n\n" +
 			"open never asks a question. When the local store needs an upgrade that peasant asks about first, " +
-			"the harvest step fails and names `peasant migrate --schema-only`, and nothing is changed.\n\n" +
+			"open stops and names `peasant migrate --schema-only`, and nothing is changed.\n\n" +
 			"Ctrl-C (SIGINT) or SIGTERM cancels open: the step it interrupts, including the wait for a dashboard open started, " +
 			"fails with a reason that says it was canceled, not timed out. A dashboard open started keeps running in the background " +
 			"with its PID file, so `peasant web stop` can stop it.\n\n" +
@@ -284,7 +288,7 @@ func runOpen(cmd *cobra.Command, deps openDependencies, named *string, port int,
 		// open passes both through instead of quoting only the first line.
 		var scopeErr *ingest.SessionScopeError
 		if errors.As(err, &scopeErr) {
-			return nil, warning, &openFailure{step: openStepHarvest, reason: scopeErr.Reason(), fix: scopeErr.FixLine()}
+			return nil, warning, &openFailure{step: openStepSession, reason: scopeErr.Reason(), fix: scopeErr.FixLine()}
 		}
 		return nil, warning, &openFailure{
 			step:   openStepHarvest,
@@ -430,7 +434,7 @@ func lookupOpenSession(cmd *cobra.Command, id ingest.SessionID, noRelated bool) 
 	if row == nil {
 		return openedSession{}, &openFailure{
 			step:   openStepLookup,
-			reason: fmt.Sprintf("session %s is not recorded, and no configured source holds a transcript with that id", id),
+			reason: fmt.Sprintf("session %s is not indexed, and no configured source holds a transcript with that id", id),
 			fix: fmt.Sprintf("check the id with `%s`, or enable the harness that recorded it with `%s`",
 				peasantCommand(cmd, "sessions", "list"), peasantCommand(cmd, "kickstart")),
 		}
@@ -439,8 +443,8 @@ func lookupOpenSession(cmd *cobra.Command, id ingest.SessionID, noRelated bool) 
 	if err != nil {
 		return openedSession{}, &openFailure{
 			step:   openStepLookup,
-			reason: fmt.Sprintf("session %s is recorded without a valid project: %s", id, firstErrorLine(err)),
-			fix:    fmt.Sprintf("record it again with `%s`", openHarvestCommand(cmd, id, noRelated)),
+			reason: fmt.Sprintf("session %s is indexed without a valid project: %s", id, firstErrorLine(err)),
+			fix:    fmt.Sprintf("index it again with `%s`", openHarvestCommand(cmd, id, noRelated)),
 		}
 	}
 	published, err := db.HasPublication(ctx, string(id))

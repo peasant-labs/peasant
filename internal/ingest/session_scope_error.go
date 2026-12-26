@@ -128,15 +128,14 @@ func (e *SessionScopeError) Error() string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// Reason returns ONE line for the one-line renderers (`open`): the headline
-// followed, when any miss is not-found, by the searched clause. It carries no
-// label, no "fix:", and no trailing period.
-func (e *SessionScopeError) Reason() string {
-	reason := e.headline()
-	if e.anyNotFound() {
-		reason += "; " + e.searchedClause()
-	}
-	return reason
+// Reason returns ONE line for the one-line renderers (`open`): the headline. It
+// carries no label, no "fix:", and no trailing period. Where the lookup searched
+// is detail, so only the block has it.
+func (e *SessionScopeError) Reason() string { return e.headline() }
+
+// Short is what a person reads on a terminal: what happened, then what to do.
+func (e *SessionScopeError) Short() string {
+	return fmt.Sprintf("peasant: %s\n  %s", e.headline(), e.FixLine())
 }
 
 // FixLine returns the fix clause only, with no "fix:" label. Every command it
@@ -196,13 +195,13 @@ func (e *SessionScopeError) headline() string {
 	case 0:
 		return "a scope error was raised without a miss, so it cannot say which session was refused"
 	case 1:
-		return "session " + e.missClause(e.Misses[0]) + ", so nothing was recorded"
+		return "session " + e.missClause(e.Misses[0]) + ", so nothing was indexed"
 	}
 	clauses := make([]string, 0, len(e.Misses))
 	for _, miss := range e.Misses {
 		clauses = append(clauses, e.missClause(miss))
 	}
-	return fmt.Sprintf("%d sessions could not be used, so nothing was recorded (%s)",
+	return fmt.Sprintf("%d sessions could not be used, so nothing was indexed (%s)",
 		len(e.Misses), strings.Join(clauses, "; "))
 }
 
@@ -217,7 +216,7 @@ func (e *SessionScopeError) missClause(miss ScopeMiss) string {
 		}
 		return id + " was not found"
 	case MissHarnessFiltered:
-		return fmt.Sprintf("%s is recorded under %s, which --harness excludes", id, miss.StoredHarness)
+		return fmt.Sprintf("%s belongs to %s, which --harness excludes", id, miss.StoredHarness)
 	case MissSinceFiltered:
 		return id + " was found but --since excludes it"
 	default:
@@ -278,7 +277,7 @@ func (e *SessionScopeError) whyText(miss ScopeMiss) string {
 		}
 		return storeClause + ", and no harness that can search by id has a file or row with it"
 	case MissHarnessFiltered:
-		return fmt.Sprintf("this session is recorded under %s, which --harness excludes", miss.StoredHarness)
+		return fmt.Sprintf("this session belongs to %s, which --harness excludes", miss.StoredHarness)
 	case MissSinceFiltered:
 		return "the session was found, but --since excludes it"
 	default:
@@ -330,64 +329,6 @@ func (e *SessionScopeError) searchedLines() []searchedLine {
 		joined = append(joined, line)
 	}
 	return joined
-}
-
-// searchedClause is the one-clause summary of the same values the searched
-// block renders, grouped by what the search could do.
-func (e *SessionScopeError) searchedClause() string {
-	var searchedNames []string
-	if name := storeClauseName(e.Store); name != "" {
-		searchedNames = append(searchedNames, name)
-	}
-	var unsupported, disabled, failed, unstated []string
-	for _, searched := range e.uniqueSearched() {
-		name := string(searched.Harness)
-		switch searched.Method {
-		case SearchStoredPath, SearchNamePattern:
-			searchedNames = appendUniqueString(searchedNames, name)
-		case SearchSQLiteRow:
-			searchedNames = appendUniqueString(searchedNames, name+" (SQLite)")
-		case SearchUnsupported:
-			label := name
-			if searched.Reason == IDOnlyInFileBody {
-				label += " (legacy JSON)"
-			}
-			unsupported = appendUniqueString(unsupported, label)
-		case SearchHarnessDisabled:
-			disabled = appendUniqueString(disabled, name)
-		case SearchFailed:
-			failed = appendUniqueString(failed, fmt.Sprintf("%s (%s)", name, firstLineOr(searched.Detail, "no error detail")))
-		default:
-			unstated = appendUniqueString(unstated, name)
-		}
-	}
-
-	parts := make([]string, 0, 6)
-	if len(searchedNames) > 0 {
-		parts = append(parts, "searched "+strings.Join(searchedNames, ", "))
-	}
-	if !e.Store.IsValid() {
-		// A value this build does not know says nothing about the store. It is
-		// never listed as a harness that searched, because that would claim a
-		// search that may not have run.
-		parts = append(parts, "store state unstated")
-	}
-	if len(unsupported) > 0 {
-		parts = append(parts, "cannot search by id: "+strings.Join(unsupported, ", "))
-	}
-	if len(disabled) > 0 {
-		parts = append(parts, "not enabled: "+strings.Join(disabled, ", "))
-	}
-	if len(failed) > 0 {
-		parts = append(parts, "lookup failed: "+strings.Join(failed, ", "))
-	}
-	if len(unstated) > 0 {
-		parts = append(parts, "search state unstated: "+strings.Join(unstated, ", "))
-	}
-	if len(parts) == 0 {
-		return "no source state was recorded"
-	}
-	return strings.Join(parts, "; ")
 }
 
 // lookupFailedFix is the self-contained fix a failed lookup needs: `open`

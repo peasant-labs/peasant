@@ -10,13 +10,13 @@ expectedCaseCount: 4
 cases:
   - name: list-page-scope
     available: [up, down, confirm, back, help]
-    wantPlainText: "↑/k: up  ↓/j: down  enter: confirm  esc: back  ?: help"
+    wantPlainText: "↑/k up   ↓/j down   enter confirm   esc back   ? help"
   - name: form-page-scope
     available: [next-field, prev-field, save, quit]
-    wantPlainText: "tab: next field  shift+tab: prev field  ctrl+s: save  q: quit"
+    wantPlainText: "tab next field   shift+tab prev field   ctrl+s save   q quit"
   - name: tree-global-search
     available: [search, clear-filter]
-    wantPlainText: "/: search  esc: clear filter"
+    wantPlainText: "/ search   esc clear filter"
   - name: empty-availability-renders-empty
     available: []
     wantPlainText: ""

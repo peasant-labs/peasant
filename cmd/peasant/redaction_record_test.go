@@ -472,7 +472,7 @@ func TestRedactionRecord_DescribesTheOutwardPushNotTheMetadataOnDisk(t *testing.
 				"matched patterns replaced")
 			if testCase.ExpectMissingMetadata > 0 {
 				assertRedactionRecordEntry(t, rendered, "note:",
-					fmt.Sprintf("%d session(s) need database metadata and matching entries", testCase.ExpectMissingMetadata))
+					fmt.Sprintf("%d session(s) have to be indexed again", testCase.ExpectMissingMetadata))
 			}
 			// The stored level must not appear anywhere in the rendered record. This
 			// needle is not empty, is not derived from production code, and is a

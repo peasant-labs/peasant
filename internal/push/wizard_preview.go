@@ -131,7 +131,7 @@ const (
 	// previewNeedsIngestNote sits ABOVE the available transcript rather than
 	// replacing it: it states what publication still needs, and never claims the
 	// stored content cannot be shown.
-	previewNeedsIngestNote = "publication needs database metadata and matching entries.\n\nrun peasant ingest with the stored source available, then retry. nothing has been uploaded."
+	previewNeedsIngestNote = "peasant has to index this session again before you can publish it.\n\nrun `peasant harvest` while its transcript is still on this computer, then try again. nothing has been uploaded."
 )
 
 // wizardPreview is the split's right pane: for the highlighted session, a short

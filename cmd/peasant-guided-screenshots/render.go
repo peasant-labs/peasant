@@ -645,9 +645,12 @@ func renderPushCapture(fixture pushFixture, capture pushCaptureFixture) (string,
 	if err != nil {
 		return "", fmt.Errorf("render push capture %q: %w", capture.Name, err)
 	}
-	// A representative license so the consent screen shows the license line the
-	// real wizard renders; CC BY matches the wizard render goldens.
-	model := push.NewPushWizard(captureThemeValue(capture.Theme), pushWizardSessions(fixture), turns, push.LicenseChoice{License: config.LicenseCCBY}).
+	// A representative private run and license, so the consent screen shows the
+	// lines the real wizard renders; CC BY matches the wizard render goldens.
+	audience := func([]string) (push.Audience, error) {
+		return push.Audience{Visibility: config.VisibilityPrivate, License: push.LicenseChoice{License: config.LicenseCCBY}}, nil
+	}
+	model := push.NewPushWizard(captureThemeValue(capture.Theme), pushWizardSessions(fixture), turns, audience).
 		WithUnreadParts(pushUnreadParts(fixture))
 	current := sendPushMessage(model, tea.WindowSizeMsg{Width: capture.Width, Height: capture.Height})
 	switch capture.State {
@@ -663,6 +666,9 @@ func renderPushCapture(fixture pushFixture, capture pushCaptureFixture) (string,
 		current = sendPushMessage(current, tea.KeyPressMsg{Code: tea.KeyDown})
 	case pushStateConsent:
 		current = sendPushMessage(acceptPushStart(current), tea.KeyPressMsg{Code: tea.KeyEnter})
+	case pushStateConsentDetails:
+		current = sendPushMessage(acceptPushStart(current), tea.KeyPressMsg{Code: tea.KeyEnter})
+		current = sendPushMessage(current, tea.KeyPressMsg{Code: 'd', Text: "d"})
 	case pushStateReceipt:
 		current = sendPushMessage(acceptPushStart(current), tea.KeyPressMsg{Code: tea.KeyEnter})
 		current = sendPushMessage(current, tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -675,10 +681,8 @@ func renderPushCapture(fixture pushFixture, capture pushCaptureFixture) (string,
 }
 
 // acceptPushStart answers the opening prompt with yes, which opens the
-// selection tree. The prompt opens on "no", so the left key moves onto "yes"
-// before the answer.
+// selection tree. The prompt opens on "yes".
 func acceptPushStart(model push.PushWizardModel) push.PushWizardModel {
-	model = sendPushMessage(model, tea.KeyPressMsg{Code: tea.KeyLeft})
 	return sendPushMessage(model, tea.KeyPressMsg{Code: tea.KeyEnter})
 }
 
