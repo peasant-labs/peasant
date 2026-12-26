@@ -8,7 +8,6 @@ import { Button, FeedbackPanel, PublishStateLabel } from '@/lib/ft-ui';
 import { SkeletonList } from '@/lib/skeleton';
 import { RootSessionList } from '@/components/home/RootSessionList';
 import { NotFoundState } from '@/components/NotFoundState';
-import { AutoPublishTip } from '@/components/home/AutoPublishTip';
 import { SearchField } from '@/components/SearchField';
 import { ChoiceMenu, type ChoiceGroup, type ChoiceItem } from '@/components/ChoiceMenu';
 import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSection';
@@ -288,7 +287,6 @@ function HomeView() {
       <h1 className="iu-page-title page-title">sessions</h1>
       <Link className="btn btn-secondary btn-sm" href={SHARE_CHOOSE_ROUTE}>{SHARE_CHOOSE_LABEL}</Link>
     </header>
-    <AutoPublishTip />
     {home.error != null && <div className="flex flex-col items-start gap-3">
       <FeedbackPanel variant="error">{home.fault ? <FaultText fault={home.fault} /> : <ServerText>{discoveryErrorMessage(home.error)}</ServerText>}</FeedbackPanel>
       <Button variant="secondary" size="sm" onClick={() => home.retry()}>retry the session list</Button>

@@ -34,6 +34,7 @@ interface Case {
   readers?: string[];
   public?: boolean[];
   afterwards?: string;
+  noAutomatic?: boolean;
   refusal?: { status: number; error: string };
   retry?: { status: number; error: string };
   failure?: string;
@@ -196,6 +197,8 @@ describe('the publish step', () => {
     if (entry.afterwards) await waitFor(() => expect(within(region()!).getByText(entry.afterwards!)).toBeInTheDocument());
     else if (!entry.readers) await waitFor(() => expect(region()).toBeNull());
     await waitFor(() => expect([...region()?.querySelectorAll('li') ?? []].map((row) => `${row.querySelector('.share-send-title')!.textContent}: ${row.querySelector('.share-send-note')!.textContent}`)).toEqual(entry.readers ?? []));
+    // One quiet way to automatic publishing, and only once something is online.
+    expect(screen.queryAllByRole('link', { name: PushStepLabels.SetUpAutomatic }).map((link) => link.getAttribute('href'))).toEqual(entry.noAutomatic ? [] : ['/settings?section=automatic-publishing']);
     expect(rows.flatMap((row) => [...row.querySelectorAll('.share-send-note')].map((note) => note.textContent))).toEqual(entry.notes ?? []);
     if (entry.links) expect(within(rows[0]).getByRole('link')).toHaveAttribute('href', entry.links[0]);
     // The push is over: no collective can be ticked, and only a failed session leaves anything to do.

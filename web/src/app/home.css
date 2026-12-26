@@ -1,5 +1,5 @@
-/* Home (.home-*): the page head, the auto-publish tip, the controls on the
-   table's header (search, filters, browse by), the session table's cells and
+/* Home (.home-*): the page head, the controls on the
+   table's header (search, filters, view), the session table's cells and
    its pager. Layout only: the controls, menus, table and pager are fairtrade's
    (.btn, .menu-*, .tbl, .pgn). Fairtrade tokens only, radius 0. */
 
@@ -22,40 +22,10 @@
   }
 }
 
-/* the auto-publish tip: one line on a wide screen, the dismiss button at its
-   end. The button's glyph sits as far in from the right edge as the lead icon
-   sits from the left, and both centre on the first line of the copy. */
-.home-tip {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-3);
-  border: var(--bd-strong);
-  background: var(--surface);
-  padding: var(--sp-3) var(--sp-4);
-  color: var(--ink-2);
-}
-.home-tip-icon {
-  width: var(--ic-md);
-  height: var(--ic-md);
-  margin-block: calc((var(--fs-body) * var(--lh-body) - var(--ic-md)) / 2);
-  color: var(--amber);
-  flex: none;
-}
-.home-tip-copy { margin: 0; flex: 1 1 auto; min-width: 0; max-width: none; font-size: var(--fs-body); line-height: var(--lh-body); }
-.home-tip-dismiss {
-  flex: none;
-  margin-left: auto;
-  margin-block: calc((var(--fs-body) * var(--lh-body) - var(--control-h-sm)) / 2);
-}
-.home-tip-dismiss .lucide { width: var(--ic-md); height: var(--ic-md); }
-
 /* the board: the controls on the table's header, then the table and its pager */
 .home-board { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
 .home-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
 .home-toolbar-menus { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-left: auto; }
-@media (pointer: coarse) {
-  .home-tip-dismiss { min-width: var(--target-comfortable); min-height: var(--target-comfortable); }
-}
 
 /* the session list: the shared table owns the table, its group headers, its
    pager, and its pickers. This file styles only the host's cell content. */

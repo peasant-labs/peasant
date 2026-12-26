@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AutoPublishTipLabels } from '@/components/home/AutoPublishTip';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -781,36 +780,6 @@ it('puts the search box one key away, and leaves the key alone while typing', as
   fireEvent.change(search, { target: { value: 'ledger' } });
   expect(search.closest('label')!.querySelector('kbd')).toBeNull();
 });
-
-const tipRoot = requireRecord(parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/app/testdata/root-auto-publish-tip.yaml'), 'utf8'), 'root automatic publishing tip'), 'root automatic publishing tip');
-requireExactRequiredFields(tipRoot, ['requiredNames', 'cases'], 'root automatic publishing tip');
-const requiredTipNames = ['home-guidance-can-be-dismissed-without-changing-the-transcript-exit'];
-if (!Array.isArray(tipRoot.requiredNames) || [...tipRoot.requiredNames].sort().join() !== requiredTipNames.sort().join() || !Array.isArray(tipRoot.cases)) throw new Error('automatic publishing tip fixture requires its named mounted case');
-const tipCases = tipRoot.cases.map((row) => requireRecord(row, 'root automatic publishing tip case'));
-requireUniqueNames(tipCases, 'root automatic publishing tip cases');
-if (tipCases.map((row) => row.name).sort().join() !== requiredTipNames.sort().join()) throw new Error('automatic publishing tip cases differ from the required names');
-for (const row of tipCases) {
-  requireExactRequiredFields(row, ['name', 'session', 'copy', 'settings', 'dismiss'], 'root automatic publishing tip case');
-  const spec = requireRecord(row.session, 'automatic publishing tip session') as unknown as SessionSpec;
-  it(String(row.name), async () => {
-    const requests = serve([spec]);
-    render(<HomePage />);
-    const list = await screen.findByRole('region', { name: 'sessions' });
-    const tip = screen.getByRole('complementary', { name: AutoPublishTipLabels.Tip });
-    expect(tip.textContent?.replace(/\s+/g, ' ').trim()).toBe(row.copy);
-    // It is set up in the settings: the tip opens them here and teaches no command.
-    const settings = within(tip).getByRole('link', { name: String(row.settings) });
-    expect(settings).toHaveAttribute('href', '/settings?section=automatic-publishing');
-    expect(settings).not.toHaveAttribute('target');
-    expect(tip.querySelector('code')).toBeNull();
-    const exit = await within(list).findByRole('link', { name: spec.id });
-    expect(exit).toHaveAttribute('href', `/projects/${PROJECTS[spec.project].hash}/${spec.id}`);
-    fireEvent.click(within(tip).getByRole('button', { name: String(row.dismiss) }));
-    expect(screen.queryByRole('complementary', { name: AutoPublishTipLabels.Tip })).not.toBeInTheDocument();
-    expect(exit).toHaveAttribute('href', `/projects/${PROJECTS[spec.project].hash}/${spec.id}`);
-    expect(requests.every((url) => !url.pathname.startsWith('/api/v1/settings'))).toBe(true);
-  });
-}
 
 interface AudienceRefreshCase {
   name: string;

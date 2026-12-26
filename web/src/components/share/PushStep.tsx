@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, Clock, ExternalLink, LoaderCircle, Globe, Info, LockKeyhole, Minus, RotateCcw, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Clock, ExternalLink, LoaderCircle, Globe, Info, LockKeyhole, Minus, RotateCcw, ShieldCheck, Zap } from 'lucide-react';
+import Link from 'next/link';
 import type { SyncPushResponse } from '@peasant-labs/schema';
 import { Button, Checkbox, ProviderIcon } from '@/lib/ft-ui';
 import { runPush } from '@/lib/share/push';
@@ -16,6 +17,7 @@ import type { ShareSession } from '@/lib/share/types';
 import { DEFAULT_REDACTION_LEVEL, type SelectableRedactionLevel } from '@/lib/share/redactions';
 import { useVillageSignIn } from '@/lib/kickstart/useVillageSignIn';
 import { collectiveNames, collectiveNote } from '@/components/session-detail/v2/publish/publishModel';
+import { settingsSectionHref } from '@/lib/settings/catalog';
 import { SETUP_COPY } from '@/lib/setup/copy';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
 import { useReaders, type ReadersRead } from '@/components/share/useReaders';
@@ -40,6 +42,7 @@ export const PushStepLabels = Object.freeze({
   StopWaiting: 'stop waiting',
   OpenOnline: 'open peasant online',
   Sessions: 'your sessions',
+  SetUpAutomatic: 'set up automatic publishing',
   /** Who can read what is sent, before and after the push. */
   Readers: /^who can read/,
   Slow: /you can leave this page/,
@@ -257,6 +260,12 @@ export function PushStep({
       </section>
 
       {answered && <ReadersNow read={readersRead} total={selected.length} members={members} />}
+      {answer && answer.new + answer.updated > 0 && (
+        <p className="share-send-fact">
+          <Zap aria-hidden="true" />
+          <span>new sessions can be sent when you git push, with secrets hidden. <Link href={settingsSectionHref('automatic-publishing')} className="docs-link-inline">{PushStepLabels.SetUpAutomatic}</Link></span>
+        </p>
+      )}
       {!answered && <section className="share-send-who" aria-labelledby="share-send-who">
         <h2 id="share-send-who">who can read {selected.length === 1 ? 'it' : 'them'}</h2>
         {useMock && <p className="share-send-fact">these are example sessions, so nothing can be published.</p>}
