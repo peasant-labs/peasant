@@ -1,0 +1,19 @@
+# What a list shows of a session's first message.
+required_names:
+  - a short message
+  - exactly as long as a list shows
+  - cut in the middle of a word
+  - cut at the end of a word
+  - one word longer than the line
+  - no spaces at all
+  - an emoji before the cut
+  - empty
+cases:
+  - {name: a short message, message: fix the login redirect, preview: fix the login redirect}
+  - {name: exactly as long as a list shows, message: forty letters fit here without any cut 1, preview: forty letters fit here without any cut 1}
+  - {name: cut in the middle of a word, message: "why does the export take four minutes now, it used to take ten seconds", preview: why does the export take four minutes…}
+  - {name: cut at the end of a word, message: this line ends a word at thirty and nine more words follow, preview: this line ends a word at thirty and…}
+  - {name: one word longer than the line, message: see internal/store/testdata/list_preview.yaml for it, preview: see internal/store/testdata/list_previe…}
+  - {name: no spaces at all, message: ああああああああああああああああああああああああああああああああああああああああああああああ, preview: あああああああああああああああああああああああああああああああああああああああ…}
+  - {name: an emoji before the cut, message: "ship it 🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢", preview: "ship it 🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢🚢…"}
+  - {name: empty, message: "", preview: ""}

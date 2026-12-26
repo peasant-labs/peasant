@@ -35,8 +35,9 @@ const TITLE_LENGTH = 80;
 /** A person at this computer wrote it. Every one of them is the reader. */
 const writtenHere = (row: AnnotationSummary) => row.annotatorKind === AnnotatorKind.Human;
 
+/** A link writes this name into the note, so the mark of a shortened first message stays out of it. */
 function sessionTitle(session: SessionSummary): string {
-  return cleanSessionTitle(session.preview ?? '').slice(0, TITLE_LENGTH) || `session ${session.id.slice(0, 8)}`;
+  return cleanSessionTitle(session.preview ?? '').replace(/…$/, '').slice(0, TITLE_LENGTH) || `session ${session.id.slice(0, 8)}`;
 }
 
 function hrefOf(session: SessionSummary, turn?: number): string | null {

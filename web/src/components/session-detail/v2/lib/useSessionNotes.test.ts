@@ -19,7 +19,10 @@ interface NotesCase {
   calls?: string[];
   fails?: boolean;
   linkedFrom?: Record<string, string[]>;
+  /** The entry of the other session the transcript search finds. */
+  hit?: number;
   found?: string[];
+  foundTitles?: string[];
 }
 
 const FIXTURE = 'src/components/session-detail/v2/lib/testdata/session_notes.yaml';
@@ -58,8 +61,10 @@ describe('useSessionNotes', () => {
         calls.push(`DELETE ${id}`);
         return id === row.refuseDelete ? new Response('no', { status: 500 }) : new Response(null, { status: 204 });
       }
-      if (url.pathname.endsWith('/search')) return Response.json({ items: [], page: 1, perPage: 25, total: 0, nextItems: [], revision: '0', ordinarySessionTotal: 0, helperThreadTotal: 0 });
-      return Response.json({ sessions: [{ id: 'there', harness: Harness.ClaudeCode, startTime: '2026-12-01T09:00:00Z', durationMins: 5, totalTokens: 100, turnCount: 4, toolCallCount: 1, projectHash: PROJECT, project: 'demo-app', preview: 'Add retries' }] });
+      const there = { id: 'there', harness: Harness.ClaudeCode, startTime: '2026-12-01T09:00:00Z', durationMins: 5, totalTokens: 100, turnCount: 4, toolCallCount: 1, projectHash: PROJECT, project: 'demo-app', preview: 'Add retries to the importer and…' };
+      const items = row.hit === undefined ? [] : [{ kind: 'transcript', transcript: { session: there, matches: [{ sessionId: there.id, entryIndex: row.hit, project: there.project, projectHash: PROJECT, role: 'user', score: 1, snippet: 'retries' }] } }];
+      if (url.pathname.endsWith('/search')) return Response.json({ items, page: 1, perPage: 25, total: items.length, nextItems: [], revision: '0', ordinarySessionTotal: 0, helperThreadTotal: 0 });
+      return Response.json({ sessions: [there] });
     }));
     const { result } = renderHook(() => useSessionNotes({
       sessionId: 'here', projectHash: PROJECT, annotations, reload: async () => { calls.push('reload'); },
@@ -81,6 +86,7 @@ describe('useSessionNotes', () => {
     if (row.fails) await expect(outcome).rejects.toThrow();
     else {
       const answer = await outcome;
+      if (row.foundTitles) expect((answer as { title: string }[]).map((target) => target.title)).toEqual(row.foundTitles);
       if (row.found) expect((answer as { href: string }[]).map((target) => target.href)).toEqual(row.found);
     }
     if (row.calls) expect(calls).toEqual(row.calls);

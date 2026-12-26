@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
+	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
 )
 
@@ -290,6 +293,58 @@ func TestCLI_SessionsList_JSON(t *testing.T) {
 		if _, ok := result[0][key]; !ok {
 			t.Errorf("sessions list --json: missing key %q in first object; keys: %v", key, keysOf(result[0]))
 		}
+	}
+}
+
+//go:embed testdata/sessions_list_previews.yaml
+var sessionsListPreviewsYAML []byte
+
+// TestCLI_SessionsList_ShortenedPreview verifies that only the table marks a
+// shortened first message. Scripts read the JSON, so its value stays the plain cut.
+func TestCLI_SessionsList_ShortenedPreview(t *testing.T) {
+	t.Parallel()
+	var fixture struct {
+		RequiredNames []string `yaml:"required_names"`
+		Cases         []struct {
+			Name    string `yaml:"name"`
+			Message string `yaml:"message"`
+			Table   string `yaml:"table"`
+			JSON    string `yaml:"json"`
+		} `yaml:"cases"`
+	}
+	if err := testutil.DecodeFixtureYAML(sessionsListPreviewsYAML, &fixture); err != nil {
+		t.Fatalf("decode the sessions list preview fixture: %v", err)
+	}
+	names := make([]string, 0, len(fixture.Cases))
+	for _, c := range fixture.Cases {
+		names = append(names, c.Name)
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			seedTestSessionFull(t, dir, seedOpts{SessionID: testSessionUUID, StartMs: time.Now().UnixMilli(), FirstUserMsg: c.Message})
+
+			table, err := executeSessionsCmd(t, dir, []string{"list"})
+			if err != nil {
+				t.Fatalf("sessions list: %v\noutput: %s", err, table)
+			}
+			if !strings.Contains(table, "  "+c.Table+"\n") {
+				t.Errorf("the table does not end a row in %q; got:\n%s", c.Table, table)
+			}
+			output, err := executeSessionsCmd(t, dir, []string{"list", "--json"})
+			if err != nil {
+				t.Fatalf("sessions list --json: %v\noutput: %s", err, output)
+			}
+			var listed []sessionListEntry
+			if err := json.Unmarshal([]byte(output), &listed); err != nil {
+				t.Fatalf("sessions list --json: invalid JSON: %v\noutput: %s", err, output)
+			}
+			if len(listed) != 1 || listed[0].Preview != c.JSON {
+				t.Errorf("sessions list --json lists %+v, want one session with the preview %q", listed, c.JSON)
+			}
+		})
+	}
+	if !slices.Equal(names, fixture.RequiredNames) {
+		t.Errorf("the sessions list preview fixture holds %q, want exactly %q", names, fixture.RequiredNames)
 	}
 }
 

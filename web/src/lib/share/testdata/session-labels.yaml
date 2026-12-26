@@ -1,20 +1,29 @@
-# How a publish wizard row names a session. The list sends a first prompt cut
-# to 40 characters with no mark, so a prompt that long drops its last word (it
-# may itself be cut) and ends with an ellipsis; a shorter or finished one stays.
+# How a publish wizard row names a session. The list ends a first prompt it
+# shortened in an ellipsis; the row keeps the first sentence of what it gets.
 # The id shows its leading 8 characters; the day is lowercase.
 # requiredNames pins the cases.
 requiredNames:
-  - cut-prompt-ends-at-a-word
+  - shortened-prompt-keeps-its-mark
+  - whole-prompt-as-long-as-the-list-shows-stays
+  - cut-after-the-first-sentence-shows-that-sentence
   - short-prompt-stays
   - finished-sentence-stays
   - no-prompt-uses-the-short-id
   - short-id-is-the-leading-characters
   - day-is-lowercase
 cases:
-  - name: cut-prompt-ends-at-a-word
-    preview: 'Benchmark the transfer handler and tell '
+  - name: shortened-prompt-keeps-its-mark
+    preview: Benchmark the transfer handler and tell…
     id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
-    title: Benchmark the transfer handler and…
+    title: Benchmark the transfer handler and tell…
+  - name: whole-prompt-as-long-as-the-list-shows-stays
+    preview: forty letters fit here without any cut 1
+    id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
+    title: Forty letters fit here without any cut 1
+  - name: cut-after-the-first-sentence-shows-that-sentence
+    preview: Why does login fail? It worked before…
+    id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
+    title: Why does login fail?
   - name: short-prompt-stays
     preview: fix the flaky ingest test
     id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01

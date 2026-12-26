@@ -237,7 +237,7 @@ ORDER BY m.entry_index ASC LIMIT 1`, &sqlitex.ExecOptions{
 	if bounded {
 		preview = contentPreview(preview)
 	}
-	return TruncateToRunes(preview, defaults.SessionPreviewMaxChars), nil
+	return listPreview(preview), nil
 }
 
 // shimFirstUserPreviewBulk reads the first depth-zero user preview per
@@ -291,7 +291,7 @@ func shimFirstUserPreviewBulk(conn *sqlite.Conn, sessionIDs []string) (map[strin
 		if bounded[sid] {
 			preview = contentPreview(preview)
 		}
-		result[sid] = TruncateToRunes(preview, defaults.SessionPreviewMaxChars)
+		result[sid] = listPreview(preview)
 	}
 	return result, nil
 }

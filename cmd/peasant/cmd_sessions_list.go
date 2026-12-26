@@ -164,7 +164,11 @@ func listSessionsShared(cmd *cobra.Command, db *store.Store, f store.SessionList
 	for i, row := range rows {
 		sessionIDs[i] = row.SessionID
 	}
-	previews, pErr := readListPreviews(ctx, db, sessionIDs)
+	readPreviews := readListPreviews
+	if asJSON {
+		readPreviews = readRawListPreviews
+	}
+	previews, pErr := readPreviews(ctx, db, sessionIDs)
 	if pErr != nil {
 		previews = map[string]string{} // degrade gracefully; entries will show empty preview
 	}

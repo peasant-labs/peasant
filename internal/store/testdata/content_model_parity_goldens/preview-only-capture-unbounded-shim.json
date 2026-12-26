@@ -39,10 +39,10 @@
     "bytes": "eyJFbnRyeUluZGV4IjowLCJSb2xlIjoidXNlciJ9"
   },
   "firstUserMessage": {
-    "bytes": "InByZXZpZXcgdGV4dCBwcmV2aWV3IHRleHQgcHJldmlldyB0ZXh0IHAi"
+    "bytes": "InByZXZpZXcgdGV4dCBwcmV2aWV3IHRleHQgcHJldmlldyB0ZXh04oCmIg=="
   },
   "firstUserMessageBulk": {
-    "bytes": "eyIxMTExMTExMS0xMTExLTQxMTEtODExMS0xMTExMTExMTExMTEiOiJwcmV2aWV3IHRleHQgcHJldmlldyB0ZXh0IHByZXZpZXcgdGV4dCBwIn0="
+    "bytes": "eyIxMTExMTExMS0xMTExLTQxMTEtODExMS0xMTExMTExMTExMTEiOiJwcmV2aWV3IHRleHQgcHJldmlldyB0ZXh0IHByZXZpZXcgdGV4dOKApiJ9"
   },
   "leadingUserMessagesBulk": {
     "bytes": "eyIxMTExMTExMS0xMTExLTQxMTEtODExMS0xMTExMTExMTExMTEiOlsicHJldmlldyB0ZXh0IHByZXZpZXcgdGV4dCBwcmV2aWV3IHRleHQgcCJdfQ=="

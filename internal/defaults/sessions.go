@@ -146,7 +146,8 @@ const (
 	// a target turn in context view.
 	SessionContextDefaultRadius = 3
 	// SessionPreviewMaxChars is the maximum number of Unicode characters in a
-	// first-message preview (used by FirstUserMessage in the LIST view).
+	// first-message preview (used by FirstUserMessage in the LIST view), the "…" of
+	// a shortened one included.
 	SessionPreviewMaxChars = 40
 	// SessionContextPreviewMaxChars is the per-line preview width for the
 	// `sessions context` DETAIL view. It is distinct from the 40-rune

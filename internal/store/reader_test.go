@@ -105,7 +105,8 @@ func TestLeadingUserMessagesBulk(t *testing.T) {
 			}
 			for id, previews := range got {
 				single, err := s.FirstUserMessage(ctx, id)
-				if err != nil || previews[0] != single {
+				// The list's preview marks a cut; the text origin rules match on does not.
+				if err != nil || !strings.HasPrefix(previews[0], strings.TrimSuffix(single, "…")) {
 					t.Errorf("first preview for %s = %q; single = %q, error = %v", id, previews[0], single, err)
 				}
 				for _, preview := range previews {

@@ -570,7 +570,8 @@ describe('HomePage — the changes-first picker', () => {
         screen.getByText(`${testCase.expectedFilteredCount} sessions of ${testCase.sessionCount}`),
       ).toBeInTheDocument();
       expect(flat().querySelectorAll('tbody tr[data-row-kind="row"]')).toHaveLength(testCase.expectedFilteredRenderedRows);
-      expect(groupedApi.fetchGroupedLocalSessions).toHaveBeenCalledTimes(1);
+      // One more read than the grouped list made: the page with the stored titles.
+      expect(groupedApi.fetchGroupedLocalSessions).toHaveBeenCalledTimes(2);
     });
   }
 
