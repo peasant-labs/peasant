@@ -170,16 +170,18 @@ export function AllSessions({
     [sessions],
   );
 
-  // Match the fields the row actually SHOWS, so a hit is always visible in the
-  // result: the short id the cell renders (not the full id, which would match
-  // on characters the user cannot see), the session's name, the harness, and both the
-  // raw and displayed project name.
+  // Match the fields the row SHOWS: the short id the cell renders (not the full
+  // id, which would match on characters the user cannot see), the session's name,
+  // the harness, and both the raw and displayed project name. The first message
+  // matches too where a title stands in its place: its words are what a person
+  // remembers, and a title must not make a session harder to find.
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return ordered;
     return ordered.filter(
       (s) =>
         sessionName(s, titles).toLowerCase().includes(q) ||
+        (s.preview ?? '').toLowerCase().includes(q) ||
         shortId(s.id).toLowerCase().includes(q) ||
         s.harness.toLowerCase().includes(q) ||
         (s.project ?? '').toLowerCase().includes(q) ||

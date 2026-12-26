@@ -1,0 +1,9 @@
+# What `peasant sessions list` shows of a first message, in the table and in the JSON.
+required_names:
+  - a short message
+  - a shortened message
+  - no message
+cases:
+  - {name: a short message, message: fix the login redirect, table: fix the login redirect, json: fix the login redirect}
+  - {name: a shortened message, message: "why does the export take four minutes now, it used to take ten seconds", table: why does the export take four minutes…, json: why does the export take four minutes no}
+  - {name: no message, message: "", table: "", json: ""}

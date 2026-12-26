@@ -29,6 +29,22 @@ func readListPreviews(ctx context.Context, db *store.Store, sessionIDs []string)
 	return db.FirstUserMessageBulk(ctx, sessionIDs)
 }
 
+// readRawListPreviews is readListPreviews for a program to read: a shortened
+// message is only cut, with no "…" added to it.
+func readRawListPreviews(ctx context.Context, db *store.Store, sessionIDs []string) (map[string]string, error) {
+	leading, err := db.LeadingUserMessagesBulk(ctx, sessionIDs, 1)
+	if err != nil {
+		return nil, err
+	}
+	previews := make(map[string]string, len(leading))
+	for id, messages := range leading {
+		if len(messages) > 0 {
+			previews[id] = messages[0]
+		}
+	}
+	return previews, nil
+}
+
 func readPublicationSnapshot(ctx context.Context, reader availableContentReader, id ingest.SessionID) (*store.SessionContentSnapshot, error) {
 	return reader.ReadSessionAvailable(ctx, id)
 }
