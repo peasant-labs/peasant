@@ -179,7 +179,7 @@ rules:
     web/src/app/review/[[...segments]]/ChangeTreemap.test.tsx: 8
     web/src/app/review/[[...segments]]/ReviewPageClient.test.tsx: 121
     web/src/app/review/[[...segments]]/ReviewRouter.test.tsx: 4
-    web/src/app/review/[[...segments]]/ReviewSurface.diff.mounted.test.tsx: 4
+    web/src/app/review/[[...segments]]/ReviewSurface.diff.mounted.test.tsx: 3
     web/src/app/review/[[...segments]]/ReviewSurface.test.tsx: 13
     web/src/app/review/[[...segments]]/lifted-surface.test.tsx: 12
     web/src/app/sessions/[[...segments]]/SessionsRouter.faultPlacement.test.tsx: 17

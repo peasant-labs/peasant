@@ -218,7 +218,7 @@ only then) choose what leaves. **3 items only:**
 | # | Nav label | Route | Role |
 |---|---|---|---|
 | 1 | **Map** | `/` (project picker when >1 project; the map otherwise) → `/map/[...]` per-project map | Learn the project. Structure + traceability + time: deterministic layered canvas, grain control, rail (project panel / node panel), time strip. |
-| 2 | **Review** | `/review` → `/review/[...]` change detail (branch via `?branch=` — branch names contain slashes) | Judge a change: branch-scoped slice of the map + the recorded work behind it. Caption, changed slice, work rail, footnotes. |
+| 2 | **Review** | `/review` → `/review/[...]` change detail (branch via `?branch=` — branch names contain slashes) | Judge a change: what changed, file by file with each diff in place, and the sessions linked to it. Possibly related sessions stay apart, behind their own closed count. The code map, the recap and the git diff command are in the menu beside the title. |
 | 3 | **Contribute** | `/share` (the route **keeps its path**; the nav label is **Contribute** — "Share" retires as a label) | The retained multi-session publish path. The transcript popup is the primary action. Choose → Redact → Publish. |
 
 The **session viewer** keeps its deep-linkable route

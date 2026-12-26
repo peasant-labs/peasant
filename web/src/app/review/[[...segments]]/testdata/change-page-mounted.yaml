@@ -1,0 +1,83 @@
+# One change's page, mounted on its route with the real packed page (ReviewSurface.change.mounted.test.tsx).
+# `work` is what the server sends. `linked` and `possible` are the titles in each list, `publish` the
+# button's words or null, `published` the address its press opens, and `returnTo` where the reader came
+# from: the way back to the list of changes keeps it. `map` is where "see on the code map" goes and `recap`
+# what "copy recap" copies: only linked sessions are counted. `refused` is a browser that does not allow a copy.
+requiredNames:
+  - linked-and-possible-sessions-stand-apart
+  - only-possible-sessions-publish-nothing
+  - the-way-back-keeps-where-the-reader-came-from
+projectHash: eb162ff109780837cd029d2aa990cb3b3f81ad566e678429099debed9ec0514b
+branch: feat/skip-after-rain
+review: {repoFound: true, defaultBranch: main, changes: [], recentCommits: [], sessions: []}
+detail:
+  branch: feat/skip-after-rain
+  baseRef: 9f8e7d6c5b4a3210
+  defaultBranch: main
+  files: [{path: scheduler/cli.py, status: A, linesAdded: 3, linesRemoved: 0}]
+  slice: {nodes: [], structureEdges: [], activityEdges: []}
+  newEdges: []
+  removedEdges: []
+  newNodes: []
+  removedNodes: []
+  violations: []
+  work: []
+  unrecordedCommits: []
+  unusual: []
+  frictions: []
+  insights: []
+  linesAdded: 3
+  linesRemoved: 0
+  outputTokens: 48230
+  costUsd: 2.74
+row: scheduler/cli.py, new, 3 lines added, show diff
+facts: 1 file changed, compared with main
+last: "linked sessions: 48.2k tokens written, estimated cost $2.74. shows what changed, not whether it's correct or secure."
+command: git diff main...feat/skip-after-rain
+menu: {name: more, map: see on the code map, recap: copy recap, command: copy git diff command}
+said: {recap: copied the recap, command: copied the git diff command, refused: the browser did not allow the copy. try again.}
+cases:
+  - name: linked-and-possible-sessions-stand-apart
+    returnTo: null
+    back: /review/eb162ff109780837cd029d2aa990cb3b3f81ad566e678429099debed9ec0514b
+    work:
+      - {sessionId: sess-rain, title: Skip watering zones that already got rain, harness: claude-code, binding: bound, tasks: []}
+      - {sessionId: sess-export, title: Find out why the export takes four minutes, harness: codex, binding: candidate, tasks: []}
+      - {sessionId: sess-dry, title: Add a dry run to the scheduler, harness: codex, binding: bound, tasks: []}
+    linked: [Skip watering zones that already got rain, Add a dry run to the scheduler]
+    possible: [Find out why the export takes four minutes]
+    toggle: 1 possibly related
+    publish: publish 2 sessions
+    published: /share?sessions=sess-rain,sess-dry
+    map: /map/eb162ff109780837cd029d2aa990cb3b3f81ad566e678429099debed9ec0514b
+    refused: false
+    recap: 'feat/skip-after-rain: 1 file across 2 sessions, compared with main'
+    opened: sess-export
+  - name: only-possible-sessions-publish-nothing
+    returnTo: null
+    back: /review/eb162ff109780837cd029d2aa990cb3b3f81ad566e678429099debed9ec0514b
+    work:
+      - {sessionId: sess-export, title: Find out why the export takes four minutes, harness: codex, binding: candidate, tasks: []}
+      - {sessionId: sess-zones, title: Find out why the north zone waters twice, harness: codex, binding: candidate, tasks: []}
+    linked: []
+    possible: [Find out why the export takes four minutes, Find out why the north zone waters twice]
+    toggle: 2 possibly related
+    publish: null
+    published: null
+    map: /map/eb162ff109780837cd029d2aa990cb3b3f81ad566e678429099debed9ec0514b
+    refused: false
+    recap: 'feat/skip-after-rain: 1 file across 0 sessions, compared with main'
+    opened: sess-export
+  - name: the-way-back-keeps-where-the-reader-came-from
+    returnTo: v1./map/eb162ff109780837cd029d2aa990cb3b3f81ad566e678429099debed9ec0514b?node=scheduler
+    back: /review/eb162ff109780837cd029d2aa990cb3b3f81ad566e678429099debed9ec0514b?returnTo=v1.%2Fmap%2Feb162ff109780837cd029d2aa990cb3b3f81ad566e678429099debed9ec0514b%3Fnode%3Dscheduler
+    work: [{sessionId: sess-zones, title: Find out why the north zone waters twice, harness: codex, binding: candidate, tasks: []}]
+    linked: []
+    possible: [Find out why the north zone waters twice]
+    toggle: 1 possibly related
+    publish: null
+    published: null
+    map: /map/eb162ff109780837cd029d2aa990cb3b3f81ad566e678429099debed9ec0514b?node=scheduler
+    refused: true
+    recap: 'feat/skip-after-rain: 1 file across 0 sessions, compared with main'
+    opened: sess-zones

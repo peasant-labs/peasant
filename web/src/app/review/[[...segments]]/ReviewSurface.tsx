@@ -1,9 +1,12 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Changes, ChangeDetail } from '@peasant-labs/fairtrade/graph';
+import { ToastProvider, useToast } from '@peasant-labs/fairtrade/ui';
 import { Button } from '@/lib/ft-ui';
+import { COPY_REFUSED } from '@/components/session-detail/v2/lib/copyTextOnceRead';
 import { displayProject } from '@/lib/quality/utils';
 import { fetchChangeDiff, fetchChangeDetail, fetchReviewChanges } from '@/lib/api/map';
 import {
@@ -12,7 +15,7 @@ import {
   adaptChanges,
 } from '@/lib/adapters/changes';
 import { ChangeBinding, type ReviewListPayload } from '@peasant-labs/schema';
-import { mapHref, reviewHref, transcriptHref, returnLocation as makeReturnLocation, type ProjectHash, type ReturnLocation } from '@/lib/navigation/projectRoutes';
+import { mapHref, reviewHref, RouteOrigin, transcriptHref, returnLocation as makeReturnLocation, type ProjectHash, type ReturnLocation } from '@/lib/navigation/projectRoutes';
 import { ProjectIdentityPhase, useProjectIdentity } from '@/lib/navigation/useProjectIdentity';
 import { ProjectIdentityProblem } from '@/components/ProjectIdentityProblem';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
@@ -46,20 +49,25 @@ type CookedDiff = ReturnType<typeof adaptChangeDiff>;
  * explicit loading / error / ready phase: a 4xx/5xx/network failure renders an ACTIONABLE
  * error state with a retry, never a perpetual spinner.
  */
-export function ReviewSurface({
-  projectHash,
-  projectName,
-  branch,
-  returnLocation,
-  returnTo,
-}: {
+export function ReviewSurface(props: ReviewSurfaceProps) {
+  return (
+    <ToastProvider placement="top-right" max={1} duration={1800}>
+      <ReviewSurfaceInner {...props} />
+    </ToastProvider>
+  );
+}
+
+interface ReviewSurfaceProps {
   projectHash?: ProjectHash | null;
   projectName?: string | null;
   branch: string | null;
   returnLocation?: ReturnLocation | null;
   returnTo?: string | null;
-}) {
+}
+
+function ReviewSurfaceInner({ projectHash, projectName, branch, returnLocation, returnTo }: ReviewSurfaceProps) {
   const router = useRouter();
+  const toast = useToast();
   const identity = useProjectIdentity(projectHash ?? projectName ?? null);
   const requestedIdentity = projectHash ?? projectName ?? null;
   const readyIdentity = identity.state.phase === ProjectIdentityPhase.Ready && identity.state.requestedIdentity === requestedIdentity
@@ -184,10 +192,21 @@ export function ReviewSurface({
     const payload = adaptChangeDetail(detail, filesChanged);
     // The sessions proven to be behind this change. A possible one is listed, never counted as its own.
     const provenSessions = new Set(payload.work.filter((ws) => ws.binding === ChangeBinding.Bound).map((ws) => ws.sessionId));
+    const copy = async (text: string, done: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        toast.ok(done);
+      } catch {
+        // no clipboard outside a secure page, or the browser refused it
+        toast.err(COPY_REFUSED);
+      }
+    };
     return (
       <div style={{ display: 'contents' }} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
         <ChangeDetail
           payload={payload}
+          backHref={effectiveHash ? reviewHref(effectiveHash, effectiveReturn ? { returnLocation: effectiveReturn } : {}) : undefined}
+          LinkComponent={Link}
           headerActions={Object.keys(diffErrors).length > 0
             ? <Button variant="secondary" size="sm" onClick={retryDiffs}>retry file diffs</Button>
             : undefined}
@@ -211,14 +230,11 @@ export function ReviewSurface({
             if (!(f.path in diffCache)) requestDiff(f.path);
             return diffCache[f.path] ?? null;
           }}
-          onOpenMap={() =>
-            effectiveHash && router.push(effectiveReturn?.href ?? mapHref(effectiveHash))
-          }
-          onCopyRecap={() => {
-            // copy a concise text recap to the clipboard (best-effort; no-op if the
-            // clipboard API is unavailable, e.g. a non-secure context).
-            void navigator.clipboard?.writeText(buildRecap(detail, filesChanged, provenSessions.size));
+          onOpenMap={() => {
+            if (effectiveHash) router.push(effectiveReturn?.origin === RouteOrigin.Map ? effectiveReturn.href : mapHref(effectiveHash));
           }}
+          onCopyRecap={() => void copy(buildRecap(detail, filesChanged, provenSessions.size), 'copied the recap')}
+          onCopyDiffCommand={(command) => void copy(command, 'copied the git diff command')}
           onShare={(sessionIds) => router.push(`/share?sessions=${sessionIds.map(encodeURIComponent).join(',')}`)}
           onOpenSession={(sessionId) => {
             if (!effectiveHash) return;
@@ -267,15 +283,15 @@ export function ReviewSurface({
   );
 }
 
-/** A concise, copyable recap of one change (used by the share / copy-recap exits). */
+/** A concise, copyable recap of one change. */
 function buildRecap(
   detail: Awaited<ReturnType<typeof fetchChangeDetail>>,
   filesChanged: number,
   sessions: number,
 ): string {
   return (
-    `${detail.branch}: ${filesChanged} files across ${sessions} ${sessions === 1 ? 'session' : 'sessions'}, ` +
-    `git diff ${detail.defaultBranch}...${detail.branch}`
+    `${detail.branch}: ${filesChanged} ${filesChanged === 1 ? 'file' : 'files'} across ${sessions} ${sessions === 1 ? 'session' : 'sessions'}, ` +
+    `compared with ${detail.defaultBranch}`
   );
 }
 
