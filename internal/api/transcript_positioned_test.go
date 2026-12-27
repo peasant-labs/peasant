@@ -53,6 +53,15 @@ type transcriptPositionedCase struct {
 	OutlineLimit       int             `yaml:"outline_limit"`
 	LargeTurnBytes     int             `yaml:"large_turn_bytes"`
 	FoldedToolPattern  bool            `yaml:"folded_tool_pattern"`
+	LinkedEntries      []linkedEntry   `yaml:"linked_entries"`
+}
+
+// linkedEntry is a recorded entry a link or a search result names, and the row
+// it is drawn in. A nil Position means no row of the transcript holds it.
+type linkedEntry struct {
+	Name     string `yaml:"name"`
+	Entry    int    `yaml:"entry"`
+	Position *int   `yaml:"position"`
 }
 
 func TestTranscriptPositionedHTTP(t *testing.T) {
@@ -436,6 +445,31 @@ func TestTranscriptPositionedHTTP(t *testing.T) {
 				_ = getJSON(segOOB+"?v=2", http.StatusNotFound)
 				_ = getJSON(strings.Replace(seg0Path, "/0", "/-1", 1)+"?v=2", http.StatusBadRequest)
 				_ = getJSON(strings.Replace(seg0Path, "/0", "/abc", 1)+"?v=2", http.StatusBadRequest)
+			}
+
+			for _, linked := range tc.LinkedEntries {
+				t.Run("link to "+linked.Name, func(t *testing.T) {
+					s.ResetBlobReadCount()
+					var win schema.PositionedWindow
+					if err := json.Unmarshal(getJSON(fmt.Sprintf("%s?v=2&anchor=%d", windowPath, linked.Entry), http.StatusOK), &win); err != nil {
+						t.Fatalf("unmarshal window: %v", err)
+					}
+					if err := win.Validate(); err != nil {
+						t.Fatalf("window.Validate: %v", err)
+					}
+					if win.RequestedAnchor == nil || *win.RequestedAnchor != linked.Entry {
+						t.Fatalf("requestedAnchor = %v, want the entry the link names, %d", win.RequestedAnchor, linked.Entry)
+					}
+					switch {
+					case linked.Position == nil && win.RequestedPosition != nil:
+						t.Fatalf("requestedPosition = %d, want none", *win.RequestedPosition)
+					case linked.Position != nil && (win.RequestedPosition == nil || *win.RequestedPosition != *linked.Position):
+						t.Fatalf("requestedPosition = %v, want %d", win.RequestedPosition, *linked.Position)
+					}
+					if got := s.BlobReadCount(); got != 0 {
+						t.Fatalf("the lookup opened %d blobs, want 0", got)
+					}
+				})
 			}
 		})
 	}

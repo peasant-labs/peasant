@@ -462,6 +462,25 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 	_, _ = w.Write(encoded)
 }
 
+// rowHoldingEntry returns the row that shows a recorded entry, or nil when no row
+// does. A tool call or a tool result has no row of its own: it is folded into an
+// answer, whose span covers it. Where two spans cover the entry, the row that
+// starts last is the one the entry follows.
+func rowHoldingEntry(rows []store.PartitionCutRow, entry int) *store.PartitionCutRow {
+	var holder *store.PartitionCutRow
+	for i := range rows {
+		row := &rows[i]
+		if row.RecordedIndex == entry {
+			return row
+		}
+		if row.FirstEntryIndex <= entry && entry <= row.LastEntryIndex &&
+			(holder == nil || row.FirstEntryIndex > holder.FirstEntryIndex) {
+			holder = row
+		}
+	}
+	return holder
+}
+
 func (s *Server) handlePositionedWindow(w http.ResponseWriter, r *http.Request, id ingest.SessionID) {
 	q := r.URL.Query()
 	var requestedAnchor *int
@@ -507,10 +526,16 @@ func (s *Server) handlePositionedWindow(w http.ResponseWriter, r *http.Request, 
 			RecordedIndex: &recIdx,
 		}
 	}
+	windowAnchor := requestedAnchor
+	if requestedAnchor != nil {
+		if row := rowHoldingEntry(rows, *requestedAnchor); row != nil {
+			windowAnchor = &row.RecordedIndex
+		}
+	}
 	window, err := schema.ResolvePositionedWindow(schema.PositionedWindowInput{
 		Context:         buildPositionedContext(meta, len(rows), len(refs), totalConv),
 		Partition:       part,
-		RequestedAnchor: requestedAnchor,
+		RequestedAnchor: windowAnchor,
 		Span:            span,
 		Turns:           windowTurns,
 		Refs:            refs,
@@ -523,6 +548,8 @@ func (s *Server) handlePositionedWindow(w http.ResponseWriter, r *http.Request, 
 		writeTranscriptReadError(w, "resolve positioned transcript window", err)
 		return
 	}
+	// The window is resolved for the row; the reader is still told which entry it asked for.
+	window.RequestedAnchor = requestedAnchor
 	writeTranscriptJSON(w, window)
 }
 
