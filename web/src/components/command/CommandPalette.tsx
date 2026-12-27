@@ -366,7 +366,7 @@ export function CommandPalette() {
                     <span
                       data-testid="command-label"
                       {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(c.searchAnnotation))}
-                      className="min-w-0 break-words"
+                      className="min-w-0 [overflow-wrap:anywhere]"
                     >
                       <span className={c.searchAnnotation && 'block text-base font-bold leading-snug text-ink-strong'}>{c.label}</span>
                       {c.searchAnnotation && <span className="mt-1 line-clamp-2 leading-snug" data-search-detail="true">{c.searchAnnotation.detail}</span>}
