@@ -183,7 +183,7 @@ describe('GroupedSessionsSection', () => {
     answer = { ...answer, items: [], total: 0, ordinarySessionTotal: 0, helperThreadTotal: 0 };
     render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="search" query="needle" label="search results" />);
     expect(await screen.findByText('no sessions match “needle”.')).toBeInTheDocument();
-    expect(screen.getByText('0 sessions found')).toBeInTheDocument();
+    expect(screen.queryByText(/found/)).not.toBeInTheDocument();
   });
 
   it('refetches the grouped read when the live session channel invalidates it', async () => {

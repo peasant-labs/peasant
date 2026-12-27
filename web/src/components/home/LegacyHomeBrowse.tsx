@@ -13,17 +13,17 @@ import { AllSessions } from '@/components/sessions/AllSessions';
 import { useStoredTitles } from '@/hooks/useStoredTitles';
 import { GroupedSessionsSection, type SessionTotals } from '@/components/sessions/GroupedSessionsSection';
 import { BrowseView } from '@/lib/home/viewState';
+import { recordedProject } from '@/lib/quality/projectNames';
 import type { ListColumn } from '@/lib/sessions/listColumns';
-import { projectNames } from '@/lib/quality/projectNames';
 import { HelperThreadWord } from '@/lib/sessions/helperThreadWords';
 import { FaultText, ServerText } from '@/components/ServerText';
 
 const CHANNELS: ['sessions'] = ['sessions'];
 
 /** Every session as one flat list, each by the name home gives it. A search reads the titles of the later pages too. */
-function EverySession({ sessions, query, columns, projectName }: { sessions: SessionSummary[]; query: string; columns: readonly ListColumn[]; projectName: (project: string) => string }) {
+function EverySession({ sessions, query, columns }: { sessions: SessionSummary[]; query: string; columns: readonly ListColumn[] }) {
   const titles = useStoredTitles(sessions, query.trim() !== '');
-  return <AllSessions sessions={sessions} title={BrowseView.Flat.label} columns={columns} query={query} titles={titles} projectName={projectName} />;
+  return <AllSessions sessions={sessions} title={BrowseView.Flat.label} columns={columns} query={query} titles={titles} />;
 }
 
 /**
@@ -43,7 +43,7 @@ export default function LegacyHomeBrowse({ view, query, columns, onTotals }: {
 }) {
   const { data, connected, channelFault, connectionFault, refresh } = useChannel<SessionsPayload>(CHANNELS);
   const sessions = useMemo(() => data?.sessions ?? [], [data]);
-  const projectName = useMemo(() => projectNames(sessions.map(({ project = '' }) => project)), [sessions]);
+  const projects = useMemo(() => sessions.map(recordedProject), [sessions]);
   const [summaries, setSummaries] = useState<DecodedProjectSummariesPayload | null>(() => cachedProjectSummaries());
   const [settled, setSettled] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
@@ -86,8 +86,8 @@ export default function LegacyHomeBrowse({ view, query, columns, onTotals }: {
         {failure != null && rows.length > 0 && <p className="text-sm text-ink-3">Per-project stats couldn’t load, so files from sessions and unmerged-branch counts show “—”. Session counts and last-work are still accurate.</p>}
         <ProjectPicker rows={rows} destination="sessions" query={query} statsPending={!settled} />
       </>}
-      {view === 'grouped' && <GroupedSessionsSection variant="sessions" invalidationKey={data} label={`sessions with ${HelperThreadWord.Many}`} columns={columns} projectName={projectName} onTotals={onTotals} />}
-      {view === 'flat' && <EverySession sessions={sessions} query={query} columns={columns} projectName={projectName} />}
+      {view === 'grouped' && <GroupedSessionsSection variant="sessions" invalidationKey={data} label={`sessions with ${HelperThreadWord.Many}`} columns={columns} projects={projects} onTotals={onTotals} />}
+      {view === 'flat' && <EverySession sessions={sessions} query={query} columns={columns} />}
     </DataState>}
   </div>;
 }

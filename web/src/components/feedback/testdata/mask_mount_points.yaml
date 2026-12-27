@@ -40,14 +40,12 @@ requiredNames:
   - share-publish-jobs-dock
   - share-helper-group-tree
   - grouped-sessions-group-header
-  - all-sessions-row-project
   - all-sessions-row-owner
   - home-root-session-title-link
   - home-root-session-title-static
   - home-root-session-teammate
   - home-root-session-owner
   - home-root-session-project
-  - home-root-session-child-project
   - home-root-session-group-header
   - home-search-snippet
   - home-choice-menu-name
@@ -244,11 +242,6 @@ cases:
     file: src/components/sessions/SessionTable.tsx
     category: transcript-content
     expectedText: secret-grouped-header-project
-  - name: all-sessions-row-project
-    component: SessionTable (project cell)
-    file: src/components/sessions/SessionTable.tsx
-    category: transcript-content
-    expectedText: secret-all-sessions-project
   - name: all-sessions-row-owner
     component: SessionTable (owner line)
     file: src/components/sessions/SessionTable.tsx
@@ -275,15 +268,10 @@ cases:
     category: transcript-content
     expectedText: owner @AliceExample
   - name: home-root-session-project
-    component: RootSessionList (project cell)
-    file: src/components/home/RootSessionList.tsx
+    component: ProjectName (project cell)
+    file: src/components/sessions/sessionRow.tsx
     category: transcript-content
     expectedText: secret-root-project
-  - name: home-root-session-child-project
-    component: RootSessionList (child row from another project)
-    file: src/components/home/RootSessionList.tsx
-    category: transcript-content
-    expectedText: secret-child-project
   - name: home-root-session-group-header
     component: RootSessionList (project group header)
     file: src/components/home/RootSessionList.tsx

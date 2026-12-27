@@ -18,7 +18,8 @@ import { usePublishState } from '@/contexts/PublishContext';
 import type { LocalSyncProjectOption } from '@/lib/api/home';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
 import { SHARE_CHOOSE_LABEL, SHARE_CHOOSE_ROUTE } from '@/lib/share/entry';
-import { displayProject } from '@/lib/quality/utils';
+import { recordedProject } from '@/lib/quality/projectNames';
+import { useProjectNames } from '@/hooks/useProjectNames';
 import { newProjectHash, type ProjectHash } from '@peasant-labs/schema';
 import { clearHomeCollapsedGroups, readHomeDeviceView, writeHomeDeviceView, type HomeDeviceView } from '@/lib/home/deviceView';
 import {
@@ -65,8 +66,7 @@ const LIST_SEARCH: ReadonlyMap<BrowseView, string> = new Map<BrowseView, string>
  */
 // A project choice reads as the table does: its short name, with the folder
 // it stands for as a quieter line under it when the two differ.
-function projectChoice(value: string, projectName: string): ChoiceItem {
-  const name = displayProject(projectName);
+function projectChoice(value: string, projectName: string, name: string): ChoiceItem {
   const maskedName = <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{name}</span>;
   return {
     value,
@@ -232,6 +232,12 @@ function HomeView() {
   const titles = new Map(allRows.map(row => [row.sync.id, row.title]));
   const previews = new Map(allRows.map(row => [row.sync.id, row.preview]));
 
+  // Every project the page has met: the rows, the ones around them and the filter's choices.
+  const projectName = useProjectNames([
+    ...[...allRows, ...home.rootPage?.nextItems ?? [], ...home.previousPage?.items ?? []].map(({ sync }) => sync),
+    ...projectOptions,
+  ].map(({ projectHash, projectName: project }) => recordedProject({ projectHash, project })));
+
   // The filters: the server-owned publish-state filter and the project the
   // list is scoped to. Each set filter counts once on the trigger.
   const filterCount = (view.publication !== SchemaLocalSyncPublicationFilter.All ? 1 : 0) + (view.project ? 1 : 0);
@@ -252,7 +258,7 @@ function HomeView() {
       value: view.project ?? ALL_PROJECTS,
       items: [
         { value: ALL_PROJECTS, label: 'all projects' },
-        ...projectChoices.map(option => projectChoice(option.projectHash, option.projectName)),
+        ...projectChoices.map(option => projectChoice(option.projectHash, option.projectName, projectName(option.projectName))),
       ],
       onChoose: hash => commit({ project: hash === ALL_PROJECTS ? null : newProjectHash(hash) }),
       note: home.projectsLoading ? 'loading project choices…' : home.projectError == null ? undefined : home.projectFault ? <FaultText fault={home.projectFault} /> : <ServerText>{discoveryErrorMessage(home.projectError)}</ServerText>,
@@ -323,6 +329,7 @@ function HomeView() {
             titles={titles}
             previews={previews}
             home={home}
+            projectName={projectName}
             filter={view.publication}
             page={view.page}
             pageSize={view.pageSize}

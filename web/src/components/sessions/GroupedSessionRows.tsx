@@ -43,7 +43,9 @@ function focusDisclosure(group: HelperGroupSummary) {
   document.querySelector<HTMLElement>(`[aria-controls="${familyId(group)}"]`)?.focus();
 }
 
-/** How the read of an open group is going, and its pages. The threads are the rows that follow. */
+const ReadError = ({ error }: { error: unknown }) => <span className="home-session-note" role="alert"><ServerText>{discoveryErrorMessage(error)}</ServerText></span>;
+
+/** How the read of an open group is going. The threads are the rows that follow. */
 function HelperThreads({ group, state, onRead, onRefreshList }: {
   group: HelperGroupSummary;
   state: HelperGroupState;
@@ -57,22 +59,30 @@ function HelperThreads({ group, state, onRead, onRefreshList }: {
       <Button variant="secondary" size="sm" onClick={() => { focusDisclosure(group); onRefreshList(); }}>{HelperThreadsLabels.Refresh}</Button>
     </div>
   );
+  if (members !== null && members.length > 0) return null;
   if (error !== null) return (
     <div className="session-family-pages">
-      <span className="home-session-note" role="alert"><ServerText>{discoveryErrorMessage(error)}</ServerText></span>
+      <ReadError error={error} />
       <Button variant="secondary" size="sm" onClick={() => { focusDisclosure(group); onRead(paging.page); }}>{HelperThreadsLabels.Retry}</Button>
     </div>
   );
-  if (members === null) return <span className="home-session-note" role="status">{loading && HelperThreadsLabels.Loading}</span>;
-  if (members.length === 0) return <span className="home-session-note" role="status">{HelperThreadsLabels.Empty}</span>;
+  return <span className="home-session-note" role="status">{members === null ? loading && HelperThreadsLabels.Loading : HelperThreadsLabels.Empty}</span>;
+}
+
+/** The pages of an open group, below its threads. A page that could not be read says so there, and its button tries again. */
+function HelperPages({ group, state: { paging, loading, error }, onRead }: {
+  group: HelperGroupSummary;
+  state: HelperGroupState;
+  onRead: (page: number) => void;
+}) {
   const { pageCount, hasPrevious, hasNext } = helperMemberPageWindow(paging);
-  if (pageCount === 1) return null;
   const turn = (by: number) => () => { if (!loading) onRead(paging.page + by); };
   return (
     <div className="session-family-pages" role="group" aria-label={`pages of ${HelperThreadWord.Many}`} data-helper-member-paging={group.groupId}>
       <span className="home-session-note tabular-nums" role="status">page {paging.page} of {pageCount}</span>
       <Button variant="secondary" size="sm" disabled={!hasPrevious} onClick={turn(-1)}>previous</Button>
       <Button variant="secondary" size="sm" disabled={!hasNext} onClick={turn(1)}>next</Button>
+      {error !== null && <ReadError error={error} />}
     </div>
   );
 }
@@ -104,6 +114,8 @@ export function groupedRows(items: readonly LocalSessionListItem[], groups: Help
       const state = groups.of(group);
       return { group, state, members: state.expanded ? state.members ?? [] : [] };
     });
+    const paged = ({ state, members }: (typeof families)[number]) => members.length > 0 && helperMemberPageWindow(state.paging).pageCount > 1;
+    const pagesKey = ({ groupId }: HelperGroupSummary) => `${groupId}/pages`;
     const memberKey = ({ groupId }: HelperGroupSummary, member: LocalSessionListItem) => `${groupId}/${member.transcript?.session.id ?? ''}`;
     rows.push({
       key: under || (transcript?.session.id ?? context?.groupId ?? ''),
@@ -115,25 +127,35 @@ export function groupedRows(items: readonly LocalSessionListItem[], groups: Help
       more: (transcript?.matches?.[0]?.snippet || families.length > 0) && (
         <>
           {transcript && <Snippet row={transcript} />}
-          {families.map(({ group, state, members }) => (
-            <SessionFamily
+          {families.map((family) => {
+            const { group, state, members } = family;
+            return <SessionFamily
               key={group.groupId}
               id={familyId(group)}
               data-helper-family={group.groupId}
               word={HelperThreadWord.Many}
               count={group.helperThreadCount}
-              rows={members.map((member) => memberKey(group, member))}
+              rows={[...members.map((member) => memberKey(group, member)), ...(paged(family) ? [pagesKey(group)] : [])]}
               expanded={state.expanded}
               onToggle={() => groups.toggle(group)}
             >
               <HelperThreads group={group} state={state} onRead={(page) => groups.read(group, page)} onRefreshList={onRefreshList} />
-            </SessionFamily>
-          ))}
+            </SessionFamily>;
+          })}
         </>
       ),
     });
-    for (const { group, members } of families) {
+    for (const family of families) {
+      const { group, state, members } = family;
       for (const member of members) walk(member, depth + 1, groupKey, memberKey(group, member));
+      if (paged(family)) rows.push({
+        key: pagesKey(group),
+        depth: depth + 1,
+        groupKey,
+        session: null,
+        standIn: <HelperPages group={group} state={state} onRead={(page) => groups.read(group, page)} />,
+        name: null,
+      });
     }
   };
   for (const item of items) walk(item, 0, itemProjectKeys(item)[0] ?? null, '');

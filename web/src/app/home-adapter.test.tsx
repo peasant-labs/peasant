@@ -1,3 +1,4 @@
+import { displayProject } from '@/lib/quality/utils';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -94,6 +95,7 @@ function HomeAdapter({ rows = ROWS, childGroups, expanded = CLOSED }: { rows?: R
   } as unknown as ReturnType<typeof useHomeSessions>;
   return (
     <RootSessionList
+      projectName={displayProject}
       rows={rows}
       childGroups={childGroups}
       titles={NO_TITLES}

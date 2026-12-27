@@ -14,7 +14,7 @@ import { useListColumns } from '@/components/sessions/useListColumns';
 import { ListColumn } from '@/lib/sessions/listColumns';
 import { isRetryableConnectionFault } from '@/lib/faults';
 import { IngestTeach } from '@/components/IngestTeach';
-import { projectNames } from '@/lib/quality/projectNames';
+import { projectHeadings, recordedProject } from '@/lib/quality/projectNames';
 import { parseProjectHash } from '@/lib/navigation/projectRoutes';
 import type { SessionsPayload, SessionSummary } from '@/types/messages';
 import { FaultText } from '@/components/ServerText';
@@ -105,7 +105,7 @@ export function SessionsRouter() {
   // No rows, no columns to choose.
   const empty = groupedScopeUnavailable ? scoped.length === 0 : totals !== null && totals.ordinarySessionTotal + totals.helperThreadTotal === 0;
   const projectName = scoped[0]?.project ?? null;
-  const label = projectName ? projectNames(all.flatMap(({ project }) => project ?? []))(projectName) : (raw ? raw.slice(0, 8) : 'project');
+  const label = projectName ? projectHeadings(all.map(recordedProject))(projectName) : (raw ? raw.slice(0, 8) : 'project');
 
   if (!mounted || (!projectHash && !raw)) {
     return (

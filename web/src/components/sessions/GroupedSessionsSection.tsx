@@ -7,9 +7,11 @@ import { PageSize } from '@peasant-labs/schema';
 import { HomeGroupBy } from '@/components/home/homeColumns';
 import { IngestTeach } from '@/components/IngestTeach';
 import { sessionCount } from '@/components/sessions/AllSessions';
+import { FoundLine } from '@/components/sessions/FoundLine';
 import { SessionTable } from '@/components/sessions/SessionTable';
 import { useHelperGroups } from '@/components/sessions/useHelperGroups';
-import { projectNames } from '@/lib/quality/projectNames';
+import { recordedProject, type RecordedProject } from '@/lib/quality/projectNames';
+import { useProjectNames } from '@/hooks/useProjectNames';
 import { qualifiedGroupId } from '@/lib/table/groupIds';
 import {
   assertGroupedProjectScope,
@@ -47,12 +49,8 @@ export interface GroupedSessionsSectionProps {
   /** The list's name for screen readers: the page shows what it is. */
   label: string;
   columns: readonly ListColumn[];
-  /**
-   * What the page calls a project, from the name it was recorded with. A page
-   * that knows every project names them all; else the names of one answer are
-   * told apart from each other.
-   */
-  projectName?: (project: string) => string;
+  /** The projects the page knows besides those of this list, so that no two are called the same. */
+  projects?: readonly RecordedProject[];
   /** Shown when the route returns no items. A search says so itself. */
   emptyState?: ReactNode;
   /** Called with the counts of each answer, for a page that shows them. */
@@ -80,6 +78,8 @@ export function SessionTotalsLine({ totals }: { totals: SessionTotals | null }) 
   return <p className="session-count" role="status">{some && totalsText(totals)}</p>;
 }
 
+const NO_PROJECTS: readonly RecordedProject[] = [];
+
 export const GroupedSessionsLabels = Object.freeze({
   LoadFailed: 'the sessions could not be loaded',
   TryAgain: 'try again',
@@ -101,7 +101,7 @@ export function GroupedSessionsSection({
   invalidationKey,
   label,
   columns,
-  projectName,
+  projects = NO_PROJECTS,
   emptyState = <IngestTeach />,
   onTotals,
   onScopeUnavailable,
@@ -178,17 +178,17 @@ export function GroupedSessionsSection({
 
   // The label map covers this page, its continuation, and the previous page so a
   // continued group and a next-page group resolve the same project name.
-  const projects = useMemo(() => {
-    const listed = [...payload?.items ?? [], ...payload?.nextItems ?? [], ...previous?.items ?? []]
-      .flatMap(({ transcript }) => transcript?.session ?? []);
-    const name = projectName ?? projectNames(listed.map(({ project = '' }) => project));
+  const listed = useMemo(() => [...payload?.items ?? [], ...payload?.nextItems ?? [], ...previous?.items ?? []]
+    .flatMap(({ transcript }) => transcript?.session ?? []), [payload, previous]);
+  const projectName = useProjectNames([...projects, ...listed.map(recordedProject)]);
+  const groupLabels = useMemo(() => {
     const labels = new Map<string, string>();
     for (const { projectHash: hash = '', project = '' } of listed) {
       const key = qualifiedGroupId(HomeGroupBy.Project, hash);
-      if (!labels.has(key)) labels.set(key, name(project));
+      if (!labels.has(key)) labels.set(key, projectName(project));
     }
-    return { name, labels };
-  }, [payload, previous, projectName]);
+    return labels;
+  }, [listed, projectName]);
 
   const groups = useHelperGroups(listGeneration);
   const rows = useMemo(() => groupedRows(payload?.items ?? [], groups, refresh), [payload, groups, refresh]);
@@ -216,15 +216,15 @@ export function GroupedSessionsSection({
   const searching = variant === 'search';
   return (
     <div className="home-board" data-grouped-sessions-section="true">
-      {searching && <p className="session-count" role="status">{totalsText(payload)} found</p>}
-      {rows.length === 0 ? (searching ? <p className="home-empty">no sessions match &ldquo;{words}&rdquo;.</p> : emptyState) : (
+      {searching && <FoundLine words={words} found={rows.length === 0 ? null : `${totalsText(payload)} found`} />}
+      {rows.length === 0 ? !searching && emptyState : (
         <SessionTable
           caption={label}
           rows={rows}
           columns={columns}
           grouped={!projectHash}
-          projectName={projects.name}
-          groupLabels={projects.labels}
+          projectName={projectName}
+          groupLabels={groupLabels}
           nextGroupKeys={payload.nextItems.length > 0 ? groupKeysFor(payload.nextItems, itemProjectKeys) : null}
           continuedGroupKeys={previous ? groupKeysFor(previous.items, itemProjectKeys) : null}
           page={{ index: payload.page, size: payload.perPage, total: payload.total }}

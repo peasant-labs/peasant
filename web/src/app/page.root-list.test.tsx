@@ -77,6 +77,8 @@ interface SessionSpec {
   totalTokens?: number;
   chainLength?: number;
   project: ProjectKey;
+  /** Another recorded name than the project's own. */
+  projectName?: string;
   syncStatus: 'new' | 'updated' | 'synced';
   state: 'unpublished' | 'published';
   autoPublish?: boolean;
@@ -201,7 +203,7 @@ function syncRow(spec: SessionSpec, index: number) {
   return {
     id: spec.id,
     harness: 'claude-code',
-    projectName: project.name,
+    projectName: spec.projectName ?? project.name,
     projectHash: project.hash,
     hostSlug: 'fixture-host',
     startTime: spec.startTime ?? new Date(Date.UTC(2026, 5, 1) - index * 3_600_000).toISOString(),
@@ -601,6 +603,23 @@ describe('root page list reads', () => {
     expect(within(row).getAllByRole('link')).toHaveLength(1);
     expect(within(row).queryByText('beta-project')).toBeNull();
     expect(within(list).getByRole('button', { name: /beta-project/ })).toBeInTheDocument();
+  });
+
+  it('calls each project by the shortest name no other one has, in its group and in its column', async () => {
+    const names = { alpha: 'github.com:wren/orchard', beta: 'github.com:hale/orchard' };
+    serve(SPECS.map((spec) => ({ ...spec, projectName: names[spec.project] })));
+    render(<HomePage />);
+    expect(await screen.findByRole('button', { name: 'wren/orchard' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'hale/orchard' })).toBeInTheDocument();
+    cleanup();
+    serve([{ ...SPECS[0], projectName: names.alpha }]);
+    window.sessionStorage.clear();
+    render(<HomePage />);
+    expect(await screen.findByRole('button', { name: 'orchard' })).toBeInTheDocument();
+    await showView(HomeShow.Newest);
+    const cell = await screen.findByTitle(names.alpha);
+    expect(within(cell).getByText('orchard')).toBeInTheDocument();
+    expect(within(cell).getByText(names.alpha)).toBeInTheDocument();
   });
 
   it('starts publishing several sessions from the header, outside the sidebar', async () => {

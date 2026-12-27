@@ -4,9 +4,10 @@ import { useMemo } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ALL_HOME_GROUP_BYS, HomeGroupBy } from "@/components/home/homeColumns";
+import { FoundLine } from "@/components/sessions/FoundLine";
 import { NOT_RECORDED } from "@/components/sessions/sessionRow";
 import { closed } from "@peasant-labs/fairtrade/closed-value";
-import { projectFolder, projectNames } from "@/lib/quality/projectNames";
+import { projectFolder, projectHeadings } from "@/lib/quality/projectNames";
 import { Skeleton } from "@/lib/skeleton";
 import { ColumnAlign, TranscriptLibraryTable, type TranscriptLibraryColumn } from "@/lib/ft-ui";
 import type { DecodedProjectSummariesPayload } from '@/lib/api/map';
@@ -35,7 +36,7 @@ export function isHomeFolder(name: string): boolean {
 }
 
 export interface PickerRow {
-  /** The project as it was recorded. `projectNames` says what a list calls it. */
+  /** The project as it was recorded. `projectHeadings` says what a list calls it. */
   name: string;
   /** Opaque projectHash for the REST calls; null when unresolvable. */
   hash: string | null;
@@ -137,23 +138,22 @@ type ProjectColumn = (typeof ProjectColumn)[keyof typeof ProjectColumn];
 
 const hasCoverage = (row: PickerRow) => row.recordedFiles !== null && row.totalFiles !== null && row.totalFiles > 0;
 const rowKeyOf = (row: PickerRow) => row.hash ?? row.name;
+const coverageIdOf = (row: PickerRow) => `coverage-${rowKeyOf(row).replace(/[^a-z0-9]+/gi, "-")}`;
 
 /** A project's name, and its folder where the name comes from one. */
-function ProjectName({ row, name, destination }: { row: PickerRow; name: string; destination: keyof typeof DEST }) {
+function ProjectTitle({ row, name, destination }: { row: PickerRow; name: string; destination: keyof typeof DEST }) {
   const home = isHomeFolder(row.name);
   const shown = home ? "Home folder" : name;
   const projectHash = parseProjectHash(row.hash);
   const folder = projectFolder(row.name);
   const mask = conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, !home);
-  const coverageId = `coverage-${rowKeyOf(row).replace(/[^a-z0-9]+/gi, "-")}`;
   return (
     <div className="picker-name">
       {projectHash ? (
-        <Link href={DEST[destination].href(projectHash)} aria-label={DEST[destination].aria(shown)} aria-describedby={coverageId} className="home-session-title focus-mono" {...mask}>
+        <Link href={DEST[destination].href(projectHash)} aria-label={DEST[destination].aria(shown)} aria-describedby={coverageIdOf(row)} className="home-session-title focus-mono" {...mask}>
           {shown}
         </Link>
       ) : <span className="home-session-title" {...mask}>{shown}</span>}
-      <span id={coverageId} className="sr-only">{coverageAccessibleName(row)}</span>
       {projectHash === null ? <span className="home-session-note">project identity unavailable</span>
         : home ? <span className="home-session-note">work not tied to a project</span>
         : folder && <span className="home-session-note" title={folder} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{folder}</span>}
@@ -177,7 +177,7 @@ export function ProjectPicker({
   statsPending?: boolean;
 }) {
   const words = query.trim();
-  const nameOf = useMemo(() => projectNames(rows.map(({ name }) => name)), [rows]);
+  const nameOf = useMemo(() => projectHeadings(rows.map((row) => [rowKeyOf(row), row.name])), [rows]);
 
   // A search reads the name and the recorded path, so "peasant" finds a
   // project whose row shows only its last folder.
@@ -195,31 +195,26 @@ export function ProjectPicker({
         id: ProjectColumn.Project,
         label: ProjectColumn.Project.label,
         align: ColumnAlign.Start,
-        render: (row) => <ProjectName row={row} name={nameOf(row.name)} destination={destination} />,
+        render: (row) => <ProjectTitle row={row} name={nameOf(row.name)} destination={destination} />,
       },
       figure(ProjectColumn.Sessions, ({ sessions }) => (sessions === 1 ? "session" : "sessions"), ({ sessions }) => sessions.toLocaleString("en-US")),
       figure(ProjectColumn.Files, (row) => (hasCoverage(row) ? "files" : null), (row) => {
-        if (!hasCoverage(row)) return statsPending ? <Skeleton className="ml-auto h-3 w-12" /> : NOT_RECORDED;
-        return (
-          <span title="files that were edited in an indexed session, out of all files in the project">
-            {`${row.recordedFiles!.toLocaleString("en-US")} of ${row.totalFiles!.toLocaleString("en-US")}`}
-          </span>
-        );
+        const spoken = <span id={coverageIdOf(row)} className="sr-only">{coverageAccessibleName(row)}</span>;
+        if (!hasCoverage(row)) return <>{statsPending ? <Skeleton className="ml-auto h-3 w-12" /> : <span aria-hidden="true">{NOT_RECORDED}</span>}{spoken}</>;
+        return <><span aria-hidden="true">{`${row.recordedFiles!.toLocaleString("en-US")} of ${row.totalFiles!.toLocaleString("en-US")}`}</span>{spoken}</>;
       }),
       figure(ProjectColumn.Branches, ({ openChanges }) => (openChanges ? "unmerged" : null), ({ openChanges }) => {
         if (openChanges === null) return statsPending ? <Skeleton className="ml-auto h-3 w-6" /> : NOT_RECORDED;
-        return <span title="branches that are not merged into the project's main branch yet">{openChanges.toLocaleString("en-US")}</span>;
+        return openChanges.toLocaleString("en-US");
       }),
       figure(ProjectColumn.When, ({ lastWorkMs }) => (lastWorkMs === null ? null : ""), ({ lastWorkMs }) => (lastWorkMs === null ? NOT_RECORDED : formatRelative(lastWorkMs))),
     ];
   }, [nameOf, destination, statsPending]);
 
   return (
-    <div className="home-list" data-tour="project-picker">
-      {words && <p className="home-session-note tabular-nums" role="status">{visible.length.toLocaleString("en-US")} {visible.length === 1 ? "project" : "projects"} of {rows.length.toLocaleString("en-US")}</p>}
-      {visible.length === 0 ? (
-        <p className="home-empty">no projects match &ldquo;{words}&rdquo;.</p>
-      ) : (
+    <div className="home-list picker-list" data-tour="project-picker">
+      {words && <FoundLine words={words} what="projects" found={visible.length === 0 ? null : `${visible.length.toLocaleString("en-US")} ${visible.length === 1 ? "project" : "projects"} of ${rows.length.toLocaleString("en-US")}`} />}
+      {visible.length > 0 && (
         <TranscriptLibraryTable<PickerRow, HomeGroupBy, ProjectColumn>
           caption="projects"
           rows={visible}

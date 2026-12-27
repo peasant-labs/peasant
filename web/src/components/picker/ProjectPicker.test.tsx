@@ -24,7 +24,8 @@ describe('ProjectPicker review clarity', () => {
       expect(target).toHaveAttribute('href', testCase.expectedHref);
       expect(target).toHaveAccessibleDescription(testCase.expectedCoverageLabel);
       const row = target.closest('tr') as HTMLElement;
-      expect(within(row).getByTitle(localReviewClarityFixture.copy.coverageHelpText)).toHaveTextContent(`${testCase.recordedFiles} of ${testCase.totalFiles}`);
+      // The figure's cell reads as a sentence and needs no hover.
+      expect(within(row).getByRole('cell', { name: new RegExp(`^${testCase.expectedCoverageLabel}`) })).toHaveTextContent(`${testCase.recordedFiles} of ${testCase.totalFiles}`);
       // A name taken from a folder shows the folder under it.
       expect(within(row).getByTitle(testCase.targetProject)).toHaveTextContent(testCase.targetProject);
 

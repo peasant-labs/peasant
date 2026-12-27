@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { Harness } from '@peasant-labs/schema';
 import type { SessionSummary } from '@/types/messages';
 import type { ProjectHash } from '@/lib/navigation/projectRoutes';
@@ -69,10 +69,12 @@ describe('AllSessions', () => {
     expect(row('e5773272aaaa')).toHaveTextContent('e5773272');
   });
 
-  it('keeps the whole project address in the tooltip', () => {
+  it('calls a project by its short name and keeps the recorded one for hovering and for screen readers', () => {
     const project = 'github.com:example-org/garden-app';
     render(list({ sessions: [session({ project })] }));
-    expect(screen.getByTitle(project)).toHaveTextContent('example-org/garden-app');
+    const cell = screen.getByTitle(project);
+    expect(within(cell).getByText('garden-app')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(cell).getByText(project)).toBeInTheDocument();
   });
 
   it('finds a session by its project, its harness, its short id and its first message', () => {
@@ -92,13 +94,13 @@ describe('AllSessions', () => {
     expect(found('claude')).toHaveLength(2);
   });
 
-  it('says how many a search found, also when that is none', () => {
+  it('says how many a search found, or only that nothing matches', () => {
     const sessions = [session({ id: 'aaaa1111zzzz', project: 'peasant' }), session({ id: 'bbbb2222zzzz', project: 'village' })];
     const { rerender } = render(list({ sessions, query: 'village' }));
     expect(screen.getByText('1 session of 2')).toBeInTheDocument();
     rerender(list({ sessions, query: 'nothing-matches-this' }));
-    expect(screen.getByText('0 sessions of 2')).toBeInTheDocument();
-    expect(screen.getByText(/no sessions match/)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('no sessions match “nothing-matches-this”.');
+    expect(screen.queryByText(/of 2/)).not.toBeInTheDocument();
   });
 
   it.each(pageFixture.cases)('cuts the list into pages and searches all of them: $name', ({ total, first, pages, last, matchIndex }) => {
@@ -131,15 +133,15 @@ describe('AllSessions', () => {
     vi.mocked(fetch).mockReturnValue(new Promise<Response>((settle) => { answer = settle; }));
     render(list({ sessions }));
     expect(document.querySelectorAll('[data-session-id]')).toHaveLength(sessions.length);
-    expect(document.querySelector('.trow-status')).toBeNull();
+    expect(document.querySelector('.session-state')).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
     const asked = new URL(String(vi.mocked(fetch).mock.calls[0][0]), 'http://mounted.test');
     expect(asked.searchParams.get('sessionIds')?.split(',').sort()).toEqual(sessions.map(({ id }) => id).sort());
     answer(Response.json({ publications: stateFixture.cases.flatMap(({ publication }, index) => publication
       ? [{ sessionId: `state-${index}`, outsideSelection: false, ...publication }] : []) }));
-    await waitFor(() => expect(document.querySelector('.trow-status')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('.session-state')).not.toBeNull());
     stateFixture.cases.forEach(({ said }, index) => {
-      const status = row(`state-${index}`).querySelector('.trow-status');
+      const status = row(`state-${index}`).querySelector('.session-state');
       if (said) expect(status).toHaveTextContent(said); else expect(status).toBeNull();
     });
     expect(fetch).toHaveBeenCalledTimes(1);

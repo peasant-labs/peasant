@@ -47,6 +47,10 @@
   border: 0;
 }
 /* the row's own look is fairtrade's; the title is the host's link */
+/* every column after the first is as wide as its words: the title has the rest */
+@container (width >= 44em) {
+  .home-list .libt-one-line .libt-table :is(.tbl-th, .tbl-td):not(:first-child) { width: 1px; }
+}
 .home-session-title { color: inherit; font-weight: 700; text-decoration: none; }
 .home-session-more { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 /* the disclosure brings its own inline padding; without it the chevron starts where the title does */
@@ -57,4 +61,8 @@
   a.home-session-title:hover { color: var(--amber); text-decoration: underline; text-underline-offset: 3px; }
 }
 
+/* how many a search found */
+.session-count { margin: 0; max-width: none; color: var(--ink-2); font-size: var(--fs-label); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* what a list without rows says instead */
 .home-empty { margin: 0; max-width: none; padding: var(--sp-5) 0; border-block: var(--bd); color: var(--ink-2); font-size: var(--fs-body); }

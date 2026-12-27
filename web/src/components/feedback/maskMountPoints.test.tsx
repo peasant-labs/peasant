@@ -1179,29 +1179,6 @@ const RENDERERS: Record<string, MountRenderer> = {
     return within(groupRow as HTMLElement).getByText(c.expectedText);
   },
 
-  'all-sessions-row-project': async (c) => {
-    const { container } = render(
-      <AllSessions title="every session" columns={DEFAULT_LIST_COLUMNS}
-        sessions={[
-          {
-            id: 'all-sess-proj-1',
-            harness: Harness.ClaudeCode,
-            startTime: '2026-08-12T14:20:00.000Z',
-            durationMins: 4,
-            toolCallCount: 0,
-            totalTokens: 1000,
-            turnCount: 2,
-            project: `/Users/alice/work/${c.expectedText}`,
-            projectHash: ALPHA_HASH,
-            preview: 'Session preview',
-          },
-        ]}
-      />,
-    );
-    expect(isInsideMaskedElement(container.querySelectorAll('thead th')[1]!, MaskMode.Masked)).toBe(false);
-    return screen.getByText(c.expectedText);
-  },
-
   'all-sessions-row-owner': async (c) => {
     render(
       <AllSessions title="every session" columns={DEFAULT_LIST_COLUMNS}
@@ -1234,6 +1211,7 @@ const RENDERERS: Record<string, MountRenderer> = {
     function RowHost() {
       return (
         <RootSessionList
+          projectName={displayProject}
           rows={[
             {
               sync: {
@@ -1299,6 +1277,7 @@ const RENDERERS: Record<string, MountRenderer> = {
   'home-root-session-title-static': async (c) => {
     render(
       <RootSessionList
+        projectName={displayProject}
         rows={[
           {
             sync: {
@@ -1363,6 +1342,7 @@ const RENDERERS: Record<string, MountRenderer> = {
   'home-root-session-teammate': async (c) => {
     render(
       <RootSessionList
+        projectName={displayProject}
         rows={[
           {
             sync: {
@@ -1428,6 +1408,7 @@ const RENDERERS: Record<string, MountRenderer> = {
   'home-root-session-owner': async (c) => {
     render(
       <RootSessionList
+        projectName={displayProject}
         rows={[
           {
             sync: {
@@ -1498,6 +1479,7 @@ const RENDERERS: Record<string, MountRenderer> = {
   'home-root-session-project': async (c) => {
     const { container } = render(
       <RootSessionList
+        projectName={displayProject}
         rows={[
           {
             sync: {
@@ -1559,94 +1541,10 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.getByText(c.expectedText);
   },
 
-  'home-root-session-child-project': async (c) => {
-    const childTitle = 'Child session';
-    render(
-      <RootSessionList
-        rows={[
-          {
-            sync: {
-              id: 'root-proj-1',
-              harness: Harness.ClaudeCode,
-              hostSlug: '',
-              model: '',
-              previouslyPushed: false,
-              projectName: '/Users/alice/work/alpha-project',
-              projectHash: ALPHA_HASH,
-              startTime: '2026-08-12T14:20:00.000Z',
-              durationMs: BigInt(60_000),
-              totalTokens: 1000,
-              turnCount: 2,
-              syncStatus: SyncStatus.New,
-            },
-            publication: { state: LocalPublicationState.Unpublished, autoPublish: false, outsideSelection: false, sessionId: 'root-proj-1' },
-          },
-        ]}
-        childGroups={new Map([['root-proj-1', [
-          {
-            sync: {
-              id: 'root-child-1',
-              harness: Harness.ClaudeCode,
-              hostSlug: '',
-              model: '',
-              previouslyPushed: false,
-              projectName: `/Users/alice/work/${c.expectedText}`,
-              projectHash: 'b'.repeat(64) as ProjectHash,
-              startTime: '2026-08-12T14:20:00.000Z',
-              durationMs: BigInt(60_000),
-              totalTokens: 1000,
-              turnCount: 2,
-              syncStatus: SyncStatus.New,
-              parentSessionId: 'root-proj-1',
-            },
-            publication: { state: LocalPublicationState.Unpublished, autoPublish: false, outsideSelection: false, sessionId: 'root-child-1' },
-          },
-        ]]])}
-        titles={new Map([['root-proj-1', 'Parent session'], ['root-child-1', childTitle]])}
-        previews={new Map()}
-        home={{
-          rootPage: null,
-          previousPage: null,
-          children: new Map(),
-          expanded: new Set(['root-proj-1']),
-          projects: [],
-          projectsLoading: false,
-          projectError: null,
-          projectFault: null,
-          loading: false,
-          refreshing: false,
-          error: null,
-          fault: null,
-          total: 1,
-          revision: '0',
-          loadProjects: vi.fn(async () => {}),
-          refresh: vi.fn(async () => {}),
-          retry: vi.fn(),
-          toggle: vi.fn(),
-          more: vi.fn(),
-          retryChild: vi.fn(),
-        }}
-        filter={LocalSyncPublicationFilter.All}
-        page={1}
-        pageSize={PageSize.P25}
-        viewState={{
-          groupBy: HomeGroupBy.Project,
-          visibleColumns: [HomeColumn.Session, HomeColumn.Project],
-          collapsed: [],
-        }}
-        total={1}
-        onCollapsedChange={() => {}}
-        onPageChange={() => {}}
-        onPageSizeChange={() => {}}
-      />,
-    );
-    expect(isInsideMaskedElement(screen.getByText(childTitle), MaskMode.Masked)).toBe(true);
-    return screen.getByText(c.expectedText);
-  },
-
   'home-root-session-group-header': async (c) => {
     const { container } = render(
       <RootSessionList
+        projectName={displayProject}
         rows={[
           {
             sync: {
@@ -3811,6 +3709,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
     const nextRow = makeRootSyncRow('root-cont-2', projectName);
     const { container } = render(
       <RootSessionList
+        projectName={displayProject}
         rows={[row]}
         titles={new Map([['root-cont-1', 'Root page 1 session']])}
         previews={new Map([['root-cont-1', 'Root page 1 session']])}
@@ -3862,6 +3761,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
     const row = makeRootSyncRow('root-curr-1', projectName);
     const { container } = render(
       <RootSessionList
+        projectName={displayProject}
         rows={[row]}
         titles={new Map([['root-curr-1', 'Root page 2 session']])}
         previews={new Map([['root-curr-1', 'Root page 2 session']])}
@@ -3913,6 +3813,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
     const row = makeRootSyncRow('root-whole-1', projectName);
     const { container } = render(
       <RootSessionList
+        projectName={displayProject}
         rows={[row]}
         titles={new Map([['root-whole-1', sessionTitle]])}
         previews={new Map([['root-whole-1', sessionTitle]])}

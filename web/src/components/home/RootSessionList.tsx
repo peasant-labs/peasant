@@ -33,11 +33,10 @@ import {
   type PublishFilter,
   type RootSessionRow,
 } from '@/lib/home/publishState';
-import { familyRowId, figureColumns, SessionFamily, SessionTitle } from '@/components/sessions/sessionRow';
+import { familyRowId, figureColumns, ProjectName, SessionFamily, SessionTitle } from '@/components/sessions/sessionRow';
 import { useTopOnPage } from '@/hooks/useTopOnPage';
-import { displayProject } from '@/lib/quality/utils';
 import { groupLabelOf, isGroupIn, qualifiedGroupId } from '@/lib/table/groupIds';
-import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
 import { ArtifactIdentityRole, formatArtifactIdentity, listedOwner } from '@/lib/identity/artifactIdentity';
@@ -68,6 +67,8 @@ export interface RootSessionListProps {
   /** sessionId -> first prompt, for sessions without a generated title. */
   previews: ReadonlyMap<string, string>;
   home: ReturnType<typeof useHomeSessions>;
+  /** What the page calls a project, from the name it was recorded with. */
+  projectName: (project: string) => string;
   /** The publish-state filter the page set; it picks the empty copy. */
   filter: PublishFilter;
   /** The one-based page the URL carries. */
@@ -102,6 +103,7 @@ export function RootSessionList({
   titles,
   previews,
   home,
+  projectName,
   filter,
   page,
   pageSize,
@@ -165,13 +167,13 @@ export function RootSessionList({
     const labels = new Map<string, string>();
     const remember = (row: RootSessionRow) => {
       const key = qualifiedGroupId(HomeGroupBy.Project, projectKeyOf(row));
-      if (!labels.has(key)) labels.set(key, displayProject(row.sync.projectName));
+      if (!labels.has(key)) labels.set(key, projectName(row.sync.projectName));
     };
     for (const row of visible) remember(row);
     for (const row of home.rootPage?.nextItems ?? []) remember(row);
     for (const row of home.previousPage?.items ?? []) remember(row);
     return labels;
-  }, [visible, home.rootPage, home.previousPage]);
+  }, [visible, home.rootPage, home.previousPage, projectName]);
 
   const automatic = useMemo(
     () => (grouped ? automaticGroups(renderRows, (row) => qualifiedGroupId(HomeGroupBy.Project, row.groupKey)) : new Set<string>()),
@@ -214,7 +216,7 @@ export function RootSessionList({
           </span>
         )}
         <ArtifactIdentityLine role={ArtifactIdentityRole.Owner} identity={owner} className="home-session-note" maskProps={feedbackMaskProps(MaskCategory.TranscriptContent)} />
-        {elsewhere && <span className="home-session-note">in <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{displayProject(row.sync.projectName)}</span></span>}
+        {elsewhere && <span className="home-session-note">in <ProjectName project={row.sync.projectName} name={projectName(row.sync.projectName)} /></span>}
         {childCount > 0 && <SessionFamily id={`home-children-${row.id}`} data-session-group={row.id} word="subagents" count={childCount} rows={children.map(child => child.sync.id)} expanded={expanded} onToggle={() => home.toggle(row.id)}>
           <div className="flex items-center gap-2" role="status">
             {group?.loading && 'loading subagents…'}
@@ -254,9 +256,7 @@ export function RootSessionList({
       label: 'project',
       align: ColumnAlign.Start,
       render: (row) => (
-        <span className="libt-name" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(row.sync.projectName))}>
-          {displayProject(row.sync.projectName)}
-        </span>
+        <ProjectName className="libt-name" project={row.sync.projectName} name={projectName(row.sync.projectName)} />
       ),
     },
     FIGURES.Turns,
@@ -269,7 +269,7 @@ export function RootSessionList({
       render: (row) => stateOf(row),
     },
     FIGURES.Tokens,
-  ], [titles, previews, audience, automatic, statusColumn]);
+  ], [titles, previews, audience, automatic, statusColumn, projectName]);
 
   // The group header already names the project, so its column shows only when
   // nothing groups the rows.

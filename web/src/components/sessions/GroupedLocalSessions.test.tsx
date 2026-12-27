@@ -210,16 +210,52 @@ describe('grouped rows through the shared table', () => {
 
     const p1Footer = document.querySelector('[data-helper-member-paging="hg_p1"]') as HTMLElement;
     expect(p1Footer.textContent).toContain('page 1 of 2');
+    // The pages are the line right after the last thread, and the open group owns them.
+    const lines = [...document.querySelectorAll('.libt-row')];
+    const lastThread = screen.getByText('agent-b2').closest('.libt-row')!;
+    expect(lines[lines.indexOf(lastThread) + 1]).toContainElement(p1Footer);
+    expect(document.getElementById('helper-threads-hg_p1')!.getAttribute('aria-owns')!.split(' ').at(-1)).toBe(p1Footer.closest('.trow')!.id);
     // One page has nothing to turn.
     expect(document.querySelector('[data-helper-member-paging="hg_p2"]')).toBeNull();
 
     await userEvent.click(within(p1Footer).getByRole('button', { name: 'next' }));
 
     await waitFor(() => expect(screen.getByText('agent-b3')).toBeInTheDocument());
+    expect(document.querySelector('[data-helper-member-paging="hg_p1"]')).toHaveTextContent('page 2 of 2');
     const memberCalls = fetchMock.mock.calls.map((call) => new URL(String(call[0]))).filter((url) => url.pathname.includes('/members'));
     expect(memberCalls[2].searchParams.get('scope')).toBe('scope-p1');
     expect(memberCalls[2].searchParams.get('page')).toBe('2');
     expect(memberCalls.filter((url) => url.searchParams.get('scope') === 'scope-p2')).toHaveLength(1);
+  });
+
+  it('turns the pages below the threads: the button keeps the focus, and a page that fails says so there and is tried again', async () => {
+    const answers = [
+      () => okResponse(membersResponse(['agent-b1'], 1, 60)),
+      () => errorResponse(500, { error: 'the store is busy' }),
+      () => okResponse(membersResponse(['agent-b2'], 2, 60)),
+    ];
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      return url.pathname.endsWith('/members') ? answers.shift()!() : okResponse({ publications: [] });
+    });
+    render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    await screen.findByText('agent-a1');
+    await userEvent.click(helpers(2));
+    await screen.findByText('agent-b1');
+
+    const pages = () => document.querySelector('[data-helper-member-paging="hg_p1"]') as HTMLElement;
+    const next = within(pages()).getByRole('button', { name: 'next' });
+    await userEvent.click(next);
+    expect(await within(pages()).findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByText('agent-b1')).toBeInTheDocument();
+    expect(next).toHaveFocus();
+
+    await userEvent.click(next);
+    expect(await screen.findByText('agent-b2')).toBeInTheDocument();
+    expect(pages()).toHaveTextContent('page 2 of 3');
+    expect(within(pages()).queryByRole('alert')).not.toBeInTheDocument();
+    expect(next).toHaveFocus();
   });
 
   it('fails closed on an expired scope: hides members and refreshes the originating list only', async () => {

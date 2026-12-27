@@ -3,8 +3,9 @@
 import { useMemo, useState } from 'react';
 import { PageSize } from '@peasant-labs/schema';
 import { IngestTeach } from '@/components/IngestTeach';
+import { FoundLine } from '@/components/sessions/FoundLine';
 import { SessionTable, type SessionTableRow } from '@/components/sessions/SessionTable';
-import { displayProject } from '@/lib/quality/utils';
+import { projectNames, recordedProject } from '@/lib/quality/projectNames';
 import { sessionName } from '@/lib/sessionName';
 import type { ListColumn } from '@/lib/sessions/listColumns';
 import type { SessionSummary } from '@/types/messages';
@@ -20,7 +21,7 @@ export function sessionCount(count: number): string {
  * Every session as one flat list, newest first. The caller holds the complete
  * set, so a search and the pages are worked out here, not read.
  */
-export function AllSessions({ sessions, title, columns, query = '', titles = NO_TITLES, projectName = displayProject }: {
+export function AllSessions({ sessions, title, columns, query = '', titles = NO_TITLES }: {
   sessions: readonly SessionSummary[];
   /** The heading, for screen readers: the page shows what the list is. */
   title: string;
@@ -28,14 +29,13 @@ export function AllSessions({ sessions, title, columns, query = '', titles = NO_
   query?: string;
   /** Stored titles by session id. A session without one is named by its first message. */
   titles?: ReadonlyMap<string, string>;
-  /** What the page calls a project, from the name it was recorded with. */
-  projectName?: (project: string) => string;
 }) {
   const words = query.trim();
   const ordered = useMemo(
     () => [...sessions].sort((a, b) => Date.parse(b.startTime) - Date.parse(a.startTime)),
     [sessions],
   );
+  const projectName = useMemo(() => projectNames(sessions.map(recordedProject)), [sessions]);
   // A search reads what the row can show, and the first message where a title
   // stands in its place: its words are what a person remembers.
   const found = useMemo(() => {
@@ -60,8 +60,8 @@ export function AllSessions({ sessions, title, columns, query = '', titles = NO_
   if (ordered.length === 0) return <IngestTeach />;
   return (
     <div className="home-board" data-tour="all-sessions">
-      {words && <p className="session-count" role="status">{sessionCount(found.length)} of {ordered.length.toLocaleString('en-US')}</p>}
-      {found.length === 0 ? <p className="home-empty">no sessions match &ldquo;{words}&rdquo;.</p> : (
+      {words && <FoundLine words={words} found={found.length === 0 ? null : `${sessionCount(found.length)} of ${ordered.length.toLocaleString('en-US')}`} />}
+      {found.length > 0 && (
         <SessionTable
           caption={title}
           rows={rows}

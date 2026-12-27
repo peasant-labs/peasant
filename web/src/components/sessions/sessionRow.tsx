@@ -34,11 +34,13 @@ type SessionTitleProps = {
   projectHash: string | null | undefined;
   name: SessionName | null;
   /** A state worth saying. The ordinary one goes unsaid. */
-  status: ReactNode;
+  status?: ReactNode;
+  /** A state that arrives after the row. It follows the title's last word, in a place the row keeps free. */
+  lateStatus?: ReactNode;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'title' | 'id'> & { domId?: string; [data: `data-${string}`]: string | undefined };
 
 /** The first cell of a session row: the harness's mark, the title that opens the session, its state. */
-export function SessionTitle({ id, harness, projectHash, name, status, domId, ...rest }: SessionTitleProps) {
+export function SessionTitle({ id, harness, projectHash, name, status, lateStatus, domId, ...rest }: SessionTitleProps) {
   const hash = parseProjectHash(projectHash);
   const text = titleWords(id, name);
   // Two lines at most, and a button for the rest. The link is one element, so it carries its own note.
@@ -50,7 +52,20 @@ export function SessionTitle({ id, harness, projectHash, name, status, domId, ..
   ) : (
     <span className="home-session-title" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{words}</span>
   );
-  return <TranscriptRowTitle harness={harness} title={title} titleText={text} status={status} id={domId} {...rest} />;
+  const line = lateStatus === undefined ? title : <span className="session-line">{title}{lateStatus && <span className="session-state">{lateStatus}</span>}</span>;
+  return <TranscriptRowTitle harness={harness} title={line} titleText={text} status={status} id={domId} {...rest} />;
+}
+
+/** A project by its short name. The name it was recorded with is what a screen reader hears, and what hovering shows. */
+export function ProjectName({ project, name, className }: { project: string; name: string; className?: string }) {
+  const mask = feedbackMaskProps(MaskCategory.TranscriptContent);
+  if (name === project) return <span className={className} {...mask}>{name}</span>;
+  return (
+    <span className={className} title={project} {...mask}>
+      <span aria-hidden="true">{name}</span>
+      <span className="sr-only">{project}</span>
+    </span>
+  );
 }
 
 /** The figures of one session, as a row reads them. */

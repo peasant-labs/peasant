@@ -14,11 +14,11 @@ import {
   type TranscriptLibraryColumn,
 } from '@/lib/ft-ui';
 import { ALL_HOME_GROUP_BYS, HomeGroupBy } from '@/components/home/homeColumns';
-import { familyRowId, figureColumns, NOT_RECORDED, SessionTitle } from '@/components/sessions/sessionRow';
+import { familyRowId, figureColumns, NOT_RECORDED, ProjectName, SessionTitle } from '@/components/sessions/sessionRow';
 import { usePublications } from '@/hooks/usePublications';
 import { useTopOnPage } from '@/hooks/useTopOnPage';
 import type { LocalPublication } from '@/lib/api/publications';
-import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
+import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { ArtifactIdentityLine } from '@/lib/identity/ArtifactIdentityLine';
 import { ArtifactIdentityRole, formatArtifactIdentity, listedOwner } from '@/lib/identity/artifactIdentity';
@@ -38,7 +38,7 @@ export interface SessionTableRow {
   readonly depth: number;
   /** The project it is listed under; null for a line no project holds. */
   readonly groupKey: string | null;
-  /** Null for helper threads whose own session is not in the list. `standIn` then takes the title's place. */
+  /** Null for a line that is no session: `standIn` then takes the title's place. */
   readonly session: SessionSummary | null;
   readonly standIn?: ReactNode;
   readonly name: SessionName | null;
@@ -131,22 +131,20 @@ export function SessionTable({ caption, rows, columns: shown, grouped = false, p
           harness={session.harness}
           projectHash={session.projectHash}
           name={name}
-          status={publishState(publications.get(session.id))}
+          lateStatus={publishState(publications.get(session.id))}
           domId={depth > 0 ? familyRowId(key) : undefined}
           data-session-id={session.id}
         />
-      ) : <TranscriptRowTitle title={standIn} />,
+      ) : <TranscriptRowTitle title={standIn} id={depth > 0 ? familyRowId(key) : undefined} />,
     },
     {
       id: ListColumn.Project,
       label: ListColumn.Project.label,
       align: ColumnAlign.Start,
       unit: ({ session }) => (session ? '' : null),
-      render: ({ session }) => session && (
-        <span className="libt-name" title={session.project} {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.project))}>
-          {session.project ? projectName(session.project) : NOT_RECORDED}
-        </span>
-      ),
+      render: ({ session }) => session && (session.project
+        ? <ProjectName className="libt-name" project={session.project} name={projectName(session.project)} />
+        : <span className="libt-name">{NOT_RECORDED}</span>),
     },
     FIGURES.Turns,
     FIGURES.Duration,
