@@ -1,0 +1,12 @@
+# The analytics app (peasant tui) shows nothing of a session's stored outcome.
+# Each case stores one value and must draw the same three screens as a session
+# with no stored value. The screens block is what those screens hold, in order.
+requiredNames: [resolved-is-not-shown, partial-is-not-shown, failed-is-not-shown]
+cases:
+  - {name: resolved-is-not-shown, outcome: resolved}
+  - {name: partial-is-not-shown, outcome: partial}
+  - {name: failed-is-not-shown, outcome: failed}
+screens:
+  listColumns: [ID, Provider, Date, Duration, Tokens, Turns]
+  detailLabels: ["Changes:", "Retries:", "Signal Density:", "Reverts:", "Spec Score:", "Exploration:", "Scope Breadth:", "Discovery:"]
+  dashboardCards: [Tokens Trend, Avg Turns, Retry Loops, Signal Density, Revert Rate, Spec Score]

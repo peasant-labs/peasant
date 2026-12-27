@@ -77,10 +77,6 @@ type dashMetrics struct {
 	tokensDailyNorm []float64
 	tokensTrend     float64
 
-	costOfPass    float64
-	costDailyNorm []float64
-	costTrend     float64
-
 	avgTurns       float64
 	turnsDailyNorm []float64
 	turnsTrend     float64
@@ -119,8 +115,6 @@ func (m DashboardModel) computeMetrics() dashMetrics {
 	// Build 7-day arrays for sparklines.
 	type dayAgg struct {
 		tokens      int
-		costTokens  int
-		costCount   int
 		turns       int
 		turnCount   int
 		retryLoops  int
@@ -142,10 +136,6 @@ func (m DashboardModel) computeMetrics() dashMetrics {
 			dayData[i].turnCount++
 			if s.Metadata.Quality != nil {
 				q := s.Metadata.Quality
-				if derefOutcome(q.Outcome) == ingest.OutcomeResolved {
-					dayData[i].costTokens += s.Metadata.TotalTokens
-					dayData[i].costCount++
-				}
 				dayData[i].retryLoops += derefInt(q.RetryLoops)
 				dayData[i].signalSum += derefFloat(q.SignalDensity)
 				dayData[i].signalCount++
@@ -160,8 +150,6 @@ func (m DashboardModel) computeMetrics() dashMetrics {
 	// Aggregate totals.
 	var totalTokens int
 	var totalTurns int
-	var resolvedTokens int
-	var resolvedCount int
 	var totalRetry int
 	var totalWasted int
 	var signalSum float64
@@ -176,10 +164,6 @@ func (m DashboardModel) computeMetrics() dashMetrics {
 		totalTurns += s.ReaderTurnCount()
 		if s.Metadata.Quality != nil {
 			q := s.Metadata.Quality
-			if derefOutcome(q.Outcome) == ingest.OutcomeResolved {
-				resolvedTokens += s.Metadata.TotalTokens
-				resolvedCount++
-			}
 			totalRetry += derefInt(q.RetryLoops)
 			totalWasted += derefInt(q.RetryTokensWasted)
 			signalSum += derefFloat(q.SignalDensity)
@@ -193,9 +177,6 @@ func (m DashboardModel) computeMetrics() dashMetrics {
 
 	n := len(m.sessions)
 	dm.tokensAvg = float64(totalTokens) / float64(n)
-	if resolvedCount > 0 {
-		dm.costOfPass = float64(resolvedTokens) / float64(resolvedCount)
-	}
 	dm.avgTurns = float64(totalTurns) / float64(n)
 	dm.retryWeekly = int(math.Round(float64(totalRetry) / float64(n) * 7))
 	dm.retryWasted = totalWasted
@@ -211,12 +192,6 @@ func (m DashboardModel) computeMetrics() dashMetrics {
 
 	// Normalize daily arrays and compute trends.
 	dm.tokensDailyNorm, dm.tokensTrend = normAndTrend(extractFloats(dayData, func(d dayAgg) float64 { return float64(d.tokens) }))
-	dm.costDailyNorm, dm.costTrend = normAndTrend(extractFloats(dayData, func(d dayAgg) float64 {
-		if d.costCount > 0 {
-			return float64(d.costTokens) / float64(d.costCount)
-		}
-		return 0
-	}))
 	dm.turnsDailyNorm, dm.turnsTrend = normAndTrend(extractFloats(dayData, func(d dayAgg) float64 {
 		if d.turnCount > 0 {
 			return float64(d.turns) / float64(d.turnCount)
@@ -260,15 +235,6 @@ func buildSections(dm dashMetrics) []metricSection {
 					trendPct:    dm.tokensTrend,
 					invertTrend: true, // lower tokens = better
 					accentColor: defaults.ColorPastelPink,
-				},
-				{
-					title:       "Cost-of-Pass",
-					value:       formatTokensK(dm.costOfPass),
-					secondary:   "per resolved task",
-					sparkline:   dm.costDailyNorm,
-					trendPct:    dm.costTrend,
-					invertTrend: true,
-					accentColor: defaults.ColorPastelPeach,
 				},
 			},
 		},

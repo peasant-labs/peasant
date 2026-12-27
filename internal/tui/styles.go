@@ -139,20 +139,4 @@ var (
 	TrendNeutralStyle = lipgloss.NewStyle().
 				Foreground(lipgloss.Color(defaults.ColorDimText.String())).
 				Background(baseBg)
-
-	// Outcome badge styles
-	OutcomeResolvedStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color(defaults.ColorPastelMint.String())).
-				Background(baseBg).
-				Bold(true)
-
-	OutcomePartialStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color(defaults.ColorPastelLemon.String())).
-				Background(baseBg).
-				Bold(true)
-
-	OutcomeFailedStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color(defaults.ColorPastelCoral.String())).
-				Background(baseBg).
-				Bold(true)
 )

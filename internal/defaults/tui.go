@@ -17,7 +17,6 @@ const (
 
 	// Accent palette — Tokyo Night vibrant
 	ColorPastelPink  Color = "#f7768e" // Red
-	ColorPastelPeach Color = "#ff9e64" // Orange
 	ColorPastelMint  Color = "#9ece6a" // Green
 	ColorPastelLilac Color = "#bb9af7" // Magenta / purple
 	ColorPastelSky   Color = "#7aa2f7" // Blue
@@ -43,7 +42,6 @@ const (
 const (
 	ColWidthID       = 10
 	ColWidthProvider = 10
-	ColWidthOutcome  = 10
 	ColWidthDate     = 14
 	ColWidthDuration = 10
 	ColWidthTokens   = 10

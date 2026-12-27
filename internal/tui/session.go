@@ -73,7 +73,6 @@ func NewSession(sessions []ingest.Session) SessionModel {
 	columns := []table.Column{
 		{Title: "ID", Width: defaults.ColWidthID},
 		{Title: "Provider", Width: defaults.ColWidthProvider},
-		{Title: "Outcome", Width: defaults.ColWidthOutcome},
 		{Title: "Date", Width: defaults.ColWidthDate},
 		{Title: "Duration", Width: defaults.ColWidthDuration},
 		{Title: "Tokens", Width: defaults.ColWidthTokens},
@@ -82,14 +81,9 @@ func NewSession(sessions []ingest.Session) SessionModel {
 
 	rows := make([]table.Row, len(sessions))
 	for i, s := range sessions {
-		outcome := "─"
-		if s.Metadata.Quality != nil && s.Metadata.Quality.Outcome != nil {
-			outcome = s.Metadata.Quality.Outcome.String()
-		}
 		rows[i] = table.Row{
 			string(s.ID[:defaults.SessionIDDisplayLen]),
 			string(s.Harness),
-			outcome,
 			s.StartTime.Format("Jan 02 15:04"),
 			formatDuration(s.Metadata.Duration),
 			fmt.Sprintf("%d", s.Metadata.TotalTokens),
@@ -443,11 +437,9 @@ func (m SessionModel) renderDetail() string {
 	// Quality metrics section
 	if s.Metadata.Quality != nil {
 		q := s.Metadata.Quality
-		outcome := derefOutcome(q.Outcome)
 		b.WriteString("\n")
 		b.WriteString(HeaderStyle.Render("Quality Metrics"))
 		b.WriteString("\n\n")
-		b.WriteString(fmt.Sprintf("  %s  %s\n", DimStyle.Render("Outcome:"), outcomeStyle(outcome).Render(outcome.String())))
 		b.WriteString(fmt.Sprintf("  %s  %d files, %d lines\n", DimStyle.Render("Changes:"), derefInt(q.FilesTouched), derefInt(q.LinesChanged)))
 		b.WriteString(fmt.Sprintf("  %s  %d loops (%s tokens wasted)\n",
 			DimStyle.Render("Retries:"), derefInt(q.RetryLoops), formatNumber(derefInt(q.RetryTokensWasted))))
@@ -564,20 +556,6 @@ func commitPendingAnnotations(pending []store.PendingAnnotationRecord, serverURL
 	}
 
 	return len(pending), nil
-}
-
-// outcomeStyle returns the appropriate style for a session outcome.
-func outcomeStyle(outcome ingest.SessionOutcome) lipgloss.Style {
-	switch outcome {
-	case ingest.OutcomeResolved:
-		return OutcomeResolvedStyle
-	case ingest.OutcomePartial:
-		return OutcomePartialStyle
-	case ingest.OutcomeFailed:
-		return OutcomeFailedStyle
-	default:
-		return DimStyle
-	}
 }
 
 func formatDuration(d time.Duration) string {

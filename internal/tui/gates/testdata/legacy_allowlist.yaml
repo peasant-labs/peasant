@@ -29,7 +29,7 @@ entries:
   - path: internal/tui/styles.go
     gates:
       - gate: colors
-        expectedHits: 23
+        expectedHits: 20
       - gate: layout
         expectedHits: 1
     retiredBy: "peasant#165: peasant tui is deprecated and will be removed with its screens after one release carries the notice; this entry is deleted with the file"
