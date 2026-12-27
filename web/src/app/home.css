@@ -46,11 +46,16 @@
   white-space: nowrap;
   border: 0;
 }
-/* the row's own look is fairtrade's; the title is the host's link */
 /* every column after the first is as wide as its words: the title has the rest */
 @container (width >= 44em) {
   .home-list .libt-one-line .libt-table :is(.tbl-th, .tbl-td):not(:first-child) { width: 1px; }
 }
+/* Fairtrade puts the figures under the title when the columns no longer fit. The
+   older lists turn sooner, at 54rem or fairtrade's own width if that is more: they
+   keep a place for the publish state, or have long headings, and the first
+   column would be too narrow for an ordinary title or a project's name. */
+:is(.session-table, .picker-list) .libt-one-line .tbl-scroll { font-size: calc(max(54rem, var(--libt-room, 1) * 44rem) / 44); }
+/* the row's own look is fairtrade's; the title is the host's link */
 .home-session-title { color: inherit; font-weight: 700; text-decoration: none; }
 .home-session-more { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 /* the disclosure brings its own inline padding; without it the chevron starts where the title does */
