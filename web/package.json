@@ -28,7 +28,6 @@
     "probe:peasant": "node scripts/visual/probe-peasant.mjs",
     "visual:search-share:self-test": "node scripts/visual/search-share-visual.mjs --self-test",
     "visual:search-share": "node scripts/visual/search-share-visual.mjs",
-    "visual:grouped-local": "node scripts/visual/grouped-list-visual.mjs",
     "visual:root-page": "node scripts/visual/home-pages-visual.mjs && node scripts/visual/root-page-visual.mjs",
     "visual:share-geometry": "node scripts/visual/share-geometry.mjs",
     "visual:context-navigation": "node scripts/visual/context-navigation-shoot.mjs",

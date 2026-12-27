@@ -38,7 +38,6 @@ rules:
     web/scripts/visual/context-navigation-shoot.mjs: 1
     web/scripts/visual/demo-shoot.mjs: 2
     web/scripts/visual/full-app-smoke.mjs: 1
-    web/scripts/visual/grouped-list-visual.mjs: 2
     web/scripts/visual/home-pages-visual.mjs: 2
     web/scripts/visual/inspect-feedback-shoot.mjs: 2
     web/scripts/visual/peasant-shoot.mjs: 2
@@ -327,7 +326,6 @@ rules:
     web/scripts/journey/collective-observations.journey.mjs: 2
     web/scripts/journey/lib/village-fixture.mjs: 11
     web/scripts/journey/server-sandbox.test.mjs: 2
-    web/scripts/visual/grouped-list-visual.mjs: 7
     web/scripts/visual/home-pages-visual.mjs: 5
     web/scripts/visual/inspect-feedback-shoot.mjs: 1
     web/scripts/visual/root-page-visual.mjs: 8
