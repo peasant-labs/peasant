@@ -76,6 +76,8 @@ interface PositionedReaderCase {
     /** the row the page opens at; the top when absent */
     opensAt?: number;
     notice?: string;
+    /** the button in the notice, which takes the turn out of the address */
+    action?: string;
   };
 }
 
@@ -979,7 +981,7 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       if (link.notice) {
         expect(view.container.textContent).toContain(link.notice);
         expect(view.container.textContent).toContain(`Turn ${tc.requestedTurn} is absent from this transcript`);
-        fireEvent.click(within(view.container).getByRole('button', { name: 'remove stale turn target' }));
+        fireEvent.click(within(view.container).getByRole('button', { name: link.action }));
         expect(routerReplace).toHaveBeenCalledWith(`/projects/${PROJECT_HASH}/session`);
       } else {
         expect(view.container.textContent).not.toContain('linked turn is no longer available');

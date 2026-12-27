@@ -158,3 +158,4 @@ cases:
     link:
       anchorPosition: 4
       notice: linked turn is no longer available
+      action: remove stale turn target
