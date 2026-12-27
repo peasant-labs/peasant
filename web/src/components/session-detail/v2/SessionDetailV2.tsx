@@ -1003,7 +1003,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     ? { kind: 'tool-call', ...sourcePosition }
     // With no turn asked for, the page opens at its top like the inline reader:
     // the first turn can have rows above it that say where the session came from.
-    : requestedTurn == null && !landing?.position
+    : requestedTurn == null
       ? { kind: 'top' }
       : positioned.viewerProps.initialPosition ?? undefined;
 

@@ -59,6 +59,7 @@ interface PositionedReaderCase {
   historySectionTurns?: number;
   historyState?: EarlierHistoryState;
   requestedTurn?: number;
+  defaultAnchor?: number;
   targetSegment?: number;
   pinnedSegment?: number;
   pageThroughSegment?: number;
@@ -320,8 +321,8 @@ function makeWindow(
   return {
     context: makeContext(tc, totalTurns, segCount, representation),
     partition,
-    anchorPosition: 0,
-    anchorTurn: 0,
+    anchorPosition: tc.defaultAnchor ?? 0,
+    anchorTurn: tc.defaultAnchor ?? 0,
     anchorSegment: 0,
     span: 10,
     firstPosition: 0,
@@ -837,6 +838,51 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       assertNeverFetchedWholeSession(recordedUrls, tc.sessionId);
     } finally {
       rectSpy.mockRestore();
+    }
+  });
+
+  it('opens_at_the_top_when_no_turn_is_asked_for', async () => {
+    const tc = byName.get('opens_at_the_top_when_no_turn_is_asked_for')!;
+    metadataIdentity = { diagnostics: { partial: true } };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), 'http://localhost');
+      if (pathname === LocalRoute.GetSessionTranscriptOutline.path({ id: tc.sessionId })) return Response.json(makeOutline(tc));
+      if (pathname === LocalRoute.GetSessionTranscriptWindow.path({ id: tc.sessionId })) return Response.json(makeWindow(tc, null));
+      if (pathname === LocalRoute.GetSessionTranscriptSegments.path({ id: tc.sessionId })) {
+        return Response.json(makeDirectory(tc, TranscriptSegmentPartitionKind.Main));
+      }
+      if (pathname === LocalRoute.GetSessionTranscriptSegment.path({ id: tc.sessionId, index: 0 })) {
+        return Response.json({
+          context: makeContext(tc, tc.turnsPerSegment, 1),
+          partition: { kind: TranscriptSegmentPartitionKind.Main },
+          index: 0,
+          rows: makeSegmentRows(tc, 0),
+          byteLength: tc.turnsPerSegment * 64,
+          hasOlder: false,
+          hasNewer: false,
+        });
+      }
+      return Response.json({ error: 'unexpected' }, { status: 404 });
+    }));
+    // every turn stands under the notes, so a jump to one of them scrolls the notes away
+    const offsetSpy = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.matches('[data-turn]') ? 200 + Number(this.dataset.turn) * 10 : 0;
+    });
+    const tops: number[] = [];
+    const scrollSpy = vi.spyOn(Element.prototype, 'scrollTo').mockImplementation(((options?: ScrollToOptions) => {
+      tops.push(options?.top ?? 0);
+    }) as typeof Element.prototype.scrollTo);
+
+    try {
+      const view = mountSession(tc);
+      await waitFor(() => expect(view.container.textContent).toContain('segment 0 turn 0 content'));
+      await waitFor(() => expect(tops.length).toBeGreaterThan(0));
+      await act(async () => { await new Promise((settle) => setTimeout(settle, 50)); });
+      expect(view.container.querySelector('[data-partial-evidence-notice]')).not.toBeNull();
+      expect(new Set(tops)).toEqual(new Set([0]));
+    } finally {
+      offsetSpy.mockRestore();
+      scrollSpy.mockRestore();
     }
   });
 
