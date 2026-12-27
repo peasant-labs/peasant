@@ -31,7 +31,7 @@ import {
  * fraction into an instant the local read never sent).
  */
 
-export type { CommitInfo, SessionPullRequest };
+export type { CommitInfo };
 
 function sessionCommitsPath(sessionId: string): string {
   return `/api/v1/sessions/${encodeURIComponent(sessionId)}/commits`;
@@ -153,15 +153,7 @@ export async function fetchSessionCommits(sessionId: string, signal?: AbortSigna
   return decodeLocalAnswer(path, answer, sessionCommitsContract).commits;
 }
 
-/** The pull requests detected in one session; empty when none were detected. */
-export async function fetchSessionPullRequests(
-  sessionId: string,
-  signal?: AbortSignal,
-): Promise<SessionPullRequest[]> {
-  return (await fetchSessionPullRequestsResponse(sessionId, signal)).pullRequests;
-}
-
-/** Preserve omission of provenance on older servers rather than inventing a locator. */
+/** The pull requests detected in one session, and the recorded call each one comes from. */
 export async function fetchSessionPullRequestsResponse(
   sessionId: string,
   signal?: AbortSignal,

@@ -11,7 +11,7 @@ import { pushHeadline, pushRowResult, readerLine, restLine, type PushRowResult }
 import { redactionCacheKey, unreadPartsOf, type RedactionCache } from '@/lib/share/redactionScan';
 import { hiddenDetails } from '@/lib/share/hiddenDetails';
 import { unreadPartsLine } from '@/lib/share/unreadParts';
-import { sessionPreviewTitle } from '@/lib/share/sessionLabel';
+import { sessionTitle, titleHoldsWords } from '@/lib/share/sessionLabel';
 import { SLOW_AFTER_MS, timeSoFar } from '@/lib/share/checkingStage';
 import type { ShareSession } from '@/lib/share/types';
 import { DEFAULT_REDACTION_LEVEL, type SelectableRedactionLevel } from '@/lib/share/redactions';
@@ -66,21 +66,21 @@ const NO_COLLECTIVES: ReadonlySet<string> = new Set();
 
 const plural = (count: number, one: string) => `${count.toLocaleString('en-US')} ${one}${count === 1 ? '' : 's'}`;
 
-function usePush(sessionIds: string[], redactionLevel: SelectableRedactionLevel) {
+function usePush(sessions: ShareSession[], redactionLevel: SelectableRedactionLevel) {
   const [push, setPush] = useState<Push>({ phase: 'idle' });
   const running = useRef(false);
   const { watch } = usePublishJobs();
 
   // A new selection is a new push.
-  useEffect(() => { setPush({ phase: 'idle' }); }, [sessionIds]);
+  useEffect(() => { setPush({ phase: 'idle' }); }, [sessions]);
 
   const start = useCallback(async (add: readonly string[]) => {
     if (running.current) return;
     running.current = true;
     setPush((previous) => ({ phase: 'pushing', startedAt: Date.now(), before: lastAnswer(previous) }));
     try {
-      const push = runPush(sessionIds, redactionLevel, { add, remove: [] });
-      watch(sessionIds, push);
+      const push = runPush(sessions.map((session) => session.id), redactionLevel, { add, remove: [] });
+      watch(sessions, push);
       const response = await push;
       setPush({ phase: 'done', response });
     } catch (error: unknown) {
@@ -93,7 +93,7 @@ function usePush(sessionIds: string[], redactionLevel: SelectableRedactionLevel)
     } finally {
       running.current = false;
     }
-  }, [sessionIds, redactionLevel, watch]);
+  }, [sessions, redactionLevel, watch]);
 
   return { push, start };
 }
@@ -123,13 +123,13 @@ function SentRow({ session, hidden, result }: { session: ShareSession; hidden: n
     <li className="share-send-row">
       <ProviderIcon harness={session.provider} accent />
       <div className="share-send-name">
-        <span className="share-send-title" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.preview?.trim()))}>{sessionPreviewTitle(session.preview, session.id)}</span>
+        <span className="share-send-title" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, titleHoldsWords(session))}>{sessionTitle(session)}</span>
         {result?.notes.map((note) => <p key={note} className="share-send-note" data-state={result.state.wire}>{note}</p>)}
       </div>
       {result && Icon
         ? <span className="share-send-state" data-state={result.state.wire}>
           <Icon aria-hidden="true" />{result.state.label}
-          {result.url && <a href={result.url} target="_blank" rel="noopener noreferrer" aria-label={`open ${sessionPreviewTitle(session.preview, session.id)} on peasant online`}><ExternalLink aria-hidden="true" /></a>}
+          {result.url && <a href={result.url} target="_blank" rel="noopener noreferrer" aria-label={`open ${sessionTitle(session)} on peasant online`}><ExternalLink aria-hidden="true" /></a>}
         </span>
         : hidden !== undefined && <span className="share-send-state tabular-nums">{hiddenDetails(hidden)}</span>}
     </li>
@@ -165,7 +165,7 @@ export function PushStep({
   const sessionIds = useMemo(() => selected.map((session) => session.id), [selected]);
   const updates = selected.filter((session) => session.shareStatus === 'updated').length;
 
-  const { push, start } = usePush(sessionIds, redactionLevel);
+  const { push, start } = usePush(selected, redactionLevel);
   const startedAt = push.phase === 'pushing' ? push.startedAt : null;
   const answer = push.phase === 'done' ? push.response : null;
   const answered = lastAnswer(push);

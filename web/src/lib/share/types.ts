@@ -22,10 +22,12 @@ export interface ShareSession {
   /**
    * Raw first user message of the session, sourced from the already-redacted
    * indexed transcript (`SessionSummary.preview`). Redaction-safe. Empty when
-   * the session has no indexed user entry. Formatted for display by
-   * `summarizePrompt()`.
+   * the session has no indexed user entry. A row shows it only when the
+   * session has no stored title.
    */
   preview: string;
+  /** The stored title as the list sent it; absent when there is none or the read does not carry it. */
+  title?: string;
   /**
    * Heuristic session outcome (`resolved`/`partial`/`failed`), sourced from
    * `SessionSummary.outcome` (Go). Empty when no outcome was computed.

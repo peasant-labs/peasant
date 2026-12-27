@@ -1,0 +1,20 @@
+# What the list of running publishes calls a session. `sent` is the publish this
+# page starts, with the stored title it knows; null is one the page finds
+# running. The words keep the case they were written in.
+cases:
+  - name: sent from this page with a stored title
+    preview: The page overflows on my phone.
+    sent: {title: iPhone layout breaks at 390}
+    shown: iPhone layout breaks at 390
+  - name: sent from this page without a stored title
+    preview: fix the ledger rounding
+    sent: {}
+    shown: fix the ledger rounding
+  - name: already running when the page opened
+    preview: fix the ledger rounding
+    sent: null
+    shown: fix the ledger rounding
+  - name: no words at all
+    preview: ''
+    sent: {}
+    shown: sess-1

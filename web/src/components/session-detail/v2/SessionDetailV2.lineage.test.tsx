@@ -7,7 +7,7 @@ import { SessionDetailV2, SessionDetailTestId } from './SessionDetailV2';
 import { formatArtifactIdentity, ArtifactIdentityRole } from '@/lib/identity/artifactIdentity';
 import { parseTranscriptRouteQuery, transcriptHref, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
-import { artifactIdentityCases } from '@/test/fixtures/localOwner';
+import { listedOwnerCases, unlistedOwnerCases } from '@/test/fixtures/localOwner';
 
 /**
  * The transcript prelude's host-owned lineage line, driven by the flat local
@@ -70,13 +70,14 @@ vi.mock('@/hooks/useTheme', () => ({
 vi.mock('@peasant-labs/fairtrade/graph', () => ({ TrajectoryGraph: () => null }));
 
 const payloads = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+const VIEWER = vi.hoisted(() => 'package-session-detail');
 
 vi.mock(import('@peasant-labs/fairtrade/ui'), async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
     TranscriptViewer: ((props: { streamPrelude?: unknown }) => (
-      <div data-testid="package-session-detail">{props.streamPrelude as React.ReactNode}</div>
+      <div data-testid={VIEWER}>{props.streamPrelude as React.ReactNode}</div>
     )) as unknown as typeof actual.TranscriptViewer,
     adaptTranscript: ((payload: Record<string, unknown>) => {
       payloads.push(payload);
@@ -138,7 +139,8 @@ describe('transcript prelude lineage', () => {
         expect(line).toHaveAttribute('data-transcript-teammate', 'true');
       } else {
         expect(screen.queryByText(/^teammate /)).not.toBeInTheDocument();
-        expect(document.querySelector('[data-transcript-teammate]')).toBeNull();
+        // Nothing to say, so nothing stands above the first turn, not even an empty box.
+        expect(screen.getByTestId(VIEWER)).toBeEmptyDOMElement();
       }
 
       if (testCase.teammate && testCase.parentSessionId) {
@@ -161,7 +163,7 @@ describe('transcript prelude lineage', () => {
 describe('transcript prelude projected identity', () => {
   const noLineage: LineageCase = { name: 'identity-only', teammate: null, parentSessionId: null };
 
-  for (const testCase of artifactIdentityCases) {
+  for (const testCase of listedOwnerCases) {
     it(`${testCase.name} renders owner and producer adapter, stripped from the durable payload`, () => {
       channelData = detailFor(noLineage, { owner: testCase.identity, adapterVersion: 3 });
       render(<TestDetail />);
@@ -180,6 +182,14 @@ describe('transcript prelude projected identity', () => {
         expect(payload).not.toHaveProperty('owner');
         expect(payload).not.toHaveProperty('adapterVersion');
       }
+    });
+  }
+
+  for (const testCase of unlistedOwnerCases) {
+    it(`${testCase.name} names no owner: the session is this computer's own`, () => {
+      channelData = detailFor(noLineage, { owner: testCase.identity });
+      render(<TestDetail />);
+      expect(screen.queryByTestId(SessionDetailTestId.Owner.wire)).not.toBeInTheDocument();
     });
   }
 

@@ -1,48 +1,70 @@
-# How a publish wizard row names a session. The list ends a first prompt it
-# shortened in an ellipsis; the row keeps the first sentence of what it gets.
-# The id shows its leading 8 characters; the day is lowercase.
+# How a publish wizard row names a session: its stored title, else its first
+# message (cut at 96 characters), else the leading 8 characters of its id. The
+# words keep the case they were written in. `words: false` marks a row that
+# holds nobody's words, so feedback need not hide it. The day is lowercase.
 # requiredNames pins the cases.
 requiredNames:
-  - shortened-prompt-keeps-its-mark
-  - whole-prompt-as-long-as-the-list-shows-stays
-  - cut-after-the-first-sentence-shows-that-sentence
-  - short-prompt-stays
-  - finished-sentence-stays
-  - no-prompt-uses-the-short-id
+  - stored-title-keeps-its-small-first-letter
+  - stored-title-wins-over-the-first-message
+  - stored-title-without-a-first-message
+  - blank-stored-title-falls-back
+  - first-message-keeps-its-small-first-letter
+  - first-message-is-not-cut-at-a-sentence
+  - shortened-message-keeps-its-mark
+  - long-message-is-cut
+  - no-words-uses-the-short-id
   - short-id-is-the-leading-characters
   - day-is-lowercase
 cases:
-  - name: shortened-prompt-keeps-its-mark
+  - name: stored-title-keeps-its-small-first-letter
+    stored: iPhone layout breaks at 390
+    preview: The page overflows on my phone.
+    id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
+    title: iPhone layout breaks at 390
+  - name: stored-title-wins-over-the-first-message
+    stored: fix the flaky ingest test
+    preview: Why does this test fail every third run?
+    id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
+    title: fix the flaky ingest test
+  - name: stored-title-without-a-first-message
+    stored: rename the ledger module
+    preview: ''
+    id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
+    title: rename the ledger module
+  - name: blank-stored-title-falls-back
+    stored: '  '
+    preview: tidy the footer links
+    id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
+    title: tidy the footer links
+  - name: first-message-keeps-its-small-first-letter
+    preview: fix the flaky ingest test
+    id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
+    title: fix the flaky ingest test
+  - name: first-message-is-not-cut-at-a-sentence
+    preview: 'Why does login fail? it worked before.  '
+    id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
+    title: Why does login fail? it worked before.
+  - name: shortened-message-keeps-its-mark
     preview: Benchmark the transfer handler and tell…
     id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
     title: Benchmark the transfer handler and tell…
-  - name: whole-prompt-as-long-as-the-list-shows-stays
-    preview: forty letters fit here without any cut 1
+  - name: long-message-is-cut
+    preview: read every page of the archive and write down which ones still link to the address we stopped using
     id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
-    title: Forty letters fit here without any cut 1
-  - name: cut-after-the-first-sentence-shows-that-sentence
-    preview: Why does login fail? It worked before…
-    id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
-    title: Why does login fail?
-  - name: short-prompt-stays
-    preview: fix the flaky ingest test
-    id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
-    title: Fix the flaky ingest test
-  - name: finished-sentence-stays
-    preview: 'Why does login fail on the second try?  '
-    id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
-    title: Why does login fail on the second try?
-  - name: no-prompt-uses-the-short-id
+    title: read every page of the archive and write down which ones still link to the address we stopped u…
+  - name: no-words-uses-the-short-id
     preview: ''
     id: 1a7d9e20-4c3b-4f6a-8e21-6b5c4d3e2f01
     title: 1a7d9e20…
+    words: false
   - name: short-id-is-the-leading-characters
     preview: ''
     id: 0f3c2a10-6b1e-4c5a-9d0e-1a2b3c4d5e01
     title: 0f3c2a10…
+    words: false
   - name: day-is-lowercase
     preview: fix it
     id: ses_7f3a9c2d1e0bA1b2C3d4E5f6G7
-    title: Fix it
+    title: fix it
     startTime: '2026-10-22T15:00:00Z'
     day: oct 22

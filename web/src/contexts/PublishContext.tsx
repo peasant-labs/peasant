@@ -30,8 +30,8 @@ export interface PublishState {
   answered: ReadonlySet<string>;
   /** How many publishes of each session have finished, success or not. */
   settled: ReadonlyMap<string, number>;
-  /** Publish one session. The promise settles with the server's answer. A cancelled publish skips `afterPublish`. */
-  publish: (sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>) => Promise<SyncPushResponse>;
+  /** Publish one session. The promise settles with the server's answer. A cancelled publish skips `afterPublish`. `title` is the stored one, for the list of running publishes. */
+  publish: (sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>, title?: string) => Promise<SyncPushResponse>;
 }
 
 /**
@@ -68,7 +68,7 @@ function usePublishStateStore(): PublishState {
   const running = useRef(new Map<string, Promise<SyncPushResponse>>());
   const { watch, wasCancelled } = usePublishJobs();
 
-  const publish = useCallback((sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>) => {
+  const publish = useCallback((sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>, title?: string) => {
     const existing = running.current.get(sessionId);
     if (existing) return existing;
     if (running.current.size >= MAX_OPEN_PUBLISHES) {
@@ -77,7 +77,7 @@ function usePublishStateStore(): PublishState {
     setPublishing((prev) => new Map(prev).set(sessionId, collectives));
     setAnswered((prev) => { const next = new Set(prev); next.delete(sessionId); return next; });
     const push = publishSessions(body);
-    watch([sessionId], push);
+    watch([{ id: sessionId, title }], push);
     const run = push.then(async (response) => {
       setAnswered((prev) => new Set(prev).add(sessionId));
       if (!wasCancelled(sessionId)) await afterPublish?.(response);

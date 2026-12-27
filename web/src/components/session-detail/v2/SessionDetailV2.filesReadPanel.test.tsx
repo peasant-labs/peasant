@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ToolCallKind } from '@peasant-labs/schema';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
+import { openList } from '@/test/transcriptPlaces';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { SessionDetailV2 } from './SessionDetailV2';
 
@@ -200,9 +201,8 @@ describe('mounted transcript without a per-turn files panel', () => {
         expect(screen.getAllByText(path).length).toBeGreaterThan(0);
       }
 
-      // The Files tab is still the session-wide, deduplicated list of touched files.
-      const sessionViews = screen.getByRole('tablist', { name: 'session views' });
-      fireEvent.click(within(sessionViews).getByRole('tab', { name: /^files\b/ }));
+      // The files list, behind `more`, is still the session-wide, deduplicated list of touched files.
+      openList('files');
       const table = await screen.findByRole('table');
       expect(within(table).getAllByRole('row')).toHaveLength(fixture.expectedFileRowCount + 1);
       for (const path of fixture.expectedFilesTabPaths) {

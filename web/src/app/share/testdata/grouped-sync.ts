@@ -30,6 +30,8 @@ export type GroupedSyncOwnerStatus =
 
 export interface GroupedSyncSessionSpec {
   id: string;
+  /** The stored title; left off the wire when absent. */
+  title?: string;
   harness: string;
   startTime: string;
   durationMins: number;
@@ -127,6 +129,7 @@ function transcriptItem(session: GroupedSyncSessionSpec) {
         previouslyPushed:
           session.previouslyPushed ?? (session.syncStatus === 'synced' || session.syncStatus === 'updated'),
       },
+      ...(session.title === undefined ? {} : { title: session.title }),
     },
     helperGroups: helperGroupItems(session.helperGroups),
   };

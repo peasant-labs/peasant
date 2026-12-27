@@ -743,7 +743,8 @@ textarea::placeholder {
 .share-project-count { flex: none; }
 .share-session { display: flex; align-items: center; gap: var(--sp-3); border-bottom: var(--bd); }
 .share-session-name { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--sp-1); min-width: 0; }
-.share-session-title { font-size: var(--fs-body); font-weight: 700; line-height: var(--lh-body); color: var(--ink-strong); overflow-wrap: anywhere; }
+/* A stored title can be a whole first prompt: two lines of it name the row. */
+.share-session-title { font-size: var(--fs-body); font-weight: 700; line-height: var(--lh-body); color: var(--ink-strong); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .share-session-harness { display: inline-flex; font-size: var(--fs-label); }
 .share-session-harness .pv-name-label { color: var(--ink-3); }
 .share-session-facts {
@@ -828,7 +829,7 @@ textarea::placeholder {
 .share-send-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) 0; border-bottom: var(--bd); }
 label.share-send-row { cursor: pointer; }
 .share-send-name { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--sp-1); min-width: 0; }
-.share-send-title { font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-strong); overflow-wrap: anywhere; }
+.share-send-title { font-size: var(--fs-body); line-height: var(--lh-body); color: var(--ink-strong); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .share-send-note { font-size: var(--fs-label); line-height: var(--lh-body); color: var(--ink-2); overflow-wrap: anywhere; }
 .share-send-note[data-state="error"] { color: var(--danger); }
 .share-send-state { display: inline-flex; flex: none; align-items: center; gap: var(--sp-2); font-family: var(--font-mono); font-size: var(--fs-label); color: var(--ink-2); }
@@ -972,9 +973,8 @@ label.share-send-row { cursor: pointer; }
    ============================================
    The transcript composite renders its shortcut strip (`.txn-hint` — "⌘F
    search · j/k step turns") on every tab, where it sits under the content for
-   the whole read. Peasant shows it on the `highlights` tab only, so it reads as
-   an orientation aid on the session's landing view rather than persistent
-   furniture under the transcript.
+   the whole read. Peasant shows it beside the `highlights` list only, so the
+   conversation has no persistent furniture under it.
 
    The composite exposes no prop for it, so SessionDetailV2 lifts the viewer's
    tab (its supported controlled-tab path) and stamps this class on the wrapper

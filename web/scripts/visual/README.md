@@ -27,8 +27,8 @@ implementation that had drifted from the demo with every design-system change �
 dependency; nothing first-party mounts its composer anymore.) Rendering the SAME
 `sess_demo_0001` the fairtrade demo renders makes the side-by-side a true height-matched, **same-data,
 same-component** comparison. The composite renders `.txn-*` surfaces (`.txn-app` root, `.txn-center`
-trace column, `.txn-scorecard`, `.txn-sticky` condensed header, the `.txn-viewtoggle .bs-seg-opt`
-list/graph toggle, `.txn-graphslot` graph, `.txn-rail-left`/`.txn-rail-right` rails) and owns exactly
+trace column, `.txn-scorecard`, the pinned `.txn-minimap` timeline, the places of the bottom
+bar in `.txn-tab` with the other lists behind `.txn-foot-more`, `.txn-graphslot` graph, `.txn-rail-left`/`.txn-rail-right` rails) and owns exactly
 ONE bounded inner scroller (`.txn-stream`) — it does not scroll the page.
 
 ## Oracle: what is and isn't a gate
@@ -92,14 +92,14 @@ surface rendered non-empty), separate from the demo-parity pixel diff.
 |---|---|
 | `txn-highlights` | `.txn-app` (highlights tab) |
 | `txn-scorecard` | `.txn-scorecard` |
-| `txn-trace-canvas` | `.txn-app` (full-trace/list, expand-all; captured in full via `shotTall`) |
+| `txn-trace-canvas` | `.txn-app` (full trace, expand-all; captured in full via `shotTall`) |
 | `txn-scrubber` | `.txn-scrub` (revealed by scrolling `.txn-stream` past its 56px sticky threshold) |
-| `txn-rails` | `.txn-app` (left outline + right filters rail, at scroll-top) |
+| `txn-rails` | `.txn-app` (left outline + opened right filters rail, at scroll-top) |
 | `txn-label-popover` | `button[aria-label="Label this turn"]` → `.pop-card[role="dialog"]` |
-| `txn-graph` | `.txn-graphslot` (view-mode → graph) |
+| `txn-graph` | `.txn-app` (graph place) |
 | `txn-diffs` | `.txn-app` (diffs tab) |
-| `txn-files` | `.txn-app` (files tab) |
-| `txn-annotations` | `.txn-app` (annotations tab) |
+| `txn-files` | `.txn-app` (files, behind more) |
+| `txn-annotations` | `.txn-app` (annotations, behind more) |
 
 Captured in both `dark` and `light`.
 

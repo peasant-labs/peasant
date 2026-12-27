@@ -59,7 +59,6 @@ import { loadSettingsResponse } from '@/test/fixtures/settings';
 import { strikeMountedWebFixture } from '@/test/fixtures/strikeMountedWeb';
 import { GRAPH, makeCommitRef, makeSession as makeMapSession, makeTask, NODE_DETAIL, PROJECT_HASH as MAP_PROJECT_HASH, REVIEW, TASKS } from '@/app/map/lib/test-fixtures';
 import { CHANGE_DETAIL_PAYLOAD, REVIEW_LIST_PAYLOAD } from '@/app/review/[[...segments]]/test-fixtures';
-import type { SessionPullRequest } from '@/lib/api/session-extras';
 import type { LocalSessionListItem } from '@/lib/api/grouped';
 
 // -- External environment / transport mocks (never mock subjects under test) --
@@ -196,7 +195,6 @@ import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { NodeRail, ProjectRail } from '@/app/map/[[...segments]]/MapRail';
 import { ReviewSurface } from '@/app/review/[[...segments]]/ReviewSurface';
 import { SessionDetailV2 } from '@/components/session-detail/v2/SessionDetailV2';
-import { DetectedPullRequests } from '@/components/session-detail/v2/panels/DetectedPullRequests';
 import { ChangeGraph } from '@/app/review/[[...segments]]/ChangeGraph';
 import { DiffView as ReviewDiffView } from '@/app/review/[[...segments]]/DiffView';
 import { ChangeDetail as LegacyChangeDetail } from '@/app/review/[[...segments]]/ChangeDetail';
@@ -209,6 +207,7 @@ import { AnalyticsPageClient } from '@/app/analytics/AnalyticsPageClient';
 import { ChangeTreemap } from '@/app/review/[[...segments]]/ChangeTreemap';
 import { ShareWizardClient } from '@/app/share/ShareWizardClient';
 import { freshVillageAuthReader } from '@/test/freshVillageAuth';
+import { graphsPlace, openGraph, openGraphs, TranscriptGraph } from '@/test/transcriptPlaces';
 import VillagePageClient from '@/app/village/VillagePageClient';
 import SettingsPageClient from '@/app/settings/SettingsPageClient';
 import { SettingKeyRow } from '@/components/settings/SettingKeyRow';
@@ -873,7 +872,8 @@ const RENDERERS: Record<string, MountRenderer> = {
             conversationTurns: 3,
             model: 'claude',
             shareStatus: 'new',
-            preview: c.expectedText,
+            title: c.expectedText,
+            preview: '',
             locationLabel: 'workspace',
             repositoryLocationId: 'loc-1',
             branch: 'main',
@@ -1040,7 +1040,8 @@ const RENDERERS: Record<string, MountRenderer> = {
           conversationTurns: 3,
           model: 'claude',
           shareStatus: 'new',
-          preview: c.expectedText,
+          title: c.expectedText,
+          preview: '',
         }]}
         selectedIds={new Set(['push-sess-1'])}
         onFooterActionsChange={() => {}}
@@ -2436,20 +2437,6 @@ const RENDERERS: Record<string, MountRenderer> = {
     return screen.findByText(c.expectedText);
   },
 
-  'session-detail-detected-prs': async (c) => {
-    const prs: SessionPullRequest[] = [
-      {
-        owner: 'storytold',
-        repo: 'photocraft',
-        number: 42,
-        url: 'https://github.com/storytold/photocraft/pull/42',
-        source: 'gh_pr_create',
-      },
-    ];
-    render(<DetectedPullRequests pullRequests={prs} />);
-    return screen.getByText((text) => text.includes(c.expectedText));
-  },
-
   'review-change-graph-dormant': async (c) => {
     render(
       <ChangeGraph
@@ -3729,7 +3716,6 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
   },
 
   'session-detail-trajectory-graph': async () => {
-    const user = userEvent.setup();
     envState.wsChannel = (sub) => {
       const topic = (sub as { topic?: string })?.topic;
       return topic === ChannelTopic.SessionDetail ? strikeMountedWebFixture.sessionDetail : { sessions: null };
@@ -3745,14 +3731,9 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
         />
       </PublishProvider>,
     );
-    const graphToggle = await waitFor(() => {
-      const toggle = view.container.querySelectorAll('.txn-viewtoggle button')[1];
-      if (!toggle) throw new Error('graph toggle not rendered');
-      return toggle;
-    });
-    await user.click(graphToggle);
-    // unstring-allow: copy-query-literal — the tab label is fairtrade's own and fairtrade exports no member for it
-    await user.click(screen.getByRole('tab', { name: 'flow' }));
+    await waitFor(() => graphsPlace());
+    openGraphs();
+    await openGraph(TranscriptGraph.Flow);
     const expectedTitle = strikeMountedWebFixture.sessionDetail.turns![0]!.content;
     const graphRoot = await waitFor(() => {
       const root = view.container.querySelector('.tb-graph');

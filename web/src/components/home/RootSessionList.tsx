@@ -19,7 +19,7 @@ import {
   TranscriptRowTitle,
   type TranscriptLibraryColumn,
 } from '@/lib/ft-ui';
-import { cleanSessionTitle } from '@peasant-labs/fairtrade/ui';
+import { sessionName } from '@/lib/sessionName';
 import type { PageSize } from '@peasant-labs/schema';
 import {
   ALL_HOME_GROUP_BYS,
@@ -49,9 +49,6 @@ import { ArtifactIdentityRole, formatArtifactIdentity, listedOwner } from '@/lib
 
 const tokenFormat = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
-/** Longest preview shown as a row title before it is cut with an ellipsis. */
-const PREVIEW_TITLE_LIMIT = 96;
-
 /** What a screen reader hears after a title that is only a first prompt or an id. */
 export const UNTITLED_NOTE = ', untitled';
 
@@ -65,16 +62,9 @@ function rowTitle(
   titles: ReadonlyMap<string, string>,
   previews: ReadonlyMap<string, string>,
 ): { text: string; untitled: boolean } {
-  const title = titles.get(id);
-  const generated = title ? cleanSessionTitle(title) : '';
-  if (generated) return { text: generated, untitled: false };
-  const prompt = previews.get(id);
-  const preview = prompt ? cleanSessionTitle(prompt) : '';
-  if (preview) {
-    const cut = preview.length > PREVIEW_TITLE_LIMIT ? `${preview.slice(0, PREVIEW_TITLE_LIMIT - 1).trimEnd()}…` : preview;
-    return { text: `“${cut}”`, untitled: true };
-  }
-  return { text: shortId(id), untitled: true };
+  const name = sessionName(titles.get(id), previews.get(id));
+  if (name === null) return { text: shortId(id), untitled: true };
+  return name.stored ? { text: name.text, untitled: false } : { text: `“${name.text}”`, untitled: true };
 }
 
 /** A figure the session does not have. */

@@ -72,7 +72,7 @@ const Labels = Object.freeze({
   ChooseSessions: 'choose sessions', SelectionSaved: 'your selection is saved',
   LoadMore: 'load more of this session', PreviewRegion: 'session preview', RemovedRawLine: 'raw, on this computer only',
   LoadedSoFar: 'loaded so far', Highlights: 'highlights', FinalResponse: 'final response',
-  LatestLoaded: 'latest loaded response', Loading: 'loading', Trace: /^full trace/,
+  LatestLoaded: 'latest loaded response', Loading: 'loading', Trace: /^(full )?trace/, MoreViews: /more views$/,
 });
 const previewTitle = (prompt) => `preview ${prompt}`;
 // The trace is read past its end, then the page is given this long to start a
@@ -1113,7 +1113,14 @@ async function expectPreviewMinimap(page) {
 }
 
 async function highlightsSay(page, words) {
-  await pane(page).getByRole('tab', { name: new RegExp(`^${Labels.Highlights}`) }).click();
+  const name = new RegExp(`^${Labels.Highlights}`);
+  const tab = pane(page).getByRole('tab', { name });
+  // A narrow pane keeps the list behind `more views`; a wide one has it in the bar.
+  if (await tab.count() > 0) await tab.click();
+  else {
+    await pane(page).getByRole('button', { name: Labels.MoreViews }).click();
+    await page.getByRole('menuitem', { name }).click();
+  }
   // The outline rail names the same response; it is closed, so only the drawn tab counts.
   await expect(pane(page).getByText(words, { exact: false }).filter({ visible: true }).first()).toBeVisible();
 }

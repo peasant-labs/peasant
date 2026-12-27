@@ -137,7 +137,7 @@ async function captureStrikeSurface(page, theme, id, selector) {
 async function assertTranscriptStrikeIdentity(page, step) {
   const result = await page.evaluate(({ assistantContent }) => {
     const app = document.querySelector('.txn-app')
-    const mark = app?.querySelector('.txn-meta .brand[data-brand="strike"]')
+    const mark = app?.querySelector('.txn-facts .brand[data-brand="strike"]')
     const icon = mark?.closest('.pv-icon')
     const tokenProbe = document.createElement('span')
     tokenProbe.style.color = 'var(--clay)'
@@ -200,14 +200,17 @@ async function runStrikeFlow(browser, theme) {
     await assertTranscriptStrikeIdentity(page, 'mounting transcript detail from Map')
     captures.push(await captureStrikeSurface(page, theme, 'transcript-list', '.txn-app'))
 
-    await clickExact(page, 'button.bs-seg-opt', 'graph', 'activating transcript graph mode')
-    await waitForStrikeSelector(page, '.tb-graph', 'activating transcript graph mode')
+    await clickExact(page, '.txn-tab', 'graphs', 'opening the graphs of the transcript')
+    await waitForStrikeSelector(page, '.txn-gr-door .menu-trigger', 'opening the graphs of the transcript')
+    await clickExact(page, '.txn-gr-door .menu-trigger', 'more graphs', 'opening the flow graph')
+    await clickExact(page, '.txn-gr-door [role="menuitem"]', 'flow', 'opening the flow graph')
+    await waitForStrikeSelector(page, '.tb-graph', 'opening the flow graph')
     const graphIdentity = await page.evaluate(() => {
       const harnessShell = document.querySelector('[data-harness="strike"]')
       const node = harnessShell?.querySelector('.ft-gnode')
       const legend = [...document.querySelectorAll('.ft-graph-legend-item')].find((item) => item.textContent?.trim().toLowerCase() === 'strike')
       const glyph = legend?.querySelector('.ft-graph-legend-glyph')
-      const mark = document.querySelector('.txn-meta .brand[data-brand="strike"]')
+      const mark = document.querySelector('.txn-facts .brand[data-brand="strike"]')
       const tokenProbe = document.createElement('span')
       tokenProbe.style.background = 'var(--clay)'
       document.body.append(tokenProbe)
@@ -223,7 +226,7 @@ async function runStrikeFlow(browser, theme) {
       }
     })
     if (!graphIdentity.harnessShell || !graphIdentity.clayToken || graphIdentity.accent !== graphIdentity.clayToken || !graphIdentity.clayColor || graphIdentity.legendColor !== graphIdentity.clayColor || graphIdentity.markPath !== STRIKE_MARK_PATH) {
-      throw strikeError('activating transcript graph mode', `graph identity probe returned ${JSON.stringify(graphIdentity)}`)
+      throw strikeError('opening the flow graph', `graph identity probe returned ${JSON.stringify(graphIdentity)}`)
     }
     captures.push(await captureStrikeSurface(page, theme, 'transcript-graph', '.txn-app'))
 

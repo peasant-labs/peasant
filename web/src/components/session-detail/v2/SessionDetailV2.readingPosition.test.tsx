@@ -14,6 +14,7 @@ import {
 } from '@peasant-labs/schema';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { PublishProvider } from '@/contexts/PublishContext';
+import { openGraphs, openTrace } from '@/test/transcriptPlaces';
 import { SessionDetailV2 } from './SessionDetailV2';
 import { readTranscriptReadingState } from './lib/transcriptReadingState';
 
@@ -34,7 +35,7 @@ const SESSION_ID = 'sess_readingPosition';
 const REVISION = '3';
 const TURN_COUNT = 6;
 const SCROLLED_TO = 432;
-const Labels = Object.freeze({ Loading: 'Loading transcript', Graph: 'graphs', List: 'list' });
+const Labels = Object.freeze({ Loading: 'Loading transcript' });
 
 let channelData: unknown;
 let releaseSegments: (() => void) | null = null;
@@ -250,23 +251,23 @@ describe('SessionDetailV2 saved reading position for a segmented transcript', ()
     await expectSavedOffset(SCROLLED_TO, 'scrolling a stream mounted after the skeleton was not recorded');
   });
 
-  it('keeps saving after the viewer replaces its stream for the graph view and back', async () => {
+  it('keeps saving after the viewer replaces its stream for the graphs and back', async () => {
     const view = mountPage();
     await mountAfterSkeleton(view);
     await nextFrame();
 
-    fireEvent.click(view.getByRole('button', { name: Labels.Graph }));
+    openGraphs();
     await waitFor(() => expect(view.container.querySelector('.txn-stream')).toBeNull());
-    fireEvent.click(view.getByRole('button', { name: Labels.List }));
+    openTrace();
     const replaced = await waitFor(() => {
       const stream = view.container.querySelector<HTMLElement>('.txn-stream');
-      if (!stream) throw new Error('the transcript stream did not return after switching back to the list view');
+      if (!stream) throw new Error('the transcript stream did not return after going back to the full trace');
       return stream;
     });
     await nextFrame();
 
     scrollStream(replaced, SCROLLED_TO);
 
-    await expectSavedOffset(SCROLLED_TO, 'scrolling the stream the viewer mounted after the graph view was not recorded');
+    await expectSavedOffset(SCROLLED_TO, 'scrolling the stream the viewer mounted on the way back from the graphs was not recorded');
   });
 });

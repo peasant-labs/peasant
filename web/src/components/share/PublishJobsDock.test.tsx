@@ -4,13 +4,19 @@ import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { CANCELS_CHANNEL, JOBS_POLL_MS, PublishJobsProvider, usePublishJobs, type CancelNotice } from '@/contexts/PublishJobsContext';
 import { MAX_OPEN_PUBLISHES, PublishProvider, usePublishState } from '@/contexts/PublishContext';
 import { PublishJobsDock } from '@/components/share/PublishJobsDock';
+import { loadNamedCases } from '@/test/namedCases';
 
 const SESSION = 'sess-1';
 const TITLE = 'Fix the ledger rounding';
 
+interface NameCase { name: string; preview: string; sent: { title?: string } | null; shown: string }
+const NAME_CASES_PATH = 'src/components/share/testdata/publish_job_names.yaml';
+const nameCases = loadNamedCases<NameCase>(NAME_CASES_PATH);
+
 /** The parts of the peasant server the list reads. A test moves it; the page only asks. */
 class Server {
   jobs: object[] = [];
+  preview = TITLE;
   published = false;
   down = false;
   stops: string[] = [];
@@ -29,7 +35,7 @@ class Server {
         expect(init?.method).toBe('DELETE');
         this.stops.push(SESSION);
         return this.onStop();
-      case LocalRoute.GetSessionSummariesByID.path(): return Response.json({ sessions: [{ id: SESSION, harness: 'claude-code', startTime: '2026-02-24T09:00:00Z', durationMins: 1, totalTokens: 1, turnCount: 1, toolCallCount: 0, preview: TITLE, projectHash: 'a'.repeat(64) }] });
+      case LocalRoute.GetSessionSummariesByID.path(): return Response.json({ sessions: [{ id: SESSION, harness: 'claude-code', startTime: '2026-02-24T09:00:00Z', durationMins: 1, totalTokens: 1, turnCount: 1, toolCallCount: 0, preview: this.preview, projectHash: 'a'.repeat(64) }] });
       case LocalRoute.ListPublications.path(): return Response.json({ publications: [{ sessionId: SESSION, autoPublish: false, outsideSelection: false, ...(this.published ? { state: 'published', publishedAt: '2026-02-24T10:00:00Z', transcriptId: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000001', transcriptUrl: 'https://online.example.test/t1' } : { state: 'unpublished' }) }] });
       case LocalRoute.PushSyncSessions.path(): return new Promise((resolve) => {
         this.answerPush = () => resolve(Response.json({ new: 0, updated: 0, skipped: 0, errors: 0, sessions: [{ sessionId: SESSION, status: this.status }] }));
@@ -54,7 +60,7 @@ function PublishOne() {
   publishJobs = usePublishJobs();
   return <button type="button" onClick={() => void send(SESSION)}>send</button>;
 }
-const send = (id: string, afterPublish?: () => Promise<void>) => publishState.publish(id, { sessionIds: [id], redactionLevel: 'standard' }, 0, afterPublish);
+const send = (id: string, afterPublish?: () => Promise<void>, title?: string) => publishState.publish(id, { sessionIds: [id], redactionLevel: 'standard' }, 0, afterPublish, title);
 const open = () => render(<PublishJobsProvider><PublishProvider><PublishOne /><PublishJobsDock /></PublishProvider></PublishJobsProvider>);
 const tick = (ms = JOBS_POLL_MS) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const press = (button: HTMLElement) => act(async () => { button.click(); await vi.advanceTimersByTimeAsync(0); });
@@ -85,6 +91,22 @@ describe('the list of running publishes', () => {
     await press(within(row()).getAllByRole('button').at(-1)!);
     expect(dock()).toBeNull();
   });
+
+  for (const { name, preview, sent, shown } of nameCases) {
+    it(`calls the session by its name: ${name}`, async () => {
+      server.preview = preview;
+      if (sent === null) server.jobs = [{ sessionId: SESSION, step: 'uploading' }];
+      open();
+      await tick(0);
+      if (sent !== null) {
+        server.jobs = [{ sessionId: SESSION, step: 'uploading' }];
+        await act(async () => { void send(SESSION, undefined, sent.title); });
+        await tick();
+      }
+      await press(toggle());
+      expect(within(row()).getByText(shown)).toBeInTheDocument();
+    });
+  }
 
   it('lists a publish this page starts, and asks for nothing before that', async () => {
     open();

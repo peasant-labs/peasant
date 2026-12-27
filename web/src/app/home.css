@@ -28,6 +28,8 @@
 .home-board { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
 .home-toolbar { display: flex; align-items: center; gap: var(--sp-3); }
 .home-toolbar > :first-child:not(.home-toolbar-menus) { flex: 1 1 auto; min-width: 0; max-width: none; }
+/* a narrow window ends the search hint with an ellipsis instead of cutting a word */
+.home-toolbar input:placeholder-shown { text-overflow: ellipsis; }
 .home-toolbar-menus { display: flex; flex: none; align-items: center; gap: var(--sp-2); margin-left: auto; }
 
 /* the session list: the shared table owns the table, its group headers, its

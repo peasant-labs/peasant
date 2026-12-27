@@ -1,0 +1,5 @@
+requiredNames:
+  - sent from this page with a stored title
+  - sent from this page without a stored title
+  - already running when the page opened
+  - no words at all

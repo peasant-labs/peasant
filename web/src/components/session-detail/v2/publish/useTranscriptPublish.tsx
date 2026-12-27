@@ -96,6 +96,8 @@ export interface TranscriptPublishOptions {
   sessionId: string;
   /** The session title, kept in its case. */
   title: string;
+  /** The stored title, absent when the session has none and `title` stands in for it. */
+  storedTitle?: string;
   /** Every turn the page received. Counted only when the directory is fully loaded. */
   turns: readonly { timestamp: string }[];
   /** Store revision, when provided. Otherwise the per-session turn count versions the scan. */
@@ -154,7 +156,7 @@ function useTimeLeft(job: SyncJob | undefined): string | undefined {
  */
 export function useTranscriptPublish(options: TranscriptPublishOptions): TranscriptPublish {
   const router = useRouter();
-  const { sessionId, title, turns, revision, turnCount, coverage, loaded, moreItems, openOnArrival, onArrivalHandled, heldSession, onReindexed } = options;
+  const { sessionId, title, storedTitle, turns, revision, turnCount, coverage, loaded, moreItems, openOnArrival, onArrivalHandled, heldSession, onReindexed } = options;
   const { redactionCache, updateRedactionCache, publishing, answered, settled, publish } = usePublishState();
   const { jobs, running, cancel, wasCancelled, dismiss, follow } = usePublishJobs();
 
@@ -589,7 +591,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
           automaticRuleIds.current.set(sessionId, ruleId);
         }
         await enableAutomaticPublishing(ruleId, sessionId, selectedCollectives, () => wasCancelled(sessionId));
-      } : undefined);
+      } : undefined, storedTitle);
       // Who can read it now comes from the same read the bar uses.
       let audienceAfter: readonly LocalPublicationAudienceMember[] | undefined;
       try {

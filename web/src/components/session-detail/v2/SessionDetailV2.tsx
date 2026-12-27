@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Children, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Copy, Download, Link as LinkIcon, X } from 'lucide-react';
@@ -23,6 +23,7 @@ import {
   PositionedReadFailureKind,
   PositionedReadStatus,
   TranscriptScrollCause,
+  TranscriptTab,
   type AdaptTranscriptOptions,
   type CommitVM,
   type SegmentVM,
@@ -31,7 +32,6 @@ import {
   type TranscriptInitialPosition,
   type TranscriptNotes,
   type TranscriptScrollHandle,
-  type TranscriptTab,
   type TranscriptViewModel,
   type WholeDocument,
 } from '@peasant-labs/fairtrade/ui';
@@ -74,14 +74,13 @@ import { peasantPositionedTarget, peasantPositionedTransport, type PositionedIni
 import { useSessionChildren } from './lib/useSessionChildren';
 import { downloadSessionJson } from './lib/downloadSessionJson';
 import { TurnLabelPopover } from './canvas/TurnLabelPopover';
-import { DetectedPullRequests } from './panels/DetectedPullRequests';
 import { useTranscriptPublish } from './publish/useTranscriptPublish';
 import { SessionNotFound } from './SessionNotFound';
 import { SessionNotIndexed } from './SessionNotIndexed';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
-import { ArtifactIdentityRole, formatAdapterVersion, formatArtifactIdentity } from '@/lib/identity/artifactIdentity';
+import { ArtifactIdentityRole, formatAdapterVersion, formatArtifactIdentity, listedOwner } from '@/lib/identity/artifactIdentity';
 import { FaultText, ServerText } from '@/components/ServerText';
 
 /**
@@ -264,7 +263,6 @@ interface SharedSessionState {
   refreshDetail: () => void;
   sessionCommits: ReturnType<typeof useSessionExtras>['commits'];
   pullRequests: ReturnType<typeof useSessionExtras>['pullRequests'];
-  unverifiedPullRequests: ReturnType<typeof useSessionExtras>['unverifiedPullRequests'];
   filters: TranscriptFilters;
   changeFilters: (next: TranscriptFilters) => void;
   activeTab: TranscriptTab;
@@ -317,13 +315,13 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
   // The canonical wire permits `null` for an empty turn collection. Normalize
   // once at the mounted app boundary so every view/filter sees one stable list.
   const turns = useMemo(() => detail?.turns ?? [], [detail?.turns]);
-  const { commits: sessionCommits, pullRequests, unverifiedPullRequests } = useSessionExtras(sessionId);
+  const { commits: sessionCommits, pullRequests } = useSessionExtras(sessionId);
 
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
   const { theme } = useTheme();
-  const [activeTab, setActiveTab] = useState<TranscriptTab>('trace');
+  const [activeTab, setActiveTab] = useState<TranscriptTab>(TranscriptTab.Trace);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const { entryTypes, labelsByEntry, addLabel, annotations, reloadAnnotations } = useEntryLabels(sessionId);
   const notes = useSessionNotes({ sessionId, projectHash, annotations, reload: reloadAnnotations });
@@ -460,7 +458,6 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
     refreshDetail,
     sessionCommits,
     pullRequests,
-    unverifiedPullRequests,
     filters,
     changeFilters,
     activeTab,
@@ -501,8 +498,8 @@ function SessionDetailV2Inner({ sessionId, projectHash, projectName, routeQuery,
  * is no session author line: the read carries no author field, and neither
  * the harness nor the session origin names one.
  */
-function SessionIdentityLines({ detail }: { detail: SessionDetailWire | null | undefined }) {
-  const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, detail?.owner);
+function sessionIdentityLines(detail: SessionDetailWire | null | undefined): React.ReactNode {
+  const ownerText = formatArtifactIdentity(ArtifactIdentityRole.Owner, listedOwner(detail?.owner));
   const adapterText = formatAdapterVersion(detail?.adapterVersion);
   if (ownerText === null && adapterText === null) return null;
   return (
@@ -519,6 +516,28 @@ function SessionIdentityLines({ detail }: { detail: SessionDetailWire | null | u
       )}
     </p>
   );
+}
+
+/** Says that the page leaves out records peasant kept but cannot show, and hands over the file that has them. */
+function PartialRecordsNote({ onDownload, downloading }: { onDownload: () => void; downloading: boolean }) {
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-2 font-mono text-[14px] text-ink-2" data-partial-evidence-notice="true">
+      <span>some records of this session are not shown here.</span>
+      <Button variant="secondary" size="sm" onClick={onDownload} disabled={downloading}>
+        {SESSION_DETAIL_ACTIONS.DownloadJson}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * What stands above the first turn. The viewer gives anything it is handed a
+ * margin of its own, so a session with nothing to say there hands over nothing
+ * and the conversation starts right under the header.
+ */
+function streamPreludeOf(...blocks: React.ReactNode[]): React.ReactNode {
+  const shown = Children.toArray(blocks);
+  return shown.length === 0 ? null : <div className="flex flex-col gap-3">{shown}</div>;
 }
 
 /**
@@ -686,7 +705,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   const sourceSequence = useRef(0);
   useEffect(() => setSourcePosition(null), [requestedTurn]);
   const selectSource = useCallback((source: UnverifiedPullRequestSource) => {
-    setActiveTab('trace');
+    setActiveTab(TranscriptTab.Trace);
     sourceSequence.current += 1;
     setSourcePosition({ ...source, requestKey: `source:${sourceSequence.current}` });
   }, [setActiveTab]);
@@ -772,6 +791,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     sessionId,
     heldSession,
     title: sessionTitle ?? UNTITLED_SESSION_TITLE,
+    storedTitle: sessionTitle,
     turns: loadedWireTurns,
     revision: detail?.revision ?? '',
     turnCount: detail?.turnCount,
@@ -938,62 +958,52 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
 
   const teammate = detail?.teammate;
   const parentSessionId = detail?.parentSessionId;
-  const streamPrelude = (
-    <div className="flex flex-col gap-3">
-      <SessionIdentityLines detail={detail} />
-      {teammate && (
-        <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[14px] text-ink-2">
-          <span data-transcript-teammate="true">
-            teammate {teammate.name} on {teammate.team}
-          </span>
-          {parentSessionId && (
-            <Link href={transcriptHref(projectHash, parentSessionId)} className="underline hover:no-underline focus-mono">
-              parent transcript
-            </Link>
-          )}
-        </p>
-      )}
-      {detail?.diagnostics?.partial && (
-        <div role="status" data-partial-evidence-notice="true">
-          <FeedbackPanel variant="empty" title="partial transcript evidence">
-            this session includes additional raw records not shown inline; use download json for the complete lossless file.
-            {' '}
-            <Button variant="secondary" size="sm" onClick={downloadJson} disabled={downloadingJson}>
-              {SESSION_DETAIL_ACTIONS.DownloadJson}
-            </Button>
-          </FeedbackPanel>
-        </div>
-      )}
-      {sessionChildren.hasMore && (
-        <div className="flex items-center gap-2 font-mono text-[13px] text-ink-2" data-subagents-paging="true">
-          <span>
-            showing {sessionChildren.items.length} of {sessionChildren.total} subagents
-          </span>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={sessionChildren.loadMore}
-            disabled={sessionChildren.loading}
-          >
-            {sessionChildren.loading ? 'loading subagents…' : SESSION_DETAIL_ACTIONS.LoadMoreSubagents}
-          </Button>
-        </div>
-      )}
-      {landing?.snapped && landing.requestedAnchor !== undefined && landing.anchorTurn !== undefined && (
-        <div role="status">
-          <FeedbackPanel variant="empty" title="opened the nearest user turn">
-            Turn {landing.requestedAnchor} is not a user turn, so the viewer opened turn {landing.anchorTurn}.
-          </FeedbackPanel>
-        </div>
-      )}
-    </div>
+  const streamPrelude = streamPreludeOf(
+    sessionIdentityLines(detail),
+    teammate && (
+      <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[14px] text-ink-2">
+        <span data-transcript-teammate="true">
+          teammate {teammate.name} on {teammate.team}
+        </span>
+        {parentSessionId && (
+          <Link href={transcriptHref(projectHash, parentSessionId)} className="underline hover:no-underline focus-mono">
+            parent transcript
+          </Link>
+        )}
+      </p>
+    ),
+    detail?.diagnostics?.partial && (
+      <PartialRecordsNote onDownload={downloadJson} downloading={downloadingJson} />
+    ),
+    sessionChildren.hasMore && (
+      <div className="flex items-center gap-2 font-mono text-[13px] text-ink-2" data-subagents-paging="true">
+        <span>
+          showing {sessionChildren.items.length} of {sessionChildren.total} subagents
+        </span>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={sessionChildren.loadMore}
+          disabled={sessionChildren.loading}
+        >
+          {sessionChildren.loading ? 'loading subagents…' : SESSION_DETAIL_ACTIONS.LoadMoreSubagents}
+        </Button>
+      </div>
+    ),
+    landing?.snapped && landing.requestedAnchor !== undefined && landing.anchorTurn !== undefined && (
+      <div role="status">
+        <FeedbackPanel variant="empty" title="opened the nearest user turn">
+          Turn {landing.requestedAnchor} is not a user turn, so the viewer opened turn {landing.anchorTurn}.
+        </FeedbackPanel>
+      </div>
+    ),
   );
 
   const initialPosition: TranscriptInitialPosition | undefined = sourcePosition
     ? { kind: 'tool-call', ...sourcePosition }
     // With no turn asked for, the page opens at its top like the inline reader:
     // the first turn can have rows above it that say where the session came from.
-    : requestedTurn == null && !landing?.position
+    : requestedTurn == null
       ? { kind: 'top' }
       : positioned.viewerProps.initialPosition ?? undefined;
 
@@ -1094,7 +1104,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
   const sourceSequence = useRef(0);
   useEffect(() => setSourcePosition(null), [requestedTurn]);
   const selectSource = useCallback((source: UnverifiedPullRequestSource) => {
-    setActiveTab('trace');
+    setActiveTab(TranscriptTab.Trace);
     if (filteringScope) router.replace(`${pathname}${clearScopeQuery(searchParams)}`);
     sourceSequence.current += 1;
     setSourcePosition({ ...source, requestKey: `source:${sourceSequence.current}` });
@@ -1134,6 +1144,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
   const publish = useTranscriptPublish({
     sessionId,
     title: sessionTitle ?? UNTITLED_SESSION_TITLE,
+    storedTitle: sessionTitle,
     turns,
     revision: detail.revision ?? '',
     turnCount: detail.turnCount,
@@ -1160,57 +1171,47 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
 
   const teammate = detail.teammate;
   const parentSessionId = detail.parentSessionId;
-  const streamPrelude = (
-    <div className="flex flex-col gap-3">
-      <SessionIdentityLines detail={detail} />
-      {teammate && (
-        <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[14px] text-ink-2">
-          <span data-transcript-teammate="true">
-            teammate {teammate.name} on {teammate.team}
-          </span>
-          {parentSessionId && (
-            <Link href={transcriptHref(projectHash, parentSessionId)} className="underline hover:no-underline focus-mono">
-              parent transcript
-            </Link>
-          )}
-        </p>
-      )}
-      {detail.diagnostics?.partial && (
-        <div role="status" data-partial-evidence-notice="true">
-          <FeedbackPanel variant="empty" title="partial transcript evidence">
-            this session includes additional raw records not shown inline; use download json for the complete lossless file.
-            {' '}
-            <Button variant="secondary" size="sm" onClick={downloadJson} disabled={downloadingJson}>
-              {SESSION_DETAIL_ACTIONS.DownloadJson}
-            </Button>
-          </FeedbackPanel>
-        </div>
-      )}
-      {filteringScope && scope.scope && (
-        <ScopeChipRow
-          label={scopeChipLabel(scope.scope, scope.scopeVal)}
-          onClear={clearScope}
-        />
-      )}
-      {requestedTurn != null && !requestedTurnExists && (
-        <div role="alert">
-          <FeedbackPanel variant="empty" title="linked turn is no longer available">
-            Turn {requestedTurn} is absent from this transcript, so the viewer opened at the top. Remove the stale turn target and copy a fresh link.
-            {' '}
-            <button type="button" onClick={clearMissingTurn}>remove stale turn target</button>
-          </FeedbackPanel>
-        </div>
-      )}
-      {requestedTurn != null && requestedTurnExists && !requestedTurnVisible && (
-        <div role="status">
-          <FeedbackPanel variant="empty" title="linked turn is hidden by the current view">
-            Turn {requestedTurn} exists, but the current scope hides it. Reveal the full transcript to open the linked turn.
-            {' '}
-            <button type="button" onClick={revealRequestedTurn}>reveal linked turn</button>
-          </FeedbackPanel>
-        </div>
-      )}
-    </div>
+  const streamPrelude = streamPreludeOf(
+    sessionIdentityLines(detail),
+    teammate && (
+      <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[14px] text-ink-2">
+        <span data-transcript-teammate="true">
+          teammate {teammate.name} on {teammate.team}
+        </span>
+        {parentSessionId && (
+          <Link href={transcriptHref(projectHash, parentSessionId)} className="underline hover:no-underline focus-mono">
+            parent transcript
+          </Link>
+        )}
+      </p>
+    ),
+    detail.diagnostics?.partial && (
+      <PartialRecordsNote onDownload={downloadJson} downloading={downloadingJson} />
+    ),
+    filteringScope && scope.scope && (
+      <ScopeChipRow
+        label={scopeChipLabel(scope.scope, scope.scopeVal)}
+        onClear={clearScope}
+      />
+    ),
+    requestedTurn != null && !requestedTurnExists && (
+      <div role="alert">
+        <FeedbackPanel variant="empty" title="linked turn is no longer available">
+          Turn {requestedTurn} is absent from this transcript, so the viewer opened at the top. Remove the stale turn target and copy a fresh link.
+          {' '}
+          <button type="button" onClick={clearMissingTurn}>remove stale turn target</button>
+        </FeedbackPanel>
+      </div>
+    ),
+    requestedTurn != null && requestedTurnExists && !requestedTurnVisible && (
+      <div role="status">
+        <FeedbackPanel variant="empty" title="linked turn is hidden by the current view">
+          Turn {requestedTurn} exists, but the current scope hides it. Reveal the full transcript to open the linked turn.
+          {' '}
+          <button type="button" onClick={revealRequestedTurn}>reveal linked turn</button>
+        </FeedbackPanel>
+      </div>
+    ),
   );
 
   return (
@@ -1264,7 +1265,6 @@ function SessionDetailViewerBody({
   detailFault,
   refreshDetail,
   pullRequests,
-  unverifiedPullRequests,
   filters,
   changeFilters,
   activeTab,
@@ -1318,7 +1318,7 @@ function SessionDetailViewerBody({
         data-tour="transcript-view"
         className={[
           'flex h-full min-h-0 flex-col',
-          activeTab === 'highlights' ? '' : 'txn-hints-hidden',
+          activeTab === TranscriptTab.Highlights ? '' : 'txn-hints-hidden',
         ]
           .filter(Boolean)
           .join(' ')}
@@ -1374,10 +1374,8 @@ function SessionDetailViewerBody({
             headerActions={headerActions}
             utilityActions={publish.utilities}
             pullRequests={
-              unverifiedPullRequests !== undefined ? (
-                <UnverifiedPullRequests pullRequests={unverifiedPullRequests} onSourceSelect={selectSource} />
-              ) : pullRequests.length > 0 ? (
-                <DetectedPullRequests pullRequests={pullRequests} />
+              pullRequests.length > 0 ? (
+                <UnverifiedPullRequests pullRequests={pullRequests} onSourceSelect={selectSource} />
               ) : undefined
             }
             showTail={false}

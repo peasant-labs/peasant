@@ -10,7 +10,7 @@ import type { ShareHierarchySession, ShareHelperContext, ShareHelperGroup } from
 import { ALL_CHOOSER_STATUSES, ChooserStatus, chooserPublishState, filterChooserSessions, isSingleBranchProject, parseChooserStatus } from '@/lib/share/chooserFilter';
 import { groupShareHierarchy, isSelectable } from '@/lib/share/group';
 import { decodeProjectPath, displayProject } from '@/lib/quality/utils';
-import { sessionPreviewTitle } from '@/lib/share/sessionLabel';
+import { sessionTitle, titleHoldsWords } from '@/lib/share/sessionLabel';
 import { HelperGroupTree, type HelperMembersPage } from '@/components/share/HelperGroupTree';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
 import { hasTokenCount } from '@/lib/sessions/columns';
@@ -106,7 +106,7 @@ const SessionRow = memo(function SessionRow({ session, checked, disabled, onTogg
   return <div className="share-session px-4 py-3">
     <Checkbox checked={checked} disabled={disabled} onChange={(nextChecked) => onToggle(session.id, nextChecked)} aria-label={sessionCheckboxLabel(session.id)} />
     <div className="share-session-name">
-      <div className="share-session-title" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, Boolean(session.preview?.trim()))}>{sessionPreviewTitle(session.preview, session.id)}</div>
+      <div className="share-session-title" {...conditionalFeedbackMaskProps(MaskCategory.TranscriptContent, titleHoldsWords(session))}>{sessionTitle(session)}</div>
       <ProviderName harness={session.provider} accent className="share-session-harness" title={session.id} />
     </div>
     <div className="share-session-facts">

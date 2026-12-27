@@ -112,7 +112,6 @@ requiredNames:
   - review-surface-change-detail
   - session-detail-transcript-viewer
   - session-detail-scope-chip
-  - session-detail-detected-prs
   - review-change-graph-dormant
   - review-change-graph-open-lines-dormant
   - review-diff-view-dormant
@@ -412,11 +411,6 @@ cases:
     file: src/components/session-detail/v2/SessionDetailV2.tsx
     category: transcript-content
     expectedText: Showing only what touched src/auth/secret.ts — clear to see the whole conversation
-  - name: session-detail-detected-prs
-    component: DetectedPullRequests
-    file: src/components/session-detail/v2/panels/DetectedPullRequests.tsx
-    category: transcript-content
-    expectedText: storytold/photocraft
   - name: review-change-graph-dormant
     component: ChangeGraph (CommitGraph)
     file: src/app/review/[[...segments]]/ChangeGraph.tsx

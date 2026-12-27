@@ -1,6 +1,6 @@
 import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { displayProject } from '@/lib/quality/utils';
-import { sessionPreviewTitle } from './sessionLabel';
+import { sessionTitle } from './sessionLabel';
 import type { PublishStateLabelProps } from '@/lib/ft-ui';
 import type { ShareHierarchyProject, ShareSession, ShareStatus } from './types';
 
@@ -57,7 +57,7 @@ function matchesStatus(session: ShareSession, status: ChooserStatus): boolean {
 export function filterChooserSessions<T extends ShareSession>(sessions: readonly T[], query: string, status: ChooserStatus): T[] {
   const needle = query.trim().toLowerCase();
   return sessions.filter((session) => matchesStatus(session, status) && (needle === ''
-    || [sessionPreviewTitle(session.preview, session.id), session.preview, session.id, displayProject(session.projectName), session.provider]
+    || [sessionTitle(session), session.preview, session.id, displayProject(session.projectName), session.provider]
       .some((text) => text.toLowerCase().includes(needle))));
 }
 

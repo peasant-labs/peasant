@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import YAML from 'yaml';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
+import { loadNamedCases } from '@/test/namedCases';
+import { openGraphs, pullRequestEvidence, showWhereRecorded, tracePlace } from '@/test/transcriptPlaces';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { SESSION_DETAIL_ACTIONS, SessionDetailV2 } from './SessionDetailV2';
 
@@ -41,7 +43,7 @@ const PULL_REQUEST = {
   repo: 'photocraft',
   number: 42,
   url: 'https://github.com/storytold/photocraft/pull/42',
-  source: 'gh_pr_create',
+  source: { turnIndex: 1, toolCallIndex: 0, toolCallId: 'call-pr' },
 };
 
 let sessionDetailData: unknown;
@@ -180,6 +182,42 @@ describe('transcript utility actions', () => {
   }
 });
 
+/** The overview, the first of the graphs; it lists what else was recorded. */
+function overviewOf(container: HTMLElement): HTMLElement {
+  const overview = container.querySelector<HTMLElement>('.txn-overview');
+  if (!overview) throw new Error('the graphs opened without their overview');
+  return overview;
+}
+
+const SOURCE_CASES_PATH = 'src/components/session-detail/v2/testdata/pull_request_source.yaml';
+const SOURCE_CASES = loadNamedCases<{ name: string; fromGraphs: boolean }>(SOURCE_CASES_PATH);
+const SOURCE_COMMAND = 'gh pr create --title canvas';
+
+describe('the place a pull request was recorded', () => {
+  for (const entry of SOURCE_CASES) {
+    it(entry.name, async () => {
+      const call = { id: PULL_REQUEST.source.toolCallId, name: 'Bash', arguments: JSON.stringify({ command: SOURCE_COMMAND }), result: PULL_REQUEST.url };
+      const detail = sessionDetailData as { turns: Record<string, unknown>[] };
+      sessionDetailData = { ...detail, toolCallCount: 1, turns: detail.turns.map((turn) => (turn.index === 1 ? { ...turn, toolCalls: [call] } : turn)) };
+      extras.pullRequests.body = { pullRequests: [], unverified_pull_requests: [PULL_REQUEST] };
+      stubLocalApi();
+
+      const view = render(<TestDetail />);
+      await waitFor(pullRequestEvidence);
+      if (entry.fromGraphs) {
+        openGraphs();
+        expect(view.container.querySelector('.txn-stream')).toBeNull();
+      }
+      showWhereRecorded();
+
+      await waitFor(() => expect(view.container.querySelector('.txn-stream')).toBeInTheDocument());
+      expect(tracePlace()).toHaveAttribute('aria-selected', 'true');
+      const turn = view.container.querySelector<HTMLElement>('article[data-turn="1"]');
+      await waitFor(() => expect(within(turn!).getByRole('button', { name: new RegExp(SOURCE_COMMAND) })).toHaveAttribute('aria-expanded', 'true'));
+    });
+  }
+});
+
 /** True when `later` sits after `earlier` in document order. */
 function follows(later: Element, earlier: Element): boolean {
   return (earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
@@ -189,7 +227,7 @@ describe('SessionDetailV2 — session commits and detected pull requests', () =>
   it('renders the commit count, a checkpoint marker, and the detected pull request', async () => {
     extras = {
       commits: { status: 200, body: { commits: [COMMIT] } },
-      pullRequests: { status: 200, body: { pullRequests: [PULL_REQUEST] } },
+      pullRequests: { status: 200, body: { pullRequests: [], unverified_pull_requests: [PULL_REQUEST] } },
     };
     stubLocalApi();
 
@@ -197,15 +235,16 @@ describe('SessionDetailV2 — session commits and detected pull requests', () =>
     await waitFor(() => expect(view.container.querySelector('.txn-title')).toBeInTheDocument());
 
     await waitFor(() => expect(view.container.querySelector('.txn-checkpoint')).toBeInTheDocument());
-    const meta = view.container.querySelector('.txn-meta');
-    expect(meta?.textContent).toContain('1 commit');
     expect(view.container.querySelector('.txn-checkpoint')?.textContent).toContain('feat(canvas): port TurnRow');
     expect(view.container.querySelector('.txn-checkpoint')?.textContent).toContain('9f3c1ad');
 
     await waitFor(() => expect(view.container.querySelector('.txn-prs')).toBeInTheDocument());
-    const link = screen.getByRole('link', { name: /storytold\/photocraft #42/i });
+    const link = screen.getByRole('link', { name: `pull request ${PULL_REQUEST.owner}/${PULL_REQUEST.repo}#${PULL_REQUEST.number}` });
     expect(link).toHaveAttribute('href', 'https://github.com/storytold/photocraft/pull/42');
-    expect(view.container.querySelector('.txn-prs')).toHaveTextContent('detected from gh pr create; not verified by village.');
+    expect(pullRequestEvidence()).toBeInTheDocument();
+
+    openGraphs();
+    expect(overviewOf(view.container)).toHaveTextContent('1 commit');
   });
 
   it('shows a commit with no recorded time outside the turns instead of inside turn 0', async () => {
@@ -227,10 +266,6 @@ describe('SessionDetailV2 — session commits and detected pull requests', () =>
     await waitFor(() => expect(view.container.querySelector('.txn-title')).toBeInTheDocument());
     await waitFor(() => expect(view.container.querySelectorAll('.txn-checkpoint')).toHaveLength(2));
 
-    // Both commits are still counted: an unknown time hides the marker's anchor,
-    // not the commit.
-    expect(view.container.querySelector('.txn-meta')?.textContent).toContain('2 commits');
-
     const turns = [...view.container.querySelectorAll('.txn-turn')];
     expect(turns.length).toBeGreaterThanOrEqual(2);
     const lastTurn = turns[turns.length - 1];
@@ -248,6 +283,11 @@ describe('SessionDetailV2 — session commits and detected pull requests', () =>
     // adapter's fallback, so a marker after the last turn is the unattributed
     // group, and one before it would mean the bug.
     expect(follows(undatedRow!, lastTurn)).toBe(true);
+
+    // Both commits are still counted: an unknown time hides the marker's anchor,
+    // not the commit.
+    openGraphs();
+    expect(overviewOf(view.container)).toHaveTextContent('2 commits');
   });
 
   it('leaves a session with no extras exactly as it was', async () => {
@@ -258,7 +298,9 @@ describe('SessionDetailV2 — session commits and detected pull requests', () =>
 
     expect(view.container.querySelector('.txn-checkpoint')).toBeNull();
     expect(view.container.querySelector('.txn-prs')).toBeNull();
-    expect(view.container.querySelector('.txn-meta')?.textContent).not.toContain('commit');
+
+    openGraphs();
+    expect(overviewOf(view.container)).not.toHaveTextContent(/\d commits?/);
   });
 
   it('keeps the transcript when both additive reads are unavailable', async () => {

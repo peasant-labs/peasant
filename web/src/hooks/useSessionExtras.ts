@@ -5,16 +5,14 @@ import {
   fetchSessionCommits,
   fetchSessionPullRequestsResponse,
   type CommitInfo,
-  type SessionPullRequest,
 } from '@/lib/api/session-extras';
 import type { UnverifiedPullRequest } from '@peasant-labs/schema';
 
 export interface SessionExtras {
   /** The commits recorded for this session; empty when it produced none. */
   commits: CommitInfo[];
-  /** The pull requests a recorded `gh pr create` created; empty when none. */
-  pullRequests: SessionPullRequest[];
-  unverifiedPullRequests?: UnverifiedPullRequest[];
+  /** The pull requests a recorded `gh pr create` created, each with the call that printed it; empty when none. */
+  pullRequests: UnverifiedPullRequest[];
 }
 
 const NO_EXTRAS: SessionExtras = { commits: [], pullRequests: [] };
@@ -50,7 +48,7 @@ export function useSessionExtras(sessionId: string): SessionExtras {
       .catch(() => undefined);
     void fetchSessionPullRequestsResponse(sessionId, signal)
       .then((response) => {
-        if (!signal.aborted) setExtras((current) => ({ ...current, pullRequests: response.pullRequests, unverifiedPullRequests: response.unverified_pull_requests }));
+        if (!signal.aborted) setExtras((current) => ({ ...current, pullRequests: response.unverified_pull_requests ?? [] }));
       })
       .catch(() => undefined);
     return () => controller.abort();

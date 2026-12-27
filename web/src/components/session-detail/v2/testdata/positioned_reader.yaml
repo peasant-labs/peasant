@@ -6,6 +6,7 @@ requiredNames:
   - never_fetches_whole_session_on_mount_scroll_jump_or_fork_load
   - residency_evicts_oldest_segments_and_keeps_pinned
   - stale_representation_409_and_retryable_503_states
+  - opens_at_the_top_when_no_turn_is_asked_for
 
 cases:
   - name: first_paint_2a_outline_then_2b_segment_0_preserves_order_and_styling
@@ -86,3 +87,11 @@ cases:
     totalSegments: 3
     turnsPerSegment: 2
     retryAfterSeconds: 2
+
+  # the server names a first turn even when nobody asked for one
+  - name: opens_at_the_top_when_no_turn_is_asked_for
+    sessionId: "11111111-1111-4111-8111-111111111108"
+    harness: claude-code
+    totalSegments: 1
+    turnsPerSegment: 4
+    defaultAnchor: 1

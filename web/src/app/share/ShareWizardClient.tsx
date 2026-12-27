@@ -30,7 +30,7 @@ import { usePublishState } from '@/contexts/PublishContext';
 import { everyScanPassed } from '@/lib/share/redactionScan';
 import type { ShareDiscoveryResult, ShareSession, ShareHierarchySession, ShareHelperContext, ShareHelperGroup } from '@/lib/share/types';
 import { HelperScopeExpiredError, type HelperMembersPage } from '@/components/share/HelperGroupTree';
-import { sessionPreviewTitle } from '@/lib/share/sessionLabel';
+import { sessionTitle } from '@/lib/share/sessionLabel';
 import {
   DEFAULT_REDACTION_LEVEL,
   type SelectableRedactionLevel,
@@ -133,6 +133,7 @@ function mapGroupedToShareSession(row: LocalSessionRow): ShareSession {
     model: row.sync?.model ?? '',
     shareStatus: shareStatusFromSync(row.sync?.syncStatus),
     preview: backend.preview ?? '',
+    title: row.title,
     outcome: backend.outcome,
   };
 }
@@ -345,7 +346,7 @@ async function loadHelperMembers(group: ShareHelperGroup, page: number, perPage:
     const session = mapGroupedToShareSession(row);
     return {
       id: session.id,
-      title: sessionPreviewTitle(session.preview, session.id),
+      title: sessionTitle(session),
       provider: session.provider,
       inputSubmissionCount: row.session.inputSubmissionCount,
       turnCount: session.conversationTurns,
