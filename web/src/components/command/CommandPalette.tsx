@@ -9,11 +9,11 @@ import { visibleNavSections } from '@/lib/nav/sections';
 import { useServerCapabilities } from '@/contexts/ServerCapabilitiesContext';
 import { fetchGroupedSearchMatches, type SearchHit } from '@/lib/api/grouped';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
-import { titleWords } from '@/components/sessions/sessionRow';
-import { displayProject } from '@/lib/quality/utils';
+import { ProjectName, titleWords } from '@/components/sessions/sessionRow';
+import { projectNames, recordedProject } from '@/lib/quality/projectNames';
 import { sessionName } from '@/lib/sessionName';
 import { parseProjectHash, transcriptHref } from '@/lib/navigation/projectRoutes';
-import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
+import { conditionalFeedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import type { SearchResult } from '@peasant-labs/schema';
 import { ServerText } from '@/components/ServerText';
@@ -50,8 +50,10 @@ export interface Command {
 export interface SearchAnnotation {
   /** The matched text, or the session the typed id or hash names. */
   detail: string;
-  /** The session's project, or the start of its hash when no folder was recorded. */
+  /** The session's project as it was recorded, or the start of its hash when no name was. */
   project: string;
+  /** The shortest name that no other project among the hits has. */
+  projectName: string;
   /** The day the session started, with its time when another result reads the same. */
   date: string;
 }
@@ -89,10 +91,12 @@ export function isDirectLookupResult(result: Pick<SearchResult, 'snippet'>): boo
 }
 
 /** The two lines under a transcript hit's title. A direct lookup has no text to quote, so it names its session. */
-export function searchAnnotation(hit: SearchHit, projectHash: string, withTime = false): SearchAnnotation {
+export function searchAnnotation(hit: SearchHit, projectHash: string, projectName: string, withTime = false): SearchAnnotation {
+  const shortHash = projectHash.slice(0, 8);
   return {
     detail: isDirectLookupResult(hit) ? `session ${hit.sessionId}` : messageLabel(hit.snippet),
-    project: displayProject(hit.project) || projectHash.slice(0, 8),
+    project: hit.project || shortHash,
+    projectName: projectName || shortHash,
     date: new Date(hit.row.session.startTime).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', ...(withTime ? { hour: 'numeric', minute: '2-digit' } : {}) }),
   };
 }
@@ -100,11 +104,11 @@ export function searchAnnotation(hit: SearchHit, projectHash: string, withTime =
 /** A hit is named as home names its session. */
 const hitTitle = ({ row }: SearchHit): string => titleWords(row.session.id, sessionName(row.title, row.session.preview));
 
-/** The sessions among the hits that read like another one: same title, project and day. */
-function sessionsThatReadAlike(hits: readonly SearchHit[]): ReadonlySet<string> {
+/** The sessions among the hits that read like another one: same title, project name and day. */
+function sessionsThatReadAlike(hits: readonly SearchHit[], projectName: (project: string) => string): ReadonlySet<string> {
   const byLook = new Map<string, Set<string>>();
   for (const hit of hits) {
-    const look = JSON.stringify([hitTitle(hit), hit.project, new Date(hit.row.session.startTime).toDateString()]);
+    const look = JSON.stringify([hitTitle(hit), projectName(hit.project), new Date(hit.row.session.startTime).toDateString()]);
     byLook.set(look, (byLook.get(look) ?? new Set()).add(hit.sessionId));
   }
   return new Set([...byLook.values()].filter((sessions) => sessions.size > 1).flatMap((sessions) => [...sessions]));
@@ -235,7 +239,8 @@ export function CommandPalette() {
   // instead of quoting text, and opens the same turn as a content match.
   const messageCmds = useMemo<Command[]>(
     () => {
-      const alike = sessionsThatReadAlike(messages);
+      const projectName = projectNames(messages.map(recordedProject));
+      const alike = sessionsThatReadAlike(messages, projectName);
       return messages.flatMap((r) => {
         const projectHash = parseProjectHash(r.projectHash);
         if (!projectHash) return [];
@@ -244,7 +249,7 @@ export function CommandPalette() {
           label: hitTitle(r),
           group: 'messages',
           keywords: r.project,
-          searchAnnotation: searchAnnotation(r, projectHash, alike.has(r.sessionId)),
+          searchAnnotation: searchAnnotation(r, projectHash, projectName(r.project), alike.has(r.sessionId)),
           run: go(transcriptHref(projectHash, r.sessionId, { turn: r.entryIndex })),
         }];
       });
@@ -374,7 +379,7 @@ export function CommandPalette() {
                          data-testid="search-annotation"
                          className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-snug text-ink-3"
                        >
-                         <span className="[overflow-wrap:anywhere]" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{c.searchAnnotation.project}</span>
+                         <ProjectName className="[overflow-wrap:anywhere]" project={c.searchAnnotation.project} name={c.searchAnnotation.projectName} />
                          <span aria-hidden="true">·</span>
                          <span className="tabular-nums">{c.searchAnnotation.date}</span>
                        </span>

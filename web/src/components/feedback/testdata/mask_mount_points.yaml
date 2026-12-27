@@ -51,7 +51,6 @@ requiredNames:
   - home-choice-menu-name
   - home-choice-menu-path
   - command-palette-search-hit
-  - command-palette-project
   - breadcrumbs-project-crumb
   - map-rail-project-name
   - map-rail-task-title
@@ -297,11 +296,6 @@ cases:
     file: src/components/command/CommandPalette.tsx
     category: transcript-content
     expectedText: Palette matched prompt snippet
-  - name: command-palette-project
-    component: CommandPalette (search hit project)
-    file: src/components/command/CommandPalette.tsx
-    category: transcript-content
-    expectedText: palette-secret-project
   - name: breadcrumbs-project-crumb
     component: Breadcrumbs (masked crumb)
     file: src/components/Breadcrumbs.tsx

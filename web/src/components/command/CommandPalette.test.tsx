@@ -53,6 +53,8 @@ const REQUIRED_SEARCH_CASES = [
   'a session with no title is named by its short id',
   'two sessions that read the same also show their time',
   'two matches in one session show no time',
+  'the same title in projects that share a name shows whose project it is',
+  'the same title in two projects recorded under one name also shows the time',
 ] as const;
 const searchFixture = requireRecord(
   parseStrictYAML(readFileSync(resolve(process.cwd(), 'src/components/command/testdata/search_results.yaml'), 'utf8'), 'search results fixture'),
@@ -235,9 +237,12 @@ describe('CommandPalette', () => {
       expect(button.querySelector('[data-search-detail]')?.textContent).toBe(shown.detail);
       const time = new Date(entry.results[index].startTime).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
       const about = shown.about.replace('{time}', time).replace(/\s+/g, ' ');
-      expect(hits[index].textContent?.replace(/\s+/g, ' ')).toBe(about);
-      // The project and date also describe the row to a screen reader.
-      expect(button).toHaveAccessibleDescription(about.replace('·', ' '));
+      const seen = hits[index].cloneNode(true) as HTMLElement;
+      seen.querySelectorAll('.sr-only').forEach((spoken) => spoken.remove());
+      expect(seen.textContent?.replace(/\s+/g, ' ')).toBe(about);
+      // The date and the project's full recorded name describe the row to a screen reader.
+      const [name, day] = about.split('·');
+      expect(button).toHaveAccessibleDescription(`${entry.results[index].match.project || name} ${day}`);
     });
     fireEvent.mouseDown(hits[entry.open.row].closest('button') as HTMLButtonElement);
     expect(push).toHaveBeenCalledWith(entry.open.href);

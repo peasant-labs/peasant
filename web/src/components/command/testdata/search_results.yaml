@@ -1,7 +1,7 @@
 # What the search window shows for each transcript hit. The name is the one home gives the
 # session: its stored title, else its first message in quotes, else its short id. Under it
-# stand the matched text, then the project and the day. `about` is read without its spaces,
-# and {time} stands for the start time on the reader's clock.
+# stand the matched text, then the project's short name and the day. `about` is read without
+# its spaces, and {time} stands for the start time on the reader's clock.
 cases:
   - name: a text match is named by its session
     query: pipeline
@@ -10,13 +10,13 @@ cases:
         title: Make the nightly import retry
         preview: the import stops at night, can you
         startTime: 2026-06-01T12:00:00Z
-      - match: {sessionId: sess-two, project: /work/beta-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 7, role: assistant, snippet: "<script>alert('unsafe')</script> pipeline", score: 1}
+      - match: {sessionId: sess-two, project: /work/beta-project, projectHash: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd, entryIndex: 7, role: assistant, snippet: "<script>alert('unsafe')</script> pipeline", score: 1}
         preview: review the release notes
         startTime: 2026-05-20T12:00:00Z
     shows:
       - {title: Make the nightly import retry, detail: "fix the [pipeline] retry", about: "alpha-project·Jun 1, 2026"}
       - {title: “review the release notes”, detail: "<script>alert('unsafe')</script> pipeline", about: "beta-project·May 20, 2026"}
-    open: {row: 1, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sess-two?turn=7}
+    open: {row: 1, href: /projects/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/sess-two?turn=7}
   - name: a typed session id finds that session
     query: 11111111-1111-1111-1111-111111111111
     results:
@@ -56,7 +56,7 @@ cases:
       - match: {sessionId: sess-later, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
         preview: deploy the site
         startTime: 2026-06-01T12:20:00Z
-      - match: {sessionId: sess-other, project: /work/beta-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+      - match: {sessionId: sess-other, project: /work/beta-project, projectHash: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
         preview: deploy the site
         startTime: 2026-06-01T12:40:00Z
     shows:
@@ -77,3 +77,33 @@ cases:
       - {title: “deploy the site”, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026"}
       - {title: “deploy the site”, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026"}
     open: {row: 1, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sess-morning?turn=5}
+  - name: the same title in projects that share a name shows whose project it is
+    query: deploy
+    results:
+      - match: {sessionId: sess-wren, project: 'github.com:wren/orchard', projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        title: Deploy the site
+        startTime: 2026-06-01T12:00:00Z
+      - match: {sessionId: sess-hale, project: 'github.com:hale/orchard', projectHash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        title: Deploy the site
+        startTime: 2026-06-01T12:20:00Z
+      - match: {sessionId: sess-mill, project: 'github.com:hale/grain-mill', projectHash: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        title: Deploy the site
+        startTime: 2026-06-01T12:40:00Z
+    shows:
+      - {title: Deploy the site, detail: "[deploy] again", about: "wren/orchard·Jun 1, 2026"}
+      - {title: Deploy the site, detail: "[deploy] again", about: "hale/orchard·Jun 1, 2026"}
+      - {title: Deploy the site, detail: "[deploy] again", about: "grain-mill·Jun 1, 2026"}
+    open: {row: 1, href: /projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/sess-hale?turn=1}
+  - name: the same title in two projects recorded under one name also shows the time
+    query: deploy
+    results:
+      - match: {sessionId: sess-first, project: 'orchard', projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        title: Deploy the site
+        startTime: 2026-06-01T12:00:00Z
+      - match: {sessionId: sess-second, project: 'orchard', projectHash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, entryIndex: 1, role: user, snippet: "[deploy] again", score: 1}
+        title: Deploy the site
+        startTime: 2026-06-01T12:20:00Z
+    shows:
+      - {title: Deploy the site, detail: "[deploy] again", about: "orchard·Jun 1, 2026, {time}"}
+      - {title: Deploy the site, detail: "[deploy] again", about: "orchard·Jun 1, 2026, {time}"}
+    open: {row: 1, href: /projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/sess-second?turn=1}

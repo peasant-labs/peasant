@@ -65,6 +65,7 @@ import type { LocalSessionListItem } from '@/lib/api/grouped';
 // -- External environment / transport mocks (never mock subjects under test) --
 
 const PALETTE_TITLE = 'Palette session title';
+const PALETTE_PROJECT = 'palette-secret-project';
 const envState = vi.hoisted(() => ({
   searchParams: new URLSearchParams(),
   pathname: `/projects/${'a'.repeat(64)}/sess-1`,
@@ -1788,14 +1789,14 @@ const RENDERERS: Record<string, MountRenderer> = {
                     turnCount: 1,
                     totalTokens: 10,
                     toolCallCount: 0,
-                    project: 'alpha-project',
+                    project: PALETTE_PROJECT,
                     projectHash: ALPHA_HASH,
                   },
                   title: PALETTE_TITLE,
                   matches: [
                     {
                       entryIndex: 0,
-                      project: 'alpha-project',
+                      project: PALETTE_PROJECT,
                       projectHash: ALPHA_HASH,
                       role: Role.User,
                       score: 1,
@@ -1820,68 +1821,11 @@ const RENDERERS: Record<string, MountRenderer> = {
     fireEvent.change(input, { target: { value: 'Palette' } });
     const hit = await screen.findByText(c.expectedText);
     assertMaskedWithCategory(screen.getByText(PALETTE_TITLE), c.category);
-    return hit;
-  },
-
-  'command-palette-project': async (c) => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = new URL(String(input), 'http://localhost');
-        if (url.pathname === LocalRoute.SearchMessages.pattern) {
-          return jsonResponse({
-            page: 1,
-            perPage: 25,
-            total: 1,
-            nextItems: [],
-            revision: '0',
-            ordinarySessionTotal: 1,
-            helperThreadTotal: 0,
-            items: [
-              {
-                kind: 'transcript',
-                transcript: {
-                  session: {
-                    id: 'cmd-loc-1',
-                    harness: Harness.Codex,
-                    startTime: '2026-08-12T00:00:00Z',
-                    durationMins: 1,
-                    turnCount: 1,
-                    totalTokens: 10,
-                    toolCallCount: 0,
-                    project: `/work/${c.expectedText}`,
-                    projectHash: ALPHA_HASH,
-                  },
-                  matches: [
-                    {
-                      entryIndex: 0,
-                      project: `/work/${c.expectedText}`,
-                      projectHash: ALPHA_HASH,
-                      role: Role.User,
-                      score: 1,
-                      sessionId: 'cmd-loc-1',
-                      snippet: 'Palette location hit',
-                    },
-                  ],
-                },
-                helperGroups: [],
-              },
-            ],
-          });
-        }
-        throw new Error(`unexpected request ${url.pathname}`);
-      }),
-    );
-    render(<CommandPalette />);
-    act(() => {
-      window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT));
-    });
-    const input = await screen.findByRole('combobox');
-    fireEvent.change(input, { target: { value: 'Palette' } });
-    const locEl = await screen.findByText(c.expectedText);
+    const project = screen.getByText(PALETTE_PROJECT);
+    assertMaskedWithCategory(project, c.category);
     // The day beside it is not content.
-    expect(isInsideMaskedElement(locEl.parentElement!.lastElementChild!, MaskMode.Masked)).toBe(false);
-    return locEl;
+    expect(isInsideMaskedElement(project.parentElement!.lastElementChild!, MaskMode.Masked)).toBe(false);
+    return hit;
   },
 
   'breadcrumbs-project-crumb': async (c) => {
