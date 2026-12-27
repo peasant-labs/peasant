@@ -223,6 +223,7 @@ export function GroupedSessionsSection({
         <SessionTable
           caption={label}
           rows={rows}
+          revision={listGeneration}
           columns={columns}
           grouped={!projectHash}
           projectName={projectName}

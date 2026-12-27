@@ -1,4 +1,5 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
+import { renderList } from '@/test/renderList';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 import { PageSize } from '@peasant-labs/schema';
@@ -49,7 +50,7 @@ function mount(entry: Case): { reads: number[]; search: (query: string) => void 
     });
   }));
   const list = (query: string) => <LegacyHomeBrowse view="flat" query={query} columns={DEFAULT_LIST_COLUMNS} onTotals={() => {}} />;
-  const { rerender } = render(list(''));
+  const { rerender } = renderList(list(''));
   return { reads, search: (query: string) => rerender(list(query)) };
 }
 

@@ -49,6 +49,8 @@ export interface SessionTableRow {
 export interface SessionTableProps {
   caption: string;
   rows: readonly SessionTableRow[];
+  /** Changes when the host read its sessions again; the publish state is then read again too. */
+  revision: unknown;
   columns: readonly ListColumn[];
   /** True to list the sessions under their projects. The project column is then left out. */
   grouped?: boolean;
@@ -113,10 +115,10 @@ const NO_LABELS: ReadonlyMap<string, string> = new Map();
 /**
  * A page of sessions, one line each, drawn with home's row. The host reads the
  * sessions and owns the page and the columns; the table reads only the publish
- * state, once for the rows it was given.
+ * state: once for the rows it was given, and again when that can have changed.
  */
-export function SessionTable({ caption, rows, columns: shown, grouped = false, projectName, groupLabels = NO_LABELS, nextGroupKeys = null, continuedGroupKeys = null, page, onPageChange, onPageSizeChange }: SessionTableProps) {
-  const publications = usePublications(useMemo(() => rows.flatMap(({ session }) => session?.id ?? []), [rows]));
+export function SessionTable({ caption, rows, revision, columns: shown, grouped = false, projectName, groupLabels = NO_LABELS, nextGroupKeys = null, continuedGroupKeys = null, page, onPageChange, onPageSizeChange }: SessionTableProps) {
+  const publications = usePublications(useMemo(() => rows.flatMap(({ session }) => session?.id ?? []), [rows]), revision);
   const [collapsed, setCollapsed] = useState<readonly string[]>([]);
   const top = useTopOnPage<HTMLDivElement>(page.index);
 

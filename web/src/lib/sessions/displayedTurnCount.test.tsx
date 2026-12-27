@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { renderList } from '@/test/renderList';
 import userEvent from '@testing-library/user-event';
 import { Harness } from '@peasant-labs/schema';
 import type { SessionSummary } from '@/types/messages';
@@ -92,7 +93,7 @@ describe('the turn count a session list prints', () => {
     });
 
     it('prints it in the flat session list', () => {
-      render(<AllSessions title="every session" columns={DEFAULT_LIST_COLUMNS} sessions={[summary(row)]} />);
+      renderList(<AllSessions title="every session" columns={DEFAULT_LIST_COLUMNS} sessions={[summary(row)]} />);
       expect(turnsCell()).toBe(turnsText(row));
     });
 
@@ -102,7 +103,7 @@ describe('the turn count a session list prints', () => {
         items: [{ kind: 'transcript', transcript: { session: summary(row) }, helperGroups: [] }],
       } as unknown as LocalSessionListPayload;
       vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: async () => payload } as Response)));
-      render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+      renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
       await screen.findByText('count-r1');
       expect(turnsCell(true)).toBe(turnsText(row));
     });
@@ -124,14 +125,14 @@ describe('the turn count a session list prints', () => {
         ok: true,
         json: async () => (new URL(String(input)).pathname.endsWith('/members') ? members : list),
       } as Response)));
-      render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+      renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
       await userEvent.click(await screen.findByRole('button', { name: `${HelperThreadWord.Many} 1` }));
       await waitFor(() => expect(document.querySelector('[data-session-id="count-r1"]')).not.toBeNull());
       expect(turnsCell(true)).toBe(turnsText(row));
     });
 
     it('prints it in the code-map conversation list', () => {
-      render(
+      renderList(
         <ProjectRail
           projectHash={PROJECT_HASH as ProjectHash}
           projectName="tmp"

@@ -3,6 +3,7 @@ import { basename, dirname, relative, resolve } from 'node:path';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { renderList } from '@/test/renderList';
 import userEvent from '@testing-library/user-event';
 import { parse } from 'yaml';
 import {
@@ -1170,7 +1171,7 @@ const RENDERERS: Record<string, MountRenderer> = {
         }),
       ),
     );
-    const { container } = render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="grouped sessions" />);
+    const { container } = renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="grouped sessions" />);
     const groupRow = await waitFor(() => {
       const el = container.querySelector('[data-row-kind="group"]');
       if (!el) throw new Error('grouped header row not rendered');
@@ -1180,7 +1181,7 @@ const RENDERERS: Record<string, MountRenderer> = {
   },
 
   'all-sessions-row-owner': async (c) => {
-    render(
+    renderList(
       <AllSessions title="every session" columns={DEFAULT_LIST_COLUMNS}
         sessions={[
           {
@@ -3481,7 +3482,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
 
   'home-browse-channel-error': async () => {
     envState.channelFault = WebFault.topicError(FaultOperation.SessionsRead, ChannelTopic.Sessions, SERVER_SECRET);
-    render(<LegacyHomeBrowse view="flat" query="" columns={DEFAULT_LIST_COLUMNS} onTotals={() => {}} />);
+    renderList(<LegacyHomeBrowse view="flat" query="" columns={DEFAULT_LIST_COLUMNS} onTotals={() => {}} />);
     const hidden = screen.getByText(SERVER_SECRET);
     assertMaskedWithCategory(hidden, MaskCategory.SensitiveInputs);
     expect(isInsideMaskedElement(hidden.parentElement!, MaskMode.Unmasked)).toBe(false);
@@ -3489,7 +3490,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
 
   'home-browse-discovery-error': async () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: SERVER_SECRET }, 500)));
-    render(<LegacyHomeBrowse view="projects" query="" columns={DEFAULT_LIST_COLUMNS} onTotals={() => {}} />);
+    renderList(<LegacyHomeBrowse view="projects" query="" columns={DEFAULT_LIST_COLUMNS} onTotals={() => {}} />);
     assertMaskedWithCategory(await screen.findByText((text) => text.includes(SERVER_SECRET)), MaskCategory.SensitiveInputs);
   },
 
@@ -3618,7 +3619,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
         ),
       ),
     );
-    const { container } = render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="grouped sessions" />);
+    const { container } = renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="grouped sessions" />);
     const continuesRow = await waitFor(() => {
       const el = container.querySelector('[data-row-kind="continues"]');
       if (!el) throw new Error('grouped continues row not rendered');
@@ -3652,7 +3653,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
         return jsonResponse(url.searchParams.get('page') === '2' ? page2 : page1);
       }),
     );
-    const { container } = render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="grouped sessions" />);
+    const { container } = renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="grouped sessions" />);
     await waitFor(() => {
       if (!container.querySelector('[data-row-kind="group"]')) throw new Error('page 1 not rendered');
     });
@@ -3685,7 +3686,7 @@ const DEDICATED_TESTS: Record<string, () => Promise<void>> = {
         ),
       ),
     );
-    const { container } = render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="grouped sessions" />);
+    const { container } = renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="grouped sessions" />);
     const groupRow = await waitFor(() => {
       const el = container.querySelector('[data-row-kind="group"]');
       if (!el) throw new Error('grouped header row not rendered');

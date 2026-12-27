@@ -1,4 +1,5 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, screen } from '@testing-library/react';
+import { renderList } from '@/test/renderList';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -90,7 +91,7 @@ describe('grouped row titles', () => {
   for (const row of cases) {
     it(row.name, async () => {
       vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, json: async () => payloadFor(row) } as Response)));
-      render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+      renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
       expect(await screen.findByText(row.expectedTitle)).toBeInTheDocument();
     });
   }

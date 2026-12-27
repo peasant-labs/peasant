@@ -1,5 +1,6 @@
 import { displayProject } from '@/lib/quality/utils';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, screen, within } from '@testing-library/react';
+import { renderList } from '@/test/renderList';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -118,7 +119,7 @@ afterEach(cleanup);
 describe('home adapters mount the shared table', () => {
   for (const testCase of cases) {
     it(testCase.name, () => {
-      const { container } = render(testCase.surface === 'flat'
+      const { container } = renderList(testCase.surface === 'flat'
         ? <AllSessions title="every session" columns={DEFAULT_LIST_COLUMNS} sessions={[{ id: 'flat-1', harness: 'claude-code', startTime: '2026-10-15T10:00:00Z', durationMins: 1, toolCallCount: 0, totalTokens: 10, turnCount: 2, project: 'fixture-project', projectHash: 'a'.repeat(64) } as never]} />
         : <HomeAdapter />);
       if (testCase.sharedTable) expect(container.querySelector('.libt-table')).not.toBeNull();
@@ -132,7 +133,7 @@ describe('home adapters mount the shared table', () => {
   it('a row says its own status again when its project stops saying it for every session', () => {
     const rows = [sessionRow('root-1', true)];
     const childGroups = new Map([['root-1', [sessionRow('child-1')]]]);
-    const { container, rerender } = render(<HomeAdapter rows={rows} childGroups={childGroups} />);
+    const { container, rerender } = renderList(<HomeAdapter rows={rows} childGroups={childGroups} />);
     const said = () => ({
       project: container.querySelector('[data-row-kind="group"]')?.textContent?.includes(PUBLISH_FILTER_LABELS.auto),
       row: container.querySelector('[data-row-key="root-1"]')?.textContent?.includes(PUBLISH_FILTER_LABELS.auto),
@@ -144,7 +145,7 @@ describe('home adapters mount the shared table', () => {
   });
 
   it('a title is one link held to two lines, and an untitled session says so in that link', () => {
-    const { container } = render(<HomeAdapter rows={[sessionRow('root-1')]} />);
+    const { container } = renderList(<HomeAdapter rows={[sessionRow('root-1')]} />);
     const title = container.querySelector('.trow-title');
     expect(title?.children).toHaveLength(1);
     expect(title).toHaveClass('trow-short');
@@ -152,7 +153,7 @@ describe('home adapters mount the shared table', () => {
   });
 
   it('says the harness of a session the way the row shows it', () => {
-    render(<AllSessions title="every session" columns={DEFAULT_LIST_COLUMNS} sessions={[{ id: 'flat-1', harness: 'claude-code', startTime: '2026-10-15T10:00:00Z', durationMins: 1, toolCallCount: 0, totalTokens: 10, turnCount: 2, project: 'fixture-project', projectHash: 'a'.repeat(64) } as never]} />);
+    renderList(<AllSessions title="every session" columns={DEFAULT_LIST_COLUMNS} sessions={[{ id: 'flat-1', harness: 'claude-code', startTime: '2026-10-15T10:00:00Z', durationMins: 1, toolCallCount: 0, totalTokens: 10, turnCount: 2, project: 'fixture-project', projectHash: 'a'.repeat(64) } as never]} />);
     const cell = screen.getByRole('link', { name: `flat-1 ${UNTITLED_NOTE}` }).closest('td') as HTMLElement;
     expect(within(cell).getByRole('img', { name: new RegExp(`^${harnessName(Harness.ClaudeCode)}$`, 'i') })).toBeInTheDocument();
   });

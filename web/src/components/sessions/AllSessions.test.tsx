@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { renderList } from '@/test/renderList';
 import { Harness } from '@peasant-labs/schema';
 import type { SessionSummary } from '@/types/messages';
 import type { ProjectHash } from '@/lib/navigation/projectRoutes';
@@ -59,19 +60,19 @@ describe('AllSessions', () => {
   const row = (id: string) => document.querySelector(`[data-session-id="${id}"]`)?.closest('tr') as HTMLElement;
 
   it('opens the session from its title', () => {
-    render(list({ sessions: [session({ preview: 'add a dry run' })] }));
+    renderList(list({ sessions: [session({ preview: 'add a dry run' })] }));
     expect(screen.getByRole('link', { name: `“add a dry run” ${UNTITLED_NOTE}` })).toHaveAttribute('href', `/projects/${hash('a')}/e5773272aaaa`);
   });
 
   it('renders a session with no project hash as static text, not a broken link', () => {
-    render(list({ sessions: [session({ projectHash: undefined, project: undefined })] }));
+    renderList(list({ sessions: [session({ projectHash: undefined, project: undefined })] }));
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
     expect(row('e5773272aaaa')).toHaveTextContent('e5773272');
   });
 
   it('calls a project by its short name and keeps the recorded one for hovering and for screen readers', () => {
     const project = 'github.com:example-org/garden-app';
-    render(list({ sessions: [session({ project })] }));
+    renderList(list({ sessions: [session({ project })] }));
     const cell = screen.getByTitle(project);
     expect(within(cell).getByText('garden-app')).toHaveAttribute('aria-hidden', 'true');
     expect(within(cell).getByText(project)).toBeInTheDocument();
@@ -83,7 +84,7 @@ describe('AllSessions', () => {
       session({ id: 'bbbb2222zzzz', project: 'village', projectHash: hash('c'), preview: 'fix the redaction gate' }),
     ];
     const found = (query: string) => {
-      const { unmount } = render(list({ sessions, query }));
+      const { unmount } = renderList(list({ sessions, query }));
       const ids = [...document.querySelectorAll('[data-session-id]')].map((node) => node.getAttribute('data-session-id'));
       unmount();
       return ids;
@@ -96,7 +97,7 @@ describe('AllSessions', () => {
 
   it('says how many a search found, or only that nothing matches', () => {
     const sessions = [session({ id: 'aaaa1111zzzz', project: 'peasant' }), session({ id: 'bbbb2222zzzz', project: 'village' })];
-    const { rerender } = render(list({ sessions, query: 'village' }));
+    const { rerender } = renderList(list({ sessions, query: 'village' }));
     expect(screen.getByText('1 session of 2')).toBeInTheDocument();
     rerender(list({ sessions, query: 'nothing-matches-this' }));
     expect(screen.getByRole('status')).toHaveTextContent('no sessions match “nothing-matches-this”.');
@@ -110,7 +111,7 @@ describe('AllSessions', () => {
       project: index === matchIndex ? 'needle' : 'haystack',
     }));
     const drawn = () => document.querySelectorAll('[data-session-id]');
-    const { rerender } = render(list({ sessions }));
+    const { rerender } = renderList(list({ sessions }));
     expect(drawn()).toHaveLength(first);
     expect(screen.getByText(`page 1 of ${pages}`)).toBeInTheDocument();
     if (pages > 1) {
@@ -131,7 +132,7 @@ describe('AllSessions', () => {
     const sessions = stateFixture.cases.map(({ name }, index) => session({ id: `state-${index}`, preview: name }));
     let answer = (_: Response) => {};
     vi.mocked(fetch).mockReturnValue(new Promise<Response>((settle) => { answer = settle; }));
-    render(list({ sessions }));
+    renderList(list({ sessions }));
     expect(document.querySelectorAll('[data-session-id]')).toHaveLength(sessions.length);
     expect(document.querySelector('.session-state')).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -150,7 +151,7 @@ describe('AllSessions', () => {
   it('asks for the publish state of the next page only when it is shown, and keeps the list when the read fails', async () => {
     vi.mocked(fetch).mockRejectedValue(new TypeError('offline'));
     const sessions = Array.from({ length: 30 }, (_, index) => session({ id: `sess-${index}`, startTime: new Date(Date.UTC(2026, 0, 1) - index).toISOString() }));
-    render(list({ sessions }));
+    renderList(list({ sessions }));
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: 'page 2' }));
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
@@ -159,7 +160,7 @@ describe('AllSessions', () => {
 
   for (const testCase of listedOwnerCases) {
     it(`renders the projected owner: ${testCase.name}`, () => {
-      render(list({ sessions: [session({ owner: testCase.identity })] }));
+      renderList(list({ sessions: [session({ owner: testCase.identity })] }));
       const line = screen.getByTestId(ArtifactIdentityTestId.Owner.wire);
       expect(line).toHaveTextContent(testCase.ownerText);
       expect(line).toHaveAttribute('data-owner', testCase.ownerText);
@@ -168,20 +169,20 @@ describe('AllSessions', () => {
 
   for (const testCase of unlistedOwnerCases) {
     it(`says nothing about an owner that is this computer: ${testCase.name}`, () => {
-      render(list({ sessions: [session({ owner: testCase.identity })] }));
+      renderList(list({ sessions: [session({ owner: testCase.identity })] }));
       expect(screen.queryByTestId(ArtifactIdentityTestId.Owner.wire)).not.toBeInTheDocument();
     });
   }
 
   for (const testCase of tokenCases) {
     it(`states a token count only when there is one: ${testCase.name}`, () => {
-      render(list({ sessions: [session({ totalTokens: testCase.totalTokens })], columns: listColumnsOf(['tokens']) }));
+      renderList(list({ sessions: [session({ totalTokens: testCase.totalTokens })], columns: listColumnsOf(['tokens']) }));
       expect(screen.getAllByRole('cell').at(-1)).toHaveTextContent(testCase.cell);
     });
   }
 
   it('shows every column the reader can add', () => {
-    render(list({ sessions: [session({ inputSubmissionCount: 3 })], columns: ALL_LIST_COLUMNS }));
+    renderList(list({ sessions: [session({ inputSubmissionCount: 3 })], columns: ALL_LIST_COLUMNS }));
     expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).toEqual(ALL_LIST_COLUMNS.map(({ label }) => label));
     expect(row('e5773272aaaa')).toHaveTextContent(new RegExp(harnessName(Harness.ClaudeCode), 'i'));
     expect(row('e5773272aaaa')).toHaveTextContent('3 input submissions');
@@ -189,12 +190,12 @@ describe('AllSessions', () => {
   });
 
   it('says so in home’s words when nothing is indexed', () => {
-    render(list({}));
+    renderList(list({}));
     expect(screen.getByText('no sessions indexed yet')).toBeInTheDocument();
   });
 
   it('orders newest first', () => {
-    render(list({ sessions: [
+    renderList(list({ sessions: [
       session({ id: 'older0000000', startTime: '2026-08-01T10:00:00.000Z' }),
       session({ id: 'newer0000000', startTime: '2026-08-20T10:00:00.000Z' }),
     ] }));

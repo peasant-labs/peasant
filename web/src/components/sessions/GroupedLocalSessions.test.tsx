@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import { renderList } from '@/test/renderList';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalSessionListPayload } from '@/lib/api/grouped';
@@ -111,7 +112,7 @@ describe('grouped rows through the shared table', () => {
   });
 
   it('renders ordinary rows and keeps saved helpers collapsed with their counts', async () => {
-    render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     expect(await screen.findByText('agent-a1')).toBeInTheDocument();
     expect(screen.getByText('agent-a2')).toBeInTheDocument();
     expect(screen.getByText('agent-a3')).toBeInTheDocument();
@@ -142,7 +143,7 @@ describe('grouped rows through the shared table', () => {
       if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(payload);
       return okResponse(membersResponse([], 1, 0));
     });
-    render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     expect(await screen.findByText(byName.get('village-with-username')!.ownerText)).toBeInTheDocument();
     // This computer is the usual owner, so its rows say nothing.
     expect(screen.queryByText(byName.get('local-without-username')!.ownerText)).not.toBeInTheDocument();
@@ -157,7 +158,7 @@ describe('grouped rows through the shared table', () => {
       if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(contextPayload());
       return okResponse(membersResponse([], 1, 0));
     });
-    render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     expect(await screen.findByText('owner is unavailable')).toBeInTheDocument();
     expect(screen.queryByText('agent-a1')).not.toBeInTheDocument();
     expect(helpers(2)).toBeInTheDocument();
@@ -169,7 +170,7 @@ describe('grouped rows through the shared table', () => {
       if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return okResponse(membersResponse(['agent-b1', 'agent-b2'], 1, 2));
     });
-    render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
     await userEvent.click(helpers(2));
 
@@ -200,7 +201,7 @@ describe('grouped rows through the shared table', () => {
       if (!url.pathname.endsWith('/members')) return okResponse({ publications: [] });
       return okResponse(responses.shift());
     });
-    render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
 
     await userEvent.click(helpers(2));
@@ -239,7 +240,7 @@ describe('grouped rows through the shared table', () => {
       if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return url.pathname.endsWith('/members') ? answers.shift()!() : okResponse({ publications: [] });
     });
-    render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
     await userEvent.click(helpers(2));
     await screen.findByText('agent-b1');
@@ -267,7 +268,7 @@ describe('grouped rows through the shared table', () => {
       memberRequests += 1;
       return errorResponse(409, { error: 'expired', code: 'group_scope_expired' });
     });
-    render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
 
     await userEvent.click(helpers(2));
@@ -296,7 +297,7 @@ describe('grouped rows through the shared table', () => {
       if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return okResponse(membersResponse(['agent-b1', 'agent-b2'], 1, 2));
     });
-    render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
     const button = helpers(2);
     button.focus();
@@ -318,7 +319,7 @@ describe('grouped rows through the shared table', () => {
       if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return answer();
     });
-    render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
     await userEvent.click(helpers(2));
     expect(await screen.findByRole('alert')).toHaveTextContent('the store is locked');
@@ -334,7 +335,7 @@ describe('grouped rows through the shared table', () => {
       if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return okResponse(membersResponse([], 1, 0));
     });
-    render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
 
     await userEvent.click(helpers(1));

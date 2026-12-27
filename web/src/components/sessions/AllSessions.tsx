@@ -65,6 +65,7 @@ export function AllSessions({ sessions, title, columns, query = '', titles = NO_
         <SessionTable
           caption={title}
           rows={rows}
+          revision={sessions}
           columns={columns}
           projectName={projectName}
           page={{ index: page, size, total: found.length }}

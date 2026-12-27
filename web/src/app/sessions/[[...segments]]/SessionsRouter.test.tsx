@@ -1,4 +1,5 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
+import { renderList } from '@/test/renderList';
 import { DOCS } from '@/lib/docs';
 import { SELECTION_ROUTE } from '@/lib/kickstart/entry';
 import { IngestTeachLabels } from '@/components/IngestTeach';
@@ -99,7 +100,7 @@ describe('SessionsRouter', () => {
   });
 
   it('mounts the project-scoped grouped list from the grouped REST route', async () => {
-    render(<SessionsRouter />);
+    renderList(<SessionsRouter />);
 
     expect(await screen.findByRole('heading', { name: 'alpha-project' })).toBeInTheDocument();
     expect(await screen.findByText('agent-a1')).toBeInTheDocument();
@@ -117,7 +118,7 @@ describe('SessionsRouter', () => {
   });
 
   it('expands a saved helper from the project-scoped member route', async () => {
-    render(<SessionsRouter />);
+    renderList(<SessionsRouter />);
     await screen.findByText('agent-a1');
 
     await userEvent.click(await helpersButton());
@@ -139,7 +140,7 @@ describe('SessionsRouter', () => {
       }
       return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
     });
-    render(<SessionsRouter />);
+    renderList(<SessionsRouter />);
 
     expect(await screen.findByText('no sessions indexed for this project yet')).toBeInTheDocument();
     // The way on is the page where sessions are chosen. How indexing works lives in the docs.
@@ -167,7 +168,7 @@ describe('SessionsRouter', () => {
       }
       return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
     });
-    render(<SessionsRouter />);
+    renderList(<SessionsRouter />);
 
     // The cross-project grouped response is never rendered; the route falls
     // back to the flat project list from the sessions channel instead.
@@ -195,7 +196,7 @@ describe('SessionsRouter', () => {
       }
       return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
     });
-    render(<SessionsRouter />);
+    renderList(<SessionsRouter />);
 
     expect(await screen.findByText(storedTitle)).toBeInTheDocument();
     expect(screen.queryByText('agent-titled')).not.toBeInTheDocument();
@@ -203,7 +204,7 @@ describe('SessionsRouter', () => {
 
   it('redirects Home for a malformed project identity without a sessions request', async () => {
     pathname = '/sessions/%';
-    render(<SessionsRouter />);
+    renderList(<SessionsRouter />);
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/'));
     expect(fetchMock).not.toHaveBeenCalled();
