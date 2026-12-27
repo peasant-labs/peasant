@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useChannel } from '@/contexts/WebSocketContext';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { AllSessions } from '@/components/sessions/AllSessions';
+import { GroupedLocalVariant } from '@/lib/api/grouped';
 import { GroupedSessionsSection, SessionTotalsLine, type SessionTotals } from '@/components/sessions/GroupedSessionsSection';
 import { SkeletonList } from '@/lib/skeleton';
 import { Layers } from 'lucide-react';
@@ -172,7 +173,7 @@ export function SessionsRouter() {
           </div>
           {!groupedScopeUnavailable ? (
             <GroupedSessionsSection
-              variant="sessions"
+              variant={GroupedLocalVariant.Sessions}
               projectHash={projectHash}
               invalidationKey={data}
               label="sessions"

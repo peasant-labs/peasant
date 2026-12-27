@@ -7,8 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseSessionsRoute, SessionsRouter } from './SessionsRouter';
 import { ALPHA_HASH, BETA_HASH, makeSession } from '@/app/review/[[...segments]]/test-fixtures';
 import type { SessionsPayload } from '@/types/messages';
+import { HelperThreadWord } from '@/lib/sessions/helperThreadWords';
+import { viewTrigger } from '@/test/homeMenus';
 
 const PROJECT_HASH = ALPHA_HASH;
+
+/** The button that opens the two helper threads of the session. */
+const helpersButton = () => screen.findByRole('button', { name: `${HelperThreadWord.Many} 2` });
 
 const replace = vi.fn();
 let pathname = `/sessions/${PROJECT_HASH}`;
@@ -98,7 +103,7 @@ describe('SessionsRouter', () => {
 
     expect(await screen.findByRole('heading', { name: 'alpha-project' })).toBeInTheDocument();
     expect(await screen.findByText('agent-a1')).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'helper threads 2' })).toBeInTheDocument();
+    expect(await helpersButton()).toBeInTheDocument();
 
     const listCalls = fetchMock.mock.calls.filter(
       (call) => new URL(String(call[0])).pathname === '/api/v1/sessions',
@@ -115,7 +120,7 @@ describe('SessionsRouter', () => {
     render(<SessionsRouter />);
     await screen.findByText('agent-a1');
 
-    await userEvent.click(screen.getByRole('button', { name: 'helper threads 2' }));
+    await userEvent.click(await helpersButton());
     expect(await screen.findByText('helper01')).toBeInTheDocument();
     const memberCall = fetchMock.mock.calls.find((call) => String(call[0]).includes('/members'));
     expect(memberCall).toBeDefined();
@@ -142,7 +147,7 @@ describe('SessionsRouter', () => {
     expect(screen.getByRole('link', { name: /^how indexing works/ })).toHaveAttribute('href', DOCS.record);
     expect(screen.queryByText('peasant ingest')).not.toBeInTheDocument();
     // Nothing is listed, so there are no columns to choose.
-    expect(screen.queryByRole('button', { name: 'view' })).not.toBeInTheDocument();
+    expect(viewTrigger()).not.toBeInTheDocument();
   });
 
   it('falls back to the flat project list when the server does not apply the grouped project filter', async () => {

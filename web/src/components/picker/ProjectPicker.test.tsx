@@ -2,11 +2,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { isInsideMaskedElement } from '@/lib/feedback/masking';
 import { MaskMode } from '@/lib/feedback/types';
-import { ProjectPicker, rowsFromSummaries } from './ProjectPicker';
+import { PickerNotes, ProjectPicker, rowsFromSummaries } from './ProjectPicker';
 import {
   localReviewClarityFixture,
   makeClarityProjectSummaries,
 } from '@/test/fixtures/localReviewClarity';
+
+/** The link that opens a project's map, by the name the list gives the project. */
+const mapLink = (project: string) => screen.getByRole('link', { name: `Open the map of ${project}` });
 
 describe('ProjectPicker review clarity', () => {
   afterEach(() => cleanup());
@@ -32,8 +35,9 @@ describe('ProjectPicker review clarity', () => {
       rerender(list(testCase.searchQuery));
       expect(screen.getAllByRole('link')).toEqual([target]);
       expect(screen.getByRole('status')).toHaveTextContent(`1 project of ${testCase.projectCount}`);
-      rerender(list('no matching project'));
-      expect(screen.getByText('no projects match “no matching project”.')).toBeInTheDocument();
+      const unknown = 'no matching project';
+      rerender(list(unknown));
+      expect(screen.getByRole('status')).toHaveTextContent(`no projects match “${unknown}”.`);
     });
   }
 
@@ -41,15 +45,16 @@ describe('ProjectPicker review clarity', () => {
     const [first, second] = ['a', 'b'].map((digit) => digit.repeat(64));
     const row = { sessions: 1, recordedFiles: null, totalFiles: null, lastWorkMs: null, openChanges: null };
     render(<ProjectPicker destination="map" rows={[{ ...row, name: '/work/orchard', hash: first }, { ...row, name: '/old/orchard', hash: second }]} />);
-    expect(screen.getByRole('link', { name: 'Open the map of work/orchard' })).toHaveAttribute('href', `/map/${first}`);
-    expect(screen.getByRole('link', { name: 'Open the map of old/orchard' })).toHaveAttribute('href', `/map/${second}`);
+    expect(mapLink('work/orchard')).toHaveAttribute('href', `/map/${first}`);
+    expect(mapLink('old/orchard')).toHaveAttribute('href', `/map/${second}`);
   });
 
   it('lists a project that cannot be opened without a link, and says why', () => {
-    render(<ProjectPicker destination="map" rows={[{ name: 'orchard', hash: null, sessions: 1, recordedFiles: null, totalFiles: null, lastWorkMs: null, openChanges: null }]} />);
+    const row = { name: 'orchard', hash: null, sessions: 1, recordedFiles: null, totalFiles: null, lastWorkMs: null, openChanges: null };
+    render(<ProjectPicker destination="map" rows={[row]} />);
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
-    expect(isInsideMaskedElement(screen.getByText('orchard'), MaskMode.Masked)).toBe(true);
-    expect(isInsideMaskedElement(screen.getByText('project identity unavailable'), MaskMode.Masked)).toBe(false);
+    expect(isInsideMaskedElement(screen.getByText(row.name), MaskMode.Masked)).toBe(true);
+    expect(isInsideMaskedElement(screen.getByText(PickerNotes.Unopenable), MaskMode.Masked)).toBe(false);
   });
 });
 

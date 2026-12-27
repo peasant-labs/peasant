@@ -35,7 +35,8 @@ export type { LocalHelperMembersPayload, LocalSessionListItem, LocalSessionListP
 export type GroupedMemberRow = LocalSessionListItem;
 
 /** The originating route a grouped response was produced from. */
-export type GroupedLocalVariant = 'sessions' | 'search';
+export const GroupedLocalVariant = Object.freeze({ Sessions: 'sessions', Search: 'search' } as const);
+export type GroupedLocalVariant = (typeof GroupedLocalVariant)[keyof typeof GroupedLocalVariant];
 
 /** Error code the server returns when a member scope can no longer be replayed. */
 export const GROUP_SCOPE_EXPIRED_CODE = 'group_scope_expired';

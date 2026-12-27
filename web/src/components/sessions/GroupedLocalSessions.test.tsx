@@ -99,7 +99,7 @@ describe('grouped rows through the shared table', () => {
   beforeEach(() => {
     fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return okResponse(membersResponse([], 1, 0));
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -154,7 +154,7 @@ describe('grouped rows through the shared table', () => {
   it('renders an owner context container without a fake ordinary title', async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(contextPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(contextPayload());
       return okResponse(membersResponse([], 1, 0));
     });
     render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
@@ -166,7 +166,7 @@ describe('grouped rows through the shared table', () => {
   it('expands a group with exactly the issued scope and page, and links each member', async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return okResponse(membersResponse(['agent-b1', 'agent-b2'], 1, 2));
     });
     render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
@@ -196,7 +196,7 @@ describe('grouped rows through the shared table', () => {
     ];
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       if (!url.pathname.endsWith('/members')) return okResponse({ publications: [] });
       return okResponse(responses.shift());
     });
@@ -236,7 +236,7 @@ describe('grouped rows through the shared table', () => {
     ];
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return url.pathname.endsWith('/members') ? answers.shift()!() : okResponse({ publications: [] });
     });
     render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
@@ -262,7 +262,7 @@ describe('grouped rows through the shared table', () => {
     let memberRequests = 0;
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       if (!url.pathname.endsWith('/members')) return okResponse({ publications: [] });
       memberRequests += 1;
       return errorResponse(409, { error: 'expired', code: 'group_scope_expired' });
@@ -293,7 +293,7 @@ describe('grouped rows through the shared table', () => {
   it('opens a group with the keyboard, keeps the focus there, and reads on into its threads', async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return okResponse(membersResponse(['agent-b1', 'agent-b2'], 1, 2));
     });
     render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
@@ -315,7 +315,7 @@ describe('grouped rows through the shared table', () => {
     let answer = () => errorResponse(500, { error: 'the store is locked' });
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return answer();
     });
     render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
@@ -331,7 +331,7 @@ describe('grouped rows through the shared table', () => {
   it('shows the explicit empty notice when a group has no surviving members', async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return okResponse(membersResponse([], 1, 0));
     });
     render(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);

@@ -11,6 +11,7 @@ import { Button, DataState, FeedbackPanel } from '@/lib/ft-ui';
 import { isRetryableConnectionFault } from '@/lib/faults';
 import { AllSessions } from '@/components/sessions/AllSessions';
 import { useStoredTitles } from '@/hooks/useStoredTitles';
+import { GroupedLocalVariant } from '@/lib/api/grouped';
 import { GroupedSessionsSection, type SessionTotals } from '@/components/sessions/GroupedSessionsSection';
 import { BrowseView } from '@/lib/home/viewState';
 import { recordedProject } from '@/lib/quality/projectNames';
@@ -86,7 +87,7 @@ export default function LegacyHomeBrowse({ view, query, columns, onTotals }: {
         {failure != null && rows.length > 0 && <p className="text-sm text-ink-3">Per-project stats couldn’t load, so files from sessions and unmerged-branch counts show “—”. Session counts and last-work are still accurate.</p>}
         <ProjectPicker rows={rows} destination="sessions" query={query} statsPending={!settled} />
       </>}
-      {view === 'grouped' && <GroupedSessionsSection variant="sessions" invalidationKey={data} label={`sessions with ${HelperThreadWord.Many}`} columns={columns} projects={projects} onTotals={onTotals} />}
+      {view === 'grouped' && <GroupedSessionsSection variant={GroupedLocalVariant.Sessions} invalidationKey={data} label={`sessions with ${HelperThreadWord.Many}`} columns={columns} projects={projects} onTotals={onTotals} />}
       {view === 'flat' && <EverySession sessions={sessions} query={query} columns={columns} />}
     </DataState>}
   </div>;

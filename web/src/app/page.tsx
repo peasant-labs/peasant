@@ -10,7 +10,8 @@ import { RootSessionList } from '@/components/home/RootSessionList';
 import { NotFoundState } from '@/components/NotFoundState';
 import { SearchField } from '@/components/SearchField';
 import { ChoiceMenu, type ChoiceGroup, type ChoiceItem } from '@/components/ChoiceMenu';
-import { GroupedSessionsSection, SessionTotalsLine, type SessionTotals } from '@/components/sessions/GroupedSessionsSection';
+import { GroupedLocalVariant } from '@/lib/api/grouped';
+import { GroupedSessionsLabels, GroupedSessionsSection, SessionTotalsLine, type SessionTotals } from '@/components/sessions/GroupedSessionsSection';
 import { useListColumns } from '@/components/sessions/useListColumns';
 import { listColumnsOf } from '@/lib/sessions/listColumns';
 import { useHomeSessions } from '@/hooks/useHomeSessions';
@@ -321,7 +322,7 @@ function HomeView() {
         </div>
       </div>
       {sessionsView ? <>
-        {searching ? <GroupedSessionsSection key={view.query} variant="search" query={view.query} invalidationKey={home.revision} label="search results" columns={listColumnsOf(shownColumns.map(({ wire }) => wire))} />
+        {searching ? <GroupedSessionsSection key={view.query} variant={GroupedLocalVariant.Search} query={view.query} invalidationKey={home.revision} label={GroupedSessionsLabels.Found} columns={listColumnsOf(shownColumns.map(({ wire }) => wire))} />
           : home.error != null && home.rootPage === null ? null
           : <RootSessionList
             rows={rows}

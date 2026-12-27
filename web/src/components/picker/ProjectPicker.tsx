@@ -126,6 +126,11 @@ function coverageAccessibleName(row: PickerRow): string {
     : "file counts unavailable";
 }
 
+export const PickerNotes = Object.freeze({
+  Unopenable: "project identity unavailable",
+  HomeFolder: "work not tied to a project",
+} as const);
+
 /** The columns of the project list. */
 const ProjectColumn = Object.freeze({
   Project: closed("project", "project"),
@@ -154,8 +159,8 @@ function ProjectTitle({ row, name, destination }: { row: PickerRow; name: string
           {shown}
         </Link>
       ) : <span className="home-session-title" {...mask}>{shown}</span>}
-      {projectHash === null ? <span className="home-session-note">project identity unavailable</span>
-        : home ? <span className="home-session-note">work not tied to a project</span>
+      {projectHash === null ? <span className="home-session-note">{PickerNotes.Unopenable}</span>
+        : home ? <span className="home-session-note">{PickerNotes.HomeFolder}</span>
         : folder && <span className="home-session-note" title={folder} {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{folder}</span>}
     </div>
   );

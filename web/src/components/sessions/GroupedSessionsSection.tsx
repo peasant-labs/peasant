@@ -17,6 +17,7 @@ import {
   assertGroupedProjectScope,
   fetchGroupedLocalSearch,
   fetchGroupedLocalSessions,
+  GroupedLocalVariant,
   isGroupedProjectScopeError,
   type LocalSessionListPayload,
 } from '@/lib/api/grouped';
@@ -29,7 +30,7 @@ import { ServerText } from '@/components/ServerText';
 
 export interface GroupedSessionsSectionProps {
   /** The originating route: the session list or the full-text search. */
-  variant: 'sessions' | 'search';
+  variant: GroupedLocalVariant;
   /** Search query; required for the search variant. */
   query?: string;
   /**
@@ -81,6 +82,7 @@ export function SessionTotalsLine({ totals }: { totals: SessionTotals | null }) 
 const NO_PROJECTS: readonly RecordedProject[] = [];
 
 export const GroupedSessionsLabels = Object.freeze({
+  Found: 'search results',
   LoadFailed: 'the sessions could not be loaded',
   TryAgain: 'try again',
 } as const);
@@ -132,13 +134,13 @@ export function GroupedSessionsSection({
     setLoading(true);
     setError(null);
     const request =
-      variant === 'search'
+      variant === GroupedLocalVariant.Search
         ? fetchGroupedLocalSearch(query ?? '', 20, { page, perPage: pageSize })
         : fetchGroupedLocalSessions({ projectHash }, { page, perPage: pageSize });
     request
       .then((next) => {
         if (cancelled) return;
-        if (variant === 'sessions' && projectHash) {
+        if (variant === GroupedLocalVariant.Sessions && projectHash) {
           assertGroupedProjectScope(next, projectHash);
         }
         pages.current.set(next.page, next);
@@ -148,7 +150,7 @@ export function GroupedSessionsSection({
       })
       .catch((cause: unknown) => {
         if (cancelled) return;
-        if (variant === 'sessions' && projectHash && onScopeUnavailable && isGroupedProjectScopeError(cause)) {
+        if (variant === GroupedLocalVariant.Sessions && projectHash && onScopeUnavailable && isGroupedProjectScopeError(cause)) {
           setPayload(null);
           setError(null);
           setScopeUnavailable(true);
@@ -213,7 +215,7 @@ export function GroupedSessionsSection({
   if (payload === null) return null;
 
   const words = query?.trim() ?? '';
-  const searching = variant === 'search';
+  const searching = variant === GroupedLocalVariant.Search;
   return (
     <div className="home-board" data-grouped-sessions-section="true">
       {searching && <FoundLine words={words} found={rows.length === 0 ? null : `${totalsText(payload)} found`} />}

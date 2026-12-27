@@ -1,6 +1,6 @@
 'use client';
 
-import type { HelperGroupSummary } from '@peasant-labs/schema';
+import { Role, type HelperGroupSummary } from '@peasant-labs/schema';
 import { Button, HelperGroupListItem } from '@/lib/ft-ui';
 import { ServerText } from '@/components/ServerText';
 import { SessionFamily } from '@/components/sessions/sessionRow';
@@ -93,7 +93,7 @@ function Snippet({ row }: { row: LocalSessionRow }) {
   if (!match?.snippet) return null;
   return (
     <p className="session-snippet" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
-      <span className="session-snippet-role">{match.role === 'user' ? 'you' : match.role}: </span>{match.snippet}
+      <span className="session-snippet-role">{match.role === Role.User ? 'you' : match.role}: </span>{match.snippet}
     </p>
   );
 }

@@ -13,6 +13,7 @@ import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { choiceRows, columnChoices, showView, toggleColumn } from '@/test/homeMenus';
 import { HomeColumn } from '@/components/home/homeColumns';
 import { UNTITLED_NOTE } from '@/components/sessions/sessionRow';
+import { GroupedSessionsLabels } from '@/components/sessions/GroupedSessionsSection';
 import { readHomeDeviceView } from '@/lib/home/deviceView';
 import { listedOwnerCases, unlistedOwnerCases } from '@/test/fixtures/localOwner';
 import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
@@ -607,18 +608,19 @@ describe('root page list reads', () => {
 
   it('calls each project by the shortest name no other one has, in its group and in its column', async () => {
     const names = { alpha: 'github.com:wren/orchard', beta: 'github.com:hale/orchard' };
+    const shown = { alpha: 'wren/orchard', beta: 'hale/orchard', alone: 'orchard' };
     serve(SPECS.map((spec) => ({ ...spec, projectName: names[spec.project] })));
     render(<HomePage />);
-    expect(await screen.findByRole('button', { name: 'wren/orchard' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'hale/orchard' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: shown.alpha })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: shown.beta })).toBeInTheDocument();
     cleanup();
     serve([{ ...SPECS[0], projectName: names.alpha }]);
     window.sessionStorage.clear();
     render(<HomePage />);
-    expect(await screen.findByRole('button', { name: 'orchard' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: shown.alone })).toBeInTheDocument();
     await showView(HomeShow.Newest);
     const cell = await screen.findByTitle(names.alpha);
-    expect(within(cell).getByText('orchard')).toBeInTheDocument();
+    expect(within(cell).getByText(shown.alone)).toBeInTheDocument();
     expect(within(cell).getByText(names.alpha)).toBeInTheDocument();
   });
 
@@ -799,7 +801,7 @@ describe('root page list reads', () => {
     await screen.findByRole('region', { name: 'sessions' });
     fireEvent.change(screen.getByRole('searchbox', { name: 'search your sessions' }), { target: { value: 'flakes' } });
 
-    const section = await screen.findByRole('region', { name: 'search results' });
+    const section = await screen.findByRole('region', { name: GroupedSessionsLabels.Found });
     expect(await within(section).findByText('the ingest test flakes on CI')).toBeInTheDocument();
     expect(within(section).getByText('you:', { exact: false })).toBeInTheDocument();
     await waitFor(() => expect(section.querySelector('.pub-state-text')?.textContent).toBe('published'));
