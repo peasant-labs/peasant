@@ -71,6 +71,8 @@ interface PositionedReaderCase {
   link?: {
     requestedPosition?: number;
     anchorPosition: number;
+    /** the part of the session with the linked turn arrives after the rest */
+    slowPart?: boolean;
     /** a category the reader turned off before following the link */
     hiddenCategory?: string;
     /** the row the page opens at; the top when absent */
@@ -313,6 +315,7 @@ function makeWindow(
     ? { kind: TranscriptSegmentPartitionKind.History, sectionIndex: 0 }
     : { kind: TranscriptSegmentPartitionKind.Main };
   if (anchorParam !== null && tc.link) {
+    const anchorSegment = Math.floor(tc.link.anchorPosition / turnsPer);
     return {
       context: makeContext(tc, totalTurns, segCount, representation),
       partition,
@@ -320,13 +323,13 @@ function makeWindow(
       ...(tc.link.requestedPosition === undefined ? {} : { requestedPosition: tc.link.requestedPosition }),
       anchorPosition: tc.link.anchorPosition,
       anchorTurn: tc.link.anchorPosition,
-      anchorSegment: 0,
+      anchorSegment,
       span: 10,
-      firstPosition: 0,
-      lastPosition: turnsPer - 1,
-      segments: [0],
-      hasOlder: false,
-      hasNewer: false,
+      firstPosition: anchorSegment * turnsPer,
+      lastPosition: (anchorSegment + 1) * turnsPer - 1,
+      segments: [anchorSegment],
+      hasOlder: anchorSegment > 0,
+      hasNewer: anchorSegment < segCount - 1,
     };
   }
   if (anchorParam !== null) {
@@ -925,6 +928,7 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
 
   it.each(fixture.cases.filter((c) => c.link))('$name', async (tc) => {
     const link = tc.link!;
+    const slowPart = deferred();
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const { pathname, searchParams } = new URL(String(input), 'http://localhost');
       if (pathname === LocalRoute.GetSessionTranscriptOutline.path({ id: tc.sessionId })) return Response.json(makeOutline(tc));
@@ -934,15 +938,18 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       if (pathname === LocalRoute.GetSessionTranscriptSegments.path({ id: tc.sessionId })) {
         return Response.json(makeDirectory(tc, TranscriptSegmentPartitionKind.Main));
       }
-      if (pathname === LocalRoute.GetSessionTranscriptSegment.path({ id: tc.sessionId, index: 0 })) {
+      const part = pathname.match(/\/transcript\/segments\/(\d+)$/);
+      if (part) {
+        const index = Number(part[1]);
+        if (link.slowPart && index > 0) await slowPart.promise;
         return Response.json({
-          context: makeContext(tc, tc.turnsPerSegment, 1),
+          context: makeContext(tc, tc.totalSegments * tc.turnsPerSegment, tc.totalSegments),
           partition: { kind: TranscriptSegmentPartitionKind.Main },
-          index: 0,
-          rows: makeSegmentRows(tc, 0),
+          index,
+          rows: makeSegmentRows(tc, index),
           byteLength: tc.turnsPerSegment * 64,
-          hasOlder: false,
-          hasNewer: false,
+          hasOlder: index > 0,
+          hasNewer: index < tc.totalSegments - 1,
         });
       }
       return Response.json({ error: 'unexpected' }, { status: 404 });
@@ -969,7 +976,15 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       }
       await waitFor(() => expect(view.container.textContent).toContain('segment 0 turn 0 content'));
       const stream = () => view.container.querySelector<HTMLElement>('.txn-stream')!;
+      if (link.slowPart) {
+        // until that part arrives the page neither opens another turn nor says anything is missing
+        await act(async () => { await new Promise((settle) => setTimeout(settle, 100)); });
+        expect(stream().scrollTop).toBe(0);
+        expect(view.container.querySelector('[role="alert"]')).toBeNull();
+        await act(async () => { slowPart.resolve(); });
+      }
       await waitFor(() => expect(stream().scrollTop).toBe((link.opensAt ?? 0) * turnHeight));
+      if (link.opensAt === undefined) expect(view.container.querySelector('article[data-turn]')?.getAttribute('data-turn')).toBe('0');
       await act(async () => { await new Promise((settle) => setTimeout(settle, 50)); });
       expect(stream().scrollTop).toBe((link.opensAt ?? 0) * turnHeight);
       const current = [...view.container.querySelectorAll('article[data-turn]:has(.txn-active)')];
