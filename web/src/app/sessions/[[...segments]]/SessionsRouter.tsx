@@ -5,15 +5,21 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useChannel } from '@/contexts/WebSocketContext';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { AllSessions } from '@/components/sessions/AllSessions';
-import { GroupedSessionsSection } from '@/components/sessions/GroupedSessionsSection';
+import { GroupedLocalVariant } from '@/lib/api/grouped';
+import { GroupedSessionsSection, SessionTotalsLine, type SessionTotals } from '@/components/sessions/GroupedSessionsSection';
 import { SkeletonList } from '@/lib/skeleton';
-import { Button } from '@/lib/ft-ui';
+import { Layers } from 'lucide-react';
+import { Button, ViewMenu } from '@/lib/ft-ui';
+import { SearchField } from '@/components/SearchField';
+import { useListColumns } from '@/components/sessions/useListColumns';
+import { ListColumn } from '@/lib/sessions/listColumns';
 import { isRetryableConnectionFault } from '@/lib/faults';
 import { IngestTeach } from '@/components/IngestTeach';
-import { displayProject } from '@/lib/quality/utils';
+import { projectHeadings, recordedProject } from '@/lib/quality/projectNames';
 import { parseProjectHash } from '@/lib/navigation/projectRoutes';
 import type { SessionsPayload, SessionSummary } from '@/types/messages';
 import { FaultText } from '@/components/ServerText';
+import '@/app/home.css';
 
 /**
  * `/sessions/{projectHash}` — every ingested session for one project.
@@ -65,6 +71,11 @@ export function SessionsRouter() {
   // grouped list is the only body.
   const [groupedScopeUnavailable, setGroupedScopeUnavailable] = useState(false);
   const handleScopeUnavailable = useCallback(() => setGroupedScopeUnavailable(true), []);
+  const [totals, setTotals] = useState<SessionTotals | null>(null);
+  const [query, setQuery] = useState('');
+  const lists = useListColumns();
+  // The page is about one project, so no row names it.
+  const columns = lists.columns.filter((column) => column !== ListColumn.Project);
   const { data, channelFault, connectionFault, refresh } = useChannel<SessionsPayload>(CHANNELS);
 
   useEffect(() => {
@@ -93,7 +104,12 @@ export function SessionsRouter() {
   // <h1> wraps across lines and reads as breakage, while the short form still
   // identifies the project well enough to act on.
   const projectName = scoped[0]?.project ?? null;
-  const label = projectName ? displayProject(projectName) : (raw ? raw.slice(0, 8) : 'project');
+  const label = useMemo(
+    () => (projectName ? projectHeadings(all.map(recordedProject))(projectName) : (raw ? raw.slice(0, 8) : 'project')),
+    [all, projectName, raw],
+  );
+  // No rows, no columns to choose.
+  const empty = groupedScopeUnavailable ? scoped.length === 0 : totals !== null && totals.ordinarySessionTotal + totals.helperThreadTotal === 0;
 
   if (!mounted || (!projectHash && !raw)) {
     return (
@@ -144,33 +160,39 @@ export function SessionsRouter() {
 
       {/* The project-scoped grouped list. It renders exactly the server's items
           and counts for THIS project; when the project has no sessions the
-          section shows the ingest teaching state it owns. A project scope the
+          section shows the ingest teaching state. A project scope the
           server did not apply is refused (see assertGroupedProjectScope) rather
           than showing another project's sessions, and this route then falls
-          back to the flat project list below. */}
-      {data !== undefined && !groupedScopeUnavailable && (
-        <GroupedSessionsSection
-          variant="sessions"
-          projectHash={projectHash}
-          invalidationKey={data}
-          heading="sessions"
-          onScopeUnavailable={handleScopeUnavailable}
-          emptyState={<IngestTeach headline="no sessions indexed for this project yet" />}
-        />
-      )}
-
-      {/* Fallback body for a server that cannot scope the grouped read. This is
-          the project list this route served before the grouped mount: the same
-          table Home uses, filtered to the project from the sessions channel. */}
-      {data !== undefined && groupedScopeUnavailable && (
-        scoped.length > 0 ? (
-          <AllSessions
-            sessions={scoped}
-            title="sessions"
-          />
-        ) : (
-          <IngestTeach headline="no sessions indexed for this project yet" />
-        )
+          back to the flat project list. */}
+      {data !== undefined && (
+        <div className="home-board">
+          <div className="home-toolbar">
+            {groupedScopeUnavailable
+              ? <SearchField label="search sessions" placeholder="search sessions" value={query} onChange={setQuery} />
+              : <SessionTotalsLine totals={totals} />}
+            {!empty && <div className="home-toolbar-menus">
+              <ViewMenu alignEnd iconOnPhone icon={Layers}>{lists.choices(true)}</ViewMenu>
+            </div>}
+          </div>
+          {!groupedScopeUnavailable ? (
+            <GroupedSessionsSection
+              variant={GroupedLocalVariant.Sessions}
+              projectHash={projectHash}
+              invalidationKey={data}
+              label="sessions"
+              columns={columns}
+              onTotals={setTotals}
+              onScopeUnavailable={handleScopeUnavailable}
+              emptyState={<IngestTeach headline="no sessions indexed for this project yet" />}
+            />
+          ) : scoped.length > 0 ? (
+            // A server that cannot scope the grouped read: the same rows, from
+            // the sessions channel, without their helper threads.
+            <AllSessions sessions={scoped} title="sessions" columns={columns} query={query} />
+          ) : (
+            <IngestTeach headline="no sessions indexed for this project yet" />
+          )}
+        </div>
       )}
     </div>
   );

@@ -1,42 +1,36 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import {
-  Button,
-  ColumnAlign,
-  FeedbackPanel,
-  groupKeysFor,
-  NO_DATA_ATTRIBUTES,
-  ProviderName,
-  TranscriptLibraryTable,
-  type TranscriptLibraryColumn,
-} from '@/lib/ft-ui';
+import { Button, FeedbackPanel, groupKeysFor } from '@/lib/ft-ui';
 import { SkeletonList } from '@/lib/skeleton';
 import { PageSize } from '@peasant-labs/schema';
-import { closed } from '@peasant-labs/fairtrade/closed-value';
-import { displayProject } from '@/lib/quality/utils';
-import { feedbackMaskProps } from '@/lib/feedback/masking';
-import { MaskCategory } from '@/lib/feedback/types';
-import { groupLabelOf, isGroupIn, qualifiedGroupId } from '@/lib/table/groupIds';
+import { HomeGroupBy } from '@/components/home/homeColumns';
+import { IngestTeach } from '@/components/IngestTeach';
+import { sessionCount } from '@/components/sessions/AllSessions';
+import { FoundLine } from '@/components/sessions/FoundLine';
+import { SessionTable } from '@/components/sessions/SessionTable';
+import { useHelperGroups } from '@/components/sessions/useHelperGroups';
+import { recordedProject, type RecordedProject } from '@/lib/quality/projectNames';
+import { useProjectNames } from '@/hooks/useProjectNames';
+import { qualifiedGroupId } from '@/lib/table/groupIds';
 import {
   assertGroupedProjectScope,
   fetchGroupedLocalSearch,
   fetchGroupedLocalSessions,
+  GroupedLocalVariant,
   isGroupedProjectScopeError,
   type LocalSessionListPayload,
-  type LocalSessionListItem,
-  type LocalSessionRow,
 } from '@/lib/api/grouped';
-import { GroupedItemCell, itemKey, itemProjectKeys, type GroupedSelection } from './GroupedSessionRows';
+import { groupedRows, itemProjectKeys } from './GroupedSessionRows';
+import type { ListColumn } from '@/lib/sessions/listColumns';
 import { INITIAL_LIST_GENERATION, nextListGeneration } from '@/lib/sessions/listGeneration';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
-import { hasTokenCount, NotRecorded } from '@/lib/sessions/columns';
 import { helperThreadCount } from '@/lib/sessions/helperThreadWords';
 import { ServerText } from '@/components/ServerText';
 
 export interface GroupedSessionsSectionProps {
   /** The originating route: the session list or the full-text search. */
-  variant: 'sessions' | 'search';
+  variant: GroupedLocalVariant;
   /** Search query; required for the search variant. */
   query?: string;
   /**
@@ -53,14 +47,15 @@ export interface GroupedSessionsSectionProps {
    * it and refetches, so the list never drifts from the live session set.
    */
   invalidationKey?: unknown;
-  /** Optional explicit per-member selection. */
-  selection?: GroupedSelection;
-  /** Heading above the list. */
-  heading?: string;
-  /** False where the page already shows the heading: it is then for screen readers only. */
-  headingShown?: boolean;
-  /** Shown when the route returns no items. */
+  /** The list's name for screen readers: the page shows what it is. */
+  label: string;
+  columns: readonly ListColumn[];
+  /** The projects the page knows besides those of this list, so that no two are called the same. */
+  projects?: readonly RecordedProject[];
+  /** Shown when the route returns no items. A search says so itself. */
   emptyState?: ReactNode;
+  /** Called with the counts of each answer, for a page that shows them. */
+  onTotals?: (totals: SessionTotals) => void;
   /**
    * Called when a project-scoped read is refused because the server did not
    * apply the grouped project filter. The section then renders NOTHING so the
@@ -68,56 +63,50 @@ export interface GroupedSessionsSectionProps {
    * the refusal is shown as an error instead.
    */
   onScopeUnavailable?: () => void;
-  /** Optional host content for one session row, such as its publish state or search match. */
-  rowDetail?: (row: LocalSessionRow) => ReactNode;
 }
 
-/**
- * Fetch and mount one grouped local list/search surface.
- *
- * It renders exactly the route's items and counts — ordinary transcripts with
- * their saved helpers collapsed underneath, and explicit context containers for
- * helper-only or owner-excluded results. An expired member scope refreshes THIS
- * list, never a broader one.
- *
- * The body is the shared table: this adapter keeps the fetch, the project-scope
- * assertion, and the error path, then hands the rows, the bare project keys,
- * and the server page to `TranscriptLibraryTable`.
- */
-const GROUPED_PAGE_SIZE = PageSize.P25;
+/** How many sessions and helper threads the whole scope holds. */
+export type SessionTotals = Pick<LocalSessionListPayload, 'ordinarySessionTotal' | 'helperThreadTotal'>;
 
-// The row states its own turns, and the group header names the project, so
-// neither is a column as well.
-const GroupedColumn = Object.freeze({
-  Session: closed('session', 'session'),
-  Harness: closed('harness', 'harness'),
-  Tokens: closed('tokens', 'tokens'),
-} as const);
-type GroupedColumn = (typeof GroupedColumn)[keyof typeof GroupedColumn];
+/** "36 sessions, 3 helper threads". */
+function totalsText({ ordinarySessionTotal, helperThreadTotal }: SessionTotals): string {
+  return [sessionCount(ordinarySessionTotal), ...(helperThreadTotal > 0 ? [helperThreadCount(helperThreadTotal)] : [])].join(', ');
+}
 
-const GroupedGroupBy = Object.freeze({
-  Project: closed('project', 'project'),
-} as const);
-type GroupedGroupBy = (typeof GroupedGroupBy)[keyof typeof GroupedGroupBy];
+/** What a grouped list holds, beside its view menu. A list without rows says so in their place. */
+export function SessionTotalsLine({ totals }: { totals: SessionTotals | null }) {
+  const some = totals !== null && totals.ordinarySessionTotal + totals.helperThreadTotal > 0;
+  return <p className="session-count" role="status">{some && totalsText(totals)}</p>;
+}
 
-type GroupedRow = { id: string; item: LocalSessionListItem };
+const NO_PROJECTS: readonly RecordedProject[] = [];
 
 export const GroupedSessionsLabels = Object.freeze({
+  Found: 'search results',
   LoadFailed: 'the sessions could not be loaded',
   TryAgain: 'try again',
 } as const);
 
+/**
+ * Fetch and mount one grouped local list/search surface.
+ *
+ * It renders exactly the route's items: sessions with their helper threads
+ * folded under them, and a line for threads whose own session is not in the
+ * result. An expired member scope refreshes THIS list, never a broader one.
+ * The rows are the shared session list's; this adapter keeps the fetch, the
+ * project-scope assertion, and the error path.
+ */
 export function GroupedSessionsSection({
   variant,
   query,
   projectHash,
   invalidationKey,
-  selection,
-  heading,
-  headingShown = true,
-  emptyState,
+  label,
+  columns,
+  projects = NO_PROJECTS,
+  emptyState = <IngestTeach />,
+  onTotals,
   onScopeUnavailable,
-  rowDetail,
 }: GroupedSessionsSectionProps) {
   const [payload, setPayload] = useState<LocalSessionListPayload | null>(null);
   // Every committed read advances the generation, so each helper group's
@@ -128,7 +117,7 @@ export function GroupedSessionsSection({
   const [scopeUnavailable, setScopeUnavailable] = useState(false);
   const [reload, setReload] = useState(0);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<PageSize>(GROUPED_PAGE_SIZE);
+  const [pageSize, setPageSize] = useState<PageSize>(PageSize.P25);
   // The pages this tab already read, so a continuing group can name the keys
   // that began on the previous page. A cold jump holds no previous page.
   const pages = useRef(new Map<number, LocalSessionListPayload>());
@@ -145,13 +134,13 @@ export function GroupedSessionsSection({
     setLoading(true);
     setError(null);
     const request =
-      variant === 'search'
+      variant === GroupedLocalVariant.Search
         ? fetchGroupedLocalSearch(query ?? '', 20, { page, perPage: pageSize })
         : fetchGroupedLocalSessions({ projectHash }, { page, perPage: pageSize });
     request
       .then((next) => {
         if (cancelled) return;
-        if (variant === 'sessions' && projectHash) {
+        if (variant === GroupedLocalVariant.Sessions && projectHash) {
           assertGroupedProjectScope(next, projectHash);
         }
         pages.current.set(next.page, next);
@@ -161,7 +150,7 @@ export function GroupedSessionsSection({
       })
       .catch((cause: unknown) => {
         if (cancelled) return;
-        if (variant === 'sessions' && projectHash && onScopeUnavailable && isGroupedProjectScopeError(cause)) {
+        if (variant === GroupedLocalVariant.Sessions && projectHash && onScopeUnavailable && isGroupedProjectScopeError(cause)) {
           setPayload(null);
           setError(null);
           setScopeUnavailable(true);
@@ -178,69 +167,33 @@ export function GroupedSessionsSection({
     };
   }, [variant, query, projectHash, invalidationKey, reload, page, pageSize, onScopeUnavailable]);
 
+  const told = useRef(onTotals);
+  told.current = onTotals;
+  useEffect(() => { if (payload !== null) told.current?.(payload); }, [payload]);
+
   // A new scope invalidates every page this section held.
   useEffect(() => {
     pages.current.clear();
   }, [variant, query, projectHash]);
 
-  const rows = useMemo<GroupedRow[]>(
-    () => (payload?.items ?? []).map((item) => ({ id: itemKey(item), item })),
-    [payload],
-  );
   const previous = payload === null ? null : pages.current.get(payload.page - 1) ?? null;
 
   // The label map covers this page, its continuation, and the previous page so a
   // continued group and a next-page group resolve the same project name.
-  const projectLabels = useMemo(() => {
+  const listed = useMemo(() => [...payload?.items ?? [], ...payload?.nextItems ?? [], ...previous?.items ?? []]
+    .flatMap(({ transcript }) => transcript?.session ?? []), [payload, previous]);
+  const projectName = useProjectNames([...projects, ...listed.map(recordedProject)]);
+  const groupLabels = useMemo(() => {
     const labels = new Map<string, string>();
-    const remember = (item: LocalSessionListItem) => {
-      const session = item.transcript?.session;
-      if (!session) return;
-      const key = qualifiedGroupId(GroupedGroupBy.Project, session.projectHash ?? '');
-      if (!labels.has(key)) labels.set(key, session.project ? displayProject(session.project) : '');
-    };
-    for (const row of payload?.items ?? []) remember(row);
-    for (const item of payload?.nextItems ?? []) remember(item);
-    for (const item of previous?.items ?? []) remember(item);
+    for (const { projectHash: hash = '', project = '' } of listed) {
+      const key = qualifiedGroupId(HomeGroupBy.Project, hash);
+      if (!labels.has(key)) labels.set(key, projectName(project));
+    }
     return labels;
-  }, [payload, previous]);
+  }, [listed, projectName]);
 
-  const columns = useMemo<TranscriptLibraryColumn<GroupedRow, GroupedColumn>[]>(() => [
-    {
-      id: GroupedColumn.Session,
-      label: 'session',
-      align: ColumnAlign.Start,
-      render: (row) => (
-        <GroupedItemCell
-          item={row.item}
-          listGeneration={listGeneration}
-          selection={selection}
-          onRefreshList={refresh}
-          rowDetail={rowDetail}
-        />
-      ),
-    },
-    {
-      id: GroupedColumn.Harness,
-      label: 'harness',
-      align: ColumnAlign.Start,
-      unit: (row) => (row.item.transcript ? '' : null),
-      render: (row) => row.item.transcript
-        ? <span className="whitespace-nowrap"><ProviderName harness={row.item.transcript.session.harness} /></span>
-        : <NotRecorded />,
-    },
-    {
-      id: GroupedColumn.Tokens,
-      label: 'tokens',
-      align: ColumnAlign.End,
-      numeric: true,
-      unit: (row) => (hasTokenCount(row.item.transcript?.session.totalTokens ?? 0) ? 'tokens' : null),
-      render: (row) => {
-        const tokens = row.item.transcript?.session.totalTokens ?? 0;
-        return hasTokenCount(tokens) ? tokens.toLocaleString('en-US') : <NotRecorded />;
-      },
-    },
-  ], [listGeneration, selection, refresh, rowDetail]);
+  const groups = useHelperGroups(listGeneration);
+  const rows = useMemo(() => groupedRows(payload?.items ?? [], groups, refresh), [payload, groups, refresh]);
 
   if (scopeUnavailable) return null;
 
@@ -261,48 +214,27 @@ export function GroupedSessionsSection({
 
   if (payload === null) return null;
 
-  const groupBy: GroupedGroupBy = GroupedGroupBy.Project;
-
+  const words = query?.trim() ?? '';
+  const searching = variant === GroupedLocalVariant.Search;
   return (
-    <section className="flex flex-col gap-2 w-full max-w-none mx-0 px-0 [&_.tbl-caption]:sr-only" data-grouped-sessions-section="true">
-      {heading && (
-        <div className="flex items-baseline justify-between gap-4">
-          <h2 className={headingShown ? 'font-[family-name:var(--font-display)] text-lg font-semibold text-ink' : 'sr-only'}>
-            {heading}
-          </h2>
-          <span className="shrink-0 font-mono text-xs text-ink-3 tabular-nums" aria-live="polite">
-            {payload.ordinarySessionTotal.toLocaleString()} session
-            {payload.ordinarySessionTotal !== 1 ? 's' : ''}
-            {payload.helperThreadTotal > 0
-              ? ` · ${helperThreadCount(payload.helperThreadTotal)}`
-              : ''}
-          </span>
-        </div>
-      )}
-      {rows.length === 0 ? emptyState ?? null : (
-        <TranscriptLibraryTable<GroupedRow, GroupedGroupBy, GroupedColumn>
-          caption={heading ?? 'grouped sessions'}
-          oneLine
+    <div className="home-board" data-grouped-sessions-section="true">
+      {searching && <FoundLine words={words} found={rows.length === 0 ? null : `${totalsText(payload)} found`} />}
+      {rows.length === 0 ? !searching && emptyState : (
+        <SessionTable
+          caption={label}
           rows={rows}
-          rowKey={(row) => row.id}
+          revision={listGeneration}
           columns={columns}
-          groupBy={groupBy}
-          groupByOptions={[GroupedGroupBy.Project]}
-          groupKeys={(row) => itemProjectKeys(row.item)}
-          groupLabel={(id) => groupLabelOf(id, GroupedGroupBy.Project, projectLabels)}
-          groupHeaderProps={(groupId) =>
-            isGroupIn(groupId, GroupedGroupBy.Project)
-              ? feedbackMaskProps(MaskCategory.TranscriptContent)
-              : NO_DATA_ATTRIBUTES
-          }
+          grouped={!projectHash}
+          projectName={projectName}
+          groupLabels={groupLabels}
           nextGroupKeys={payload.nextItems.length > 0 ? groupKeysFor(payload.nextItems, itemProjectKeys) : null}
           continuedGroupKeys={previous ? groupKeysFor(previous.items, itemProjectKeys) : null}
           page={{ index: payload.page, size: payload.perPage, total: payload.total }}
-          viewState={null}
           onPageChange={setPage}
           onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
         />
       )}
-    </section>
+    </div>
   );
 }

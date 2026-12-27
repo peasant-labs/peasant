@@ -5,7 +5,10 @@ import { resolve } from 'node:path';
 import { parse } from 'yaml';
 import HomePage from './page';
 import { PublishProvider, usePublishState } from '@/contexts/PublishContext';
-import { newProjectHash, zSyncPushRequest, zSyncPushResponse } from '@peasant-labs/schema';
+import { LocalPublicationState, newProjectHash, zSyncPushRequest, zSyncPushResponse } from '@peasant-labs/schema';
+import { LocalRoute } from '@peasant-labs/schema/local-api';
+import { GroupedSessionsLabels } from '@/components/sessions/GroupedSessionsSection';
+import { PUBLICATIONS_PATH } from '@/lib/api/publications';
 import { ALPHA_HASH, BETA_HASH, makeSession } from '@/app/review/[[...segments]]/test-fixtures';
 import type { LocalSyncSessionRow } from '@/lib/api/home';
 import { decodeHomeViewState } from '@/lib/home/viewState';
@@ -86,9 +89,10 @@ let releasePages: (() => void)[];
 let revision: string;
 const pageRequests = () => requests.filter(url => url.pathname === '/api/v1/sync/sessions' && url.searchParams.get('view') === 'home');
 const pagesOf = (urls: URL[]) => urls.map(url => ({ parent: url.searchParams.get('parentSessionId'), page: Number(url.searchParams.get('page') ?? '1') }));
+const PUBLISH_ACTION = 'publish fixture session';
 function PublishAction() {
   const { publish, settled } = usePublishState();
-  return <><button onClick={() => { void publish('root-0', zSyncPushRequest.parse(fixture.publish.request), 0).catch(() => {}); }}>publish fixture session</button><output aria-label="publish completed">{settled.get('root-0') ?? 0}</output></>;
+  return <><button onClick={() => { void publish('root-0', zSyncPushRequest.parse(fixture.publish.request), 0).catch(() => {}); }}>{PUBLISH_ACTION}</button><output aria-label="publish completed">{settled.get('root-0') ?? 0}</output></>;
 }
 function mount() { return render(<PublishProvider><HomePage /><PublishAction /></PublishProvider>); }
 
@@ -538,4 +542,31 @@ describe('mounted bounded Home', () => {
     });
   }
 
+});
+
+describe('a search result on screen', () => {
+  it('shows the new publish state when its publish is done, in the same row', async () => {
+    roots = [row('root-0')];
+    const state = { published: false };
+    const home = fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const { pathname } = new URL(input, 'http://localhost');
+      if (pathname === PUBLICATIONS_PATH) {
+        return json({ publications: [{ sessionId: 'root-0', state: state.published ? LocalPublicationState.Published : LocalPublicationState.Unpublished, autoPublish: false, outsideSelection: false }] });
+      }
+      if (pathname !== LocalRoute.SearchMessages.pattern) return home(input, init);
+      return json({ items: [{ kind: 'transcript', transcript: { session: makeSession({ id: 'root-0' }) }, helperGroups: [] }], nextItems: [], page: 1, perPage: 25, total: 1, revision: '0', ordinarySessionTotal: 1, helperThreadTotal: 0 });
+    }));
+    window.history.replaceState({}, '', '/?q=fixture');
+    mount();
+    const results = await screen.findByRole('region', { name: GroupedSessionsLabels.Found });
+    const line = await waitFor(() => results.querySelector('[data-session-id="root-0"]')!);
+    expect(line.closest('tr')!.querySelector('.session-state')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: PUBLISH_ACTION }));
+    state.published = true;
+    await act(async () => { pushReply.resolve(json(fixture.publish.response)); });
+    await waitFor(() => expect(line.closest('tr')!.querySelector('.session-state')).toHaveTextContent(LocalPublicationState.Published));
+    expect(line).toBeInTheDocument();
+  });
 });

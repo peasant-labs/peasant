@@ -1,4 +1,6 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { displayProject } from '@/lib/quality/utils';
+import { cleanup, screen, within } from '@testing-library/react';
+import { renderList } from '@/test/renderList';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -6,7 +8,9 @@ import { Harness, PageSize } from '@peasant-labs/schema';
 import { harnessName } from '@/lib/harnessName';
 import { parseStrictYAML, requireExactFields, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { HomeGroupBy, ALL_HOME_COLUMNS } from '@/components/home/homeColumns';
-import { RootSessionList, UNTITLED_NOTE } from '@/components/home/RootSessionList';
+import { RootSessionList } from '@/components/home/RootSessionList';
+import { UNTITLED_NOTE } from '@/components/sessions/sessionRow';
+import { DEFAULT_LIST_COLUMNS } from '@/lib/sessions/listColumns';
 import { AllSessions } from '@/components/sessions/AllSessions';
 import { PUBLISH_FILTER_LABELS, type RootSessionRow } from '@/lib/home/publishState';
 import type { useHomeSessions } from '@/hooks/useHomeSessions';
@@ -92,6 +96,7 @@ function HomeAdapter({ rows = ROWS, childGroups, expanded = CLOSED }: { rows?: R
   } as unknown as ReturnType<typeof useHomeSessions>;
   return (
     <RootSessionList
+      projectName={displayProject}
       rows={rows}
       childGroups={childGroups}
       titles={NO_TITLES}
@@ -114,8 +119,8 @@ afterEach(cleanup);
 describe('home adapters mount the shared table', () => {
   for (const testCase of cases) {
     it(testCase.name, () => {
-      const { container } = render(testCase.surface === 'flat'
-        ? <AllSessions sessions={[{ id: 'flat-1', harness: 'claude-code', startTime: '2026-10-15T10:00:00Z', durationMins: 1, toolCallCount: 0, totalTokens: 10, turnCount: 2, project: 'fixture-project', projectHash: 'a'.repeat(64) } as never]} />
+      const { container } = renderList(testCase.surface === 'flat'
+        ? <AllSessions title="every session" columns={DEFAULT_LIST_COLUMNS} sessions={[{ id: 'flat-1', harness: 'claude-code', startTime: '2026-10-15T10:00:00Z', durationMins: 1, toolCallCount: 0, totalTokens: 10, turnCount: 2, project: 'fixture-project', projectHash: 'a'.repeat(64) } as never]} />
         : <HomeAdapter />);
       if (testCase.sharedTable) expect(container.querySelector('.libt-table')).not.toBeNull();
       if (!testCase.localTable) expect(container.querySelector('.home-table')).toBeNull();
@@ -128,7 +133,7 @@ describe('home adapters mount the shared table', () => {
   it('a row says its own status again when its project stops saying it for every session', () => {
     const rows = [sessionRow('root-1', true)];
     const childGroups = new Map([['root-1', [sessionRow('child-1')]]]);
-    const { container, rerender } = render(<HomeAdapter rows={rows} childGroups={childGroups} />);
+    const { container, rerender } = renderList(<HomeAdapter rows={rows} childGroups={childGroups} />);
     const said = () => ({
       project: container.querySelector('[data-row-kind="group"]')?.textContent?.includes(PUBLISH_FILTER_LABELS.auto),
       row: container.querySelector('[data-row-key="root-1"]')?.textContent?.includes(PUBLISH_FILTER_LABELS.auto),
@@ -140,7 +145,7 @@ describe('home adapters mount the shared table', () => {
   });
 
   it('a title is one link held to two lines, and an untitled session says so in that link', () => {
-    const { container } = render(<HomeAdapter rows={[sessionRow('root-1')]} />);
+    const { container } = renderList(<HomeAdapter rows={[sessionRow('root-1')]} />);
     const title = container.querySelector('.trow-title');
     expect(title?.children).toHaveLength(1);
     expect(title).toHaveClass('trow-short');
@@ -148,8 +153,9 @@ describe('home adapters mount the shared table', () => {
   });
 
   it('says the harness of a session the way the row shows it', () => {
-    render(<AllSessions sessions={[{ id: 'flat-1', harness: 'claude-code', startTime: '2026-10-15T10:00:00Z', durationMins: 1, toolCallCount: 0, totalTokens: 10, turnCount: 2, project: 'fixture-project', projectHash: 'a'.repeat(64) } as never]} />);
-    expect(screen.getByRole('link', { name: new RegExp(`flat-1, ${harnessName(Harness.ClaudeCode)}, `) })).toBeInTheDocument();
+    renderList(<AllSessions title="every session" columns={DEFAULT_LIST_COLUMNS} sessions={[{ id: 'flat-1', harness: 'claude-code', startTime: '2026-10-15T10:00:00Z', durationMins: 1, toolCallCount: 0, totalTokens: 10, turnCount: 2, project: 'fixture-project', projectHash: 'a'.repeat(64) } as never]} />);
+    const cell = screen.getByRole('link', { name: `flat-1 ${UNTITLED_NOTE}` }).closest('td') as HTMLElement;
+    expect(within(cell).getByRole('img', { name: new RegExp(`^${harnessName(Harness.ClaudeCode)}$`, 'i') })).toBeInTheDocument();
   });
 
   it('the adapter sources carry no retired local table marker', () => {

@@ -24,6 +24,9 @@ async function pick(trigger: HTMLElement, name: string | RegExp): Promise<void> 
   await act(async () => { fireEvent.click(row); });
 }
 
+/** The `view` button, or null on a page with nothing to choose. */
+export const viewTrigger = (): HTMLElement | null => screen.queryByRole('button', { name: VIEW_TRIGGER });
+
 async function openViewMenu(): Promise<HTMLElement> {
   const trigger = await screen.findByRole('button', { name: VIEW_TRIGGER });
   if (trigger.getAttribute('aria-expanded') !== 'true') await act(async () => { fireEvent.click(trigger); });

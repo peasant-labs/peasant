@@ -32,6 +32,12 @@ export const BYTE_FLOORS = {
   'offline-transcript-short': 8 * 1024, // the same 320x256 frame, on the transcript
   'dark/phone/empty/content': 8 * 1024, // a 390x376 crop (~11% of a desktop frame's pixels): a title, one box and its two buttons; real captures are ~15KB
   'light/phone/empty/content': 8 * 1024, // the same crop in the other theme
+  'dark/phone/map-projects/content': 8 * 1024, // a 390x326 crop (~10% of a desktop frame's pixels): a title and two projects of two lines each; real captures are ~14KB
+  'light/phone/map-projects/content': 8 * 1024, // the same crop in the other theme
+  'dark/phone/review-projects/content': 8 * 1024, // the same list on the changes page
+  'light/phone/review-projects/content': 8 * 1024,
+  'light/phone/map-projects': 8 * 1024, // the whole phone frame around that crop; a real capture is ~16KB, a blank one ~2KB
+  'light/phone/review-projects': 8 * 1024,
   'offline-share-mobile': 8 * 1024, // a 320x568 frame (~14% of a desktop frame's pixels); a blank one ~2KB
 }
 export const MIN_NONBG_RATIO = 0.012 // blank = 0.00%; the least-busy real surface diverges from its background by >= 2.46%

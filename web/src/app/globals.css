@@ -1067,17 +1067,6 @@ label.share-send-row { cursor: pointer; }
   .page-title { font-size: var(--fs-xl); }
 }
 
-/* The project picker (map, changes): a wide screen reads each project as a
-   row under column heads; a phone stacks the counts under the name, each with
-   its own small label in place of the heads. */
-.picker-head { display: none; }
-.picker-stat { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
-@media (min-width: 48rem) {
-  .picker-head { display: grid; }
-  .picker-stat { display: block; text-align: right; }
-  .picker-phone-label { display: none; }
-}
-
 /* A project page whose project cannot be opened. */
 .project-problem-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
 .project-problem-details {

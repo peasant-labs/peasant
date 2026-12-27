@@ -1,0 +1,9 @@
+# The publish state beside a title. publication: what the read answers for the
+# session, or nothing. said: the words a screen reader hears, none for the
+# ordinary state.
+requiredNames: [published, publishes on its own, not published, not answered]
+cases:
+  - {name: published, publication: {state: published, autoPublish: false}, said: published}
+  - {name: publishes on its own, publication: {state: unpublished, autoPublish: true}, said: automatic publishing on}
+  - {name: not published, publication: {state: unpublished, autoPublish: false}}
+  - {name: not answered}

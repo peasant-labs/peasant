@@ -1,0 +1,45 @@
+# The names a list gives its projects. names: what was recorded, and what each
+# is called when all of them are in the list. headings: what each is called on
+# its own page and in the list of projects; left out where that is the same.
+requiredNames:
+  - alone, a repository is its name
+  - alone, a folder is its last part
+  - two folders with the same last part
+  - folders that differ only further up
+  - one path is the end of the other
+  - the same repository name under two owners
+  - the same repository on two hosts
+  - another owner on another host
+  - a repository in a nested group
+  - a folder path that reads like an owner and a repository
+  - an encoded path that shares its name
+  - a project without a name
+cases:
+  - name: alone, a repository is its name
+    names: {'github.com:wren/orchard': orchard, 'git.example.org:wren/grain-mill': grain-mill}
+    headings: {'github.com:wren/orchard': wren/orchard, 'git.example.org:wren/grain-mill': 'git.example.org:wren/grain-mill'}
+  - name: alone, a folder is its last part
+    names: {/home/wren/work/orchard: orchard, /home/wren/work/grain-mill: grain-mill}
+  - name: two folders with the same last part
+    names: {/home/wren/work/orchard: work/orchard, /home/wren/old/orchard: old/orchard, /home/wren/work/grain-mill: grain-mill}
+  - name: folders that differ only further up
+    names: {/srv/a/app/web: a/app/web, /srv/b/app/web: b/app/web}
+  - name: one path is the end of the other
+    names: {/app/web: /app/web, /srv/app/web: srv/app/web}
+  - name: the same repository name under two owners
+    names: {'github.com:wren/orchard': wren/orchard, 'github.com:hale/orchard': hale/orchard, 'github.com:hale/grain-mill': grain-mill}
+    headings: {'github.com:wren/orchard': wren/orchard, 'github.com:hale/orchard': hale/orchard, 'github.com:hale/grain-mill': hale/grain-mill}
+  - name: the same repository on two hosts
+    names: {'github.com:wren/orchard': wren/orchard, 'git.example.org:wren/orchard': 'git.example.org:wren/orchard'}
+  - name: another owner on another host
+    names: {'github.com:wren/orchard': wren/orchard, 'git.example.org:hale/orchard': hale/orchard}
+    headings: {'github.com:wren/orchard': wren/orchard, 'git.example.org:hale/orchard': 'git.example.org:hale/orchard'}
+  - name: a repository in a nested group
+    names: {'git.example.org:wren/tools/orchard': wren/tools/orchard, 'github.com:wren/orchard': wren/orchard}
+    headings: {'git.example.org:wren/tools/orchard': 'git.example.org:wren/tools/orchard', 'github.com:wren/orchard': wren/orchard}
+  - name: a folder path that reads like an owner and a repository
+    names: {'github.com:wren/orchard': wren/orchard, /home/x/wren/orchard: x/wren/orchard, /home/x/old/orchard: old/orchard}
+  - name: an encoded path that shares its name
+    names: {-Users-wren-Projects-orchard: -Users-wren-Projects-orchard, /home/wren/work/orchard: work/orchard}
+  - name: a project without a name
+    names: {'': ''}

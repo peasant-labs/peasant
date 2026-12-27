@@ -1,13 +1,20 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
+import { renderList } from '@/test/renderList';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalSessionListPayload } from '@/lib/api/grouped';
+import { DEFAULT_LIST_COLUMNS } from '@/lib/sessions/listColumns';
+import { HelperThreadWord } from '@/lib/sessions/helperThreadWords';
+import { HelperThreadsLabels } from './GroupedSessionRows';
 import { GroupedSessionsSection } from './GroupedSessionsSection';
 import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
 import { artifactIdentityCases } from '@/test/fixtures/localOwner';
 
 const PROJECT_HASH = 'a'.repeat(64);
+
+/** The button that opens a session's helper threads, by how many there are. */
+const helpers = (count: number) => screen.getByRole('button', { name: `${HelperThreadWord.Many} ${count}` });
 
 function session(id: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -93,7 +100,7 @@ describe('grouped rows through the shared table', () => {
   beforeEach(() => {
     fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return okResponse(membersResponse([], 1, 0));
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -105,12 +112,12 @@ describe('grouped rows through the shared table', () => {
   });
 
   it('renders ordinary rows and keeps saved helpers collapsed with their counts', async () => {
-    render(<GroupedSessionsSection variant="sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     expect(await screen.findByText('agent-a1')).toBeInTheDocument();
     expect(screen.getByText('agent-a2')).toBeInTheDocument();
     expect(screen.getByText('agent-a3')).toBeInTheDocument();
-    expect(screen.getByText('2 helper threads')).toBeInTheDocument();
-    expect(screen.getByText('1 helper thread')).toBeInTheDocument();
+    expect(helpers(2)).toBeInTheDocument();
+    expect(helpers(1)).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'))).toHaveLength(1);
   });
 
@@ -136,7 +143,7 @@ describe('grouped rows through the shared table', () => {
       if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(payload);
       return okResponse(membersResponse([], 1, 0));
     });
-    render(<GroupedSessionsSection variant="sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     expect(await screen.findByText(byName.get('village-with-username')!.ownerText)).toBeInTheDocument();
     // This computer is the usual owner, so its rows say nothing.
     expect(screen.queryByText(byName.get('local-without-username')!.ownerText)).not.toBeInTheDocument();
@@ -148,24 +155,24 @@ describe('grouped rows through the shared table', () => {
   it('renders an owner context container without a fake ordinary title', async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(contextPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(contextPayload());
       return okResponse(membersResponse([], 1, 0));
     });
-    render(<GroupedSessionsSection variant="sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     expect(await screen.findByText('owner is unavailable')).toBeInTheDocument();
     expect(screen.queryByText('agent-a1')).not.toBeInTheDocument();
-    expect(screen.getByText('2 helper threads')).toBeInTheDocument();
+    expect(helpers(2)).toBeInTheDocument();
   });
 
   it('expands a group with exactly the issued scope and page, and links each member', async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return okResponse(membersResponse(['agent-b1', 'agent-b2'], 1, 2));
     });
-    render(<GroupedSessionsSection variant="sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
-    await userEvent.click(screen.getByText('2 helper threads'));
+    await userEvent.click(helpers(2));
 
     await waitFor(() => expect(screen.getByText('agent-b1')).toBeInTheDocument());
     const memberCalls = fetchMock.mock.calls.map((call) => new URL(String(call[0]))).filter((url) => url.pathname.includes('/members'));
@@ -190,80 +197,92 @@ describe('grouped rows through the shared table', () => {
     ];
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
+      if (!url.pathname.endsWith('/members')) return okResponse({ publications: [] });
       return okResponse(responses.shift());
     });
-    render(<GroupedSessionsSection variant="sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
 
-    await userEvent.click(screen.getByText('2 helper threads'));
+    await userEvent.click(helpers(2));
     await waitFor(() => expect(screen.getByText('agent-b1')).toBeInTheDocument());
-    await userEvent.click(screen.getByText('1 helper thread'));
+    await userEvent.click(helpers(1));
     await waitFor(() => expect(screen.getByText('agent-c1')).toBeInTheDocument());
 
-    const p1Footer = document.querySelector('[data-group-id="hg_p1"] [data-helper-member-paging]') as HTMLElement;
-    const p2Footer = document.querySelector('[data-group-id="hg_p2"] [data-helper-member-paging]') as HTMLElement;
+    const p1Footer = document.querySelector('[data-helper-member-paging="hg_p1"]') as HTMLElement;
     expect(p1Footer.textContent).toContain('page 1 of 2');
-    expect(p2Footer.textContent).toContain('page 1 of 1');
-    expect(within(p2Footer).getByRole('button', { name: 'next' })).toBeDisabled();
+    // The pages are the line right after the last thread, and the open group owns them.
+    const lines = [...document.querySelectorAll('.libt-row')];
+    const lastThread = screen.getByText('agent-b2').closest('.libt-row')!;
+    expect(lines[lines.indexOf(lastThread) + 1]).toContainElement(p1Footer);
+    expect(document.getElementById('helper-threads-hg_p1')!.getAttribute('aria-owns')!.split(' ').at(-1)).toBe(p1Footer.closest('.trow')!.id);
+    // One page has nothing to turn.
+    expect(document.querySelector('[data-helper-member-paging="hg_p2"]')).toBeNull();
 
     await userEvent.click(within(p1Footer).getByRole('button', { name: 'next' }));
 
     await waitFor(() => expect(screen.getByText('agent-b3')).toBeInTheDocument());
+    expect(document.querySelector('[data-helper-member-paging="hg_p1"]')).toHaveTextContent('page 2 of 2');
     const memberCalls = fetchMock.mock.calls.map((call) => new URL(String(call[0]))).filter((url) => url.pathname.includes('/members'));
     expect(memberCalls[2].searchParams.get('scope')).toBe('scope-p1');
     expect(memberCalls[2].searchParams.get('page')).toBe('2');
     expect(memberCalls.filter((url) => url.searchParams.get('scope') === 'scope-p2')).toHaveLength(1);
   });
 
-  it('selects exactly the chosen member and never the owner or a sibling', async () => {
-    const onSelect = vi.fn();
+  it('turns the pages below the threads: the button keeps the focus, and a page that fails says so there and is tried again', async () => {
+    const answers = [
+      () => okResponse(membersResponse(['agent-b1'], 1, 60)),
+      () => errorResponse(500, { error: 'the store is busy' }),
+      () => okResponse(membersResponse(['agent-b2'], 2, 60)),
+    ];
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
-      return okResponse(membersResponse(['agent-b1', 'agent-b2'], 1, 2));
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
+      return url.pathname.endsWith('/members') ? answers.shift()!() : okResponse({ publications: [] });
     });
-    render(
-      <GroupedSessionsSection
-        variant="sessions"
-        selection={{ selectedIds: new Set<string>(), onSelect }}
-      />,
-    );
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
+    await userEvent.click(helpers(2));
+    await screen.findByText('agent-b1');
 
-    await userEvent.click(screen.getByText('2 helper threads'));
-    await waitFor(() => expect(screen.getByText('agent-b1')).toBeInTheDocument());
+    const pages = () => document.querySelector('[data-helper-member-paging="hg_p1"]') as HTMLElement;
+    const next = within(pages()).getByRole('button', { name: 'next' });
+    await userEvent.click(next);
+    expect(await within(pages()).findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByText('agent-b1')).toBeInTheDocument();
+    expect(next).toHaveFocus();
 
-    await userEvent.click(screen.getByLabelText('select agent-b1 (agent-b1)'));
-
-    expect(onSelect).toHaveBeenCalledTimes(1);
-    expect(onSelect).toHaveBeenCalledWith('agent-b1', true);
-    expect(onSelect).not.toHaveBeenCalledWith('agent-a1', expect.anything());
-    expect(onSelect).not.toHaveBeenCalledWith('agent-b2', expect.anything());
+    await userEvent.click(next);
+    expect(await screen.findByText('agent-b2')).toBeInTheDocument();
+    expect(pages()).toHaveTextContent('page 2 of 3');
+    expect(within(pages()).queryByRole('alert')).not.toBeInTheDocument();
+    expect(next).toHaveFocus();
   });
 
   it('fails closed on an expired scope: hides members and refreshes the originating list only', async () => {
     let memberRequests = 0;
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
+      if (!url.pathname.endsWith('/members')) return okResponse({ publications: [] });
       memberRequests += 1;
       return errorResponse(409, { error: 'expired', code: 'group_scope_expired' });
     });
-    render(<GroupedSessionsSection variant="sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
 
-    await userEvent.click(screen.getByText('2 helper threads'));
+    await userEvent.click(helpers(2));
 
     await waitFor(() =>
-      expect(screen.getByText(/the saved helper query expired/)).toBeInTheDocument(),
+      expect(screen.getByText(HelperThreadsLabels.Expired)).toBeInTheDocument(),
     );
     expect(screen.queryByText('agent-b1')).not.toBeInTheDocument();
-    // The group stays open: the compact disclosure carries no show/hide hint, so read its state.
-    expect(screen.getByText('2 helper threads').closest('button')).toHaveAttribute('aria-expanded', 'true');
+    expect(helpers(2)).toHaveAttribute('aria-expanded', 'true');
 
-    const refresh = screen.getByRole('button', { name: /refresh list/ });
+    const refresh = screen.getByRole('button', { name: HelperThreadsLabels.Refresh });
     await userEvent.click(refresh);
+    // The button is gone with the notice, so the one that opened the group has the focus.
+    expect(helpers(2)).toHaveFocus();
     await waitFor(() =>
       expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'))).toHaveLength(2),
     );
@@ -272,18 +291,56 @@ describe('grouped rows through the shared table', () => {
     expect(memberCall.searchParams.get('scope')).toBe('scope-p1');
   });
 
+  it('opens a group with the keyboard, keeps the focus there, and reads on into its threads', async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
+      return okResponse(membersResponse(['agent-b1', 'agent-b2'], 1, 2));
+    });
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    await screen.findByText('agent-a1');
+    const button = helpers(2);
+    button.focus();
+    await userEvent.keyboard('{Enter}');
+    await screen.findByText('agent-b1');
+    expect(button).toHaveFocus();
+    const reached: (string | null | undefined)[] = [];
+    for (let step = 0; step < 3; step += 1) {
+      await userEvent.tab();
+      reached.push(document.activeElement?.closest('tr')?.querySelector('[data-session-id]')?.getAttribute('data-session-id'));
+    }
+    expect(reached).toEqual(['agent-b1', 'agent-b2', 'agent-a2']);
+  });
+
+  it('reads a group again after a failure, without losing the focus', async () => {
+    let answer = () => errorResponse(500, { error: 'the store is locked' });
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
+      return answer();
+    });
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
+    await screen.findByText('agent-a1');
+    await userEvent.click(helpers(2));
+    expect(await screen.findByRole('alert')).toHaveTextContent('the store is locked');
+    answer = () => okResponse(membersResponse(['agent-b1', 'agent-b2'], 1, 2));
+    await userEvent.click(screen.getByRole('button', { name: HelperThreadsLabels.Retry }));
+    expect(await screen.findByText('agent-b1')).toBeInTheDocument();
+    expect(helpers(2)).toHaveFocus();
+  });
+
   it('shows the explicit empty notice when a group has no surviving members', async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      if (url.pathname === '/api/v1/sessions') return okResponse(orderedPayload());
+      if (url.pathname === LocalRoute.ListSessions.pattern) return okResponse(orderedPayload());
       return okResponse(membersResponse([], 1, 0));
     });
-    render(<GroupedSessionsSection variant="sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
 
-    await userEvent.click(screen.getByText('1 helper thread'));
+    await userEvent.click(helpers(1));
     await waitFor(() =>
-      expect(screen.getByText('no saved helpers match the current query and access.')).toBeInTheDocument(),
+      expect(screen.getByText(HelperThreadsLabels.Empty)).toBeInTheDocument(),
     );
   });
 });

@@ -38,7 +38,6 @@ rules:
     web/scripts/visual/context-navigation-shoot.mjs: 1
     web/scripts/visual/demo-shoot.mjs: 2
     web/scripts/visual/full-app-smoke.mjs: 1
-    web/scripts/visual/grouped-list-visual.mjs: 2
     web/scripts/visual/home-pages-visual.mjs: 2
     web/scripts/visual/inspect-feedback-shoot.mjs: 2
     web/scripts/visual/peasant-shoot.mjs: 2
@@ -66,7 +65,7 @@ rules:
     web/src/app/page.pages.test.tsx: 3
     web/src/app/page.root-list.test.tsx: 11
     web/src/app/page.test.tsx: 7
-    web/src/app/page.tsx: 4
+    web/src/app/page.tsx: 3
     web/src/app/projects/[[...segments]]/ProjectsRouter.test.tsx: 6
     web/src/app/projects/[[...segments]]/transcriptContextNavigation.mounted.test.tsx: 2
     web/src/app/review/[[...segments]]/ChangeDetail.tsx: 1
@@ -118,7 +117,6 @@ rules:
     web/src/components/session-detail/v2/publish/publishModel.ts: 1
     web/src/components/session-detail/v2/publish/segmentConsent.test.ts: 3
     web/src/components/session-detail/v2/publish/useTranscriptPublish.tsx: 37
-    web/src/components/sessions/GroupedSessionsSection.tsx: 3
     web/src/components/settings/AutoPublishRules.tsx: 1
     web/src/components/settings/CustomPatterns.tsx: 5
     web/src/components/settings/SettingKeyRow.tsx: 4
@@ -170,8 +168,8 @@ rules:
     web/src/app/not-found.test.tsx: 2
     web/src/app/page.cache.test.tsx: 66
     web/src/app/page.pages.test.tsx: 114
-    web/src/app/page.root-list.test.tsx: 34
-    web/src/app/page.test.tsx: 51
+    web/src/app/page.root-list.test.tsx: 33
+    web/src/app/page.test.tsx: 43
     web/src/app/page.unknown-address.test.tsx: 3
     web/src/app/projects/[[...segments]]/ProjectsRouter.test.tsx: 3
     web/src/app/review/[[...segments]]/ChangeGraph.test.tsx: 29
@@ -182,7 +180,7 @@ rules:
     web/src/app/review/[[...segments]]/ReviewSurface.test.tsx: 13
     web/src/app/review/[[...segments]]/lifted-surface.test.tsx: 12
     web/src/app/sessions/[[...segments]]/SessionsRouter.faultPlacement.test.tsx: 17
-    web/src/app/sessions/[[...segments]]/SessionsRouter.test.tsx: 13
+    web/src/app/sessions/[[...segments]]/SessionsRouter.test.tsx: 11
     web/src/app/settings/SettingsPageClient.test.tsx: 86
     web/src/app/share/ShareWizardClient.helper-groups.test.tsx: 19
     web/src/app/share/ShareWizardClient.linked-sessions.test.tsx: 1
@@ -202,7 +200,6 @@ rules:
     web/src/components/map/MapCanvas.test.tsx: 9
     web/src/components/map/MapSquareNode.test.tsx: 14
     web/src/components/map/TimeStrip.test.tsx: 10
-    web/src/components/picker/ProjectPicker.test.tsx: 1
     web/src/components/session-detail/v2/SessionDetailV2.faultPlacement.test.tsx: 13
     web/src/components/session-detail/v2/SessionDetailV2.filesReadPanel.test.tsx: 3
     web/src/components/session-detail/v2/SessionDetailV2.lineage.test.tsx: 3
@@ -213,15 +210,15 @@ rules:
     web/src/components/session-detail/v2/canvas/TurnLabelPopover.test.tsx: 38
     web/src/components/session-detail/v2/publish/manualPublishWithoutPreference.test.tsx: 4
     web/src/components/session-detail/v2/publish/segmentConsent.hook.test.tsx: 4
-    web/src/components/sessions/AllSessions.test.tsx: 21
-    web/src/components/sessions/GroupedLocalSessions.test.tsx: 34
+    web/src/components/sessions/AllSessions.test.tsx: 6
+    web/src/components/sessions/GroupedLocalSessions.test.tsx: 27
     web/src/components/sessions/GroupedSessionsSection.test.tsx: 19
     web/src/components/settings/VillageAccountRow.test.tsx: 3
     web/src/components/share/PushStep.test.tsx: 9
     web/src/components/share/RedactionStep.test.tsx: 45
     web/src/contexts/__tests__/PublishContext.test.tsx: 3
     web/src/hooks/useTheme.test.tsx: 4
-    web/src/lib/sessions/displayedTurnCount.test.tsx: 3
+    web/src/lib/sessions/displayedTurnCount.test.tsx: 2
     web/src/lib/skeleton.test.tsx: 2
   data-path-literal:
     web/playwright.collective-observations.config.mjs: 1
@@ -286,7 +283,6 @@ rules:
     web/src/components/session-detail/v2/lib/scopeTurns.test.ts: 2
     web/src/components/session-detail/v2/publish/publishModel.test.ts: 1
     web/src/components/session-detail/v2/publish/segmentConsent.test.ts: 1
-    web/src/components/sessions/AllSessions.test.tsx: 2
     web/src/components/sessions/GroupedLocalSessions.titles.test.tsx: 1
     web/src/components/share/SessionPicker.test.tsx: 1
     web/src/contexts/__tests__/WebSocketContext.test.tsx: 3
@@ -327,7 +323,6 @@ rules:
     web/scripts/journey/collective-observations.journey.mjs: 2
     web/scripts/journey/lib/village-fixture.mjs: 11
     web/scripts/journey/server-sandbox.test.mjs: 2
-    web/scripts/visual/grouped-list-visual.mjs: 7
     web/scripts/visual/home-pages-visual.mjs: 5
     web/scripts/visual/inspect-feedback-shoot.mjs: 1
     web/scripts/visual/root-page-visual.mjs: 8
@@ -374,7 +369,7 @@ rules:
     web/src/components/session-detail/v2/SessionDetailV2.realViewer.test.tsx: 1
     web/src/components/session-detail/v2/SessionDetailV2.tsx: 1
     web/src/components/session-detail/v2/publish/manualPublishWithoutPreference.test.tsx: 2
-    web/src/components/sessions/GroupedLocalSessions.test.tsx: 8
+    web/src/components/sessions/GroupedLocalSessions.test.tsx: 1
     web/src/components/sessions/GroupedSessionsSection.test.tsx: 11
     web/src/contexts/ServerCapabilitiesContext.test.tsx: 1
     web/src/contexts/ServerCapabilitiesContext.tsx: 1
@@ -427,7 +422,6 @@ rules:
     web/src/app/share/testdata/helper-groups-fixture.ts: 2
     web/src/components/map/types.ts: 4
     web/src/lib/api/discovery.ts: 1
-    web/src/lib/api/grouped.ts: 1
     web/src/lib/ft-ui.ts: 2
     web/src/lib/home/publishState.ts: 1
     web/src/lib/insights/types.ts: 1

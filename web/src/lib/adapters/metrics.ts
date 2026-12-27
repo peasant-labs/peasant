@@ -1,34 +1,15 @@
 import type { MetricsPrompt, MetricsSession } from '@peasant-labs/fairtrade/analytics';
 import type { QualitySession, SessionSummary } from '@/types/messages';
 import type { DecodedProjectTasksPayload, DecodedReviewListPayload } from '@/lib/api/map';
-import { displayProject, projectNameParts } from '@/lib/quality/utils';
+import { projectNames, recordedProject } from '@/lib/quality/projectNames';
 import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
 
 const projectKeyOf = (session: SessionSummary): string => session.projectHash ?? session.project ?? '';
 
-/**
- * The shortest name that still tells each project apart: `widget`, or
- * `acme/widget` when another project is also called `widget`, or the whole
- * label when even that repeats.
- */
+/** What the page calls each project, by its key. */
 export function projectLabels(sessions: readonly SessionSummary[]): ReadonlyMap<string, string> {
-  const projects = new Map(sessions.map((session) => [projectKeyOf(session), session.project ?? '']));
-  const labels = new Map<string, string>();
-  let unnamed = [...projects];
-  for (const nameOf of [
-    (project: string) => projectNameParts(project).name,
-    (project: string) => projectNameParts(project).withOwner,
-  ]) {
-    const uses = new Map<string, number>();
-    for (const [, project] of unnamed) uses.set(nameOf(project), (uses.get(nameOf(project)) ?? 0) + 1);
-    unnamed = unnamed.filter(([key, project]) => {
-      if (uses.get(nameOf(project)) !== 1) return true;
-      labels.set(key, nameOf(project));
-      return false;
-    });
-  }
-  for (const [key, project] of unnamed) labels.set(key, displayProject(project));
-  return labels;
+  const nameOf = projectNames(sessions.map(recordedProject));
+  return new Map(sessions.map((session) => [projectKeyOf(session), nameOf(session.project ?? '')]));
 }
 
 /**

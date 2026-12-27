@@ -12,7 +12,8 @@ import { formatMinutes } from '@/lib/home/rootStats';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
 import { choiceRows, columnChoices, showView, toggleColumn } from '@/test/homeMenus';
 import { HomeColumn } from '@/components/home/homeColumns';
-import { UNTITLED_NOTE } from '@/components/home/RootSessionList';
+import { UNTITLED_NOTE } from '@/components/sessions/sessionRow';
+import { GroupedSessionsLabels } from '@/components/sessions/GroupedSessionsSection';
 import { readHomeDeviceView } from '@/lib/home/deviceView';
 import { listedOwnerCases, unlistedOwnerCases } from '@/test/fixtures/localOwner';
 import { ArtifactIdentityTestId } from '@/lib/identity/ArtifactIdentityLine';
@@ -77,6 +78,8 @@ interface SessionSpec {
   totalTokens?: number;
   chainLength?: number;
   project: ProjectKey;
+  /** Another recorded name than the project's own. */
+  projectName?: string;
   syncStatus: 'new' | 'updated' | 'synced';
   state: 'unpublished' | 'published';
   autoPublish?: boolean;
@@ -201,7 +204,7 @@ function syncRow(spec: SessionSpec, index: number) {
   return {
     id: spec.id,
     harness: 'claude-code',
-    projectName: project.name,
+    projectName: spec.projectName ?? project.name,
     projectHash: project.hash,
     hostSlug: 'fixture-host',
     startTime: spec.startTime ?? new Date(Date.UTC(2026, 5, 1) - index * 3_600_000).toISOString(),
@@ -603,6 +606,24 @@ describe('root page list reads', () => {
     expect(within(list).getByRole('button', { name: /beta-project/ })).toBeInTheDocument();
   });
 
+  it('calls each project by the shortest name no other one has, in its group and in its column', async () => {
+    const names = { alpha: 'github.com:wren/orchard', beta: 'github.com:hale/orchard' };
+    const shown = { alpha: 'wren/orchard', beta: 'hale/orchard', alone: 'orchard' };
+    serve(SPECS.map((spec) => ({ ...spec, projectName: names[spec.project] })));
+    render(<HomePage />);
+    expect(await screen.findByRole('button', { name: shown.alpha })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: shown.beta })).toBeInTheDocument();
+    cleanup();
+    serve([{ ...SPECS[0], projectName: names.alpha }]);
+    window.sessionStorage.clear();
+    render(<HomePage />);
+    expect(await screen.findByRole('button', { name: shown.alone })).toBeInTheDocument();
+    await showView(HomeShow.Newest);
+    const cell = await screen.findByTitle(names.alpha);
+    expect(within(cell).getByText(shown.alone)).toBeInTheDocument();
+    expect(within(cell).getByText(names.alpha)).toBeInTheDocument();
+  });
+
   it('starts publishing several sessions from the header, outside the sidebar', async () => {
     serve(SPECS);
     render(<HomePage />);
@@ -780,11 +801,10 @@ describe('root page list reads', () => {
     await screen.findByRole('region', { name: 'sessions' });
     fireEvent.change(screen.getByRole('searchbox', { name: 'search your sessions' }), { target: { value: 'flakes' } });
 
-    const results = await screen.findByRole('heading', { name: 'search results' });
-    const section = results.closest('[data-grouped-sessions-section]') as HTMLElement;
+    const section = await screen.findByRole('region', { name: GroupedSessionsLabels.Found });
     expect(await within(section).findByText('the ingest test flakes on CI')).toBeInTheDocument();
     expect(within(section).getByText('you:', { exact: false })).toBeInTheDocument();
-    expect(section.querySelector('.pub-state-text')?.textContent).toBe('published');
+    await waitFor(() => expect(section.querySelector('.pub-state-text')?.textContent).toBe('published'));
     expect(screen.queryByRole('region', { name: 'sessions' })).not.toBeInTheDocument();
     const searched = requests.find((url) => url.pathname === '/api/v1/search');
     expect(searched?.searchParams.get('q')).toBe('flakes');

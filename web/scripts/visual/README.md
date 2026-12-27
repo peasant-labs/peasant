@@ -259,7 +259,7 @@ may open `~/.local/share/peasant` or `~/.config/peasant`.
   answers, so a server left from an earlier run is never driven in place of this run's. Its wait ends as
   soon as the server it started has exited.
 - **who uses them:** `full-app-smoke.mjs`, `context-navigation-shoot.mjs`, `search-share-visual.mjs`,
-  `publish-states-shoot.mjs`, `share-geometry.mjs`, `grouped-list-visual.mjs` and
+  `publish-states-shoot.mjs`, `share-geometry.mjs` and
   `shell-nav-default-gate.mjs`.
 - **the other scripts that start the binary** isolate it in their own way, and not all to the same extent:
   - `home-pages-visual.mjs`, `root-page-visual.mjs`: `HOME` and the config, data, state and cache XDG

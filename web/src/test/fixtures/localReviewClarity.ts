@@ -23,8 +23,6 @@ const COPY_FIELDS = [
   'searchPlaceholder',
   'searchAccessibleName',
   'coverageVisibleLabel',
-  'coverageHelpName',
-  'coverageHelpText',
 ] as const;
 
 const PICKER_FIELDS = [

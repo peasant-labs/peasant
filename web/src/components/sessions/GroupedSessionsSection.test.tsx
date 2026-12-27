@@ -1,9 +1,13 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderList } from '@/test/renderList';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Harness } from '@peasant-labs/schema';
 import { harnessName } from '@/lib/harnessName';
+import { DEFAULT_LIST_COLUMNS, listColumnsOf } from '@/lib/sessions/listColumns';
+import { HelperThreadsLabels } from './GroupedSessionRows';
 import { GroupedSessionsLabels, GroupedSessionsSection } from './GroupedSessionsSection';
+import { PUBLICATIONS_PATH } from '@/lib/api/publications';
 import type { LocalSessionListPayload } from '@/lib/api/grouped';
 
 const PROJECT_HASH = 'a'.repeat(64);
@@ -28,9 +32,9 @@ const OWNER = { ...session('agent-a1'), harness: Harness.ClaudeCode };
 const MEMBER = session('agent-b1');
 const GROUP_ID = 'hg_p1';
 
-/** A collapsed helper group's toggle, found by the group it opens rather than by its count copy. */
+/** The closed helper group's button, found by the group it opens rather than by its words. */
 function collapsedGroupToggle(groupId: string): HTMLElement {
-  const group = document.querySelector(`[data-group-id="${groupId}"]`);
+  const group = document.querySelector(`[data-helper-family="${groupId}"]`);
   if (!group) throw new Error(`helper group ${groupId} is not rendered`);
   return within(group as HTMLElement).getByRole('button', { expanded: false });
 }
@@ -79,23 +83,23 @@ describe('GroupedSessionsSection', () => {
   });
 
   it('names the harness in its column the way people write it, not by its id', async () => {
-    render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
+    renderList(<GroupedSessionsSection columns={listColumnsOf(['harness'])} variant="sessions" label="all sessions" />);
     expect(await screen.findByRole('cell', { name: new RegExp(`^${harnessName(OWNER.harness)}$`, 'i') })).toBeInTheDocument();
     expect(screen.queryByRole('cell', { name: OWNER.harness })).not.toBeInTheDocument();
   });
 
-  it('is a one-line table, so a narrow one puts the harness and the tokens under the title', async () => {
-    const { container } = render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
+  it('is a one-line table, so a narrow one puts the figures under the title', async () => {
+    const { container } = renderList(<GroupedSessionsSection columns={listColumnsOf(['tokens'])} variant="sessions" label="all sessions" />);
     await screen.findByText(OWNER.id);
     expect(container.querySelector('.libt')).toHaveClass('libt-one-line');
     // Under the title a column has no head, so its figure says what it counts.
-    const [, , tokens] = [...container.querySelectorAll('.libt-row > .tbl-td')];
-    expect(tokens.querySelector('.libt-unit')).toHaveTextContent('tokens');
+    const tokens = [...container.querySelectorAll('.libt-row > .tbl-td')].at(-1);
+    expect(tokens?.querySelector('.libt-unit')).toHaveTextContent('tokens');
   });
 
   it('says what went wrong without the request line, and reads the list again', async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ error: STORE_LOCKED }, { status: 500 }));
-    render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     expect(await screen.findByText(GroupedSessionsLabels.LoadFailed)).toBeInTheDocument();
     expect(screen.getByText(STORE_LOCKED)).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/view=grouped/);
@@ -104,9 +108,10 @@ describe('GroupedSessionsSection', () => {
   });
 
   it('fetches the grouped route and renders its items and counts', async () => {
-    render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
+    const onTotals = vi.fn();
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" onTotals={onTotals} />);
     expect(await screen.findByText('agent-a1')).toBeInTheDocument();
-    expect(screen.getByText('1 session · 2 helper threads')).toBeInTheDocument();
+    expect(onTotals).toHaveBeenLastCalledWith(expect.objectContaining({ ordinarySessionTotal: 1, helperThreadTotal: 2 }));
     const listCalls = fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'));
     expect(listCalls).toHaveLength(1);
   });
@@ -132,7 +137,7 @@ describe('GroupedSessionsSection', () => {
       }
       return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
     });
-    render(<GroupedSessionsSection variant="sessions" heading="all sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     expect(await screen.findByText('agent-a1')).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('page 1 of 3');
     await userEvent.click(screen.getByRole('button', { name: 'page 2' }));
@@ -160,7 +165,7 @@ describe('GroupedSessionsSection', () => {
       }
       return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
     });
-    render(<GroupedSessionsSection variant="search" query="needle" heading="search results" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="search" query="needle" label="search results" />);
     expect(await screen.findByText('search-1')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'page 2' }));
     expect(await screen.findByText('search-2')).toBeInTheDocument();
@@ -171,18 +176,34 @@ describe('GroupedSessionsSection', () => {
     expect(searches.at(-1)?.searchParams.get('perPage')).toBe('25');
   });
 
+  it('says how many a search found, and in home’s words that it found none', async () => {
+    let answer: LocalSessionListPayload = listResponse();
+    fetchMock.mockImplementation(() => okResponse(answer));
+    const { unmount } = renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="search" query="needle" label="search results" />);
+    expect(await screen.findByText('1 session, 2 helper threads found')).toBeInTheDocument();
+    unmount();
+    answer = { ...answer, items: [], total: 0, ordinarySessionTotal: 0, helperThreadTotal: 0 };
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="search" query="needle" label="search results" />);
+    expect(await screen.findByText('no sessions match “needle”.')).toBeInTheDocument();
+    expect(screen.queryByText(/found/)).not.toBeInTheDocument();
+  });
+
+  const stateReads = () => fetchMock.mock.calls.filter((call) => String(call[0]).includes(PUBLICATIONS_PATH)).length;
+
   it('refetches the grouped read when the live session channel invalidates it', async () => {
-    const view = render(<GroupedSessionsSection variant="sessions" invalidationKey="a" />);
+    const view = renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" invalidationKey="a" />);
     await screen.findByText('agent-a1');
-    view.rerender(<GroupedSessionsSection variant="sessions" invalidationKey="b" />);
+    view.rerender(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" invalidationKey="b" />);
     await waitFor(() =>
       expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'))).toHaveLength(2),
     );
+    // Each read of the list brings one read of the publish state, not more.
+    await waitFor(() => expect(stateReads()).toBe(2));
   });
 
   it('starts an opened helper group from nothing when a live reload hands back the same scope', async () => {
     const memberReads = () => fetchMock.mock.calls.filter((call) => String(call[0]).includes('/members')).length;
-    const view = render(<GroupedSessionsSection variant="sessions" invalidationKey="a" />);
+    const view = renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" invalidationKey="a" />);
     await screen.findByText(OWNER.id);
     await userEvent.click(collapsedGroupToggle(GROUP_ID));
     await screen.findByText(MEMBER.id);
@@ -190,7 +211,7 @@ describe('GroupedSessionsSection', () => {
 
     // The reload answers with the same group and the same scope, so only the
     // list read can tell the group's loaded members apart from the new list's.
-    view.rerender(<GroupedSessionsSection variant="sessions" invalidationKey="b" />);
+    view.rerender(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" invalidationKey="b" />);
     await waitFor(() =>
       expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('view=grouped'))).toHaveLength(2),
     );
@@ -202,7 +223,7 @@ describe('GroupedSessionsSection', () => {
   });
 
   it('scopes the grouped read to one project through the route filter', async () => {
-    render(<GroupedSessionsSection variant="sessions" projectHash={PROJECT_HASH} heading="sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" projectHash={PROJECT_HASH} label="sessions" />);
     await screen.findByText('agent-a1');
 
     const listCalls = fetchMock.mock.calls.filter(
@@ -230,7 +251,7 @@ describe('GroupedSessionsSection', () => {
       }
       return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
     });
-    render(<GroupedSessionsSection variant="sessions" projectHash={PROJECT_HASH} heading="sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" projectHash={PROJECT_HASH} label="sessions" />);
 
     expect(await screen.findByText(/carries other projects' sessions/i)).toBeInTheDocument();
     expect(screen.queryByText('other')).not.toBeInTheDocument();
@@ -253,11 +274,11 @@ describe('GroupedSessionsSection', () => {
       }
       return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
     });
-    render(
-      <GroupedSessionsSection
+    renderList(
+      <GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS}
         variant="sessions"
         projectHash={PROJECT_HASH}
-        heading="sessions"
+        label="sessions"
         onScopeUnavailable={onScopeUnavailable}
       />,
     );
@@ -277,11 +298,11 @@ describe('GroupedSessionsSection', () => {
       }
       return Promise.resolve({ ok: false, status: 404, text: async () => 'not found' } as Response);
     });
-    render(<GroupedSessionsSection variant="sessions" />);
+    renderList(<GroupedSessionsSection columns={DEFAULT_LIST_COLUMNS} variant="sessions" label="all sessions" />);
     await screen.findByText('agent-a1');
 
-    await userEvent.click(screen.getByText('2 helper threads'));
-    await waitFor(() => expect(screen.getByText(/the saved helper query expired/)).toBeInTheDocument());
+    await userEvent.click(collapsedGroupToggle(GROUP_ID));
+    await waitFor(() => expect(screen.getByText(HelperThreadsLabels.Expired)).toBeInTheDocument());
 
     await userEvent.click(screen.getByRole('button', { name: /refresh list/ }));
     await waitFor(() =>
