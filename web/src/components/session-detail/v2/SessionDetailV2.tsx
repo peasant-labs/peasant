@@ -687,6 +687,8 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   const linkKey = `${sessionId}:${requestedTurn}`;
   // The link whose turn the reader's own filters hide: it opens at the user turn before it.
   const [hiddenLinkKey, setHiddenLinkKey] = useState<string | null>(null);
+  // Leaving the link forgets it, so that opening it again looks at the filters as they are then.
+  useEffect(() => () => setHiddenLinkKey(null), [linkKey]);
   const landingPosition = hiddenLinkKey === linkKey ? landing?.anchorPosition : landing?.position;
 
   // Wire TranscriptScrollHandle for ?turn=N deep-link reliability across paged

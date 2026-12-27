@@ -978,6 +978,14 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       expect(current.map((row) => Number(row.getAttribute('data-turn')))).toEqual(opensAt === tc.systemAt ? [] : [opensAt]);
 
       expect(view.container.textContent).not.toContain('opened the nearest user turn');
+      if (link.hiddenCategory) {
+        // with the filter off again, the same link opens at the turn it names
+        fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`^${link.hiddenCategory}`) }));
+        view.rerender(sessionPage(tc));
+        await act(async () => { await new Promise((settle) => setTimeout(settle, 50)); });
+        view.rerender(sessionPage(tc, search));
+        await waitFor(() => expect(stream().scrollTop).toBe(link.requestedPosition! * turnHeight));
+      }
       if (link.notice) {
         expect(view.container.textContent).toContain(link.notice);
         expect(view.container.textContent).toContain(`Turn ${tc.requestedTurn} is absent from this transcript`);
