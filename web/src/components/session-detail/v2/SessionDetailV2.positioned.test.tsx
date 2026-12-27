@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { parse } from 'yaml';
 import {
   ActorOrigin,
@@ -32,6 +32,7 @@ import { PublishProvider } from '@/contexts/PublishContext';
 import { SessionDetailV2, SessionDetailTestId } from './SessionDetailV2';
 import { artifactIdentityCases } from '@/test/fixtures/localOwner';
 import { loadContextNavigationFixture } from '@/test/contextNavigationFixture';
+import { openFilters } from '@/test/transcriptPlaces';
 
 const PROJECT_HASH = 'c'.repeat(64) as ProjectHash;
 const CONTEXT_NAVIGATION_PATH = 'src/components/session-detail/v2/testdata/context_navigation.yaml';
@@ -66,6 +67,16 @@ interface PositionedReaderCase {
   maxResidentSegments?: number;
   retryAfterSeconds?: number;
   expectedDisplayNumbers?: string[];
+  systemAt?: number;
+  link?: {
+    requestedPosition?: number;
+    anchorPosition: number;
+    /** a category the reader turned off before following the link */
+    hiddenCategory?: string;
+    /** the row the page opens at; the top when absent */
+    opensAt?: number;
+    notice?: string;
+  };
 }
 
 interface PositionedReaderFixture {
@@ -90,6 +101,7 @@ function loadFixture(): PositionedReaderFixture {
 let channelData: unknown;
 let metadataIdentity: Record<string, unknown> = {};
 let currentSearch = '';
+const routerReplace = vi.hoisted(() => vi.fn());
 
 vi.mock('@/lib/share/publishing', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/share/publishing')>()),
@@ -98,7 +110,7 @@ vi.mock('@/lib/share/publishing', async (importOriginal) => ({
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(currentSearch),
   usePathname: () => `/projects/${PROJECT_HASH}/session`,
-  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useRouter: () => ({ replace: routerReplace, push: vi.fn() }),
 }));
 vi.mock('@/contexts/WebSocketContext', () => ({
   useChannel: () => ({
@@ -170,7 +182,8 @@ function makeSegmentRows(tc: PositionedReaderCase, segIdx: number, isHistory = f
     const isCompaction = !isHistory && tc.compactionAt !== undefined && pos === tc.compactionAt;
     const isResume = !isHistory && tc.resumeBoundaryAt !== undefined && pos === tc.resumeBoundaryAt;
     const isSubagent = !isHistory && tc.subagentAt !== undefined && pos === tc.subagentAt;
-    const role = isCompaction ? Role.System : (pos % 2 === 0 ? Role.User : Role.Assistant);
+    const isSystem = isCompaction || (!isHistory && pos === tc.systemAt);
+    const role = isSystem ? Role.System : (pos % 2 === 0 ? Role.User : Role.Assistant);
     const origin = isCompaction
       ? ContentOrigin.GeneratedSummary
       : (role === Role.User ? ContentOrigin.SubmittedInput : ContentOrigin.AgentOutput);
@@ -297,6 +310,23 @@ function makeWindow(
   const partition = isHistory
     ? { kind: TranscriptSegmentPartitionKind.History, sectionIndex: 0 }
     : { kind: TranscriptSegmentPartitionKind.Main };
+  if (anchorParam !== null && tc.link) {
+    return {
+      context: makeContext(tc, totalTurns, segCount, representation),
+      partition,
+      requestedAnchor: Number(anchorParam),
+      ...(tc.link.requestedPosition === undefined ? {} : { requestedPosition: tc.link.requestedPosition }),
+      anchorPosition: tc.link.anchorPosition,
+      anchorTurn: tc.link.anchorPosition,
+      anchorSegment: 0,
+      span: 10,
+      firstPosition: 0,
+      lastPosition: turnsPer - 1,
+      segments: [0],
+      hasOlder: false,
+      hasNewer: false,
+    };
+  }
   if (anchorParam !== null) {
     const requested = Number(anchorParam);
     const segIdx = Math.min(segCount - 1, Math.floor(requested / turnsPer));
@@ -353,12 +383,12 @@ function metadataFrame(tc: PositionedReaderCase) {
   };
 }
 
-function mountSession(tc: PositionedReaderCase, search = '') {
+function sessionPage(tc: PositionedReaderCase, search = '') {
   currentSearch = search;
   channelData = metadataFrame(tc);
   const routeQuery = parseTranscriptRouteQuery(new URLSearchParams(search));
   if (!routeQuery) throw new Error('route query must parse');
-  return render(
+  return (
     <PublishProvider>
       <SessionDetailV2
         sessionId={tc.sessionId}
@@ -366,8 +396,12 @@ function mountSession(tc: PositionedReaderCase, search = '') {
         projectName="peasant"
         routeQuery={routeQuery}
       />
-    </PublishProvider>,
+    </PublishProvider>
   );
+}
+
+function mountSession(tc: PositionedReaderCase, search = '') {
+  return render(sessionPage(tc, search));
 }
 
 function renderedTurnSequence(container: HTMLElement): {
@@ -401,6 +435,7 @@ afterEach(() => {
   channelData = undefined;
   metadataIdentity = {};
   currentSearch = '';
+  routerReplace.mockClear();
 });
 
 describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)', () => {
@@ -883,6 +918,74 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
     } finally {
       offsetSpy.mockRestore();
       scrollSpy.mockRestore();
+    }
+  });
+
+  it.each(fixture.cases.filter((c) => c.link))('$name', async (tc) => {
+    const link = tc.link!;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname, searchParams } = new URL(String(input), 'http://localhost');
+      if (pathname === LocalRoute.GetSessionTranscriptOutline.path({ id: tc.sessionId })) return Response.json(makeOutline(tc));
+      if (pathname === LocalRoute.GetSessionTranscriptWindow.path({ id: tc.sessionId })) {
+        return Response.json(makeWindow(tc, searchParams.get('anchor')));
+      }
+      if (pathname === LocalRoute.GetSessionTranscriptSegments.path({ id: tc.sessionId })) {
+        return Response.json(makeDirectory(tc, TranscriptSegmentPartitionKind.Main));
+      }
+      if (pathname === LocalRoute.GetSessionTranscriptSegment.path({ id: tc.sessionId, index: 0 })) {
+        return Response.json({
+          context: makeContext(tc, tc.turnsPerSegment, 1),
+          partition: { kind: TranscriptSegmentPartitionKind.Main },
+          index: 0,
+          rows: makeSegmentRows(tc, 0),
+          byteLength: tc.turnsPerSegment * 64,
+          hasOlder: false,
+          hasNewer: false,
+        });
+      }
+      return Response.json({ error: 'unexpected' }, { status: 404 });
+    }));
+    // one turn to a screen, so the stream's scroll position names the turn in view
+    const turnHeight = 1000;
+    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const box = (top: number, height: number) => (
+        { top, bottom: top + height, left: 0, right: 800, width: 800, height, x: 0, y: top, toJSON: () => ({}) } as DOMRect
+      );
+      if (this.classList.contains('txn-stream')) return box(0, 600);
+      const turn = this.matches('article[data-turn]') ? Number(this.getAttribute('data-turn')) : null;
+      return turn === null ? box(0, 0) : box(turn * turnHeight - (this.closest('.txn-stream')?.scrollTop ?? 0), turnHeight);
+    });
+
+    try {
+      const search = `?turn=${tc.requestedTurn}`;
+      const view = mountSession(tc, link.hiddenCategory ? '' : search);
+      if (link.hiddenCategory) {
+        await waitFor(() => expect(view.container.textContent).toContain('segment 0 turn 0 content'));
+        await openFilters();
+        fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`^${link.hiddenCategory}`) }));
+        view.rerender(sessionPage(tc, search));
+      }
+      await waitFor(() => expect(view.container.textContent).toContain('segment 0 turn 0 content'));
+      const stream = () => view.container.querySelector<HTMLElement>('.txn-stream')!;
+      await waitFor(() => expect(stream().scrollTop).toBe((link.opensAt ?? 0) * turnHeight));
+      await act(async () => { await new Promise((settle) => setTimeout(settle, 50)); });
+      expect(stream().scrollTop).toBe((link.opensAt ?? 0) * turnHeight);
+      const current = [...view.container.querySelectorAll('article[data-turn]:has(.txn-active)')];
+      // a system turn is one compact row with no card to mark; at the top the first turn is current
+      const opensAt = link.opensAt ?? 0;
+      expect(current.map((row) => Number(row.getAttribute('data-turn')))).toEqual(opensAt === tc.systemAt ? [] : [opensAt]);
+
+      expect(view.container.textContent).not.toContain('opened the nearest user turn');
+      if (link.notice) {
+        expect(view.container.textContent).toContain(link.notice);
+        expect(view.container.textContent).toContain(`Turn ${tc.requestedTurn} is absent from this transcript`);
+        fireEvent.click(within(view.container).getByRole('button', { name: 'remove stale turn target' }));
+        expect(routerReplace).toHaveBeenCalledWith(`/projects/${PROJECT_HASH}/session`);
+      } else {
+        expect(view.container.textContent).not.toContain('linked turn is no longer available');
+      }
+    } finally {
+      rectSpy.mockRestore();
     }
   });
 

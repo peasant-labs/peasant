@@ -530,6 +530,28 @@ function PartialRecordsNote({ onDownload, downloading }: { onDownload: () => voi
   );
 }
 
+/** Says that a link names a turn this transcript doesn't have, and takes it out of the address. */
+function MissingTurnNote({ turn }: { turn: number }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const removeTurn = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete(TurnParam);
+    const query = next.toString();
+    router.replace(`${pathname}${query ? `?${query}` : ''}`);
+  };
+  return (
+    <div role="alert">
+      <FeedbackPanel variant="empty" title="linked turn is no longer available">
+        Turn {turn} is absent from this transcript, so the viewer opened at the top. Remove the stale turn target and copy a fresh link.
+        {' '}
+        <button type="button" onClick={removeTurn}>remove stale turn target</button>
+      </FeedbackPanel>
+    </div>
+  );
+}
+
 /**
  * What stands above the first turn. The viewer gives anything it is handed a
  * margin of its own, so a session with nothing to say there hands over nothing
@@ -645,7 +667,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   const positioned = usePositionedTranscript({
     transport,
     target,
-    landing: PositionedLanding.Snapped,
+    landing: PositionedLanding.Exact,
     session: sessionMeta,
   });
 
@@ -658,19 +680,27 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   const positionedStatus = positioned.viewerProps.positionedRead?.status;
   const positionedFailure = positioned.viewerProps.positionedRead?.failure ?? null;
   const landing = positioned.controls.landing;
+  // The server answered for this turn and found no row that shows it.
+  const linkedTurnMissing = requestedTurn != null
+    && landing?.requestedAnchor === requestedTurn
+    && landing.requestedPosition === undefined;
+  const linkKey = `${sessionId}:${requestedTurn}`;
+  // The link whose turn the reader's own filters hide: it opens at the user turn before it.
+  const [hiddenLinkKey, setHiddenLinkKey] = useState<string | null>(null);
+  const landingPosition = hiddenLinkKey === linkKey ? landing?.anchorPosition : landing?.position;
 
   // Wire TranscriptScrollHandle for ?turn=N deep-link reliability across paged
   // segments: once the landed row mounts, ensure it sits in view unless the
   // reader has already scrolled manually.
   const deepLinkSettledRef = useRef<string | null>(null);
   useEffect(() => {
-    if (requestedTurn == null) {
+    if (requestedTurn == null || linkedTurnMissing) {
       deepLinkSettledRef.current = null;
       return;
     }
-    const landingPos = landing?.position;
+    const landingPos = landingPosition;
     if (landingPos === undefined || !Number.isInteger(landingPos)) return;
-    const key = `${sessionId}:${requestedTurn}:${landingPos}`;
+    const key = `${linkKey}:${landingPos}`;
     if (deepLinkSettledRef.current === key) return;
 
     const handle = scrollHandleRef.current;
@@ -695,11 +725,20 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       }
     };
     applyScroll();
+    // The reader's filters hide a loaded turn that is still not on the page a frame later,
+    // when the user turn before it is. The frame lets the viewer show a system turn first.
+    const anchorPos = landing?.anchorPosition;
+    const loaded = loadedSegments.some((segment) => segment.turns.some((turn) => turn.position === landingPos));
+    const frame = requestAnimationFrame(() => {
+      if (canceled || !loaded || anchorPos === undefined || anchorPos === landingPos) return;
+      if (handle.getRowOffset(landingPos) === undefined && handle.getRowOffset(anchorPos) !== undefined) setHiddenLinkKey(linkKey);
+    });
     return () => {
       canceled = true;
+      cancelAnimationFrame(frame);
       unsubscribe();
     };
-  }, [sessionId, requestedTurn, landing?.position, loadedSegmentCount, positionedStatus]);
+  }, [linkKey, requestedTurn, linkedTurnMissing, landingPosition, landing?.anchorPosition, loadedSegments, positionedStatus]);
 
   const [sourcePosition, setSourcePosition] = useState<(UnverifiedPullRequestSource & { requestKey: string }) | null>(null);
   const sourceSequence = useRef(0);
@@ -990,13 +1029,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
         </Button>
       </div>
     ),
-    landing?.snapped && landing.requestedAnchor !== undefined && landing.anchorTurn !== undefined && (
-      <div role="status">
-        <FeedbackPanel variant="empty" title="opened the nearest user turn">
-          Turn {landing.requestedAnchor} is not a user turn, so the viewer opened turn {landing.anchorTurn}.
-        </FeedbackPanel>
-      </div>
-    ),
+    linkedTurnMissing && <MissingTurnNote turn={requestedTurn} />,
   );
 
   const initialPosition: TranscriptInitialPosition | undefined = sourcePosition
@@ -1005,7 +1038,11 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     // the first turn can have rows above it that say where the session came from.
     : requestedTurn == null
       ? { kind: 'top' }
-      : positioned.viewerProps.initialPosition ?? undefined;
+      : linkedTurnMissing
+        ? { kind: 'top', requestKey: `missing-turn:${requestedTurn}` }
+        : hiddenLinkKey === linkKey && landing?.anchorPosition !== undefined
+          ? { kind: 'turn', turnIndex: landing.anchorPosition, requestKey: `hidden-turn:${requestedTurn}` }
+          : positioned.viewerProps.initialPosition ?? undefined;
 
   // the flow graph draws the stored session once it is read, and the loaded part until then
   const graphTurns = whole?.turns ?? loadedWireTurns;
@@ -1128,13 +1165,6 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
     if (filteringScope) router.replace(`${pathname}${clearScopeQuery(searchParams)}`);
   }, [filteringScope, pathname, router, searchParams]);
 
-  const clearMissingTurn = useCallback(() => {
-    const next = new URLSearchParams(searchParams);
-    next.delete(TurnParam);
-    const query = next.toString();
-    router.replace(`${pathname}${query ? `?${query}` : ''}`);
-  }, [pathname, router, searchParams]);
-
   const copyMarkdown = useCallback(() => {
     const md = turnsToMarkdown(displayTurns ?? turns);
     if (!navigator.clipboard) return;
@@ -1195,13 +1225,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
       />
     ),
     requestedTurn != null && !requestedTurnExists && (
-      <div role="alert">
-        <FeedbackPanel variant="empty" title="linked turn is no longer available">
-          Turn {requestedTurn} is absent from this transcript, so the viewer opened at the top. Remove the stale turn target and copy a fresh link.
-          {' '}
-          <button type="button" onClick={clearMissingTurn}>remove stale turn target</button>
-        </FeedbackPanel>
-      </div>
+      <MissingTurnNote turn={requestedTurn} />
     ),
     requestedTurn != null && requestedTurnExists && !requestedTurnVisible && (
       <div role="status">
