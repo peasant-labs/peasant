@@ -32,12 +32,10 @@ requiredNames:
   - redaction-diff-view-summary
   - share-redaction-review
   - share-session-picker-title
-  - share-session-picker-stored-title
   - share-session-picker-location
   - share-session-picker-project
   - share-session-picker-branch
   - share-push-step-title
-  - share-push-step-stored-title
   - share-push-step-collective
   - share-publish-jobs-dock
   - share-helper-group-tree
@@ -208,11 +206,6 @@ cases:
     file: src/components/share/SessionPicker.tsx
     category: transcript-content
     expectedText: Refactor oauth callback handler
-  - name: share-session-picker-stored-title
-    component: SessionPicker (SessionRow)
-    file: src/components/share/SessionPicker.tsx
-    category: transcript-content
-    expectedText: rename the private ledger project
   - name: share-session-picker-location
     component: SessionPicker (location label)
     file: src/components/share/SessionPicker.tsx
@@ -233,11 +226,6 @@ cases:
     file: src/components/share/PushStep.tsx
     category: transcript-content
     expectedText: Rotate the private billing keys
-  - name: share-push-step-stored-title
-    component: PushStep (session row)
-    file: src/components/share/PushStep.tsx
-    category: transcript-content
-    expectedText: move the private staging domain
   - name: share-push-step-collective
     component: PushStep (collective row)
     file: src/components/share/PushStep.tsx

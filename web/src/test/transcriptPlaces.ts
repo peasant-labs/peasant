@@ -12,6 +12,9 @@ const Names = Object.freeze({
   Trace: /^full trace/,
   Graphs: 'graphs',
   MoreGraphs: 'more graphs',
+  Filters: /^expand filters/,
+  Unverified: 'not verified',
+  Recorded: 'show where it was recorded',
 });
 
 export const TranscriptGraph = Object.freeze({ Flow: 'flow' });
@@ -41,6 +44,20 @@ export async function openGraph(label: string): Promise<void> {
   fireEvent.click(await screen.findByRole('button', { name: Names.MoreGraphs }));
   fireEvent.click(screen.getByRole('menuitem', { name: label }));
 }
+
+/** Opens the filters; their closed rail also says how many are on. */
+export async function openFilters(): Promise<void> {
+  fireEvent.click(await screen.findByRole('button', { name: Names.Filters }));
+}
+
+/** Goes from the one detected pull request to the call that recorded it. */
+export function showWhereRecorded(): void {
+  fireEvent.click(pullRequestEvidence());
+  fireEvent.click(screen.getByRole('menuitem', { name: Names.Recorded }));
+}
+
+/** The button beside a detected pull request that says what is known about it. */
+export const pullRequestEvidence = (): HTMLElement => screen.getByRole('button', { name: Names.Unverified });
 
 /** Opens a list beside the transcript: its tab in the bar, or its row behind `more`. */
 export function openList(label: string): void {

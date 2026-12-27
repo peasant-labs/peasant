@@ -7,6 +7,7 @@ import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/pr
 import { parseStrictYAML, requireExactRequiredFields, requireRecord, requireUniqueNames } from '@/test/strictYaml';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { loadNamedCases } from '@/test/namedCases';
+import { openFilters } from '@/test/transcriptPlaces';
 
 const PROJECT_HASH = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' as ProjectHash;
 const PATHNAME = '/projects/alpha-project/sess-12345678';
@@ -272,20 +273,20 @@ describe('transcript host preferences and attachments', () => {
       { index: 1, role: 'system', depth: 0, content: 'system evidence', timestamp: '2026-07-15T08:00:01Z', toolCalls: [] }]);
     const key = 'peasant.transcript.filter-intent';
     let view = render(<TestDetail />);
-    fireEvent.click(await screen.findByRole('button', { name: 'expand filters' }));
+    await openFilters();
     const system = screen.getByRole('checkbox', { name: /system/i });
     expect(system).not.toBeChecked();
     fireEvent.click(system);
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ version: 1, system: true });
     view.unmount();
     view = render(<TestDetail />);
-    fireEvent.click(await screen.findByRole('button', { name: 'expand filters' }));
+    await openFilters();
     expect(screen.getByRole('checkbox', { name: /system/i })).toBeChecked();
     fireEvent.click(screen.getByRole('checkbox', { name: /system/i }));
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ version: 1, system: false });
     view.unmount();
     view = render(<TestDetail />);
-    fireEvent.click(await screen.findByRole('button', { name: 'expand filters' }));
+    await openFilters();
     expect(screen.getByRole('checkbox', { name: /system/i })).not.toBeChecked();
     fireEvent.click(screen.getByRole('checkbox', { name: /prompts/i }));
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ version: 1, system: false });

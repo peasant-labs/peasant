@@ -90,13 +90,15 @@ const PRIVACY: readonly string[] = Object.values(PreviewPrivacy);
 const VIEWER_ROOT_PREFIX = 'txn';
 const SLOT_CONTENTS: readonly string[] = Object.values(PreviewSlotContent);
 /**
- * The viewer's pinned timeline, by Fairtrade's DOM classes: the header that
- * pins once the trace scrolls, the minimap mounted in it, its spans (a loaded
- * span holds its per-turn bars; a hollow tail stands for source not read yet).
+ * The viewer's timeline, by Fairtrade's DOM classes: the bar over the turns,
+ * whose count it takes the place of once the trace scrolls, the bar's own
+ * controls, the minimap, its spans (a loaded span holds its per-turn bars; a
+ * hollow tail stands for source not read yet).
  */
 const Timeline = Object.freeze({
-  Pinned: '.txn-sticky',
-  Minimap: '.txn-sticky .txn-minimap',
+  Bar: '.txn-trace-head',
+  Controls: '.txn-trace-actions',
+  Minimap: '.txn-trace-head .txn-minimap',
   Span: '.txn-minimap-span',
   Band: '.txn-minimap-span-bars .txn-minimap-seg',
   Loaded: '.txn-minimap-span-loaded',
@@ -181,7 +183,7 @@ async function runPreviewStep(step: PreviewStep, spec: StreamSpec, state: Conver
   if (step.jump) {
     // A held segment is reached through the viewer's own timeline, by pointer
     // and by keyboard; every segment the directory names is already held. The
-    // timeline pins once the trace scrolls past its header.
+    // timeline shows once the trace scrolls.
     await scrollToEnd(mounted, at);
     const viewer = mounted.container.querySelector('[data-preview-session]');
     const sliders = viewer === null ? [] : [...viewer.querySelectorAll<HTMLElement>('[role="slider"]')];
@@ -232,10 +234,10 @@ async function runPreviewStep(step: PreviewStep, spec: StreamSpec, state: Conver
   }
   if (step.expectSessionMeta !== undefined) {
     const { reads = [], lacks = [] } = step.expectSessionMeta;
-    // The viewer's metadata row, by its DOM class: the region's accessible name is Fairtrade's copy.
+    // The viewer's line of facts, by its DOM class: the group's accessible name is Fairtrade's copy.
     const region = await waitFor(() => {
-      const found = mounted.container.querySelector('.txn-meta');
-      if (found === null) throw new Error(`${at}: the viewer drew no session metadata`);
+      const found = mounted.container.querySelector('.txn-facts-line');
+      if (found === null) throw new Error(`${at}: the viewer drew no line of facts`);
       return found;
     });
     // Each figure is one item; read them word by word so `2 turns` never matches `12 turns`.
@@ -303,17 +305,17 @@ async function runPreviewStep(step: PreviewStep, spec: StreamSpec, state: Conver
   }
   if (step.expectMinimap !== undefined) {
     const { bands, hollowTail, loadedPercent, ariaValueTextIncludes } = step.expectMinimap;
-    // The timeline pins once the trace scrolls past its header.
+    // The timeline shows once the trace scrolls.
     await scrollToEnd(mounted, at);
     const pinned = await waitFor(() => {
-      const found = mounted.container.querySelector<HTMLElement>(`[data-preview-session] ${Timeline.Pinned}`);
-      if (found === null) throw new Error(`${at}: the viewer pinned no timeline header`);
+      const found = mounted.container.querySelector(`[data-preview-session] ${Timeline.Minimap}`)?.closest<HTMLElement>(Timeline.Bar);
+      if (!found) throw new Error(`${at}: the viewer drew no timeline over the turns`);
       return found;
     });
     await waitFor(() => expect(pinned.querySelectorAll(Timeline.Band).length, `${at}: one minimap band per loaded turn`).toBe(bands));
     const sliders = [...pinned.querySelectorAll<HTMLElement>('[role="slider"]')];
     expect(sliders.length, `${at}: the pinned timeline is one slider`).toBe(1);
-    expect(sliders[0]!.matches(Timeline.Minimap), `${at}: the slider is the minimap mounted in the pinned header (class ${sliders[0]!.className})`).toBe(true);
+    expect(sliders[0]!.matches(Timeline.Minimap), `${at}: the slider is the minimap mounted in the bar over the turns (class ${sliders[0]!.className})`).toBe(true);
     // The slider steps between the drawn cards (stops), not the bars: a
     // wordless tool turn draws a bar but rides on the card before it.
     const stops = Number(/ of (\d+)/.exec(sliders[0]!.getAttribute('aria-valuetext') ?? '')?.[1] ?? Number.NaN);
@@ -337,7 +339,8 @@ async function runPreviewStep(step: PreviewStep, spec: StreamSpec, state: Conver
     if (ariaValueTextIncludes !== undefined) {
       expect(sliders[0]!.getAttribute('aria-valuetext') ?? '', `${at}: minimap aria-valuetext`).toContain(ariaValueTextIncludes);
     }
-    expect((pinned.textContent ?? '').trim(), `${at}: the pinned timeline carries no caption`).toBe('');
+    const beside = [...pinned.children].filter((element) => !element.matches(Timeline.Controls));
+    expect(beside.map((element) => element.textContent ?? '').join('').trim(), `${at}: the timeline carries no caption`).toBe('');
   }
   if (step.expectStateInPane !== undefined) {
     const text = step.expectStateInPane;

@@ -27,7 +27,7 @@
 #   clickTwice     activate a button twice in one turn of the event loop
 #   jump           move through the viewer to a held segment (its scrubber or jump control)
 #   expectHighlight the highlights tab names the last response with these words
-#   expectSessionMeta the viewer's session metadata: {reads: [whole items], lacks: [words
+#   expectSessionMeta the viewer's line of facts: {reads: [whole items], lacks: [words
 #                  no item may carry]}
 #   expectTurnLabels the turn number each drawn turn reads, by stream turn index:
 #                  {"<index>": "#<label>"}

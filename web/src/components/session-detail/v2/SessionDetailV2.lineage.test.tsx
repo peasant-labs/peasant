@@ -70,13 +70,14 @@ vi.mock('@/hooks/useTheme', () => ({
 vi.mock('@peasant-labs/fairtrade/graph', () => ({ TrajectoryGraph: () => null }));
 
 const payloads = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+const VIEWER = vi.hoisted(() => 'package-session-detail');
 
 vi.mock(import('@peasant-labs/fairtrade/ui'), async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
     TranscriptViewer: ((props: { streamPrelude?: unknown }) => (
-      <div data-testid="package-session-detail">{props.streamPrelude as React.ReactNode}</div>
+      <div data-testid={VIEWER}>{props.streamPrelude as React.ReactNode}</div>
     )) as unknown as typeof actual.TranscriptViewer,
     adaptTranscript: ((payload: Record<string, unknown>) => {
       payloads.push(payload);
@@ -139,7 +140,7 @@ describe('transcript prelude lineage', () => {
       } else {
         expect(screen.queryByText(/^teammate /)).not.toBeInTheDocument();
         // Nothing to say, so nothing stands above the first turn, not even an empty box.
-        expect(screen.getByTestId('package-session-detail')).toBeEmptyDOMElement();
+        expect(screen.getByTestId(VIEWER)).toBeEmptyDOMElement();
       }
 
       if (testCase.teammate && testCase.parentSessionId) {

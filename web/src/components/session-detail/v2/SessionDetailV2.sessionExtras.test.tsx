@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import YAML from 'yaml';
 import { parseTranscriptRouteQuery, type ProjectHash } from '@/lib/navigation/projectRoutes';
 import { loadNamedCases } from '@/test/namedCases';
-import { openGraphs, openList, tracePlace } from '@/test/transcriptPlaces';
+import { openGraphs, pullRequestEvidence, showWhereRecorded, tracePlace } from '@/test/transcriptPlaces';
 import { PublishProvider } from '@/contexts/PublishContext';
 import { SESSION_DETAIL_ACTIONS, SessionDetailV2 } from './SessionDetailV2';
 
@@ -189,7 +189,8 @@ function overviewOf(container: HTMLElement): HTMLElement {
   return overview;
 }
 
-const SOURCE_CASES = loadNamedCases<{ name: string; from: string }>('src/components/session-detail/v2/testdata/pull_request_source.yaml');
+const SOURCE_CASES_PATH = 'src/components/session-detail/v2/testdata/pull_request_source.yaml';
+const SOURCE_CASES = loadNamedCases<{ name: string; fromGraphs: boolean }>(SOURCE_CASES_PATH);
 const SOURCE_COMMAND = 'gh pr create --title canvas';
 
 describe('the place a pull request was recorded', () => {
@@ -202,13 +203,12 @@ describe('the place a pull request was recorded', () => {
       stubLocalApi();
 
       const view = render(<TestDetail />);
-      const door = await screen.findByRole('button', { name: 'not verified' });
-      if (entry.from === 'graphs') openGraphs();
-      else if (entry.from !== 'trace') openList(entry.from);
-      if (entry.from !== 'trace') expect(view.container.querySelector('.txn-stream')).toBeNull();
-
-      fireEvent.click(door);
-      fireEvent.click(screen.getByRole('menuitem', { name: 'show where it was recorded' }));
+      await waitFor(pullRequestEvidence);
+      if (entry.fromGraphs) {
+        openGraphs();
+        expect(view.container.querySelector('.txn-stream')).toBeNull();
+      }
+      showWhereRecorded();
 
       await waitFor(() => expect(view.container.querySelector('.txn-stream')).toBeInTheDocument());
       expect(tracePlace()).toHaveAttribute('aria-selected', 'true');
@@ -239,9 +239,9 @@ describe('SessionDetailV2 — session commits and detected pull requests', () =>
     expect(view.container.querySelector('.txn-checkpoint')?.textContent).toContain('9f3c1ad');
 
     await waitFor(() => expect(view.container.querySelector('.txn-prs')).toBeInTheDocument());
-    const link = screen.getByRole('link', { name: 'pull request storytold/photocraft#42' });
+    const link = screen.getByRole('link', { name: `pull request ${PULL_REQUEST.owner}/${PULL_REQUEST.repo}#${PULL_REQUEST.number}` });
     expect(link).toHaveAttribute('href', 'https://github.com/storytold/photocraft/pull/42');
-    expect(view.container.querySelector('.txn-prs')).toHaveTextContent('not verified');
+    expect(pullRequestEvidence()).toBeInTheDocument();
 
     openGraphs();
     expect(overviewOf(view.container)).toHaveTextContent('1 commit');

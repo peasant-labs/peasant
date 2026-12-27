@@ -10,7 +10,8 @@ const SESSION = 'sess-1';
 const TITLE = 'Fix the ledger rounding';
 
 interface NameCase { name: string; preview: string; sent: { title?: string } | null; shown: string }
-const nameCases = loadNamedCases<NameCase>('src/components/share/testdata/publish_job_names.yaml');
+const NAME_CASES_PATH = 'src/components/share/testdata/publish_job_names.yaml';
+const nameCases = loadNamedCases<NameCase>(NAME_CASES_PATH);
 
 /** The parts of the peasant server the list reads. A test moves it; the page only asks. */
 class Server {
@@ -103,7 +104,7 @@ describe('the list of running publishes', () => {
         await tick();
       }
       await press(toggle());
-      expect(within(row()).getByRole('link')).toHaveTextContent(new RegExp(`^${shown}$`));
+      expect(within(row()).getByText(shown)).toBeInTheDocument();
     });
   }
 

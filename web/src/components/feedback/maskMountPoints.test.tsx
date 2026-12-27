@@ -872,37 +872,6 @@ const RENDERERS: Record<string, MountRenderer> = {
             conversationTurns: 3,
             model: 'claude',
             shareStatus: 'new',
-            preview: c.expectedText,
-            locationLabel: 'workspace',
-            repositoryLocationId: 'loc-1',
-            branch: 'main',
-          },
-        ]}
-        selectedIds={new Set()}
-        onSelectionChange={() => {}}
-        onNext={() => {}}
-        onFooterActionsChange={() => {}}
-      />,
-    );
-    return screen.getByText(c.expectedText);
-  },
-
-  'share-session-picker-stored-title': async (c) => {
-    render(
-      <SessionPicker
-        sessions={[
-          {
-            id: 'share-sess-1',
-            provider: Harness.ClaudeCode,
-            projectName: 'alpha-project',
-            projectHash: ALPHA_HASH,
-            hostSlug: 'local',
-            startTime: '2026-08-12T00:00:00Z',
-            durationMins: 5,
-            totalTokens: 1200,
-            conversationTurns: 3,
-            model: 'claude',
-            shareStatus: 'new',
             title: c.expectedText,
             preview: '',
             locationLabel: 'workspace',
@@ -1057,30 +1026,6 @@ const RENDERERS: Record<string, MountRenderer> = {
   },
 
   'share-push-step-title': async (c) => {
-    render(
-      <PushStep
-        sessions={[{
-          id: 'push-sess-1',
-          provider: Harness.ClaudeCode,
-          projectName: 'alpha-project',
-          projectHash: ALPHA_HASH,
-          hostSlug: 'local',
-          startTime: '2026-08-12T00:00:00Z',
-          durationMins: 5,
-          totalTokens: 1200,
-          conversationTurns: 3,
-          model: 'claude',
-          shareStatus: 'new',
-          preview: c.expectedText,
-        }]}
-        selectedIds={new Set(['push-sess-1'])}
-        onFooterActionsChange={() => {}}
-      />,
-    );
-    return screen.getByText(c.expectedText);
-  },
-
-  'share-push-step-stored-title': async (c) => {
     render(
       <PushStep
         sessions={[{

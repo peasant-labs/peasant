@@ -2,6 +2,14 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { assertServedBuild } from '../visual/served-build.mjs';
+
+/** The line of facts under the title, in fairtrade's words: it exports no member for them. */
+const Facts = Object.freeze({
+  Line: 'about this session',
+  PullRequest: 'pull request example-org/example-repo#42',
+  Evidence: 'not verified',
+  Recorded: 'show where it was recorded',
+});
 const fixture = parse(readFileSync(new URL('./testdata/transcript-viewport.yaml', import.meta.url), 'utf8'));
 
 test('mounted long transcript stays bounded while its stream scrolls', async ({ page }, info) => {
@@ -71,10 +79,10 @@ test('recorded pull request opens its original command and result', async ({ pag
       url: source.result, source: { turnIndex: source.turnIndex, toolCallIndex: source.toolCallIndex, toolCallId: source.toolCallId } }],
   } }));
   await page.goto(`/projects/${fixture.project}/${fixture.session}/?scope=task&scopeVal=0`);
-  const facts = page.getByRole('group', { name: 'about this session' });
-  await expect(facts.getByRole('link', { name: 'pull request example-org/example-repo#42' })).toBeVisible();
-  await facts.getByRole('button', { name: 'not verified' }).click();
-  await page.getByRole('menuitem', { name: 'show where it was recorded' }).click();
+  const facts = page.getByRole('group', { name: Facts.Line });
+  await expect(facts.getByRole('link', { name: Facts.PullRequest })).toBeVisible();
+  await facts.getByRole('button', { name: Facts.Evidence }).click();
+  await page.getByRole('menuitem', { name: Facts.Recorded }).click();
   await expect.poll(() => new URL(page.url()).searchParams.has('scope')).toBe(false);
   const turn = page.locator(`#turn-${source.turnIndex}`);
   await expect(turn.getByRole('button', { name: `Bash ${source.command}` })).toHaveAttribute('aria-expanded', 'true');
