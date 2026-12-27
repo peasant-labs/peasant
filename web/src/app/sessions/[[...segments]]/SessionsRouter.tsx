@@ -103,10 +103,13 @@ export function SessionsRouter() {
   // it falls back to a SHORT hash — an unabbreviated 64-character hash as an
   // <h1> wraps across lines and reads as breakage, while the short form still
   // identifies the project well enough to act on.
+  const projectName = scoped[0]?.project ?? null;
+  const label = useMemo(
+    () => (projectName ? projectHeadings(all.map(recordedProject))(projectName) : (raw ? raw.slice(0, 8) : 'project')),
+    [all, projectName, raw],
+  );
   // No rows, no columns to choose.
   const empty = groupedScopeUnavailable ? scoped.length === 0 : totals !== null && totals.ordinarySessionTotal + totals.helperThreadTotal === 0;
-  const projectName = scoped[0]?.project ?? null;
-  const label = projectName ? projectHeadings(all.map(recordedProject))(projectName) : (raw ? raw.slice(0, 8) : 'project');
 
   if (!mounted || (!projectHash && !raw)) {
     return (
