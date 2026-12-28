@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -53,6 +54,9 @@ type transcriptPositionedCase struct {
 	OutlineLimit       int             `yaml:"outline_limit"`
 	LargeTurnBytes     int             `yaml:"large_turn_bytes"`
 	FoldedToolPattern  bool            `yaml:"folded_tool_pattern"`
+	// ReplyThinkingPattern seeds a reply whose thinking child is served as its
+	// own turn inside the entry span of the reply that owns the later tool call.
+	ReplyThinkingPattern bool `yaml:"reply_thinking_pattern"`
 }
 
 func TestTranscriptPositionedHTTP(t *testing.T) {
@@ -378,6 +382,50 @@ func TestTranscriptPositionedHTTP(t *testing.T) {
 					t.Fatalf("folded seg 0 rows = %d, want %d", len(seg.Rows), tc.TurnCount)
 				}
 
+			case "claude_reply_thinking_past_a_segment_cut_stays_in_its_own_segment":
+				var dir schema.PositionedDirectory
+				if err := json.Unmarshal(getJSON(segmentsPath+"?v=2&partition=main", http.StatusOK), &dir); err != nil {
+					t.Fatalf("unmarshal directory: %v", err)
+				}
+				// Without a cut between turn 1 and its thinking (turn 2) the case proves nothing.
+				cut := false
+				for i := 1; i < len(dir.Segments); i++ {
+					cut = cut || (*dir.Segments[i-1].LastTurn == 1 && *dir.Segments[i].FirstTurn == 2)
+				}
+				if !cut {
+					t.Fatalf("no segment ends at turn 1 with the next starting at turn 2: %+v", dir.Segments)
+				}
+				served := make([]int, 0, tc.TurnCount)
+				toolCalls := make(map[int]int)
+				for _, ref := range dir.Segments {
+					path, _ := schemaroute.LocalGetSessionTranscriptSegmentPath(string(sid), ref.Index)
+					var seg schema.PositionedSegment
+					if err := json.Unmarshal(getJSON(path+"?v=2&partition=main", http.StatusOK), &seg); err != nil {
+						t.Fatalf("unmarshal segment %d: %v", ref.Index, err)
+					}
+					if err := seg.Validate(); err != nil {
+						t.Fatalf("segment %d Validate: %v", ref.Index, err)
+					}
+					for _, row := range seg.Rows {
+						raw, err := json.Marshal(row.Turn)
+						if err != nil {
+							t.Fatalf("encode served turn: %v", err)
+						}
+						var turn schema.TurnDetail
+						if err := json.Unmarshal(raw, &turn); err != nil {
+							t.Fatalf("decode served turn: %v", err)
+						}
+						served = append(served, turn.Index)
+						toolCalls[turn.Index] = len(turn.ToolCalls)
+					}
+				}
+				if want := []int{0, 1, 2, 6}; !slices.Equal(served, want) {
+					t.Fatalf("served turns = %v, want %v, each once and in order", served, want)
+				}
+				if toolCalls[1] != 1 || toolCalls[2] != 0 {
+					t.Fatalf("tool calls by turn = %v, want the one call on the reply (turn 1)", toolCalls)
+				}
+
 			case "unknown_session_returns_404_across_all_progressive_endpoints":
 				unknownID := "00000000-0000-4000-8000-000000000000"
 				uSegs, _ := schemaroute.LocalGetSessionTranscriptSegmentsPath(unknownID)
@@ -681,6 +729,32 @@ VALUES(?, ?, ?, ?, ?, ?)`, string(sid), genID, partID, e.EntryIndex, string(e.So
 				ContentPreview: strPtr("Done."), RawByteLength: intPtr(5), EntryID: strPtr("entry-6"),
 				Depth: 0, SourceEntryRef: "ref-0-6", Provenance: &schema.ContentProvenance{Origin: schema.ContentOriginAgentOutput},
 			})
+		} else if tc.ReplyThinkingPattern {
+			large := strings.Repeat("x", tc.LargeTurnBytes)
+			agent := &schema.ContentProvenance{Origin: schema.ContentOriginAgentOutput}
+			submitted := &schema.ContentProvenance{Origin: schema.ContentOriginSubmittedInput}
+			for entryIndex, e := range []schema.SessionEntry{
+				{EntryType: schema.EntryTypeText, Role: schema.RoleUser, ContentPreview: strPtr("Check file"), EntryID: strPtr("entry-0"), Provenance: submitted},
+				{EntryType: schema.EntryTypeText, Role: schema.RoleAssistant, ContentPreview: &large, HasToolUse: true, EntryID: strPtr("entry-1"), Provenance: agent},
+				{EntryType: schema.EntryTypeThinking, Role: schema.RoleAssistant, ContentPreview: strPtr(strings.Repeat("y", tc.LargeTurnBytes)), Depth: 1, ParentIndex: intPtr(1), Provenance: agent},
+				{EntryType: schema.EntryTypeToolUse, Role: schema.RoleAssistant, HasToolUse: true, ToolKind: kindPtr(schema.ToolCallKindRead), ToolNamesCSV: strPtr("Read"), ToolCallID: strPtr("call-1"), ToolInput: strPtr(`{"file_path":"a.go"}`), Depth: 1, ParentIndex: intPtr(1), Provenance: agent},
+				{EntryType: schema.EntryTypeText, Role: schema.RoleUser, ContentPreview: strPtr(""), Provenance: submitted},
+				{EntryType: schema.EntryTypeToolResult, Role: schema.RoleUser, ToolCallID: strPtr("call-1"), ToolOutput: strPtr("file body"), Depth: 1, ParentIndex: intPtr(4), Provenance: submitted},
+				{EntryType: schema.EntryTypeText, Role: schema.RoleAssistant, ContentPreview: strPtr("Done."), EntryID: strPtr("entry-6"), Provenance: agent},
+			} {
+				e.SessionID, e.Harness = schema.SessionID(sid), schema.Harness(tc.Harness)
+				e.TimestampMs = int64Ptr(int64(1764000000000 + entryIndex*1000))
+				e.EntryIndex = entryIndex
+				e.SourceEntryRef = schema.SourceEntryRef(fmt.Sprintf("ref-0-%d", entryIndex))
+				size := 0
+				for _, text := range []*string{e.ContentPreview, e.ToolInput, e.ToolOutput} {
+					if text != nil {
+						size += len(*text)
+					}
+				}
+				e.RawByteLength = &size
+				insertEntry(0, e)
+			}
 		} else {
 			insertPart(0, tc.TurnCount)
 		}
