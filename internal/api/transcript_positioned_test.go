@@ -396,7 +396,7 @@ func TestTranscriptPositionedHTTP(t *testing.T) {
 					t.Fatalf("no segment ends at turn 1 with the next starting at turn 2: %+v", dir.Segments)
 				}
 				served := make([]int, 0, tc.TurnCount)
-				toolCalls := make(map[int]int)
+				results := make(map[int][]string)
 				for _, ref := range dir.Segments {
 					path, _ := schemaroute.LocalGetSessionTranscriptSegmentPath(string(sid), ref.Index)
 					var seg schema.PositionedSegment
@@ -416,14 +416,17 @@ func TestTranscriptPositionedHTTP(t *testing.T) {
 							t.Fatalf("decode served turn: %v", err)
 						}
 						served = append(served, turn.Index)
-						toolCalls[turn.Index] = len(turn.ToolCalls)
+						for _, call := range turn.ToolCalls {
+							results[turn.Index] = append(results[turn.Index], call.Result)
+						}
 					}
 				}
 				if want := []int{0, 1, 2, 6}; !slices.Equal(served, want) {
 					t.Fatalf("served turns = %v, want %v, each once and in order", served, want)
 				}
-				if toolCalls[1] != 1 || toolCalls[2] != 0 {
-					t.Fatalf("tool calls by turn = %v, want the one call on the reply (turn 1)", toolCalls)
+				// The result is stored after the thinking, so past the cut.
+				if len(results) != 1 || !slices.Equal(results[1], []string{"file body"}) {
+					t.Fatalf("tool results by turn = %v, want the one call on the reply (turn 1) with its result", results)
 				}
 
 			case "unknown_session_returns_404_across_all_progressive_endpoints":

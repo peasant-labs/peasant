@@ -352,6 +352,8 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 		// declared holds the recorded index of every turn the segment serves
 		// from this partition.
 		declared map[int]bool
+		// results holds the tool results stored outside their own turn's span.
+		results []int
 	}
 	var slices []partSlice
 	for _, mr := range segMetaRows {
@@ -371,7 +373,9 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 				last.lastEntry = mr.LastEntryIndex
 			}
 		}
-		slices[len(slices)-1].declared[mr.RecordedIndex] = true
+		last := &slices[len(slices)-1]
+		last.declared[mr.RecordedIndex] = true
+		last.results = append(last.results, mr.ResultIndexes...)
 	}
 
 	var hydratedTurns []ingest.Turn
@@ -380,6 +384,17 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 		if readErr != nil {
 			writeProgressiveStoreError(w, "hydrate positioned transcript segment", readErr)
 			return
+		}
+		for _, result := range sl.results {
+			if result >= sl.firstEntry && result <= sl.lastEntry {
+				continue // the span read has it
+			}
+			late, lateErr := ps.ReadSessionPartitionEntries(r.Context(), id, sl.partitionID, result, result)
+			if lateErr != nil {
+				writeProgressiveStoreError(w, "hydrate positioned transcript segment tool result", lateErr)
+				return
+			}
+			entries = append(entries, late...)
 		}
 		var folded []ingest.Turn
 		if s.segments != nil {
