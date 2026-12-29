@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.47.1] - 2026-12-29
+
+- name a session the same in search as on home (#1569)
+
 ## [0.47.0] - 2026-12-27
 
 - leave the outcome estimate off the peasant tui screens (#1565)
