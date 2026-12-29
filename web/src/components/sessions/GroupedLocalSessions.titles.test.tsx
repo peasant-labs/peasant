@@ -11,7 +11,7 @@ import { GroupedSessionsSection } from './GroupedSessionsSection';
 // The grouped row title comes from the bounded page's stored `title`, not from
 // the retired full sessions channel. Each case mounts one row through the
 // shared-table adapter and asserts the rendered title, including the preview
-// and short-id fallbacks and the search variant that omits the stored title.
+// and short-id fallbacks.
 
 const caseFields = ['name', 'sessionId', 'title', 'preview', 'expectedTitle'] as const;
 

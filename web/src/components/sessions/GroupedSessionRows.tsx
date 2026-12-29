@@ -14,11 +14,6 @@ import { sessionName } from '@/lib/sessionName';
 import { helperMemberPageWindow } from '@/lib/sessions/helperGroups';
 import { HelperThreadWord } from '@/lib/sessions/helperThreadWords';
 
-/** A session's title in words, for a place without a row: the stored title, else its first message, else the short id. */
-export function groupedRowTitle(row: LocalSessionRow): string {
-  return row.title?.trim() || row.session.preview?.trim() || row.session.id.slice(0, 8);
-}
-
 export const HelperThreadsLabels = Object.freeze({
   Expired: `the list changed since it was read. refresh it to see these ${HelperThreadWord.Many}.`,
   Refresh: 'refresh list',

@@ -304,7 +304,7 @@ function HomeView() {
     </div>}
     <div className="home-board">
       <div className="home-toolbar" data-home-toolbar="true">
-        {sessionsView && <SearchField label="search your sessions" placeholder="search titles, prompts, tool output" value={queryInput} onChange={setQueryInput} onClear={() => { setQueryInput(''); commit({ query: '' }, 'replace'); }} />}
+        {sessionsView && <SearchField label="search your sessions" placeholder="search messages and tool output" value={queryInput} onChange={setQueryInput} onClear={() => { setQueryInput(''); commit({ query: '' }, 'replace'); }} />}
         {listSearch && <SearchField key={view.browse.wire} label={listSearch} placeholder={listSearch} value={listText} onChange={(text) => setListQuery({ browse: view.browse, text })} />}
         {view.browse === BrowseView.Grouped && <SessionTotalsLine totals={totals} />}
         <div className="home-toolbar-menus">

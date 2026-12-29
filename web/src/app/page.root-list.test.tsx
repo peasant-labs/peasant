@@ -784,6 +784,7 @@ describe('root page list reads', () => {
           transcript: {
             session: makeSession({ id: 's-pub', project: 'beta-project', projectHash: BETA_HASH }),
             matches: [{ entryIndex: 3, project: 'beta-project', projectHash: BETA_HASH, role: 'user', score: 1, sessionId: 's-pub', snippet: 'the ingest test flakes on CI' }],
+            title: 'Find out why CI is slow',
           },
           helperGroups: [],
         },
@@ -803,6 +804,7 @@ describe('root page list reads', () => {
 
     const section = await screen.findByRole('region', { name: GroupedSessionsLabels.Found });
     expect(await within(section).findByText('the ingest test flakes on CI')).toBeInTheDocument();
+    expect(within(section).getByText(search.items[0].transcript.title)).toBeInTheDocument();
     expect(within(section).getByText('you:', { exact: false })).toBeInTheDocument();
     await waitFor(() => expect(section.querySelector('.pub-state-text')?.textContent).toBe('published'));
     expect(screen.queryByRole('region', { name: 'sessions' })).not.toBeInTheDocument();
