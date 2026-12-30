@@ -471,12 +471,12 @@ cases:
 # stored first, while its parent is absent: its FK cache stays NULL, and only
 # its durable publication snapshot names the parent. It already carries the
 # unknown verdict at the current rule version. The first harvest discovers the
-# parent only; the reverse heal sets the child's cache and re-queues its origin
-# in the same statement, so after that harvest the child is linked and still
-# unknown at version 0. The second harvest's resolve pass judges the linked
-# child and settles it agent at the rule version. The parent itself is first
-# written by the first harvest, so the resolve pass, which judges only rows an
-# earlier run stored, settles it on the second.
+# parent only; the reverse heal sets the child's cache, stores that an agent
+# started it, and re-queues its origin in the same statement, so after that
+# harvest the child is linked and agent at version 0. The second harvest's
+# resolve pass judges the linked child and settles it agent at the rule version.
+# The parent itself is first written by the first harvest, so the resolve pass,
+# which judges only rows an earlier run stored, settles it on the second.
   - name: stored-child-heals-then-reclassifies-agent-over-two-harvests
     runs:
       - discovered:
@@ -485,7 +485,7 @@ cases:
           bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
         expectOrigin:
           bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb:
-            verdict: unknown
+            verdict: agent
             version: 0
           aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:
             verdict: unknown
@@ -556,7 +556,7 @@ cases:
           bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
         expectOrigin:
           22222222-2222-4222-8222-222222222222: {verdict: unknown, version: 3}
-          bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb: {verdict: unknown, version: 0}
+          bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb: {verdict: agent, version: 0}
       - discovered: []
         expectWarning:
           excludes:
