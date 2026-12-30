@@ -291,7 +291,7 @@ func TestVillageHooks_StatusReportsWhatRunsAndHowToRemoveIt(t *testing.T) {
 		t.Fatalf("status: %v (out=%s)", err, out)
 	}
 	for _, want := range []string{
-		"runs: " + githooks.RepositoryCommand(repo, githooks.Binding{}),
+		"runs: " + githooks.RepositoryCommand(repo, githooks.Binding{StartedSince: hookStart(t, repo, githooks.EventPostCommit)}),
 		"uninstall: " + githooks.UninstallCommand(githooks.EventPostCommit, repo),
 		"Git runs the Peasant-generated post-commit hook",
 		// The absent slot must say how to get one, not stay silent.

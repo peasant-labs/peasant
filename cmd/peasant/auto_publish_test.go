@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	regexp "github.com/wasilibs/go-re2"
 	"gopkg.in/yaml.v3"
 
 	"github.com/peasant-labs/peasant/internal/auth"
@@ -106,15 +107,16 @@ func assertRuleActionRecordedEvidence(t *testing.T, w *autoPublishWorld, selecte
 }
 
 var autoPublishExtraIDs = map[autopublishtest.SessionRole]string{
-	"clone":             "abcd1234-abcd-4bcd-8bcd-abcdef120000",
-	"gone":              "abcd1234-abcd-4bcd-8bcd-abcdef120010",
-	"linked":            "abcd1234-abcd-4bcd-8bcd-abcdef120020",
-	"unrelated":         "abcd1234-abcd-4bcd-8bcd-abcdef120030",
-	"gone-subfolder":    "abcd1234-abcd-4bcd-8bcd-abcdef120040",
-	"empty-alpha":       "abcd1234-abcd-4bcd-8bcd-abcdef120050",
-	"empty-beta":        "abcd1234-abcd-4bcd-8bcd-abcdef120051",
-	"gone-shared-alpha": "abcd1234-abcd-4bcd-8bcd-abcdef120052",
-	"gone-shared-beta":  "abcd1234-abcd-4bcd-8bcd-abcdef120053",
+	"clone":                      "abcd1234-abcd-4bcd-8bcd-abcdef120000",
+	"gone":                       "abcd1234-abcd-4bcd-8bcd-abcdef120010",
+	"linked":                     "abcd1234-abcd-4bcd-8bcd-abcdef120020",
+	"unrelated":                  "abcd1234-abcd-4bcd-8bcd-abcdef120030",
+	autopublishtest.SessionLater: "abcd1234-abcd-4bcd-8bcd-abcdef120060",
+	"gone-subfolder":             "abcd1234-abcd-4bcd-8bcd-abcdef120040",
+	"empty-alpha":                "abcd1234-abcd-4bcd-8bcd-abcdef120050",
+	"empty-beta":                 "abcd1234-abcd-4bcd-8bcd-abcdef120051",
+	"gone-shared-alpha":          "abcd1234-abcd-4bcd-8bcd-abcdef120052",
+	"gone-shared-beta":           "abcd1234-abcd-4bcd-8bcd-abcdef120053",
 }
 
 // autoPublishLaterIDs are the sessions a later publication publishes, in order.
@@ -131,6 +133,10 @@ const (
 	autoPublishAlphaRemote = "https://github.com/acme/alpha.git"
 	autoPublishBetaRemote  = "https://github.com/acme/beta.git"
 )
+
+// autoPublishStartMs is when the world's session starts, and every extra one
+// that names no other start: 2023-11-14T22:13:20Z.
+const autoPublishStartMs = 1700000000000
 
 // autoPublishExtraStartMs is the newest start time of an extra session. A case
 // lists its sessions newest first, so the first role of the list is the first
@@ -178,7 +184,11 @@ func newAutoPublishWorld(t *testing.T, fixture autopublishtest.Fixture, c autopu
 	w.village = testutil.NewCollectiveVillage(t, collectives...)
 	writeTestCredentialsFor(t, w.dir, w.village.URL())
 
-	w.seed(t, autoPublishSessionID, w.repo)
+	if c.UnknownStart {
+		w.seedAt(t, autoPublishSessionID, w.repo, autoPublishStartMs, autoPublishStartMs)
+	} else {
+		w.seed(t, autoPublishSessionID, w.repo)
+	}
 	for order, role := range c.Sessions {
 		w.seedExtra(t, role, order)
 	}
@@ -218,6 +228,8 @@ func (w *autoPublishWorld) seedExtra(t *testing.T, role autopublishtest.SessionR
 	case "unrelated":
 		hooksGit(t, w.fresh, "", "remote", "set-url", "origin", "https://github.com/other/notes.git")
 		w.seed(t, autoPublishExtraIDs[role], w.fresh)
+	case autopublishtest.SessionLater:
+		w.seedAt(t, autoPublishExtraIDs[role], w.repo, autoPublishStartMs+60000, autoPublishStartMs+120000)
 	case "clone":
 		w.seed(t, autoPublishExtraIDs[role], w.fresh)
 	case "gone":
@@ -284,6 +296,12 @@ func (w *autoPublishWorld) seedRecorded(t *testing.T, sessionID, dir, remote str
 // scoped to dir derives.
 func (w *autoPublishWorld) seed(t *testing.T, sessionID, dir string) {
 	t.Helper()
+	w.seedAt(t, sessionID, dir, autoPublishStartMs, autoPublishStartMs+60000)
+}
+
+// seedAt is seed for a session that starts and ends at the given times.
+func (w *autoPublishWorld) seedAt(t *testing.T, sessionID, dir string, startMs, endMs int64) {
+	t.Helper()
 	db := w.openStore(t)
 	defer db.Close()
 	hash, _, err := ingest.DeriveProjectIdentifiersWithGit(t.Context(), db.InstallationSalt(), &ingest.ExecGitResolver{}, "", dir)
@@ -294,7 +312,8 @@ func (w *autoPublishWorld) seed(t *testing.T, sessionID, dir string) {
 	if w.remote {
 		remote, _ = (&ingest.ExecGitResolver{}).RemoteURL(t.Context(), dir)
 	}
-	entry := makeCmdStoreEntry(t, sessionID, "github.com-acme-tools", remote, "main", 1700000000000, dir)
+	entry := makeCmdStoreEntry(t, sessionID, "github.com-acme-tools", remote, "main", startMs, dir)
+	entry.Metadata.Timestamp.End = endMs
 	entry.Metadata.Project.Hash = hash
 	testutil.SeedReadyPublication(t, db, entry.Metadata, nil)
 	w.sessions = append(w.sessions, sessionID)
@@ -337,6 +356,27 @@ func (w *autoPublishWorld) writeRules(t *testing.T, c autopublishtest.Case) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(w.rulesPath(), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// startedSince is the start a plain hook's upload command carries.
+var startedSince = regexp.MustCompile(githooks.StartedSinceFlag + ` \S+ `)
+
+// installHookWithoutStart installs the plain pre-push hook and takes the start
+// out of its command.
+func (w *autoPublishWorld) installHookWithoutStart(t *testing.T) {
+	t.Helper()
+	if stdout, stderr, err := w.run(t, BuildVillageCommand(), "hooks", "install", "--event", "pre-push", "--dir", w.repo); err != nil {
+		t.Fatalf("hooks install: %v\n%s%s", err, stdout, stderr)
+	}
+	installed := w.managedPrePush(t, w.repo)
+	without := startedSince.ReplaceAll(installed, nil)
+	if bytes.Equal(installed, without) {
+		t.Fatalf("the installed hook names no start:\n%s", installed)
+	}
+	// ast-grep-ignore: no-unsafe-executable-write -- not executed: the upload it runs is run by the test.
+	if err := os.WriteFile(filepath.Join(w.repo, ".git", "hooks", "pre-push"), without, 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -451,6 +491,14 @@ func TestAutoPublishPush(t *testing.T) {
 				w.village.SetPublic(autoPublishSessionID, c.VillagePublic)
 			}
 			w.writeRules(t, c)
+			if c.RulesLocked {
+				if err := os.Mkdir(w.rulesPath()+".lock", 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.HookWithoutStart {
+				w.installHookWithoutStart(t)
+			}
 			w.village.FailTranscriptRead(c.FailTranscriptRead)
 			w.village.FailShareRead(c.FailShareRead)
 			for _, alias := range c.FailShare {
@@ -524,6 +572,13 @@ func TestAutoPublishPush(t *testing.T) {
 			}
 			for _, role := range c.Sessions {
 				assertAudience(t, "the "+string(role)+" session's", w.audience(autoPublishExtraIDs[role]), c.Expect.Others[role])
+			}
+			if c.HookWithoutStart {
+				// The hook's own run gives it a start; a push by hand does not.
+				ranAsHook := slices.Contains(c.Flags, "--timeout")
+				if hook := w.managedPrePush(t, w.repo); startedSince.Match(hook) != ranAsHook {
+					t.Errorf("the hook names a start = %t, want %t:\n%s", !ranAsHook, ranAsHook, hook)
+				}
 			}
 			if c.Expect.AttemptContains != "" {
 				assertLatestAttempt(t, w, autoPublishSessionID, c.Expect.AttemptContains)

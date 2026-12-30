@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/peasant-labs/peasant/internal/auth"
@@ -295,19 +296,34 @@ func (r *syncHomePageReader) autoRootPage(ctx context.Context, page, perPage int
 	if err != nil {
 		return nil, 0, 0, page, err
 	}
-	auto := r.publishing.autoPublicationChecker(ctx)
+	all, err := r.db.AllPushableSessionIDs(ctx, store.SyncWindowFilter{ProjectHash: filter.ProjectHash, Publication: schema.LocalSyncPublicationAll})
+	if err != nil {
+		return nil, 0, 0, page, err
+	}
+	asked := append(slices.Clone(roots), all...)
+	starts, err := r.publishing.store.SessionStarts(ctx, asked)
+	if err != nil {
+		return nil, 0, 0, page, err
+	}
+	receipts := map[string]store.PublicationRecord{}
+	if r.account != nil {
+		if receipts, err = r.publishing.store.SessionPublications(ctx, r.account.VillageURL, r.account.UserID, asked); err != nil {
+			return nil, 0, 0, page, err
+		}
+	}
+	checker := r.publishing.autoPublicationChecker(ctx)
+	auto := func(id string) bool {
+		_, published := receipts[id]
+		return checker(cohort.rows[id].Identity.GitWorktree, starts[id], published)
+	}
 	filtered := make([]string, 0, len(roots))
 	for _, id := range roots {
 		if err := ctx.Err(); err != nil {
 			return nil, 0, 0, page, err
 		}
-		if rootsMembership[id] && auto(cohort.rows[id].Identity.GitWorktree) {
+		if rootsMembership[id] && auto(id) {
 			filtered = append(filtered, id)
 		}
-	}
-	all, err := r.db.AllPushableSessionIDs(ctx, store.SyncWindowFilter{ProjectHash: filter.ProjectHash, Publication: schema.LocalSyncPublicationAll})
-	if err != nil {
-		return nil, 0, 0, page, err
 	}
 	allMembership, err := r.selectionMembership(ctx, cohort, all)
 	if err != nil {
@@ -318,7 +334,7 @@ func (r *syncHomePageReader) autoRootPage(ctx context.Context, page, perPage int
 		if err := ctx.Err(); err != nil {
 			return nil, 0, 0, page, err
 		}
-		if allMembership[id] && auto(cohort.rows[id].Identity.GitWorktree) {
+		if allMembership[id] && auto(id) {
 			sessions++
 		}
 	}

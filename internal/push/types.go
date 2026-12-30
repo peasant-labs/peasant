@@ -65,6 +65,10 @@ type PipelineConfig struct {
 	// sessions they matched before the run, so a session the run would
 	// otherwise pick up later, or one a rule holds back, is not sent.
 	PinnedSessionIDs map[string]bool
+	// StartedBefore counts the sessions a hook's run leaves out of
+	// PinnedSessionIDs because they started before automatic publishing did, or
+	// at an unknown time. A run that sends nothing says so.
+	StartedBefore int
 	// UpdateHold, when set, is asked before the content of a session this
 	// account published to the Village before is sent again, and only then: a
 	// session the Village already holds unchanged is skipped before it is

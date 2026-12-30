@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/peasant-labs/peasant/internal/autopublish"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -867,7 +868,8 @@ func TestSyncHomeListsEveryPushableSessionRegardlessOfSelection(t *testing.T) {
 				runGit(t, paths[source.Sessions[3].Worktree], "init", "-b", "main")
 				topology = ingest.NewGitRepositoryIdentityResolver()
 			}
-			base := startDiscoveryHTTPServer(t, ServerConfig{Store: db, Config: cfg, Provider: NewStoreDataProvider(db, sessionvisibility.New(cfg.Selection)), ConfigHome: t.TempDir(), RepositoryIdentityResolver: topology})
+			configHome := t.TempDir()
+			base := startDiscoveryHTTPServer(t, ServerConfig{Store: db, Config: cfg, Provider: NewStoreDataProvider(db, sessionvisibility.New(cfg.Selection)), ConfigHome: configHome, RepositoryIdentityResolver: topology})
 			world := &publishingWorld{db: db, baseURL: base}
 			if tc.InstalledBinding {
 				var saved schema.AutoPublishRule
@@ -879,6 +881,7 @@ func TestSyncHomeListsEveryPushableSessionRegardlessOfSelection(t *testing.T) {
 				if installed.Hooks[0].Status != schema.AutoPublishHookInstalled {
 					t.Fatalf("binding hook not installed: %+v", installed)
 				}
+				startRules(t, autopublish.Path(defaults.ResolveConfigDirPathWith(configHome)))
 			}
 			var p schema.LocalSyncSessionPage
 			world.decode(t, http.MethodGet, defaults.RouteSyncSessions.String()+"?view=home", &p)

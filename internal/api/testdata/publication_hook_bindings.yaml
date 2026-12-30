@@ -1,4 +1,11 @@
+# Every session of the world starts at 2023-11-14T22:13:20Z. The rules and the
+# hook start before it, or after it with startsLater. expect is what the lists
+# say of the session, not published yet; expectUpdate is what they would say of
+# it once this account published it, and is expect when absent.
 requiredNames:
+  - a-session-that-began-before-the-rule-is-not-automatic
+  - a-session-that-began-before-a-terminal-hook-is-not-automatic
+  - a-terminal-hook-with-no-start-is-not-automatic
   - a nonexecutable guarded hook is dormant
   - a moved guarded repository is dormant
   - a resumed guarded binding publishes again
@@ -12,6 +19,21 @@ requiredNames:
   - guarded-push-keeps-an-overlapping-push-binding
   - guarded-push-stops-with-only-a-commit-binding
 cases:
+  - name: a-session-that-began-before-the-rule-is-not-automatic
+    guarded: true
+    events: [pre-push]
+    startsLater: true
+    expect: false
+    expectUpdate: true
+  - name: a-session-that-began-before-a-terminal-hook-is-not-automatic
+    startsLater: true
+    expect: false
+    expectUpdate: true
+  - name: a-terminal-hook-with-no-start-is-not-automatic
+    manual: true
+    noStart: true
+    expect: false
+    expectUpdate: true
   - name: a nonexecutable guarded hook is dormant
     guarded: true
     events: [pre-push]

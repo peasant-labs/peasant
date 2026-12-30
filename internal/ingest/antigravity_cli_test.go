@@ -71,6 +71,11 @@ type antigravityCLICase struct {
 	WantModel                  string                         `yaml:"wantModel"`
 	WantWarningLocation        string                         `yaml:"wantWarningLocation"`
 	WantTimestampEndMs         *int64                         `yaml:"wantTimestampEndMs"`
+	// DBUnreadableAfterDiscovery makes the summaries database fail to open
+	// after discovery, for the metadata read. WantUnknownStart wants the start to be
+	// the end, the form of a start that is not known.
+	DBUnreadableAfterDiscovery bool `yaml:"dbUnreadableAfterDiscovery"`
+	WantUnknownStart           bool `yaml:"wantUnknownStart"`
 }
 
 func TestAntigravityCLIAdapterCases(t *testing.T) {
@@ -169,7 +174,17 @@ func TestAntigravityCLIAdapterCases(t *testing.T) {
 			}
 
 			git := &checkoutCountingGit{StubGitResolver: testutil.DefaultGitResolver()}
-			adapter := ingest.NewAntigravityCLIAdapter(&ingest.OSFileSystem{}, git, salt.Salt{})
+			discovered := false
+			var options []ingest.AntigravityCLIAdapterOption
+			if tc.DBUnreadableAfterDiscovery {
+				options = append(options, ingest.WithAntigravityCLISummariesOpener(func(ctx context.Context, dbPath string) (*antigravitydb.Reader, error) {
+					if discovered {
+						return nil, errors.New("synthetic open failure")
+					}
+					return antigravitydb.OpenReader(ctx, dbPath, time.Second)
+				}))
+			}
+			adapter := ingest.NewAntigravityCLIAdapter(&ingest.OSFileSystem{}, git, salt.Salt{}, options...)
 			if _, ok := any(adapter).(ingest.TranscriptMetadataExtractor); ok {
 				t.Fatal("AntigravityCLIAdapter must NOT implement TranscriptMetadataExtractor")
 			}
@@ -217,6 +232,7 @@ func TestAntigravityCLIAdapterCases(t *testing.T) {
 				t.Errorf("session.ProjectName = %q, want %q", first.ProjectName, tc.WantProjectName)
 			}
 
+			discovered = true
 			meta, err := adapter.ExtractMetadata(ctx, first)
 			if err != nil {
 				t.Fatalf("ExtractMetadata: %v", err)
@@ -238,6 +254,12 @@ func TestAntigravityCLIAdapterCases(t *testing.T) {
 			}
 			if tc.WantTimestampEndMs != nil && meta.Timestamp.End != *tc.WantTimestampEndMs {
 				t.Errorf("meta.Timestamp.End = %d, want %d", meta.Timestamp.End, *tc.WantTimestampEndMs)
+			}
+			if tc.WantUnknownStart && (meta.Timestamp.Start == 0 || meta.Timestamp.Start != meta.Timestamp.End) {
+				t.Errorf("meta.Timestamp = %d to %d, want the start to be the end", meta.Timestamp.Start, meta.Timestamp.End)
+			}
+			if tc.DBUnreadableAfterDiscovery && !slices.ContainsFunc(meta.Diagnostics.Warnings, func(w ingest.DiagnosticEntry) bool { return w.ErrorType == "sqlite_read_warning" }) {
+				t.Errorf("the metadata read did not report the failed database: warnings=%+v", meta.Diagnostics.Warnings)
 			}
 			if tc.WantWarningLocation != "" {
 				matched := false

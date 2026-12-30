@@ -82,6 +82,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 		nonInteractiveFlag     bool
 		requireAutoPublishRule bool
 		autoPublishEvent       string
+		startedSince           string
 		lastGood               bool
 		yesFlag                bool
 		annotationIDs          []string
@@ -117,13 +118,15 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 			"this push sends (matched against the repository the session was recorded in), the push\n" +
 			"publishes collectives-only: private, with no license, and each bound transcript it sent\n" +
 			"is shared with its rule's collectives. --visibility and --license are then refused. A\n" +
-			"session a paused rule covers, or whose transcript is already public, is not published.\n\n" +
+			"session a paused rule covers, or whose transcript is already public, is not published.\n" +
+			"An installed hook sends only the sessions you start after automatic publishing was turned\n" +
+			"on, and updates to the ones you already published. A push you run yourself has no such limit.\n\n" +
 			"Last-good — a session may keep a newer incomplete attempt beside its last-good full\n" +
 			"generation. Such a session is refused by default: the incomplete attempt is never\n" +
 			"published as the session, and readiness stays not-ready so stale content is never sent\n" +
 			"automatically. --last-good publishes the last-good full transcript instead, as an\n" +
-			"explicit hand-run choice; it is refused together with --auto-publish-event and\n" +
-			"--require-auto-publish-rule, and no generated hook file carries it.\n\n" +
+			"explicit hand-run choice; it is refused together with --auto-publish-event,\n" +
+			"--require-auto-publish-rule and --started-since, and no generated hook file carries it.\n\n" +
 			"Named sessions — --session and --sessions-from push only the sessions they name, with the\n" +
 			"subagent sessions of each named main session, nested ones included (--without-subagents\n" +
 			"leaves the whole tree out). Every\n" +
@@ -167,8 +170,8 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 			// second half of the same guarantee. Checked before any local work,
 			// so a bad combination is reported at once rather than after a run
 			// that can exhaust the command's --timeout budget.
-			if lastGood && (autoPublishEvent != "" || requireAutoPublishRule) {
-				return &pushNothingAttemptedError{cause: errors.New("village push: --last-good cannot be combined with --auto-publish-event or --require-auto-publish-rule; the hook flags exist so a managed hook publishes automatically, and an automatic publication must never send the last-good transcript in place of a newer incomplete attempt; nothing was uploaded; drop --last-good, or publish the last-good by hand without the hook flags")}
+			if lastGood && (autoPublishEvent != "" || requireAutoPublishRule || startedSince != "") {
+				return &pushNothingAttemptedError{cause: errors.New("village push: --last-good cannot be combined with --auto-publish-event, --require-auto-publish-rule or --started-since; the hook flags exist so a managed hook publishes automatically, and an automatic publication must never send the last-good transcript in place of a newer incomplete attempt; nothing was uploaded; drop --last-good, or publish the last-good by hand without the hook flags")}
 			}
 
 			ctx := cmd.Context()
@@ -566,6 +569,10 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				if event != "" && (!requireAutoPublishRule || !event.IsValid()) {
 					return fmt.Errorf("village push: --auto-publish-event requires --require-auto-publish-rule and a supported hook event; nothing was uploaded")
 				}
+				hook, hookErr := uploadHook(ctx, cmd, runCfg.Repository, requireAutoPublishRule, event, startedSince)
+				if hookErr != nil {
+					return hookErr
+				}
 
 				// Run the push wizard for interactive confirmation.
 				// Skipped for --dry-run, --json, non-TTY, --non-interactive/--yes,
@@ -589,7 +596,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					audience := func(sessionIDs []string) (push.Audience, error) {
 						picked := runCfg
 						picked.FilterSessionIDs = sessionIDs
-						plan, err := planAutoPublish(ctx, cmd, db, cfg, picked, requireAutoPublishRule, event)
+						plan, err := planAutoPublish(ctx, cmd, db, cfg, picked, creds, hook)
 						if err != nil {
 							return push.Audience{}, err
 						}
@@ -673,11 +680,12 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					}
 				} else {
 					var planErr error
-					autoPublish, planErr = planAutoPublish(ctx, cmd, db, cfg, runCfg, requireAutoPublishRule, event)
+					autoPublish, planErr = planAutoPublish(ctx, cmd, db, cfg, runCfg, creds, hook)
 					if planErr != nil {
 						return planErr
 					}
 					runCfg.PinnedSessionIDs = autoPublish.pinned
+					runCfg.StartedBefore = autoPublish.startedBefore
 				}
 				if autoPublish.publicHeld == nil {
 					autoPublish.publicHeld = &sync.Map{}
@@ -689,8 +697,8 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						}
 					}
 					cfg, runCfg = push.CollectiveAudience(cfg, runCfg)
-					reportAutoPublishPlan(cmd.ErrOrStderr(), level == outputQuiet, autoPublish)
 				}
+				reportAutoPublishPlan(cmd.ErrOrStderr(), level == outputQuiet, autoPublish)
 
 				if redactionPolicy.Raised() {
 					fmt.Fprintln(cmd.ErrOrStderr(),
@@ -1154,7 +1162,8 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 	cmd.Flags().BoolVar(&quiet, "quiet", false, "Suppress the summary and redaction report; print only errors, a waiting prompt request, and a final result line")
 	cmd.Flags().StringVar(&autoPublishEvent, "auto-publish-event", "", "Require consent for this hook event (post-commit or pre-push)")
 	cmd.Flags().BoolVar(&requireAutoPublishRule, "require-auto-publish-rule", false, "Publish only sessions currently bound by an active auto-publish rule (used by rule-installed hooks)")
-	cmd.Flags().BoolVar(&lastGood, "last-good", false, "Publish the last-good full transcript when a newer incomplete attempt is kept beside it. A hand-run choice: it skips the push wizard (the wizard previews the newer attempt, while this flag publishes the last-good authority) and does not imply --non-interactive, so the public-consent prompt still applies. It is refused together with --auto-publish-event/--require-auto-publish-rule and is never written into a hook file, so an automatic publication never sends stale last-good content. The store resolves the last-good authority server-side, so no session or generation identifier is accepted")
+	cmd.Flags().StringVar(&startedSince, startedSinceFlag, "", "Publish only sessions started after this time (RFC 3339), and updates to the ones already published (used by installed hooks). Needs --repository and --non-interactive")
+	cmd.Flags().BoolVar(&lastGood, "last-good", false, "Publish the last-good full transcript when a newer incomplete attempt is kept beside it. A hand-run choice: it skips the push wizard (the wizard previews the newer attempt, while this flag publishes the last-good authority) and does not imply --non-interactive, so the public-consent prompt still applies. It is refused together with --auto-publish-event/--require-auto-publish-rule/--started-since and is never written into a hook file, so an automatic publication never sends stale last-good content. The store resolves the last-good authority server-side, so no session or generation identifier is accepted")
 	cmd.Flags().BoolVar(&nonInteractiveFlag, "non-interactive", false, "Run without the interactive wizard or public-consent prompt (for CI/scripts)")
 	// Generated git hooks run this command with --non-interactive; the
 	// store upgrade check treats that run as a hook.

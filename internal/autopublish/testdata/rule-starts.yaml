@@ -1,0 +1,150 @@
+# When each rule in hooks.yaml started to publish.
+#
+# file is hooks.yaml as it is on disk. save, when set, is a rule saved over it
+# the way the settings route and `peasant village auto` do; without it the file
+# is only read; once saves it the way the publish popup does. want names each rule afterwards, in order, and its start: "kept"
+# is the start the file held, "now" is the time of the read or the save, and
+# "none" is no start. keeps are lines of the file that must stay as written.
+requiredNames:
+  - a-rule-without-a-start-gets-the-time-of-the-read
+  - only-the-rule-without-a-start-gets-one
+  - a-start-in-the-future-stays
+  - a-paused-rule-holds-no-start
+  - a-file-of-aliased-rules-gets-its-starts
+  - a-new-rule-starts-when-it-is-saved
+  - the-caller-cannot-choose-the-start
+  - changed-collectives-keep-the-start
+  - changed-events-keep-the-start
+  - a-changed-remote-starts-again
+  - a-changed-folder-starts-again
+  - a-changed-kind-starts-again
+  - the-same-remote-in-another-form-keeps-the-start
+  - pausing-drops-the-start
+  - resuming-starts-again
+  - the-same-rule-under-another-id-is-one-rule
+  - the-same-rule-saved-in-settings-is-a-second-rule
+  - a-rule-with-another-collective-is-a-second-rule
+cases:
+  - name: a-rule-without-a-start-gets-the-time-of-the-read
+    file: |
+      # my rules
+      version: 1
+      autoPublish:
+        - id: tools # the tools repository
+          kind: remote
+          match: github.com/acme/tools
+          events: [pre-push]
+          collectives: []
+    want: [{id: tools, start: now}]
+    keeps: ["# my rules", "id: tools # the tools repository", "events: [pre-push]"]
+
+  - name: only-the-rule-without-a-start-gets-one
+    file: |
+      version: 1
+      autoPublish:
+        - {id: tools, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [], since: 2026-01-31T09:00:00.25Z}
+        - {id: notes, kind: remote, match: github.com/acme/notes, events: [pre-push], collectives: []}
+    want: [{id: tools, start: kept}, {id: notes, start: now}]
+
+  - name: a-start-in-the-future-stays
+    file: |
+      version: 1
+      autoPublish:
+        - {id: tools, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [], since: 2999-01-01T00:00:00Z}
+    want: [{id: tools, start: kept}]
+
+  - name: a-paused-rule-holds-no-start
+    file: |
+      version: 1
+      autoPublish:
+        - {id: tools, kind: remote, match: github.com/acme/tools, events: [], collectives: [], since: 2026-01-31T09:00:00Z}
+    want: [{id: tools, start: none}]
+
+  - name: a-file-of-aliased-rules-gets-its-starts
+    file: |
+      version: 1
+      autoPublish:
+        - &tools
+          id: tools
+          kind: remote
+          match: github.com/acme/tools
+          events: [pre-push]
+          collectives: []
+        - {<<: *tools, id: notes, match: github.com/acme/notes}
+    want: [{id: tools, start: now}, {id: notes, start: now}]
+
+  - name: a-new-rule-starts-when-it-is-saved
+    file: ""
+    save: {id: tools, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: []}
+    want: [{id: tools, start: now}]
+
+  - name: the-caller-cannot-choose-the-start
+    file: ""
+    save: {id: tools, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [], since: 2020-01-01T00:00:00Z}
+    want: [{id: tools, start: now}]
+
+  - name: changed-collectives-keep-the-start
+    file: &tools |
+      version: 1
+      autoPublish:
+        - {id: tools, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [], since: 2026-01-31T09:00:00Z}
+    save: {id: tools, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [11111111-1111-4111-8111-111111111111]}
+    want: [{id: tools, start: kept}]
+
+  - name: changed-events-keep-the-start
+    file: *tools
+    save: {id: tools, kind: remote, match: github.com/acme/tools, events: [pre-push, post-commit], collectives: []}
+    want: [{id: tools, start: kept}]
+
+  - name: a-changed-remote-starts-again
+    file: *tools
+    save: {id: tools, kind: remote, match: github.com/acme/*, events: [pre-push], collectives: []}
+    want: [{id: tools, start: now}]
+
+  - name: a-changed-folder-starts-again
+    file: &folder |
+      version: 1
+      autoPublish:
+        - {id: tools, kind: folder, match: /work/tools, events: [pre-push], collectives: [], since: 2026-01-31T09:00:00Z}
+    save: {id: tools, kind: folder, match: /work/notes, events: [pre-push], collectives: []}
+    want: [{id: tools, start: now}]
+
+  - name: a-changed-kind-starts-again
+    file: *folder
+    save: {id: tools, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: []}
+    want: [{id: tools, start: now}]
+
+  - name: the-same-remote-in-another-form-keeps-the-start
+    file: *tools
+    save: {id: tools, kind: remote, match: "git@GitHub.com:Acme/tools.git", events: [pre-push], collectives: []}
+    want: [{id: tools, start: kept}]
+
+  - name: pausing-drops-the-start
+    file: *tools
+    save: {id: tools, kind: remote, match: github.com/acme/tools, events: [], collectives: []}
+    want: [{id: tools, start: none}]
+
+  - name: resuming-starts-again
+    file: |
+      version: 1
+      autoPublish:
+        - {id: tools, kind: remote, match: github.com/acme/tools, events: [], collectives: []}
+    save: {id: tools, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: []}
+    want: [{id: tools, start: now}]
+
+  - name: the-same-rule-under-another-id-is-one-rule
+    file: *tools
+    save: &again {id: again, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: []}
+    once: true
+    want: [{id: again, start: kept}]
+
+  - name: the-same-rule-saved-in-settings-is-a-second-rule
+    file: *tools
+    save: *again
+    want: [{id: tools, start: kept}, {id: again, start: now}]
+
+  - name: a-rule-with-another-collective-is-a-second-rule
+    file: *tools
+    save: {id: review, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [11111111-1111-4111-8111-111111111111]}
+    once: true
+    want: [{id: tools, start: kept}, {id: review, start: now}]

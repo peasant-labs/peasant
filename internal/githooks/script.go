@@ -230,16 +230,23 @@ func boundTokens(binding Binding) []clicommand.Token {
 // result line, so neither a failure nor a reviewer's request for the prompts
 // behind a pull request is hidden.
 //
+// --started-since is included unless a rule installed the hook: it names when the
+// hook was installed, and the upload sends only the sessions started after it. A
+// rule keeps its own start in hooks.yaml.
+//
 // --timeout is always included for the same reason: git must not be held up by a
 // village that stopped answering. See DefaultUploadBudget.
 func uploadTokens(root string, binding Binding) []clicommand.Token {
 	tokens := boundTokens(binding)
 	tokens = append(tokens,
 		clicommand.Bare("village"), clicommand.Bare("push"),
-		clicommand.Bare("--non-interactive"), clicommand.Bare("--quiet"),
-		clicommand.Bare("--timeout"), clicommand.Bare(binding.UploadBudget().String()))
+		clicommand.Bare("--non-interactive"), clicommand.Bare("--quiet"))
+	if !binding.RequireAutoPublishRule && !binding.StartedSince.IsZero() {
+		tokens = append(tokens, clicommand.Bare(StartedSinceFlag), clicommand.Bare(formatStart(binding.StartedSince)))
+	}
+	tokens = append(tokens, clicommand.Bare("--timeout"), clicommand.Bare(binding.UploadBudget().String()))
 	if binding.RequireAutoPublishRule {
-		tokens = append(tokens, clicommand.Bare("--require-auto-publish-rule"))
+		tokens = append(tokens, clicommand.Bare(requireRuleFlag))
 		if binding.AutoPublishEvent != "" {
 			tokens = append(tokens, clicommand.Bare("--auto-publish-event"), clicommand.Bare(binding.AutoPublishEvent.String()))
 		}
@@ -248,6 +255,42 @@ func uploadTokens(root string, binding Binding) []clicommand.Token {
 		tokens = append(tokens, clicommand.Bare("--repository"), clicommand.Quoted(root))
 	}
 	return tokens
+}
+
+const (
+	requireRuleFlag = "--require-auto-publish-rule"
+	// StartedSinceFlag limits an upload to the sessions started after its time.
+	StartedSinceFlag = "--started-since"
+	// uploadCommandHead opens every upload command a hook runs, and no command
+	// a hook only prints. TestStartHooks fails if uploadTokens drifts from it.
+	uploadCommandHead = "village push --non-interactive --quiet "
+)
+
+// formatStart is a start as the upload command carries it.
+func formatStart(at time.Time) string {
+	return at.UTC().Truncate(time.Millisecond).Format(time.RFC3339Nano)
+}
+
+// readUploadGuard records what limits the upload a hook file runs: a rule, or
+// the start its command names.
+func (s *Slot) readUploadGuard(content []byte) {
+	text := string(content)
+	s.RequireAutoPublishRule = strings.Contains(text, requireRuleFlag)
+	if s.RequireAutoPublishRule {
+		return
+	}
+	for {
+		_, after, found := strings.Cut(text, StartedSinceFlag+" ")
+		if !found {
+			return
+		}
+		value, rest, _ := strings.Cut(after, " ")
+		if at, err := time.Parse(time.RFC3339, value); err == nil {
+			s.StartedSince = at
+			return
+		}
+		text = rest
+	}
 }
 
 // CommandLine renders the exact upload command a hook runs, as a POSIX shell
@@ -551,8 +594,10 @@ func shellQuote(s string) string { return clicommand.ShellQuote(s) }
 const scriptTemplate = `#!/bin/sh
 # BEGIN GENERATED FROM peasant village hooks
 #
-# Peasant generated this file. It uploads this repository's recorded sessions to
-# your village, and does nothing else.
+# Peasant generated this file. It uploads this repository's sessions to your
+# village, and does nothing else. It sends the sessions you start after it was
+# turned on; one that began before is sent only to update a transcript you
+# already published. Sessions with no recorded start are not sent.
 #
 #   event      : {{EVENT}}
 #   timing     : git runs it {{TIMING}}
@@ -582,7 +627,7 @@ const scriptTemplate = `#!/bin/sh
 #
 # The whole upload is capped at {{BUDGET}} so a village that stops answering cannot
 # hold git up. Giving up is a warning, not a failure, and the next commit or push
-# tries again. If an upload genuinely needs longer - a large first push - run it
+# tries again. If an upload genuinely needs longer - a large session - run it
 # once by hand without the time budget (the same bound paths, without the flags
 # that exist only for a hook):
 #

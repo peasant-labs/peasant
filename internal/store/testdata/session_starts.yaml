@@ -1,0 +1,31 @@
+# When a session started, as automatic publishing reads it: 0 is not known.
+requiredNames:
+  - a-session-starts-at-its-start
+  - a-start-equal-to-the-end-is-not-known
+  - no-start-is-not-known
+  - a-subagent-starts-when-the-session-above-it-did
+  - a-subagent-of-a-subagent-starts-when-the-first-session-did
+  - a-subagent-of-a-session-with-no-known-start-has-none
+  - a-subagent-of-a-session-the-store-does-not-hold-has-none
+cases:
+  - name: a-session-starts-at-its-start
+    sessions: [{id: a, start: 1000, end: 2000}]
+    want: 1000
+  - name: a-start-equal-to-the-end-is-not-known
+    sessions: [{id: a, start: 1000, end: 1000}]
+    want: 0
+  - name: no-start-is-not-known
+    sessions: [{id: a, start: 0, end: 2000}]
+    want: 0
+  - name: a-subagent-starts-when-the-session-above-it-did
+    sessions: [{id: a, start: 1000, end: 9000}, {id: b, parent: a, start: 5000, end: 6000}]
+    want: 1000
+  - name: a-subagent-of-a-subagent-starts-when-the-first-session-did
+    sessions: [{id: a, start: 1000, end: 9000}, {id: b, parent: a, start: 5000, end: 8000}, {id: c, parent: b, start: 6000, end: 7000}]
+    want: 1000
+  - name: a-subagent-of-a-session-with-no-known-start-has-none
+    sessions: [{id: a, start: 9000, end: 9000}, {id: b, parent: a, start: 5000, end: 6000}]
+    want: 0
+  - name: a-subagent-of-a-session-the-store-does-not-hold-has-none
+    sessions: [{id: b, parent: a, start: 5000, end: 6000}]
+    want: 0

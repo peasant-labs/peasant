@@ -41,6 +41,15 @@ func wantRepositoryArgv(repo string, bound ...string) []string {
 	return append(argv, "--repository", repo)
 }
 
+// hookStarted is when the hooks of a test that reads the whole command started.
+var hookStarted = time.Date(2026, 1, 31, 9, 0, 0, 0, time.UTC)
+
+// wantStartedArgv is wantRepositoryArgv for a hook that started at hookStarted.
+func wantStartedArgv(repo string, bound ...string) []string {
+	argv := wantRepositoryArgv(repo, bound...)
+	return slices.Insert(argv, slices.Index(argv, "--timeout"), githooks.StartedSinceFlag, "2026-01-31T09:00:00Z")
+}
+
 // TestScript_IsPortableShell syntax-checks the generated hook for both events
 // with the shell git will use to run it.
 func TestScript_IsPortableShell(t *testing.T) {
@@ -235,8 +244,9 @@ func TestScript_RunsUploadAndNeverBlocksGit(t *testing.T) {
 	repo := disposableRepo(t)
 	lifecycle := githooks.New(githooks.NewExecGit())
 	if _, err := lifecycle.Install(t.Context(), githooks.Request{
-		Dir:    repo,
-		Events: []githooks.Event{githooks.EventPostCommit},
+		Dir:     repo,
+		Events:  []githooks.Event{githooks.EventPostCommit},
+		Binding: githooks.Binding{StartedSince: hookStarted},
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
@@ -247,7 +257,7 @@ func TestScript_RunsUploadAndNeverBlocksGit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hook exited non-zero on a successful upload: %v (stdout=%q stderr=%q)", err, stdout, stderr)
 	}
-	if recorded, want := recordedArgs(t, log), wantRepositoryArgv(repo); !slices.Equal(recorded, want) {
+	if recorded, want := recordedArgs(t, log), wantStartedArgv(repo); !slices.Equal(recorded, want) {
 		t.Errorf("hook invoked peasant with %#v, want %#v", recorded, want)
 	}
 
@@ -322,7 +332,7 @@ func TestScript_QuotesAwkwardRepositoryPaths(t *testing.T) {
 	if _, err := lifecycle.Install(t.Context(), githooks.Request{
 		Dir:     repo,
 		Events:  []githooks.Event{githooks.EventPostCommit},
-		Binding: githooks.Binding{DataDir: filepath.Join(base, "data dir with 'quote' and $dollar")},
+		Binding: githooks.Binding{StartedSince: hookStarted, DataDir: filepath.Join(base, "data dir with 'quote' and $dollar")},
 	}); err != nil {
 		t.Fatalf("install: %v", err)
 	}
@@ -336,7 +346,7 @@ func TestScript_QuotesAwkwardRepositoryPaths(t *testing.T) {
 	}
 	wantDataDir := filepath.Join(base, "data dir with 'quote' and $dollar")
 	recorded := recordedArgs(t, log)
-	want := wantRepositoryArgv(repo, "--data-dir", wantDataDir)
+	want := wantStartedArgv(repo, "--data-dir", wantDataDir)
 	if !slices.Equal(recorded, want) {
 		t.Errorf("the bound data directory did not survive quoting; peasant saw %#v, want %#v", recorded, want)
 	}

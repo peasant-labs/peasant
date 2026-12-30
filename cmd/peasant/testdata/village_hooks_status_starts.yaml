@@ -1,0 +1,23 @@
+# What 'peasant village hooks status' says about the start of a pre-push hook
+# installed without a rule. The status reads the hook and never changes it.
+#
+# hook  installed           -> as 'peasant village hooks install' leaves it.
+#       installed-no-start  -> the same hook, whose command names no start.
+#       by-hand-no-start    -> the upload section inside the user's own hook.
+requiredNames:
+  - a-hook-names-its-start
+  - a-hook-with-no-start-says-when-it-starts
+  - a-by-hand-section-with-no-start-says-what-to-do
+cases:
+  - name: a-hook-names-its-start
+    hook: installed
+    says: ["The pre-push hook sends sessions started after 2"]
+    omits: ["no start"]
+  - name: a-hook-with-no-start-says-when-it-starts
+    hook: installed-no-start
+    says: ["has no start yet: it starts at its next run, or when you install over it", "'peasant village push' sends them"]
+    omits: ["sends sessions started after"]
+  - name: a-by-hand-section-with-no-start-says-what-to-do
+    hook: by-hand-no-start
+    says: ["it sends nothing until you add the one its next run prints"]
+    omits: ["sends sessions started after", "starts at its next run"]

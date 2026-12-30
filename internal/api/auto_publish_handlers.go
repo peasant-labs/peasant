@@ -127,6 +127,10 @@ func (h *autoPublishHandler) handleSaveRule(w http.ResponseWriter, r *http.Reque
 		writeAPIError(w, http.StatusBadRequest, "The auto-publish rule "+id+" was not saved because the body is not a rule: "+err.Error()+". Nothing was changed. Send either sessionId or kind and match, with events and collectives, then retry.", autoPublishInvalidCode)
 		return
 	}
+	save := autopublish.Save
+	if request.SessionID != nil {
+		save = autopublish.SaveOnce
+	}
 	err := request.Validate()
 	if err == nil && request.SessionID != nil {
 		id := string(*request.SessionID)
@@ -161,11 +165,7 @@ func (h *autoPublishHandler) handleSaveRule(w http.ResponseWriter, r *http.Reque
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	err = autopublish.Update(h.rulesPath(), func(rules []autopublish.Rule) ([]autopublish.Rule, error) {
-		if i := slices.IndexFunc(rules, func(existing autopublish.Rule) bool { return existing.ID == id }); i >= 0 {
-			rules[i] = rule
-			return rules, nil
-		}
-		return append(rules, rule), nil
+		return save(rules, rule), nil
 	})
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "The auto-publish rule was not saved: "+err.Error()+".", "")

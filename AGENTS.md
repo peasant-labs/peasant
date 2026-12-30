@@ -276,7 +276,15 @@ the server serves the newly built assets before you trust a screenshot or a comp
   recorded path and ancestors because its repository root is no longer known;
   a deleted nested repository can inherit a containing folder rule. A push that sends a bound session publishes
   collectives-only: private, no license, and each bound transcript is shared with its rule's
-  collectives, never with the public. A session a paused rule (no event) covers is not
+  collectives, never with the public. A hook sends only the sessions the user starts after they
+  turn automatic publishing on: each rule holds `since` in `hooks.yaml`, and the command of a hook
+  installed without a rule carries `--started-since`. `autopublish.Hook.Decide` compares them with
+  the session's start, rule by rule, so only a rule that started earlier adds its collectives; the
+  local web's `autoPublish` mark asks the same function. A session with no known start is not
+  sent. A session already published by this account keeps its updates, and they add no reader.
+  Pausing drops `since` and resuming sets a new one; a changed `match` sets a new one; changed
+  collectives or events keep it. The server or the command writes `since`, never the app. A push
+  run by hand has no such limit. A session a paused rule (no event) covers is not
   published, a transcript that is public on Village is not updated, and a collective that
   rejected or lost a transcript is not asked again. Kickstart's publication and the local web's
   publish do not read the rules. A rule-installed hook requires an active matching binding; deleting or

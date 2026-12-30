@@ -24,13 +24,15 @@ this push sends (matched against the repository the session was recorded in), th
 publishes collectives-only: private, with no license, and each bound transcript it sent
 is shared with its rule's collectives. --visibility and --license are then refused. A
 session a paused rule covers, or whose transcript is already public, is not published.
+An installed hook sends only the sessions you start after automatic publishing was turned
+on, and updates to the ones you already published. A push you run yourself has no such limit.
 
 Last-good — a session may keep a newer incomplete attempt beside its last-good full
 generation. Such a session is refused by default: the incomplete attempt is never
 published as the session, and readiness stays not-ready so stale content is never sent
 automatically. --last-good publishes the last-good full transcript instead, as an
-explicit hand-run choice; it is refused together with --auto-publish-event and
---require-auto-publish-rule, and no generated hook file carries it.
+explicit hand-run choice; it is refused together with --auto-publish-event,
+--require-auto-publish-rule and --started-since, and no generated hook file carries it.
 
 Named sessions — --session and --sessions-from push only the sessions they name, with the
 subagent sessions of each named main session, nested ones included (--without-subagents
@@ -76,7 +78,7 @@ peasant village push [flags]
       --force                         Re-push all sessions (including already-pushed ones)
   -h, --help                          help for push
       --json                          Output as JSON instead of human-readable
-      --last-good                     Publish the last-good full transcript when a newer incomplete attempt is kept beside it. A hand-run choice: it skips the push wizard (the wizard previews the newer attempt, while this flag publishes the last-good authority) and does not imply --non-interactive, so the public-consent prompt still applies. It is refused together with --auto-publish-event/--require-auto-publish-rule and is never written into a hook file, so an automatic publication never sends stale last-good content. The store resolves the last-good authority server-side, so no session or generation identifier is accepted
+      --last-good                     Publish the last-good full transcript when a newer incomplete attempt is kept beside it. A hand-run choice: it skips the push wizard (the wizard previews the newer attempt, while this flag publishes the last-good authority) and does not imply --non-interactive, so the public-consent prompt still applies. It is refused together with --auto-publish-event/--require-auto-publish-rule/--started-since and is never written into a hook file, so an automatic publication never sends stale last-good content. The store resolves the last-good authority server-side, so no session or generation identifier is accepted
       --license string                Override the content license for this run (CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0). Also relicenses every already-published session the run selects; a Creative Commons grant cannot be withdrawn. Without it an update keeps the license a transcript has on peasant online, except that a session with no publication receipt for this peasant online account on this machine is sent the configured license
       --non-interactive               Run without the interactive wizard or public-consent prompt (for CI/scripts)
       --profile-output string         Write a local JSON v1 push profile to this file (local diagnostic only, mode 0600). Parent directory must exist. Enables profiling; prints path and bottleneck hints to stderr unless --quiet. Works with --json and --timing.
@@ -87,6 +89,7 @@ peasant village push [flags]
       --session stringArray           Push only this session (repeatable; combines with --sessions-from). The selection is an AND with --repository, --source-harness, the saved selection and readiness; a session that fails one is reported, never sent. The subagent sessions of each named main session travel with it, nested ones included, and follow its saved-selection decision. Skips the push wizard. A real run refuses an id the local store does not hold
       --sessions-from string          Read session ids from a file, or from standard input when the value is -. Accepts one id per line, a JSON array of ids, the JSON array that a --json listing prints, or a sessions review --json document, which gives only its clean sessions
       --source-harness string         Filter to a specific harness (claude-code, codex, opencode, cursor, strike, pi, antigravity-cli)
+      --started-since string          Publish only sessions started after this time (RFC 3339), and updates to the ones already published (used by installed hooks). Needs --repository and --non-interactive
       --timeout duration              Overall time budget for the whole upload (e.g. 5s). The per-request client timeout does not bound a push, which issues several requests in sequence, so a peasant online server that accepts a connection and never answers can stall for minutes. On expiry the push gives up and reports what did and did not reach peasant online. Default: no budget. Git hooks always pass one.
       --timing                        Measure and report per-phase push timing (connection setup/server split, redaction, annotation batches) to stderr, plus a per-upload JSONL log under the state dir. Off by default.
       --verbose                       Show per-session detail. With --help, show every flag

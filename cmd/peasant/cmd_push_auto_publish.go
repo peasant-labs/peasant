@@ -8,13 +8,16 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/autopublish"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/githooks"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -58,6 +61,9 @@ type autoPublishPlan struct {
 	held map[string]string
 	// unbound counts the sessions of a bound push that no rule covers.
 	unbound int
+	// startedBefore counts the sessions a hook's run leaves out because they
+	// started before automatic publishing did, or at an unknown time.
+	startedBefore int
 	// publicHeld records the sessions updateHold held because their
 	// transcript is public, so a plan names that reason as a value. Nil
 	// records nothing.
@@ -122,20 +128,85 @@ func savedCollectiveNames(ctx context.Context, db *store.Store, configDir string
 // bound reports whether a rule binds any session of this push.
 func (p autoPublishPlan) bound() bool { return len(p.collectives) > 0 || len(p.held) > 0 }
 
+// startedSinceFlag is the flag a hook installed without a rule passes: the time
+// it was installed.
+var startedSinceFlag = strings.TrimPrefix(githooks.StartedSinceFlag, "--")
+
+// uploadHook is the managed hook this push comes from, or nil for one run by
+// hand. A hook names itself with its flags. A run that carries exactly the flags
+// of a hook that names no start asks the repository's hook files, and that hook
+// starts now.
+func uploadHook(ctx context.Context, cmd *cobra.Command, scope *push.RepositoryScope, requireRule bool, event schema.AutoPublishEvent, startedSince string) (*autopublish.Hook, error) {
+	if startedSince != "" {
+		if requireRule || scope == nil || !cmd.Flags().Changed("non-interactive") {
+			return nil, fmt.Errorf("village push: --%s is what an installed hook passes: it needs --repository and --non-interactive, and a rule keeps its own start; nothing was uploaded", startedSinceFlag)
+		}
+		since, err := time.Parse(time.RFC3339, startedSince)
+		if err != nil {
+			return nil, fmt.Errorf("village push: --%s %q is not a time such as 2026-01-31T09:00:00Z, so it is not known which sessions to send; nothing was uploaded; run 'peasant village hooks status'", startedSinceFlag, startedSince)
+		}
+		return &autopublish.Hook{Since: since}, nil
+	}
+	if requireRule {
+		return &autopublish.Hook{RequireRule: true, Event: event}, nil
+	}
+	if scope == nil || !hasHookFlags(cmd) {
+		return nil, nil
+	}
+	since, err := githooks.New(githooks.NewExecGit()).StartHooks(ctx, scope.Root, time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("village push: when this hook started could not be saved, so it is not known which sessions it may send: %w; nothing was uploaded", err)
+	}
+	if since.IsZero() {
+		return nil, nil
+	}
+	return &autopublish.Hook{Since: since}, nil
+}
+
+// hookFlags are the flags every generated hook's upload carries, and
+// hookPathFlags the ones it carries when the install named those paths.
+var (
+	hookFlags     = []string{"non-interactive", "quiet", "timeout", "repository"}
+	hookPathFlags = []string{"config", "config-dir", "data-dir", "state-dir"}
+)
+
+// hasHookFlags reports whether the push carries the flags of a generated
+// hook's upload: all of them, and no other.
+func hasHookFlags(cmd *cobra.Command) bool {
+	carried, others := 0, 0
+	cmd.Flags().Visit(func(flag *pflag.Flag) {
+		if slices.Contains(hookFlags, flag.Name) {
+			carried++
+		} else if !slices.Contains(hookPathFlags, flag.Name) {
+			others++
+		}
+	})
+	return carried == len(hookFlags) && others == 0
+}
+
 // planAutoPublish matches every session this push would send against the
 // rules in hooks.yaml. A rules file that cannot be read refuses the push: a
 // rule decides who can read a transcript, so it is never guessed at.
-func planAutoPublish(ctx context.Context, cmd *cobra.Command, db *store.Store, cfg *config.Config, runCfg push.PipelineConfig, requireRule bool, event schema.AutoPublishEvent) (autoPublishPlan, error) {
+//
+// hook is the managed hook the run comes from, or nil for a push run by hand.
+// A hook sends the sessions started after it or its rule, and updates to the
+// ones this account already published; a push run by hand sends what it always
+// did.
+func planAutoPublish(ctx context.Context, cmd *cobra.Command, db *store.Store, cfg *config.Config, runCfg push.PipelineConfig, creds *auth.Credentials, hook *autopublish.Hook) (autoPublishPlan, error) {
 	path := autoPublishRulesPath(cmd)
-	rules, err := autopublish.Load(path)
-	if err != nil || len(rules) == 0 {
-		if err != nil {
-			err = fmt.Errorf("village push: %w; nothing was uploaded", err)
-		}
-		if requireRule && err == nil {
-			return autoPublishPlan{pinned: map[string]bool{}}, nil
-		}
-		return autoPublishPlan{}, err
+	load := autopublish.Load
+	if hook != nil {
+		load = autopublish.LoadForHook
+	}
+	rules, err := load(path)
+	if err != nil {
+		return autoPublishPlan{}, fmt.Errorf("village push: %w; nothing was uploaded", err)
+	}
+	if len(rules) == 0 && hook == nil {
+		return autoPublishPlan{}, nil
+	}
+	if len(rules) == 0 && hook.RequireRule {
+		return autoPublishPlan{pinned: map[string]bool{}}, nil
 	}
 	candidates, err := push.QueryPushCandidates(ctx, db, push.PushCandidateQuery{
 		Force: runCfg.Force, SourceProvider: runCfg.SourceProvider, Method: cfg.Push.Method, Sources: cfg.Push.Sources,
@@ -168,13 +239,40 @@ func planAutoPublish(ctx context.Context, cmd *cobra.Command, db *store.Store, c
 		return repo
 	}
 
+	decide := func(row ingest.PushSessionRow) (autopublish.Decision, bool) {
+		return autopublish.Decide(rules, repositoryOf(row)), true
+	}
+	if hook != nil {
+		ids := make([]string, len(candidates))
+		for i, row := range candidates {
+			ids[i] = row.SessionID
+		}
+		starts, err := db.SessionStarts(ctx, ids)
+		if err != nil {
+			return autoPublishPlan{}, fmt.Errorf("village push: read when the sessions started: %w; nothing was uploaded", err)
+		}
+		published, err := db.SessionPublications(ctx, creds.VillageURL, creds.UserID, ids)
+		if err != nil {
+			return autoPublishPlan{}, fmt.Errorf("village push: read which sessions this account published: %w; nothing was uploaded", err)
+		}
+		decide = func(row ingest.PushSessionRow) (autopublish.Decision, bool) {
+			_, known := published[row.SessionID]
+			return hook.Decide(rules, autopublish.Session{Repository: repositoryOf(row), StartMs: starts[row.SessionID], Published: known})
+		}
+	}
+
 	plan := autoPublishPlan{pinned: map[string]bool{}, collectives: map[string][]schema.VillageUUID{}, held: map[string]string{}}
 	for _, row := range candidates {
-		decision := autopublish.DecideForEvent(rules, repositoryOf(row), event)
-		switch decision.Outcome() {
+		decision, sends := decide(row)
+		outcome := decision.Outcome()
+		if !sends && (outcome == autopublish.NotYet || (outcome == autopublish.Unbound && !hook.RequireRule)) {
+			plan.startedBefore++
+			continue
+		}
+		switch outcome {
 		case autopublish.Unbound:
 			plan.unbound++
-			if !requireRule {
+			if sends {
 				plan.pinned[row.SessionID] = true
 			}
 		case autopublish.Paused:
@@ -253,6 +351,9 @@ func reportAutoPublishPlan(w io.Writer, quiet bool, plan autoPublishPlan) {
 		}
 		fmt.Fprintf(w, "auto-publish: rule %s binds %d session(s) of this push; %s\n",
 			strings.Join(plan.rules, ", "), len(plan.collectives), readers)
+	}
+	if !quiet && plan.startedBefore > 0 {
+		fmt.Fprintf(w, "auto-publish: %d session(s) began before automatic publishing was turned on, or have no recorded start, and are not sent\n", plan.startedBefore)
 	}
 	if !quiet && plan.unbound > 0 {
 		fmt.Fprintf(w, "auto-publish: %d other session(s) of this push are bound by no rule; because the push publishes bound sessions, they publish private and are shared with no one, and they keep that audience; push them apart with --repository to publish them as configured\n", plan.unbound)

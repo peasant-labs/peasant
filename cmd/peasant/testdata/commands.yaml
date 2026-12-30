@@ -139,6 +139,7 @@ commands:
       - { name: repository, type: string, default: "" }
       - { name: timeout, type: duration, default: "0s" }
       - { name: require-auto-publish-rule, type: bool, default: "false" }
+      - { name: started-since, type: string, default: "" }
       - { name: auto-publish-event, type: string, default: "" }
       - { name: last-good, type: bool, default: "false" }
       - { name: session, type: stringArray, default: "[]" }

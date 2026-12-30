@@ -295,7 +295,7 @@ cases:
           # passes each element through literally, so the shell rendering's
           # quotes would arrive as part of the path and resolve nothing.
           - "as an argument list, with no shell quoting on any element"
-          - '["peasant", "village", "push", "--non-interactive", "--quiet", "--timeout", "5s", "--repository", '
+          - '["peasant", "village", "push", "--non-interactive", "--quiet", "--started-since", "2026-01-31T09:00:00Z", "--timeout", "5s", "--repository", '
         reasonMustNotContain:
           - "add the section below"
           # A shell-quoted path inside an example addressed to a non-shell.

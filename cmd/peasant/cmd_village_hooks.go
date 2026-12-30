@@ -5,6 +5,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,7 +25,18 @@ var hooksLongDescription = `Manage the opt-in Git hooks that upload a repository
 A managed hook runs '` + githooks.CommandLine(githooks.Binding{}) + ` --repository <resolved-repository>'
 for the repository git is acting on, and nothing else. Explicit path overrides
 supplied during installation are included in that same displayed and executed
-command. --quiet keeps an ordinary commit or push from filling with push output;
+command. An installed hook publishes only the sessions you start after you install
+it, or, for the hook of an auto-publish rule, after you turn the rule on: its
+command names that time with --started-since, or the rule keeps it. A session you
+began before is not sent by itself, even when you go on with it; one you already
+published is still updated, and an update adds no reader. A session with no
+recorded start is not sent. Installing over the hook again keeps the time, and
+uninstalling and installing sets a new one. To publish an earlier session, run
+'peasant village push' yourself. A hook that names no time yet gets it on its next
+run, or when you install over it: a hook installed by an earlier version starts at
+its first run after the upgrade, so sessions begun between the two are not sent by
+themselves, and 'peasant village push' sends them. --quiet keeps an ordinary commit
+or push from filling with push output;
 errors, a waiting prompt request, and a final result line are still printed. --non-interactive answers the
 public-visibility confirmation on your behalf. Hooks honor the configured
 push.visibility on a session's first publication: Peasant publishes content and,
@@ -43,7 +55,7 @@ applies the rules, so saving a rule changes what an installed hook publishes.
 --timeout caps the WHOLE upload, so a peasant online server that accepts a connection and then
 stops answering cannot hold git up: the per-request client timeout does not bound
 a push, which issues several requests in sequence. Giving up is a warning, not a
-failure, and the next commit or push tries again; to finish a large first upload,
+failure, and the next commit or push tries again; to finish a large upload,
 run 'peasant village push --repository <repo>' once by hand without the budget.
 The upload is synchronous: it needs network access and a valid peasant online login, and
 it adds its own latency to the git command.
@@ -143,6 +155,7 @@ leaves an accurate, acted-upon result for the other.`,
 				return err
 			}
 			renderChangeReport(cmd.OutOrStdout(), report)
+			renderInstalledHookReaders(cmd, report)
 			renderInstallEnvironmentNotices(cmd, report)
 			return blockedError(report, "install")
 		},
@@ -151,7 +164,7 @@ leaves an accurate, acted-upon result for the other.`,
 	addHookEventFlag(cmd, &rawEvents, "Git event to manage; repeat for more than one (post-commit, pre-push)")
 	cmd.Flags().DurationVar(&budget, "timeout", 0, fmt.Sprintf(
 		"Overall time budget the installed hook gives the whole upload before giving up with a warning (default %s). "+
-			"Raise it if peasant online is far away or your first push is large; the hook is best effort either way, and the "+
+			"Raise it if peasant online is far away or your sessions are large; the hook is best effort either way, and the "+
 			"next commit or push retries. Choose it here rather than editing the generated file: an edited hook is no longer "+
 			"one Peasant can rewrite or remove.", githooks.DefaultUploadBudget))
 	return cmd
@@ -393,6 +406,36 @@ func renderInstallEnvironmentNotices(cmd *cobra.Command, report githooks.ChangeR
 	renderSettingsNotices(cmd, installed, report.Repository.Root)
 }
 
+// renderInstalledHookReaders says, at the consent moment, what a hook installed
+// without a rule sends and who can read it.
+func renderInstalledHookReaders(cmd *cobra.Command, report githooks.ChangeReport) {
+	installed := false
+	for _, result := range report.Results {
+		if result.Outcome != githooks.OutcomeCreated && result.Outcome != githooks.OutcomeReplaced {
+			continue
+		}
+		installed = true
+		sessions := "the sessions you start in this repository from now on"
+		if result.Managed() && !result.RequireAutoPublishRule && !result.StartedSince.IsZero() {
+			sessions = "this repository's sessions started after " + result.StartedSince.Format(time.RFC3339)
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "\nThe %s hook sends %s, redacted, with no review.\n", result.Event, sessions)
+	}
+	// renderSettingsNotices reports a config that cannot be read.
+	if cfg, err := loadConfig(resolveConfigPath(cmd)); installed && err == nil {
+		fmt.Fprintln(cmd.OutOrStdout(), hookReaders(cfg))
+	}
+}
+
+// hookReaders names who can read a transcript a hook without a rule publishes.
+func hookReaders(cfg *config.Config) string {
+	readers := "Each new transcript is private: only you can read it."
+	if config.EffectiveVisibility("", cfg).Effective == config.VisibilityPublic {
+		readers = "Each new transcript is public: anyone can read it, because push.visibility is public."
+	}
+	return readers + " If an auto-publish rule covers the repository, its transcripts are private and shared with the rule's collectives instead."
+}
+
 // renderPeasantPathNotice warns, for each installed event, when git will not
 // find the peasant binary the hook runs.
 func renderPeasantPathNotice(cmd *cobra.Command, installed []githooks.Event) {
@@ -555,6 +598,20 @@ func renderAutoPublishHookStatus(cmd *cobra.Command, report githooks.PlanReport)
 	if err != nil {
 		return err
 	}
+	for _, plan := range report.Plans {
+		if !plan.Uploads() || plan.RequireAutoPublishRule {
+			continue
+		}
+		starts := "sends sessions started after " + plan.StartedSince.Format(time.RFC3339) + "."
+		switch {
+		case !plan.StartedSince.IsZero():
+		case plan.Managed():
+			starts = "has no start yet: it starts at its next run, or when you install over it. Sessions you start before that are not sent by themselves; 'peasant village push' sends them."
+		default:
+			starts = "is in a file Peasant does not change, and has no start: it sends nothing until you add the one its next run prints."
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "\nThe %s hook %s\n", plan.Event, starts)
+	}
 	repo := autopublish.SessionRepository(cmd.Context(), &ingest.ExecGitResolver{}, root, "", true)
 	decision := autopublish.Decide(rules, repo)
 	switch decision.Outcome() {
@@ -563,7 +620,17 @@ func renderAutoPublishHookStatus(cmd *cobra.Command, report githooks.PlanReport)
 		if len(decision.Collectives) > 0 {
 			readers = "they publish private to collectives " + strings.Join(villageUUIDStrings(decision.Collectives), ", ")
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "\nauto-publish: rules %s cover this repository; %s\n", strings.Join(decision.Rules, ", "), readers)
+		starts := make([]string, 0, len(decision.Rules))
+		for _, rule := range rules {
+			if slices.Contains(decision.Rules, rule.ID) {
+				sends := "sends nothing until Peasant can save when it started in hooks.yaml"
+				if !rule.Since.IsZero() {
+					sends = "sends sessions started after " + rule.Since.Format(time.RFC3339)
+				}
+				starts = append(starts, rule.ID+" "+sends)
+			}
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "\nauto-publish: rules %s cover this repository; %s\nauto-publish: %s\n", strings.Join(decision.Rules, ", "), readers, strings.Join(starts, "; "))
 	case autopublish.Paused:
 		fmt.Fprintf(cmd.OutOrStdout(), "\nauto-publish: rules %s are paused; the hook publishes no sessions from this repository\n", strings.Join(decision.Paused, ", "))
 	default:
@@ -574,7 +641,7 @@ func renderAutoPublishHookStatus(cmd *cobra.Command, report githooks.PlanReport)
 			}
 		}
 		if plain {
-			fmt.Fprintln(cmd.OutOrStdout(), "\nauto-publish: no rule covers this repository; its separately installed upload hook publishes using push.visibility and push.license; use 'peasant village hooks uninstall' to stop it")
+			fmt.Fprintln(cmd.OutOrStdout(), "\nauto-publish: no rule covers this repository; its separately installed upload hook publishes the sessions you start after the hook's own start, using push.visibility and push.license; use 'peasant village hooks uninstall' to stop it")
 		} else {
 			fmt.Fprintln(cmd.OutOrStdout(), "\nauto-publish: no active binding covers this repository; rule-installed hooks publish nothing")
 		}

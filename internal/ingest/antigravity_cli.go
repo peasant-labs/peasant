@@ -953,14 +953,6 @@ func (a *AntigravityCLIAdapter) ExtractMetadata(ctx context.Context, session Dis
 		meta.ParentUUID = &parentID
 	}
 
-	if meta.Timestamp.Start == 0 {
-		switch {
-		case !dbRow.lastModified.IsZero():
-			meta.Timestamp.Start = dbRow.lastModified.UnixMilli()
-		case !session.CreatedAt.IsZero():
-			meta.Timestamp.Start = session.CreatedAt.UnixMilli()
-		}
-	}
 	if !dbRow.lastModified.IsZero() && dbRow.lastModified.UnixMilli() > meta.Timestamp.End {
 		meta.Timestamp.End = dbRow.lastModified.UnixMilli()
 	}
@@ -971,6 +963,9 @@ func (a *AntigravityCLIAdapter) ExtractMetadata(ctx context.Context, session Dis
 		meta.Timestamp.End = meta.Timestamp.Start
 	}
 	if meta.Timestamp.Start == 0 && meta.Timestamp.End > 0 {
+		// A transcript that records no time has no known start. The start is then
+		// the end itself, which readers such as store.SessionStarts take as not
+		// known; the database's and the file's last change are never paired up.
 		meta.Timestamp.Start = meta.Timestamp.End
 	}
 	meta.Stats.DurationMs = meta.Timestamp.End - meta.Timestamp.Start

@@ -230,7 +230,7 @@ func refuseExplicitCollectiveFlags(cmd *cobra.Command, explicit bool, visibility
 	if !explicit {
 		return fmt.Errorf("village push: --collective needs --session or --sessions-from; %s, and it shares only sessions you name; nothing was uploaded; name the sessions to share", explicitCollectiveRuleMsg)
 	}
-	for _, flag := range []string{"require-auto-publish-rule", "auto-publish-event"} {
+	for _, flag := range []string{"require-auto-publish-rule", "auto-publish-event", startedSinceFlag} {
 		if cmd.Flags().Changed(flag) {
 			return fmt.Errorf("village push: --%s was given with --collective; the hook flags publish through your auto-publish rules, and --collective publishes past them by hand; nothing was uploaded; drop --%s or drop --collective", flag, flag)
 		}
