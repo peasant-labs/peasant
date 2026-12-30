@@ -12,6 +12,9 @@
     # ast-grep 0.51.2 is newer than both channel pins; keep it on its own input
     # so an ordinary `nix flake update` does not move the guard's required tool.
     nixpkgs-ast-grep.url = "github:NixOS/nixpkgs/34209e4f67c988d6a21b19f4ae37672fce52c7da";
+    # Go comes from its own input: it has to be at least the version go.mod
+    # names, and the package build does not download a newer toolchain.
+    nixpkgs-go.url = "github:NixOS/nixpkgs/0a961f2ba865a8881a7689536f72d7a37a9b0c9b";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
@@ -25,6 +28,7 @@
     , nixpkgs-stable
     , nixpkgs-unstable
     , nixpkgs-ast-grep
+    , nixpkgs-go
     , flake-utils
     , ...
     }:
@@ -44,9 +48,8 @@
       # via ldflags below (shortRev + ldflags).
       version = self.shortRev or self.dirtyShortRev or "dev";
 
-      # Go package attribute (e.g., go, go_1_24)
-      # Set to null to use the default Go version from nixpkgs
-      goAttr = null;
+      # Go package attribute, taken from the nixpkgs-go input
+      goAttr = "go_1_26";
 
       # Vendor hash for buildGoModule. The package builds with proxyVendor, so
       # the hash covers the module graph in go.mod and go.sum and nothing else:
@@ -55,7 +58,7 @@
       # imported packages.) TestFlakeVendorsTheWholeModuleGraph guards this.
       # Recompute when go.mod/go.sum changes: set this to nixpkgs.lib.fakeHash,
       # run `nix build`, copy the reported `got:` hash back here.
-      vendorHash = "sha256-o4ZlwvUjbOM3UklBnyGrEp+0glNKj7RGmaP+6clYASY=";
+      vendorHash = "sha256-0hFwaGFems7ZGG66DPv0fByK+LiSK71t4wIshocDUM0=";
 
       # Extra CLI tools available in the dev shell
       devTools = pkgs: with pkgs; [
@@ -122,16 +125,14 @@
             astGrepPkgs = import nixpkgs-ast-grep { inherit system; };
             ast-grep = assert astGrepPkgs.ast-grep.version == "0.51.2"; astGrepPkgs.ast-grep;
 
-            goPackage =
-              if goAttr != null
-              then pkgs.${goAttr}
-              else pkgs.go;
+            goPackage = (import nixpkgs-go { inherit system; }).${goAttr};
+            buildGoModule = pkgs.buildGoModule.override { go = goPackage; };
 
             # ----------------------------------------------------------
             # Build
             # ----------------------------------------------------------
 
-            package = pkgs.buildGoModule {
+            package = buildGoModule {
               inherit pname version;
               src = ./.;
               inherit vendorHash;

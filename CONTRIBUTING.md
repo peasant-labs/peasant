@@ -26,7 +26,7 @@ Do not post transcripts, tokens, credentials, personal paths, or other sensitive
    prerequisites.
    The gate's `gofmt` check (`make fmt-check`) uses the active toolchain's `gofmt`, and gofmt output
    changes between Go releases. If your local Go is newer than the `go` version in `go.mod`
-   (1.25.8, which CI pins), run `GOTOOLCHAIN=go1.25.8 make check`. A `toolchain` line in `go.mod`
+   (which CI uses), run `GOTOOLCHAIN=go$(go list -m -f '{{.GoVersion}}') make check`. A `toolchain` line in `go.mod`
    would not help here, because Go only switches *up* to a newer toolchain, never down.
 5. Open a pull request explaining the user impact, implementation, and exact validation performed.
 
