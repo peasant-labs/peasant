@@ -1,0 +1,25 @@
+# The estimated cost of several sessions, on the page of one change and in the
+# code map's side panel. Every session here edits the same file and made the
+# same commit, so both places add up the same sessions. A cost left out was not
+# stored. want is left out when no total is shown.
+cases:
+  - name: every_session_has_a_cost
+    sessions: [{input: 1, output: 2, total: 3}, {input: 0.5, output: 1, total: 1.5}]
+    want: 4.5
+  - name: one_session_has_no_cost
+    sessions: [{input: 1, output: 2, total: 3}, {}]
+  - name: one_session_has_no_metrics
+    sessions: [{input: 1, output: 2, total: 3}, {none: true}]
+  - name: no_session_has_a_cost
+    sessions: [{}, {}]
+  - name: one_session_has_no_price_for_its_output
+    sessions: [{input: 1, output: 2, total: 3}, {input: 1, total: 1}]
+  - name: one_session_has_no_price_for_its_input
+    sessions: [{input: 1, output: 2, total: 3}, {output: 2, total: 2}]
+  - name: one_session_has_no_output_count
+    sessions: [{input: 1, output: 2, total: 3}, {input: 1, output: 0, total: 1}]
+  - name: one_session_has_no_price_at_all
+    sessions: [{input: 1, output: 2, total: 3}, {total: 0}]
+  - name: one_session_ran_a_free_model
+    sessions: [{input: 1, output: 2, total: 3}, {input: 0, output: 0, total: 0}]
+    want: 3
