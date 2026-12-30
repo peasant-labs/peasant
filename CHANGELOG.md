@@ -6,6 +6,12 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.48.0] - 2026-12-30
+
+- give projects one session count and one name, and keep home's menus on the page (#1588)
+- automatic publishing sends the sessions you start after you turn it on (#1587)
+- open home's search results at the turn they quote, and say what a scan and a project hold (#1593)
+
 ## [0.47.2] - 2026-12-30
 
 - show matched words in bold, and update open lists when a publish ends (#1580)
