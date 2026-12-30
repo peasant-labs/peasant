@@ -15,3 +15,5 @@ requiredNames:
   - subagent_mismatched_conversation_id_ignored
   - subagent_db_remote_workspace_falls_back_to_sidecar_without_original_root
   - metadata_stats_non_cached_tokens_and_warnings
+  - no_recorded_time_leaves_the_start_unknown
+  - no_recorded_time_leaves_the_start_unknown_when_the_db_is_read_only_at_discovery
