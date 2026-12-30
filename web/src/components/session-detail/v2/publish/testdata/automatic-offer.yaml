@@ -7,17 +7,17 @@ cases:
   - name: a project known by its remote
     project: github.com:acme/ledger
     what: on every git push, publishes the sessions you start in ledger from now on, redacted and without asking.
-    hint: publishing adds a git hook to ledger for this. your own hooks never change.
+    hint: publishing adds peasant's git hook to ledger if it isn't there. your own hooks never change.
   - name: a project known by its folder
     project: /Users/demo/work/Orchard
     what: on every git push, publishes the sessions you start in Orchard from now on, redacted and without asking.
-    hint: publishing adds a git hook to Orchard for this. your own hooks never change.
+    hint: publishing adds peasant's git hook to Orchard if it isn't there. your own hooks never change.
   - name: a session with no project name
     project: ''
     what: on every git push, publishes the sessions you start in this repository from now on, redacted and without asking.
-    hint: publishing adds a git hook to this repository for this. your own hooks never change.
+    hint: publishing adds peasant's git hook to this repository if it isn't there. your own hooks never change.
   - name: a setting that could not be read is said first
     project: github.com:acme/ledger
     unread: true
     what: on every git push, publishes the sessions you start in ledger from now on, redacted and without asking.
-    hint: your setting could not be read, so this starts off. publishing adds a git hook to ledger for this. your own hooks never change.
+    hint: your setting could not be read, so this starts off. publishing adds peasant's git hook to ledger if it isn't there. your own hooks never change.

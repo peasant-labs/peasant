@@ -24,7 +24,7 @@ repository: '/repos/project[one]'
 # What stands beside the switch, off and on, on the mounted page of the project ingest-api.
 disclosure:
   - on every git push, publishes the sessions you start in ingest-api from now on, redacted and without asking. they go to this rule's collectives.
-  - publishing adds a git hook to ingest-api for this. your own hooks never change.
+  - publishing adds peasant's git hook to ingest-api if it isn't there. your own hooks never change.
 cases:
   - {name: manual-publish-does-not-create-a-rule, intent: false, value: null, action: none, base: ready-to-publish, setup: installed, leave: false, expect: manual}
   - {name: server-effective-keep-local-overrides-saved-intent, intent: false, value: true, action: none, base: ready-to-publish, setup: installed, leave: false, expect: manual}
