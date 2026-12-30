@@ -90,6 +90,7 @@ keeps running after the command returns, and "peasant web stop" stops it.`,
 					out:         cmd.OutOrStdout(),
 					openBrowser: browser.Open,
 					noBrowser:   webNoBrowser,
+					configPath:  cfgPath,
 				})
 			}
 			spawn := webServerSpawnFor(cmd, webPort)

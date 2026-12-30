@@ -1,6 +1,7 @@
 'use client';
 
 import { CircleAlert } from 'lucide-react';
+import { GitHubIcon } from '@/components/GitHubIcon';
 import { ServerText } from '@/components/ServerText';
 import { Button } from '@/lib/ft-ui';
 import { useVillageSignIn } from '@/lib/kickstart/useVillageSignIn';
@@ -23,7 +24,7 @@ export function SignedOut({ onSignedIn }: { onSignedIn: () => void }) {
       )}
       {waiting && <p role="status">finish logging in on the page that opened in your browser.{slow && ` ${SETUP_COPY.logInSlow}`}</p>}
       <div className="village-log-in">
-        <Button variant="primary" loading={waiting} disabled={waiting} onClick={() => void logIn()}>
+        <Button variant="primary" icon={failure === null ? GitHubIcon : undefined} loading={waiting} disabled={waiting} onClick={() => void logIn()}>
           {failure === null ? 'log in with github' : 'try again'}
         </Button>
         {waiting && <Button variant="secondary" onClick={cancel}>stop waiting</Button>}

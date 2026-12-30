@@ -67,6 +67,7 @@ cases:
       - expectControl: {role: button, name: log in with github, present: false}
       - choose: online
       - expectControl: {role: button, name: next, disabled: true}
+      - expectControl: {role: button, name: log in with github, brand: github}
       - click: log in with github
       - expectText: [finish logging in on the page that opened in your browser.]
       - expectNoCalls: "PATCH"

@@ -8,6 +8,7 @@
 #   terminate - a termination signal
 #   hangup    - its terminal window closes
 #   command   - `peasant web stop` from another terminal
+# configured: setup was saved before, so the app does not open on setup.
 # opens: the browser opener was asked for the server's address, once.
 requiredNames:
   - default
@@ -15,6 +16,7 @@ requiredNames:
   - default-terminated
   - default-window-closed
   - default-with-spare-connection
+  - default-after-setup
   - older-foreground-flag
   - no-browser
   - opener-fails
@@ -25,7 +27,7 @@ cases:
     held: true
     stop: interrupt
     opens: true
-    want: ['peasant is running at {url}', 'opened it in your browser', 'press ctrl+c to stop', peasant stopped]
+    want: ['peasant is running at {url}', 'opened setup in your browser. nothing opened? paste the link above.', 'press ctrl+c to stop', peasant stopped]
   - name: default-stopped-by-command
     args: []
     held: true
@@ -52,25 +54,32 @@ cases:
     stop: interrupt
     opens: true
     want: [peasant stopped]
+  - name: default-after-setup
+    args: []
+    configured: true
+    held: true
+    stop: interrupt
+    opens: true
+    want: ['peasant is running at {url}', 'opened it in your browser. nothing opened? paste the link above.']
   - name: older-foreground-flag
     args: [--foreground]
     held: true
     stop: interrupt
     opens: true
-    want: ['peasant is running at {url}', 'opened it in your browser']
+    want: ['peasant is running at {url}', 'opened setup in your browser. nothing opened? paste the link above.']
   - name: no-browser
     args: [--no-browser]
     held: true
     stop: interrupt
     opens: false
-    want: ['peasant is running at {url}', 'not opened (--no-browser). open the link above in your browser.', 'press ctrl+c to stop']
+    want: ['peasant is running at {url}', 'not opened (--no-browser). paste the link above in your browser.', 'press ctrl+c to stop']
   - name: opener-fails
     args: []
     openerFails: true
     held: true
     stop: interrupt
     opens: false
-    want: ['peasant is running at {url}', 'the browser did not open. open the link above in your browser.']
+    want: ['peasant is running at {url}', 'the browser did not open. paste the link above in your browser.']
   - name: background
     args: [--background]
     held: false

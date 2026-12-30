@@ -8,6 +8,7 @@ import { NoMetricsYet, SessionMetrics } from '@peasant-labs/fairtrade/analytics'
 import { Breadcrumbs } from '@/components/Breadcrumbs';
 import { Disconnected, ConnectionStatus } from '@/components/ConnectionState';
 import { DocsLink } from '@/components/DocsLink';
+import { HarnessList } from '@/components/HarnessList';
 import { IngestTeach } from '@/components/IngestTeach';
 import { useChannel } from '@/contexts/WebSocketContext';
 import { useProjectWork } from '@/hooks/useProjectWork';
@@ -118,12 +119,13 @@ export function AnalyticsPageClient() {
             <NoMetricsYet
               actions={(
                 <>
+                  <div className="metrics-harnesses"><HarnessList /></div>
                   <Link className="btn btn-primary" href={SELECTION_ROUTE}>index your sessions</Link>
                   <DocsLink topic="record" size="md">how indexing works</DocsLink>
                 </>
               )}
             >
-              Your metrics start with the first session indexed on this computer.
+              Your metrics start with the first session indexed on this computer, from any of these harnesses. In Claude Code, the peasant plugin&rsquo;s <code>/peasant</code> indexes the session you are in.
             </NoMetricsYet>
           )}
         />

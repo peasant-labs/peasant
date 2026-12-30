@@ -17,8 +17,16 @@ export function opensFirstSessions(raw: string | null | undefined): boolean {
   return raw === FIRST_SESSIONS_STEP;
 }
 
-/** The optional step as the rail draws it, after the server's steps. */
-export const FIRST_SESSIONS_RAIL_STEP = Object.freeze({ id: FIRST_SESSIONS_STEP, label: 'first sessions (optional)', optional: true });
+/**
+ * The optional step as the rail draws it, after the server's steps. Its dashed
+ * mark shows that it is optional. The mark is not spoken, so the name says it,
+ * and the drawn label keeps to one line like the steps before it.
+ */
+export const FIRST_SESSIONS_RAIL_STEP = Object.freeze({
+  id: FIRST_SESSIONS_STEP,
+  label: <>first sessions<span className="sr-only"> (optional)</span></>,
+  optional: true,
+});
 
 /** The rail while the server's steps are not in hand: after the save, on a reload. */
 export const SAVED_STEPS = Object.freeze([
