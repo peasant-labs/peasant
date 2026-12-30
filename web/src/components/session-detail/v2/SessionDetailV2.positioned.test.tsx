@@ -124,6 +124,7 @@ interface PositionedReaderCase {
 
 interface PositionedReaderFixture {
   requiredNames: string[];
+  recordedCommand: { command: string; output: string };
   cases: PositionedReaderCase[];
 }
 
@@ -140,6 +141,8 @@ function loadFixture(): PositionedReaderFixture {
   }
   return fixture;
 }
+
+const { recordedCommand } = loadFixture();
 
 let channelData: unknown;
 let metadataIdentity: Record<string, unknown> = {};
@@ -255,7 +258,7 @@ function makeSegmentRows(tc: PositionedReaderCase, segIdx: number, isHistory = f
         toolCalls: isSubagent
           ? [{ id: `sub-${pos}`, name: 'Task', arguments: '{"description":"inspect child"}', result: 'child done', isError: false }]
           : isToolOnly
-            ? [{ id: `call-${pos}`, name: 'Bash', arguments: '{"command":"make check"}', result: 'all checks passed', isError: false }]
+            ? [{ id: `call-${pos}`, name: 'Bash', arguments: JSON.stringify({ command: recordedCommand.command }), result: recordedCommand.output, isError: false }]
             : [],
         provenance: {
           origin,
@@ -1220,7 +1223,7 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       expect(marked()).not.toContain(tc.toolOnlyAt);
 
       await act(async () => { content.resolve(); });
-      if (link.opensCall) await waitFor(() => expect(view.container.textContent).toContain('all checks passed'), { timeout: 4000 });
+      if (link.opensCall) await waitFor(() => expect(view.container.textContent).toContain(recordedCommand.output), { timeout: 4000 });
       await waitFor(() => expect(turnAtTop(view.container)).toBe(link.opensAt));
       await act(async () => { await new Promise((settle) => setTimeout(settle, 50)); });
       expect(turnAtTop(view.container)).toBe(link.opensAt);
@@ -1265,9 +1268,9 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
         if (laterPart !== undefined) {
           fireEvent.click([...view.container.querySelectorAll<HTMLButtonElement>('[data-segment-boundary] button')].at(-1)!);
           await waitFor(() => expect(partsRead).toContain(laterPart));
-          await waitFor(() => expect(view.container.textContent).toContain('make check'));
+          await waitFor(() => expect(view.container.textContent).toContain(recordedCommand.command));
           await settle();
-          expect(view.container.textContent).not.toContain('all checks passed');
+          expect(view.container.textContent).not.toContain(recordedCommand.output);
           expect(turnAtTop(view.container)).toBe(0);
         }
         return;
@@ -1288,9 +1291,9 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
         fails = false;
         fireEvent.click(retry);
         await act(async () => { part.resolve(); });
-        await waitFor(() => expect(view.container.textContent).toContain('make check'));
+        await waitFor(() => expect(view.container.textContent).toContain(recordedCommand.command));
         await settle();
-        expect(view.container.textContent).not.toContain('all checks passed');
+        expect(view.container.textContent).not.toContain(recordedCommand.output);
         expect(turnAtTop(view.container)).toBe(2);
         return;
       }
@@ -1306,8 +1309,8 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
         }
         await act(async () => { part.resolve(); });
       }
-      await waitFor(() => expect(view.container.textContent).toContain('all checks passed'), { timeout: 4000 });
-      const command = screen.getByRole('button', { name: /make check/ });
+      await waitFor(() => expect(view.container.textContent).toContain(recordedCommand.output), { timeout: 4000 });
+      const command = screen.getByRole('button', { name: (name) => name.includes(recordedCommand.command) });
       expect(command).toHaveAttribute('aria-expanded', 'true');
       await waitFor(() => expect(command).toHaveFocus());
       // only the part with the command is read for it

@@ -35,6 +35,9 @@ requiredNames:
   - show_where_recorded_does_not_take_a_reader_who_read_on_after_the_part_failed
   - show_where_recorded_waits_until_the_part_is_listed
 
+# What the turn at toolOnlyAt ran, and what it printed.
+recordedCommand: { command: make check, output: all checks passed }
+
 cases:
   - name: first_paint_2a_outline_then_2b_segment_0_preserves_order_and_styling
     sessionId: "11111111-1111-4111-8111-111111111101"
