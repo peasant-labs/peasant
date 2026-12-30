@@ -42,6 +42,8 @@ export interface SessionTableRow {
   readonly session: SessionSummary | null;
   readonly standIn?: ReactNode;
   readonly name: SessionName | null;
+  /** The turn the row quotes: the title opens the session there. */
+  readonly turn?: number;
   /** What belongs to the row but not on its line. */
   readonly more?: ReactNode;
 }
@@ -127,12 +129,13 @@ export function SessionTable({ caption, rows, revision, columns: shown, grouped 
       id: ListColumn.Session,
       label: ListColumn.Session.label,
       align: ColumnAlign.Start,
-      render: ({ key, depth, session, standIn, name }) => session ? (
+      render: ({ key, depth, session, standIn, name, turn }) => session ? (
         <SessionTitle
           id={session.id}
           harness={session.harness}
           projectHash={session.projectHash}
           name={name}
+          turn={turn}
           lateStatus={publishState(publications.get(session.id))}
           domId={depth > 0 ? familyRowId(key) : undefined}
           data-session-id={session.id}

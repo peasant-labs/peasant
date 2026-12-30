@@ -33,6 +33,8 @@ type SessionTitleProps = {
   harness: string;
   projectHash: string | null | undefined;
   name: SessionName | null;
+  /** The turn the row quotes, which its title then opens. Without one the title opens the top. */
+  turn?: number;
   /** A state worth saying. The ordinary one goes unsaid. */
   status?: ReactNode;
   /** A state that arrives after the row. It follows the title's last word, in a place the row keeps free. */
@@ -40,13 +42,13 @@ type SessionTitleProps = {
 } & Omit<HTMLAttributes<HTMLDivElement>, 'title' | 'id'> & { domId?: string; [data: `data-${string}`]: string | undefined };
 
 /** The first cell of a session row: the harness's mark, the title that opens the session, its state. */
-export function SessionTitle({ id, harness, projectHash, name, status, lateStatus, domId, ...rest }: SessionTitleProps) {
+export function SessionTitle({ id, harness, projectHash, name, turn, status, lateStatus, domId, ...rest }: SessionTitleProps) {
   const hash = parseProjectHash(projectHash);
   const text = titleWords(id, name);
   // Two lines at most, and a button for the rest. The link is one element, so it carries its own note.
   const words = <>{text}{!name?.stored && <span className="sr-only">{UNTITLED_NOTE}</span>}</>;
   const title = hash ? (
-    <Link href={transcriptHref(hash, id)} className="home-session-title focus-mono" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+    <Link href={transcriptHref(hash, id, { turn })} className="home-session-title focus-mono" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
       {words}
     </Link>
   ) : (

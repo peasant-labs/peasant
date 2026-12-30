@@ -1,0 +1,18 @@
+# Where a session in the results opens: at the turn its row quotes, else at the top.
+# `matches` are the session's matches as the search sends them, best first.
+cases:
+  - name: opens-at-the-turn-it-quotes
+    matches: [{ entryIndex: 27, snippet: 'cover the [seedlings] before the frost' }]
+    turn: 27
+  - name: opens-at-the-first-of-several-matches
+    matches: [{ entryIndex: 41, snippet: 'the [seedlings] again' }, { entryIndex: 3, snippet: 'where are the [seedlings]?' }]
+    turn: 41
+  - name: opens-at-the-first-line-when-that-is-quoted
+    matches: [{ entryIndex: 0, snippet: 'session title: Water the [seedlings]' }]
+    turn: 0
+  - name: opens-at-the-top-for-a-session-found-by-its-id
+    matches: [{ entryIndex: 5, snippet: '' }]
+    turn: null
+  - name: opens-at-the-top-without-a-match
+    matches: []
+    turn: null
