@@ -20,7 +20,7 @@ import (
 type progressiveTranscriptStore interface {
 	ReadSessionDetailHeader(context.Context, ingest.SessionID) (*schema.SessionDetailHeaderPayload, error)
 	ReadFirstPageTurnOutlines(context.Context, ingest.SessionID, int) (schema.TranscriptPageOutline, error)
-	ReadPartitionCutMetadata(context.Context, ingest.SessionID) (store.PartitionCutMetadata, error)
+	ReadPartitionCutMetadata(context.Context, ingest.SessionID, *int) (store.PartitionCutMetadata, error)
 	ReadSessionRepresentation(context.Context, ingest.SessionID) (string, string, error)
 	ReadSessionPartitionEntries(context.Context, ingest.SessionID, int, int, int) ([]schema.SessionEntry, error)
 	ReadSegmentSubagentStubs(context.Context, ingest.SessionID, []store.PartitionCutRow) (map[int][]schema.TurnOutlineSubagentStub, error)
@@ -239,7 +239,7 @@ func (s *Server) prepareProgressiveSessionRequest(w http.ResponseWriter, r *http
 	return ps, id, true
 }
 
-func (s *Server) loadPositionedPartition(w http.ResponseWriter, r *http.Request, id ingest.SessionID, unavailableMsg, loadOp string) (loadedPositionedPartition, bool) {
+func (s *Server) loadPositionedPartition(w http.ResponseWriter, r *http.Request, id ingest.SessionID, linkedEntry *int, unavailableMsg, loadOp string) (loadedPositionedPartition, bool) {
 	ps, ok := s.requireProgressiveStore(w, unavailableMsg)
 	if !ok {
 		return loadedPositionedPartition{}, false
@@ -248,7 +248,7 @@ func (s *Server) loadPositionedPartition(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return loadedPositionedPartition{}, false
 	}
-	meta, err := ps.ReadPartitionCutMetadata(r.Context(), id)
+	meta, err := ps.ReadPartitionCutMetadata(r.Context(), id, linkedEntry)
 	if err != nil {
 		writeProgressiveStoreError(w, loadOp, err)
 		return loadedPositionedPartition{}, false
@@ -275,7 +275,7 @@ func (s *Server) handlePositionedSegments(w http.ResponseWriter, r *http.Request
 		page = parsed
 	}
 	loaded, ok := s.loadPositionedPartition(
-		w, r, id,
+		w, r, id, nil,
 		"the positioned transcript read is unavailable because this server started without a SQLite store; start peasant web against a store and retry",
 		"load positioned transcript directory",
 	)
@@ -327,7 +327,7 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	loaded, ok := s.loadPositionedPartition(
-		w, r, id,
+		w, r, id, nil,
 		"the positioned transcript segment read is unavailable because this server started without a SQLite store; start peasant web against a store and retry",
 		"load positioned transcript segment metadata",
 	)
@@ -462,23 +462,23 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 	_, _ = w.Write(encoded)
 }
 
-// rowHoldingEntry returns the row that shows a recorded entry, or nil when no row
-// does. A tool call or a tool result has no row of its own: it is folded into an
-// answer, whose span covers it. Where two spans cover the entry, the row that
-// starts last is the one the entry follows.
-func rowHoldingEntry(rows []store.PartitionCutRow, entry int) *store.PartitionCutRow {
-	var holder *store.PartitionCutRow
+// linkedRow returns the row that shows the linked entry, or nil when no row does.
+// The store marks at most one such row in each part. A resumed session has an
+// earlier part whose entries count from zero too, so one number can name an entry
+// in both. A user turn with that number is taken as it always was. Otherwise the
+// main part wins, because search results name its entries.
+func linkedRow(rows []store.PartitionCutRow, entry int) *store.PartitionCutRow {
+	var found *store.PartitionCutRow
 	for i := range rows {
 		row := &rows[i]
-		if row.RecordedIndex == entry {
+		if row.RecordedIndex == entry && row.Role == schema.RoleUser {
 			return row
 		}
-		if row.FirstEntryIndex <= entry && entry <= row.LastEntryIndex &&
-			(holder == nil || row.FirstEntryIndex > holder.FirstEntryIndex) {
-			holder = row
+		if row.ShowsLinked && (found == nil || row.PartitionID == 0) {
+			found = row
 		}
 	}
-	return holder
+	return found
 }
 
 func (s *Server) handlePositionedWindow(w http.ResponseWriter, r *http.Request, id ingest.SessionID) {
@@ -507,7 +507,7 @@ func (s *Server) handlePositionedWindow(w http.ResponseWriter, r *http.Request, 
 	}
 
 	loaded, ok := s.loadPositionedPartition(
-		w, r, id,
+		w, r, id, requestedAnchor,
 		"the positioned transcript window read is unavailable because this server started without a SQLite store; start peasant web against a store and retry",
 		"load positioned transcript window metadata",
 	)
@@ -528,8 +528,13 @@ func (s *Server) handlePositionedWindow(w http.ResponseWriter, r *http.Request, 
 	}
 	windowAnchor := requestedAnchor
 	if requestedAnchor != nil {
-		if row := rowHoldingEntry(rows, *requestedAnchor); row != nil {
+		if row := linkedRow(rows, *requestedAnchor); row != nil {
 			windowAnchor = &row.RecordedIndex
+			for i := range windowTurns {
+				if i != row.Position && *windowTurns[i].RecordedIndex == row.RecordedIndex {
+					windowTurns[i].RecordedIndex = nil // the same number in the other part
+				}
+			}
 		}
 	}
 	window, err := schema.ResolvePositionedWindow(schema.PositionedWindowInput{

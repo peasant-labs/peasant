@@ -106,7 +106,7 @@ func TestMetadataOnlyProgressiveReads(t *testing.T) {
 				if _, err := s.ReadFirstPageTurnOutlines(ctx, unknown, 20); !errors.Is(err, store.ErrSessionNotFound) {
 					t.Fatalf("ReadFirstPageTurnOutlines(unknown) err = %v, want ErrSessionNotFound", err)
 				}
-				if _, err := s.ReadPartitionCutMetadata(ctx, unknown); !errors.Is(err, store.ErrSessionNotFound) {
+				if _, err := s.ReadPartitionCutMetadata(ctx, unknown, nil); !errors.Is(err, store.ErrSessionNotFound) {
 					t.Fatalf("ReadPartitionCutMetadata(unknown) err = %v, want ErrSessionNotFound", err)
 				}
 				if _, _, err := s.ReadSessionRepresentation(ctx, unknown); !errors.Is(err, store.ErrSessionNotFound) {
@@ -190,7 +190,7 @@ func TestMetadataOnlyProgressiveReads(t *testing.T) {
 				}
 			}
 
-			cut, err := s.ReadPartitionCutMetadata(ctx, sid)
+			cut, err := s.ReadPartitionCutMetadata(ctx, sid, nil)
 			if err != nil {
 				t.Fatalf("ReadPartitionCutMetadata: %v", err)
 			}

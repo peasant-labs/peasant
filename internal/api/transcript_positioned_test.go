@@ -40,6 +40,14 @@ const (
 	testStorageModeV2 testStorageMode = "v2"
 )
 
+// linkedEntry is a recorded entry a link or a search result names, and the row
+// it is drawn in. A nil Position means no row of the transcript holds it.
+type linkedEntry struct {
+	Name     string `yaml:"name"`
+	Entry    int    `yaml:"entry"`
+	Position *int   `yaml:"position"`
+}
+
 type transcriptPositionedCase struct {
 	Name               string          `yaml:"name"`
 	Harness            string          `yaml:"harness"`
@@ -49,19 +57,12 @@ type transcriptPositionedCase struct {
 	TurnCount          int             `yaml:"turn_count"`
 	ChildCount         int             `yaml:"child_count"`
 	DiagnosticsPartial bool            `yaml:"diagnostics_partial"`
+	ThinkingRow        bool            `yaml:"thinking_row"`
+	LinkedEntries      []linkedEntry   `yaml:"linked_entries"`
 	CompactionAt       int             `yaml:"compaction_at"`
 	OutlineLimit       int             `yaml:"outline_limit"`
 	LargeTurnBytes     int             `yaml:"large_turn_bytes"`
 	FoldedToolPattern  bool            `yaml:"folded_tool_pattern"`
-	LinkedEntries      []linkedEntry   `yaml:"linked_entries"`
-}
-
-// linkedEntry is a recorded entry a link or a search result names, and the row
-// it is drawn in. A nil Position means no row of the transcript holds it.
-type linkedEntry struct {
-	Name     string `yaml:"name"`
-	Entry    int    `yaml:"entry"`
-	Position *int   `yaml:"position"`
 }
 
 func TestTranscriptPositionedHTTP(t *testing.T) {
@@ -684,12 +685,17 @@ VALUES(?, ?, ?, ?, ?, ?)`, string(sid), genID, partID, e.EntryIndex, string(e.So
 				ContentPreview: strPtr("Reading file"), HasToolUse: true, RawByteLength: intPtr(12), EntryID: strPtr("entry-1"),
 				Depth: 0, SourceEntryRef: "ref-0-1", Provenance: &schema.ContentProvenance{Origin: schema.ContentOriginAgentOutput},
 			})
-			insertEntry(0, schema.SessionEntry{
+			second := schema.SessionEntry{
 				SessionID: schema.SessionID(sid), EntryIndex: 2, Harness: schema.Harness(tc.Harness),
 				EntryType: schema.EntryTypeText, Role: schema.RoleAssistant, TimestampMs: int64Ptr(1764000001001),
 				ContentPreview: strPtr("Reading file"), RawByteLength: intPtr(12), Depth: 1, ParentIndex: intPtr(1),
 				PartType: strPtr("text"), SourceEntryRef: "ref-0-2", Provenance: &schema.ContentProvenance{Origin: schema.ContentOriginAgentOutput},
-			})
+			}
+			if tc.ThinkingRow {
+				second.EntryType, second.PartType, second.HasThinking = schema.EntryTypeThinking, strPtr("thinking"), true
+				second.ContentPreview = strPtr("The file should say what the reader does")
+			}
+			insertEntry(0, second)
 			insertEntry(0, schema.SessionEntry{
 				SessionID: schema.SessionID(sid), EntryIndex: 3, Harness: schema.Harness(tc.Harness),
 				EntryType: schema.EntryTypeToolUse, Role: schema.RoleAssistant, TimestampMs: int64Ptr(1764000001002),
