@@ -42,6 +42,9 @@ type PartitionCutRow struct {
 	ByteLength      int
 	DisplayNumber   string
 	ResumeBoundary  schema.EarlierHistoryState
+	// ResultIndexes are the tool results of this row's calls that are
+	// stored after a later row began, so outside the row's own entry span.
+	ResultIndexes []int
 }
 
 // PartitionHistoryMeta holds the zero-blob structural cut rows for one
@@ -545,6 +548,7 @@ type foldedStructuralTurn struct {
 	position        int
 	firstEntryIndex int
 	lastEntryIndex  int
+	resultEntries   []int
 	entryCount      int
 	byteLength      int
 	displayNumber   string
@@ -1228,6 +1232,19 @@ func foldStructuralPartition(
 	// preceding surviving turn in the partition) so segment hydration slices
 	// [FirstEntryIndex, LastEntryIndex] always carry all folded children and
 	// tool_result wrappers.
+	//
+	// A tool result belongs to the turn that made the call. When a later turn
+	// has begun by the time the result is stored, the owner lists the result
+	// on its own: widening the owner's span would also cover the later turn's
+	// tool calls, and subagent stubs are resolved from those spans.
+	callOwners := make(map[string][]int)
+	for i, turn := range turns {
+		for _, call := range turn.ToolCalls {
+			if owners := callOwners[call.ID]; call.ID != "" && !slices.Contains(owners, i) {
+				callOwners[call.ID] = append(owners, i)
+			}
+		}
+	}
 	lastKeptIdx := -1
 	for _, r := range raw {
 		if idx, kept := keptPosByEntryIndex[r.entry.EntryIndex]; kept {
@@ -1242,6 +1259,17 @@ func foldStructuralPartition(
 		}
 		if owner < 0 {
 			owner = lastKeptIdx
+		}
+		if r.entry.EntryType == schema.EntryTypeToolResult && r.entry.ToolCallID != nil {
+			if callers := callOwners[*r.entry.ToolCallID]; len(callers) > 0 && !slices.Contains(callers, owner) {
+				for _, caller := range callers {
+					target := &folded[caller]
+					target.resultEntries = append(target.resultEntries, r.entry.EntryIndex)
+					target.entryCount++
+					target.byteLength += r.byteLength
+				}
+				continue
+			}
 		}
 		if owner >= 0 {
 			target := &folded[owner]
@@ -1338,6 +1366,7 @@ func foldedTurnToCutRow(f foldedStructuralTurn) PartitionCutRow {
 		ByteLength:      f.byteLength,
 		DisplayNumber:   f.displayNumber,
 		ResumeBoundary:  f.resumeBoundary,
+		ResultIndexes:   f.resultEntries,
 	}
 }
 

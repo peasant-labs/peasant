@@ -10,6 +10,7 @@ required_names:
   - session_scoped_representation_coherence_ignores_unrelated_writes
   - v1_endpoints_and_full_durable_read_remain_byte_compatible
   - claude_folded_tool_wrappers_and_represented_text_hydrate_200
+  - claude_reply_thinking_past_a_segment_cut_stays_in_its_own_segment
   - unknown_session_returns_404_across_all_progressive_endpoints
   - bad_params_and_out_of_range_indices_return_400_and_404
 
@@ -112,6 +113,15 @@ cases:
       - {name: tool result in the answer, entry: 5, position: 5}
       - {name: next answer, entry: 6, position: 6}
       - {name: past the end, entry: 9}
+
+  # The thinking of turn 1 is a turn of its own, stored between turn 1 and the
+  # tool call that folds into it, and too large to share a segment with it.
+  - name: claude_reply_thinking_past_a_segment_cut_stays_in_its_own_segment
+    harness: claude-code
+    mode: v2
+    turn_count: 4
+    large_turn_bytes: 600000
+    reply_thinking_pattern: true
 
   - name: unknown_session_returns_404_across_all_progressive_endpoints
     harness: claude-code

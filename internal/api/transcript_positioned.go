@@ -349,6 +349,11 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 		partitionID int
 		firstEntry  int
 		lastEntry   int
+		// declared holds the recorded index of every turn the segment serves
+		// from this partition.
+		declared map[int]bool
+		// results holds the tool results stored outside their own turn's span.
+		results []int
 	}
 	var slices []partSlice
 	for _, mr := range segMetaRows {
@@ -357,6 +362,7 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 				partitionID: mr.PartitionID,
 				firstEntry:  mr.FirstEntryIndex,
 				lastEntry:   mr.LastEntryIndex,
+				declared:    make(map[int]bool),
 			})
 		} else {
 			last := &slices[len(slices)-1]
@@ -367,6 +373,9 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 				last.lastEntry = mr.LastEntryIndex
 			}
 		}
+		last := &slices[len(slices)-1]
+		last.declared[mr.RecordedIndex] = true
+		last.results = append(last.results, mr.ResultIndexes...)
 	}
 
 	var hydratedTurns []ingest.Turn
@@ -375,6 +384,17 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 		if readErr != nil {
 			writeProgressiveStoreError(w, "hydrate positioned transcript segment", readErr)
 			return
+		}
+		for _, result := range sl.results {
+			if result >= sl.firstEntry && result <= sl.lastEntry {
+				continue // the span read has it
+			}
+			late, lateErr := ps.ReadSessionPartitionEntries(r.Context(), id, sl.partitionID, result, result)
+			if lateErr != nil {
+				writeProgressiveStoreError(w, "hydrate positioned transcript segment tool result", lateErr)
+				return
+			}
+			entries = append(entries, late...)
 		}
 		var folded []ingest.Turn
 		if s.segments != nil {
@@ -386,7 +406,15 @@ func (s *Server) handlePositionedSegment(w http.ResponseWriter, r *http.Request,
 		} else {
 			folded = ingest.EntriesToTurns(entries)
 		}
-		hydratedTurns = append(hydratedTurns, folded...)
+		// A turn's entry span can contain another turn: a reply's thinking is
+		// served on its own but is stored before the tool calls that fold into
+		// the reply. When the cut falls between them the span read folds a turn
+		// of the next segment too, so only the declared turns are kept.
+		for _, turn := range folded {
+			if sl.declared[turn.Index] {
+				hydratedTurns = append(hydratedTurns, turn)
+			}
+		}
 	}
 
 	stubsByPos, stubErr := ps.ReadSegmentSubagentStubs(r.Context(), id, segMetaRows)
