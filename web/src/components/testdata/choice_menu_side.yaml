@@ -1,0 +1,6 @@
+# Which side of its button a menu lines up with, by where its right edge would fall.
+cases:
+  - { name: starts-at-its-button-when-there-is-room, align: start, windowWidth: 1024, right: 585, side: start }
+  - { name: ends-at-its-button-when-the-window-ends-first, align: start, windowWidth: 1024, right: 1129, side: end }
+  - { name: may-touch-the-edge-of-the-window, align: start, windowWidth: 320, right: 320, side: start }
+  - { name: keeps-the-end-its-host-asked-for, align: end, windowWidth: 768, right: 623, side: end }

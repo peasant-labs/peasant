@@ -12,12 +12,11 @@
 }
 
 @media (width < 768px) {
-  .home-filters-menu .choice-menu-pop[data-align='end'] {
-    left: 0;
-    right: auto;
-    min-width: 0;
-    width: min(22rem, calc(100vw - var(--sp-4) * 2));
-  }
+  /* a menu hangs from the line of controls, not from its own button: it ends at
+     the line's right edge and is never wider than the line */
+  .home-toolbar { position: relative; }
+  .home-toolbar-menus .choice-menu { position: static; }
+  .home-toolbar-menus .choice-menu-pop[data-align='end'] { min-width: 0; width: min(22rem, 100%); }
   /* search, filters and view share one line: the two buttons keep their words as names */
   .home-filters-word { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }

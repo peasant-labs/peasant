@@ -66,7 +66,7 @@ const sandbox = ownedServerSandbox('home-pages-visual');
 // exited, so the pages are never driven against a server this run did not start.
 const server = await startOwnedServer({ port, portVariable: 'PEASANT_ROOT_PORT', start: () => spawn(binary, ['web', 'start', '--port', String(port), '--foreground', '--no-browser', ...sandbox.args, '--mock-data-store=web'], { cwd: repo, env: sandbox.env, stdio: ['ignore', 'ignore', 'pipe'] }) });
 const stopped = new Promise(resolve => (server.exitCode !== null || server.signalCode !== null ? resolve() : server.once('exit', resolve)));
-const timeout = AbortSignal.timeout(90_000);
+const timeout = AbortSignal.timeout(180_000);
 timeout.addEventListener('abort', () => server.kill('SIGKILL'), { once: true });
 let browser;
 const evidence = [];
@@ -81,6 +81,31 @@ try {
   const roots = Array.from({ length: stimulus.roots }, (_, index) => row(`root-${index}`, index === 0 ? stimulus.children : 0));
   Object.assign(roots.at(-1).sync, fixture.visual.projects[1]);
   const children = Array.from({ length: stimulus.children }, (_, index) => row(`child-${index}`, 0, index === 0 ? teammate : undefined));
+  /** Answers the reads home makes: the sessions, the project choices, and nobody signed in. */
+  const answerHome = async (route, { reads = [], forbidden = [], failing = () => false } = {}) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/v1/sync/sessions' && url.searchParams.get('view') === 'project-options') return route.fulfill({ json: { projects: fixture.visual.projects } });
+    if (url.pathname === '/api/v1/sync/sessions' && url.searchParams.get('view') === 'home') {
+      reads.push(url);
+      if (failing()) return route.fulfill({ status: 503, json: { error: 'temporary local read failure; retry the session list' } });
+      const source = url.searchParams.has('parentSessionId') ? children : roots;
+      const page = Number(url.searchParams.get('page') ?? '1');
+      const perPage = Number(url.searchParams.get('maxItems') ?? '25');
+      const start = (page - 1) * perPage;
+      return route.fulfill({ json: {
+        items: source.slice(start, start + perPage),
+        nextItems: source.slice(start + perPage, start + 2 * perPage),
+        page,
+        perPage,
+        total: source.length,
+        revision: '0',
+      } });
+    }
+    if (url.pathname === '/api/v1/sync/auth') return route.fulfill({ json: { authenticated: false } });
+    if (url.pathname === '/api/v1/publications') return route.fulfill({ json: { publications: [] } });
+    if (['/api/v1/sync/sessions', '/api/v1/projects/summary'].includes(url.pathname)) forbidden.push(url.pathname);
+    return route.continue();
+  };
   for (const theme of fixture.visual.themes) for (const viewport of fixture.visual.viewports) {
     const page = await browser.newPage({ viewport: { width: viewport.width, height: viewport.height }, reducedMotion: 'reduce' });
     const reads = [];
@@ -89,30 +114,7 @@ try {
     let fail = false;
     await page.addInitScript(value => localStorage.setItem('peasant-theme', value), theme);
     page.on('websocket', socket => socket.on('framesent', event => { subscriptions.push(String(event.payload)); }));
-    await page.route('**/api/v1/**', async route => {
-      const url = new URL(route.request().url());
-      if (url.pathname === '/api/v1/sync/sessions' && url.searchParams.get('view') === 'project-options') return route.fulfill({ json: { projects: fixture.visual.projects } });
-      if (url.pathname === '/api/v1/sync/sessions' && url.searchParams.get('view') === 'home') {
-        reads.push(url);
-        if (fail) return route.fulfill({ status: 503, json: { error: 'temporary local read failure; retry the session list' } });
-        const source = url.searchParams.has('parentSessionId') ? children : roots;
-        const page = Number(url.searchParams.get('page') ?? '1');
-        const perPage = Number(url.searchParams.get('maxItems') ?? '25');
-        const start = (page - 1) * perPage;
-        return route.fulfill({ json: {
-          items: source.slice(start, start + perPage),
-          nextItems: source.slice(start + perPage, start + 2 * perPage),
-          page,
-          perPage,
-          total: source.length,
-          revision: '0',
-        } });
-      }
-      if (url.pathname === '/api/v1/sync/auth') return route.fulfill({ json: { authenticated: false } });
-      if (url.pathname === '/api/v1/publications') return route.fulfill({ json: { publications: [] } });
-      if (['/api/v1/sync/sessions', '/api/v1/projects/summary'].includes(url.pathname)) forbidden.push(url.pathname);
-      return route.continue();
-    });
+    await page.route('**/api/v1/**', route => answerHome(route, { reads, forbidden, failing: () => fail }));
     await page.goto(`${origin}/`, { waitUntil: 'networkidle' });
     await page.getByRole('link', { name: 'session root-0', exact: true }).waitFor();
     assert.equal(reads.length, 1);
@@ -203,6 +205,41 @@ try {
     evidence.push({ theme, viewport, file, pages: reads.map(url => url.search), chunk, binarySha256: createHash('sha256').update(bytes).digest('hex'), fontFamily: await page.getByRole('heading', { name: 'sessions', exact: true }).evaluate(node => getComputedStyle(node).fontFamily), teammate: teammateLine });
     await page.close();
   }
+  // Every menu on home opens inside the window, and the page never gets wider
+  // than the window while one is open.
+  const { menus } = fixture.visual;
+  const menuPage = await browser.newPage({ reducedMotion: 'reduce' });
+  await menuPage.route('**/api/v1/**', route => answerHome(route));
+  for (const width of menus.widths) for (const view of menus.views) {
+    await menuPage.setViewportSize({ width, height: 844 });
+    await menuPage.goto(`${origin}${view.path}`, { waitUntil: 'networkidle' });
+    // The app's own menus and fairtrade's: the page's controls and its pager.
+    const triggers = menuPage.locator('.home-board :is(.menu-trigger, .libt-pick-btn):visible');
+    await triggers.first().waitFor();
+    const names = await triggers.evaluateAll(nodes => nodes.map(node => (node.textContent ?? '').trim()));
+    for (const name of view.shows) assert.ok(names.includes(name), `Home must show its "${name}" menu at ${view.path}: ${names}`);
+    for (const [index, name] of names.entries()) {
+      const where = `the "${name}" menu at ${view.path}, ${width}px`;
+      const trigger = triggers.nth(index);
+      await trigger.click();
+      const menu = menuPage.locator('.home-board :is(.menu-pop, .libt-pick-panel):visible');
+      await menu.waitFor();
+      // The project rows arrive after the menu opens.
+      if (name === menus.withProjects) await menu.locator('.choice-menu-own-case').nth(fixture.visual.projects.length - 1).waitFor();
+      const box = await menu.evaluate(node => {
+        const { left, right } = node.getBoundingClientRect();
+        const cut = [...node.querySelectorAll('.menu-text, .libt-pick-label')].filter(text => text.scrollWidth > text.clientWidth).map(text => text.textContent);
+        return { left, right, cut, documentWidth: document.documentElement.scrollWidth, windowWidth: document.documentElement.clientWidth };
+      });
+      assert.ok(box.documentWidth <= box.windowWidth, `The page must not scroll sideways with ${where}: ${JSON.stringify(box)}`);
+      assert.ok(box.left >= 0 && box.right <= box.windowWidth, `The window must hold ${where}: ${JSON.stringify(box)}`);
+      assert.deepEqual(box.cut, [], `No label may be cut in ${where}`);
+      await menuPage.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
+      assert.ok(await trigger.evaluate(node => node === document.activeElement), `Focus must return to the button of ${where}`);
+    }
+  }
+  await menuPage.close();
   writeFileSync(join(out, 'evidence.json'), JSON.stringify(evidence, null, 2));
   console.log(`Mounted Home evidence: ${out}/home-{dark,light}-{desktop,phone}.png`);
 } finally {

@@ -46,6 +46,18 @@ visual:
   projects:
     - { projectHash: a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90, projectName: fixture-project }
     - { projectHash: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, projectName: unseen-project }
+    # A long name and a long folder, for the menus on a phone.
+    - { projectHash: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc, projectName: /work/clients/northern-region/a-repository-with-a-surprisingly-long-name-for-testing-layouts }
+  # Every menu on home opens inside a window of each width, in each of home's views.
+  # `shows` names the menus a view must have; `withProjects` lists the projects above.
+  menus:
+    widths: [320, 360, 390, 768]
+    withProjects: filters
+    views:
+      - { path: /, shows: [filters, view] }
+      - { path: '/?browse=projects', shows: [view] }
+      - { path: '/?browse=grouped', shows: [view] }
+      - { path: '/?browse=flat', shows: [view] }
 cases:
   - name: numbered-pages-from-the-url
     roots: 60

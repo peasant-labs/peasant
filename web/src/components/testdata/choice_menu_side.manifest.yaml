@@ -1,0 +1,5 @@
+requiredNames:
+  - starts-at-its-button-when-there-is-room
+  - ends-at-its-button-when-the-window-ends-first
+  - may-touch-the-edge-of-the-window
+  - keeps-the-end-its-host-asked-for
