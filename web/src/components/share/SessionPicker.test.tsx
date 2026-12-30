@@ -27,6 +27,7 @@ interface PickerFixture {
     labels: Record<string, { turns: string; status: string }>;
     cases: { name: string; search?: string; status?: string; listed: string[] }[];
   };
+  projectNames: { requiredNames: string[]; cases: { name: string; projects: string[]; search?: string; shown: string[] }[] };
 }
 
 const fixture = parse(readFileSync(resolve(process.cwd(), 'src/lib/share/testdata/session_picker.yaml'), 'utf8')) as PickerFixture;
@@ -152,5 +153,25 @@ describe('the publish chooser list', () => {
     expect(document.querySelector('.gms-tally')!.textContent).toContain('2 selected');
     await userEvent.click(toggle);
     expect(screen.getByRole('checkbox', { name: sessionCheckboxLabel('s-export') })).toBeChecked();
+  });
+});
+
+describe('what the publish chooser calls a project', () => {
+  const { cases, requiredNames } = fixture.projectNames;
+
+  it('names its fixture cases', () => {
+    expect(cases.map((row) => row.name).sort()).toEqual([...requiredNames].sort());
+  });
+
+  it.each(cases)('$name', async ({ projects, search, shown }) => {
+    const sessions = projects.map((projectName, index): ShareHierarchySession => ({
+      id: `s-${index}`, provider: 'claude-code', projectName, projectHash: `hash-${index}`, hostSlug: 'fixture-host',
+      startTime: '2026-08-12T00:00:00Z', durationMins: 1, totalTokens: 100, conversationTurns: 1, model: 'fixture-model',
+      shareStatus: 'new', preview: 'water the seedlings', locationLabel: 'workspace', repositoryLocationId: `location-${index}`, branch: 'main',
+    }));
+    render(<MountedPicker sessions={sessions} />);
+    if (search) await userEvent.type(screen.getByRole('searchbox', { name: SessionPickerLabels.Search }), search);
+    expect([...document.querySelectorAll('.share-project-name')].map((name) => name.textContent)).toEqual(shown);
+    for (const name of shown) expect(screen.getByRole('checkbox', { name: SessionPickerLabels.project(name) })).toBeEnabled();
   });
 });
