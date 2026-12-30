@@ -14,6 +14,19 @@ requiredNames:
   - link_to_a_missing_turn_opens_at_the_top_and_says_so
   - link_past_the_end_of_a_long_session_opens_at_its_first_turn
   - link_into_the_middle_of_a_long_session_waits_for_its_part
+  - link_to_the_end_of_a_long_session_stays_when_the_part_before_it_arrives
+  - link_stays_when_the_part_before_it_fails_and_is_read_again
+  - link_does_not_move_a_reader_who_scrolled_before_its_part_arrived
+  - link_does_not_take_back_a_reader_who_scrolled_away
+  - link_does_not_take_back_a_reader_who_dragged_the_scrollbar
+  - link_does_not_move_a_reader_who_pressed_a_turn_before_its_part_arrived
+  - link_does_not_take_back_a_reader_who_pressed_a_turn
+  - link_does_not_take_back_a_reader_who_stepped_to_another_turn
+  - link_to_a_missing_turn_does_not_take_a_reader_back_to_the_top
+  - link_to_a_turn_the_filters_hide_keeps_its_place_when_a_part_arrives_above
+  - link_to_a_turn_of_tool_calls_only_opens_its_first_call
+  - link_to_a_turn_of_tool_calls_only_waits_while_the_session_is_busy
+  - link_to_tool_calls_the_readers_filters_hide_opens_at_the_turn_before_them
 
 cases:
   - name: first_paint_2a_outline_then_2b_segment_0_preserves_order_and_styling
@@ -159,8 +172,8 @@ cases:
     requestedTurn: 99
     link:
       anchorPosition: 4
-      notice: linked turn is no longer available
-      action: remove stale turn target
+      notice: that turn isn't here
+      action: clear the link
 
   # The server answers with the last part, around the last user turn.
   - name: link_past_the_end_of_a_long_session_opens_at_its_first_turn
@@ -171,8 +184,8 @@ cases:
     requestedTurn: 99
     link:
       anchorPosition: 22
-      notice: linked turn is no longer available
-      action: remove stale turn target
+      notice: that turn isn't here
+      action: clear the link
 
   - name: link_into_the_middle_of_a_long_session_waits_for_its_part
     sessionId: "11111111-1111-4111-8111-111111111115"
@@ -185,3 +198,178 @@ cases:
       anchorPosition: 12
       slowPart: true
       opensAt: 13
+
+  # The linked turn keeps its place when the part above it comes after an error.
+  - name: link_stays_when_the_part_before_it_fails_and_is_read_again
+    sessionId: "11111111-1111-4111-8111-111111111120"
+    harness: claude-code
+    totalSegments: 6
+    turnsPerSegment: 4
+    requestedTurn: 22
+    link:
+      requestedPosition: 22
+      anchorPosition: 20
+      latePart: 4
+      latePartFails: true
+      opensAt: 22
+
+  # Both parts are asked for together. The one before the linked turn arrives last and goes above it.
+  - name: link_to_the_end_of_a_long_session_stays_when_the_part_before_it_arrives
+    sessionId: "11111111-1111-4111-8111-111111111118"
+    harness: claude-code
+    totalSegments: 6
+    turnsPerSegment: 4
+    requestedTurn: 22
+    link:
+      requestedPosition: 22
+      anchorPosition: 20
+      latePart: 4
+      opensAt: 22
+
+  - name: link_to_a_turn_the_filters_hide_keeps_its_place_when_a_part_arrives_above
+    sessionId: "11111111-1111-4111-8111-111111111128"
+    harness: claude-code
+    totalSegments: 6
+    turnsPerSegment: 4
+    requestedTurn: 23
+    link:
+      requestedPosition: 23
+      anchorPosition: 22
+      hiddenCategory: responses
+      latePart: 4
+      opensAt: 22
+
+  # Once the reader has moved on their own, nothing takes them back to the link.
+  - name: link_does_not_move_a_reader_who_scrolled_before_its_part_arrived
+    sessionId: "11111111-1111-4111-8111-111111111121"
+    harness: claude-code
+    totalSegments: 6
+    turnsPerSegment: 4
+    requestedTurn: 22
+    link:
+      requestedPosition: 22
+      anchorPosition: 20
+      slowPart: true
+      readerMoves: { to: 2, beforeLanding: true }
+      opensAt: 22
+
+  - name: link_does_not_take_back_a_reader_who_scrolled_away
+    sessionId: "11111111-1111-4111-8111-111111111122"
+    harness: claude-code
+    totalSegments: 6
+    turnsPerSegment: 4
+    requestedTurn: 22
+    link:
+      requestedPosition: 22
+      anchorPosition: 20
+      latePart: 4
+      readerMoves: { to: 1 }
+      opensAt: 22
+
+  - name: link_does_not_take_back_a_reader_who_dragged_the_scrollbar
+    sessionId: "11111111-1111-4111-8111-111111111123"
+    harness: claude-code
+    totalSegments: 6
+    turnsPerSegment: 4
+    requestedTurn: 22
+    link:
+      requestedPosition: 22
+      anchorPosition: 20
+      latePart: 4
+      readerMoves: { to: 1, dragsScrollbar: true }
+      opensAt: 22
+
+  - name: link_does_not_move_a_reader_who_pressed_a_turn_before_its_part_arrived
+    sessionId: "11111111-1111-4111-8111-111111111124"
+    harness: claude-code
+    totalSegments: 6
+    turnsPerSegment: 4
+    requestedTurn: 22
+    link:
+      requestedPosition: 22
+      anchorPosition: 20
+      slowPart: true
+      readerMoves: { to: 0, beforeLanding: true, pressesTurn: true }
+      opensAt: 22
+
+  - name: link_does_not_take_back_a_reader_who_pressed_a_turn
+    sessionId: "11111111-1111-4111-8111-111111111125"
+    harness: claude-code
+    totalSegments: 6
+    turnsPerSegment: 4
+    requestedTurn: 22
+    link:
+      requestedPosition: 22
+      anchorPosition: 20
+      latePart: 4
+      readerMoves: { to: 18, pressesTurn: true }
+      opensAt: 22
+
+  - name: link_does_not_take_back_a_reader_who_stepped_to_another_turn
+    sessionId: "11111111-1111-4111-8111-111111111126"
+    harness: claude-code
+    totalSegments: 6
+    turnsPerSegment: 4
+    requestedTurn: 22
+    link:
+      requestedPosition: 22
+      anchorPosition: 20
+      latePart: 4
+      readerMoves: { to: 17, stepsBack: true }
+      opensAt: 22
+
+  - name: link_to_a_missing_turn_does_not_take_a_reader_back_to_the_top
+    sessionId: "11111111-1111-4111-8111-111111111127"
+    harness: claude-code
+    totalSegments: 6
+    turnsPerSegment: 4
+    requestedTurn: 99
+    link:
+      anchorPosition: 22
+      opensAt: 0
+      readerMoves: { to: 1 }
+
+  # Until the content arrives every row has a place of its own. Then a turn with
+  # tool calls only is drawn inside the card of the answer before it.
+  - name: link_to_a_turn_of_tool_calls_only_opens_its_first_call
+    sessionId: "11111111-1111-4111-8111-111111111116"
+    harness: claude-code
+    totalSegments: 1
+    turnsPerSegment: 6
+    toolOnlyAt: 4
+    requestedTurn: 4
+    link:
+      requestedPosition: 4
+      anchorPosition: 2
+      slowPart: true
+      opensCall: true
+      opensAt: 3
+
+  - name: link_to_a_turn_of_tool_calls_only_waits_while_the_session_is_busy
+    sessionId: "11111111-1111-4111-8111-111111111119"
+    harness: claude-code
+    totalSegments: 1
+    turnsPerSegment: 6
+    toolOnlyAt: 4
+    requestedTurn: 4
+    link:
+      requestedPosition: 4
+      anchorPosition: 2
+      slowPart: true
+      busyFirst: true
+      opensCall: true
+      opensAt: 3
+
+  - name: link_to_tool_calls_the_readers_filters_hide_opens_at_the_turn_before_them
+    sessionId: "11111111-1111-4111-8111-111111111117"
+    harness: claude-code
+    totalSegments: 1
+    turnsPerSegment: 6
+    toolOnlyAt: 4
+    requestedTurn: 4
+    link:
+      requestedPosition: 4
+      anchorPosition: 2
+      slowPart: true
+      hiddenCategory: tool calls
+      opensAt: 2

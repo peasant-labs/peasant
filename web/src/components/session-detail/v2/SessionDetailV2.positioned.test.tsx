@@ -68,15 +68,35 @@ interface PositionedReaderCase {
   retryAfterSeconds?: number;
   expectedDisplayNumbers?: string[];
   systemAt?: number;
+  /** a turn with one tool call and no text */
+  toolOnlyAt?: number;
   link?: {
     requestedPosition?: number;
     anchorPosition: number;
     /** the part of the session with the linked turn arrives after the rest */
     slowPart?: boolean;
+    /** a part before the linked turn that is read with it and arrives last */
+    latePart?: number;
+    /** that part fails first, and comes when the reader asks for it again */
+    latePartFails?: boolean;
+    /** the reader does something of their own, after the page has opened the linked turn or before; a wheel scroll when nothing else is said */
+    readerMoves?: {
+      /** the turn at the top once everything has arrived */
+      to: number;
+      beforeLanding?: boolean;
+      dragsScrollbar?: boolean;
+      pressesTurn?: boolean;
+      /** goes to the turn before with the keyboard */
+      stepsBack?: boolean;
+    };
+    /** the content is answered with "busy, ask again" until the page has said so */
+    busyFirst?: boolean;
     /** a category the reader turned off before following the link */
     hiddenCategory?: string;
     /** the row the page opens at; the top when absent */
     opensAt?: number;
+    /** the first call of the linked turn opens */
+    opensCall?: boolean;
     notice?: string;
     /** the button in the notice, which takes the turn out of the address */
     action?: string;
@@ -187,7 +207,8 @@ function makeSegmentRows(tc: PositionedReaderCase, segIdx: number, isHistory = f
     const isResume = !isHistory && tc.resumeBoundaryAt !== undefined && pos === tc.resumeBoundaryAt;
     const isSubagent = !isHistory && tc.subagentAt !== undefined && pos === tc.subagentAt;
     const isSystem = isCompaction || (!isHistory && pos === tc.systemAt);
-    const role = isSystem ? Role.System : (pos % 2 === 0 ? Role.User : Role.Assistant);
+    const isToolOnly = !isHistory && pos === tc.toolOnlyAt;
+    const role = isSystem ? Role.System : (pos % 2 === 0 && !isToolOnly ? Role.User : Role.Assistant);
     const origin = isCompaction
       ? ContentOrigin.GeneratedSummary
       : (role === Role.User ? ContentOrigin.SubmittedInput : ContentOrigin.AgentOutput);
@@ -204,7 +225,9 @@ function makeSegmentRows(tc: PositionedReaderCase, segIdx: number, isHistory = f
         role,
         entryType: isCompaction ? EntryType.System : EntryType.Text,
         depth: 0,
-        content: isHistory
+        content: isToolOnly
+          ? ''
+          : isHistory
           ? `parent history turn ${pos}`
           : isCompaction
             ? `compacted summary at turn ${pos}`
@@ -212,7 +235,9 @@ function makeSegmentRows(tc: PositionedReaderCase, segIdx: number, isHistory = f
         timestamp: '2026-07-15T08:00:00Z',
         toolCalls: isSubagent
           ? [{ id: `sub-${pos}`, name: 'Task', arguments: '{"description":"inspect child"}', result: 'child done', isError: false }]
-          : [],
+          : isToolOnly
+            ? [{ id: `call-${pos}`, name: 'Bash', arguments: '{"command":"make check"}', result: 'all checks passed', isError: false }]
+            : [],
         provenance: {
           origin,
           actor: ActorOrigin.Unknown,
@@ -239,7 +264,8 @@ function makeOutline(tc: PositionedReaderCase, representation = REPRESENTATION_V
       const isCompaction = tc.compactionAt !== undefined && pos === tc.compactionAt;
       const isResume = tc.resumeBoundaryAt !== undefined && pos === tc.resumeBoundaryAt;
       const isSubagent = tc.subagentAt !== undefined && pos === tc.subagentAt;
-      const role = isCompaction ? Role.System : (pos % 2 === 0 ? Role.User : Role.Assistant);
+      const isToolOnly = pos === tc.toolOnlyAt;
+      const role = isCompaction ? Role.System : (pos % 2 === 0 && !isToolOnly ? Role.User : Role.Assistant);
       const label = tc.expectedDisplayNumbers?.[pos] ?? displayNumberFor(pos, tc.compactionAt);
       return {
         position: pos,
@@ -250,8 +276,8 @@ function makeOutline(tc: PositionedReaderCase, representation = REPRESENTATION_V
         entryType: EntryType.Text,
         depth: 0,
         timestampMs: 1764000000000 + pos * 1000,
-        hasProse: true,
-        hasToolUse: isSubagent,
+        hasProse: !isToolOnly,
+        hasToolUse: isSubagent || isToolOnly,
         hasThinking: false,
         isError: false,
         compaction: isCompaction,
@@ -327,7 +353,7 @@ function makeWindow(
       span: 10,
       firstPosition: anchorSegment * turnsPer,
       lastPosition: (anchorSegment + 1) * turnsPer - 1,
-      segments: [anchorSegment],
+      segments: tc.link.latePart === undefined ? [anchorSegment] : [tc.link.latePart, anchorSegment],
       hasOlder: anchorSegment > 0,
       hasNewer: anchorSegment < segCount - 1,
     };
@@ -442,6 +468,79 @@ afterEach(() => {
   currentSearch = '';
   routerReplace.mockClear();
 });
+
+/** Answers the reads of a session opened at a link. A part waits for what `held` returns for it, which can be its answer. */
+function stubLinkedReads(tc: PositionedReaderCase, held: (part: number) => Promise<void> | Response | undefined) {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const { pathname, searchParams } = new URL(String(input), 'http://localhost');
+    if (pathname === LocalRoute.GetSessionTranscriptOutline.path({ id: tc.sessionId })) return Response.json(makeOutline(tc));
+    if (pathname === LocalRoute.GetSessionTranscriptWindow.path({ id: tc.sessionId })) {
+      return Response.json(makeWindow(tc, searchParams.get('anchor')));
+    }
+    if (pathname === LocalRoute.GetSessionTranscriptSegments.path({ id: tc.sessionId })) {
+      return Response.json(makeDirectory(tc, TranscriptSegmentPartitionKind.Main));
+    }
+    const part = pathname.match(/\/transcript\/segments\/(\d+)$/);
+    if (part) {
+      const index = Number(part[1]);
+      const answer = await held(index);
+      if (answer) return answer;
+      return Response.json({
+        context: makeContext(tc, tc.totalSegments * tc.turnsPerSegment, tc.totalSegments),
+        partition: { kind: TranscriptSegmentPartitionKind.Main },
+        index,
+        rows: makeSegmentRows(tc, index),
+        byteLength: tc.turnsPerSegment * 64,
+        hasOlder: index > 0,
+        hasNewer: index < tc.totalSegments - 1,
+      });
+    }
+    return Response.json({ error: 'unexpected' }, { status: 404 });
+  }));
+}
+
+const turnsOnPage = (root: ParentNode) => [...root.querySelectorAll('article[data-turn]')];
+
+/**
+ * jsdom has no layout and its scrollTo does nothing, so the viewer's own landing would never show.
+ * Here every turn on the page stands `height` below the one before it, so turns that arrive above
+ * move the rest down. What is inside a turn stands where the turn does, and a scroll moves the stream.
+ * The line that says how much is loaded has a place too: when it appears the viewer corrects the scroll.
+ */
+function mockLayout(height: number) {
+  const placeOf = (element: Element) => {
+    const turn = element.closest('article[data-turn]');
+    return turn === null ? null : turnsOnPage(turn.closest('.txn-stream') ?? document).indexOf(turn);
+  };
+  const spies = [
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const box = (top: number, tall: number) => (
+        { top, bottom: top + tall, left: 0, right: 800, width: 800, height: tall, x: 0, y: top, toJSON: () => ({}) } as DOMRect
+      );
+      if (this.classList.contains('txn-stream')) return box(0, 600);
+      const place = placeOf(this);
+      return place === null ? box(0, 0) : box(place * height - (this.closest('.txn-stream')?.scrollTop ?? 0), height);
+    }),
+    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('txn-overview-card')) return 12;
+      return this.matches('article[data-turn]') ? (placeOf(this) ?? 0) * height : 0;
+    }),
+    vi.spyOn(Element.prototype, 'scrollTo').mockImplementation(function (this: Element, options?: ScrollToOptions | number) {
+      if (typeof options !== 'object') return;
+      this.scrollTop = Math.max(0, options.top ?? this.scrollTop);
+      this.dispatchEvent(new Event('scroll'));
+    } as typeof Element.prototype.scrollTo),
+  ];
+  return () => { for (const spy of spies) spy.mockRestore(); };
+}
+
+/** One turn to a screen. */
+const TURN_HEIGHT = 1000;
+/** The turn at the top of the stream; the viewer leaves a small space above it. */
+function turnAtTop(container: HTMLElement): number {
+  const place = Math.round(container.querySelector<HTMLElement>('.txn-stream')!.scrollTop / TURN_HEIGHT);
+  return Number(turnsOnPage(container)[place]?.getAttribute('data-turn'));
+}
 
 describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)', () => {
   const fixture = loadFixture();
@@ -826,21 +925,7 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       return Response.json({ error: 'unexpected' }, { status: 404 });
     }));
 
-    // Give the stream and target row realistic geometry so TranscriptScrollHandle
-    // sees row 420 off-screen and scrolls the stream to bring it into view.
-    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      if (this.classList.contains('txn-stream')) {
-        return { top: 0, bottom: 600, left: 0, right: 800, width: 800, height: 600, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-      }
-      const turnAttr = this.getAttribute('data-turn');
-      if (turnAttr !== null) {
-        const stream = this.closest('.txn-stream');
-        const scrollTop = stream ? stream.scrollTop : 0;
-        const top = Number(turnAttr) * 10 - scrollTop;
-        return { top, bottom: top + 80, left: 0, right: 800, width: 800, height: 80, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
-      }
-      return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-    });
+    const restoreLayout = mockLayout(10);
 
     try {
       const view = mountSession(tc, `?turn=${tc.requestedTurn}`);
@@ -854,7 +939,9 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
         const targetRow = view.container.querySelector<HTMLElement>(`article[data-turn="${tc.requestedTurn}"]`);
         expect(stream).not.toBeNull();
         expect(targetRow).not.toBeNull();
-        expect(stream!.scrollTop).toBe(tc.requestedTurn! * 10);
+        const top = targetRow!.getBoundingClientRect().top;
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(top).toBeLessThan(stream!.getBoundingClientRect().height);
       });
 
       // Only W_d (segment 0) and W_t (segment 21) were fetched for the deep link.
@@ -877,7 +964,7 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       }
       assertNeverFetchedWholeSession(recordedUrls, tc.sessionId);
     } finally {
-      rectSpy.mockRestore();
+      restoreLayout();
     }
   });
 
@@ -926,44 +1013,15 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
     }
   });
 
-  it.each(fixture.cases.filter((c) => c.link))('$name', async (tc) => {
+  it.each(fixture.cases.filter((c) => c.link && c.toolOnlyAt === undefined && c.link.readerMoves === undefined))('$name', async (tc) => {
     const link = tc.link!;
     const slowPart = deferred();
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const { pathname, searchParams } = new URL(String(input), 'http://localhost');
-      if (pathname === LocalRoute.GetSessionTranscriptOutline.path({ id: tc.sessionId })) return Response.json(makeOutline(tc));
-      if (pathname === LocalRoute.GetSessionTranscriptWindow.path({ id: tc.sessionId })) {
-        return Response.json(makeWindow(tc, searchParams.get('anchor')));
-      }
-      if (pathname === LocalRoute.GetSessionTranscriptSegments.path({ id: tc.sessionId })) {
-        return Response.json(makeDirectory(tc, TranscriptSegmentPartitionKind.Main));
-      }
-      const part = pathname.match(/\/transcript\/segments\/(\d+)$/);
-      if (part) {
-        const index = Number(part[1]);
-        if (link.slowPart && index > 0) await slowPart.promise;
-        return Response.json({
-          context: makeContext(tc, tc.totalSegments * tc.turnsPerSegment, tc.totalSegments),
-          partition: { kind: TranscriptSegmentPartitionKind.Main },
-          index,
-          rows: makeSegmentRows(tc, index),
-          byteLength: tc.turnsPerSegment * 64,
-          hasOlder: index > 0,
-          hasNewer: index < tc.totalSegments - 1,
-        });
-      }
-      return Response.json({ error: 'unexpected' }, { status: 404 });
-    }));
-    // one turn to a screen, so the stream's scroll position names the turn in view
-    const turnHeight = 1000;
-    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      const box = (top: number, height: number) => (
-        { top, bottom: top + height, left: 0, right: 800, width: 800, height, x: 0, y: top, toJSON: () => ({}) } as DOMRect
-      );
-      if (this.classList.contains('txn-stream')) return box(0, 600);
-      const turn = this.matches('article[data-turn]') ? Number(this.getAttribute('data-turn')) : null;
-      return turn === null ? box(0, 0) : box(turn * turnHeight - (this.closest('.txn-stream')?.scrollTop ?? 0), turnHeight);
+    let fails = link.latePartFails === true;
+    stubLinkedReads(tc, (part) => {
+      if (part === link.latePart && fails) return Response.json({ error: 'could not read' }, { status: 500 });
+      return (link.slowPart && part > 0) || part === link.latePart ? slowPart.promise : undefined;
     });
+    const restoreLayout = mockLayout(TURN_HEIGHT);
 
     try {
       const search = `?turn=${tc.requestedTurn}`;
@@ -975,21 +1033,39 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
         view.rerender(sessionPage(tc, search));
       }
       await waitFor(() => expect(view.container.textContent).toContain('segment 0 turn 0 content'));
-      const stream = () => view.container.querySelector<HTMLElement>('.txn-stream')!;
+      const opensAt = link.opensAt ?? 0;
       if (link.slowPart) {
         // until that part arrives the page neither opens another turn nor says anything is missing
         await act(async () => { await new Promise((settle) => setTimeout(settle, 100)); });
-        expect(stream().scrollTop).toBe(0);
+        expect(turnAtTop(view.container)).toBe(0);
         expect(view.container.querySelector('[role="alert"]')).toBeNull();
         await act(async () => { slowPart.resolve(); });
       }
-      await waitFor(() => expect(stream().scrollTop).toBe((link.opensAt ?? 0) * turnHeight));
+      if (link.latePart !== undefined) {
+        // the linked turn opens without waiting for the turns that go above it
+        await waitFor(() => expect(turnAtTop(view.container)).toBe(link.opensAt));
+        await act(async () => { slowPart.resolve(); });
+        if (fails) {
+          const retry = await waitFor(() => {
+            const button = view.container.querySelector<HTMLButtonElement>('[data-read-failure] button.txn-read-action');
+            if (!button) throw new Error('expected the button that reads the part again');
+            return button;
+          });
+          fails = false;
+          // asking for the part again is not reading on
+          fireEvent.pointerDown(retry);
+          fireEvent.touchStart(retry);
+          fireEvent.keyDown(retry, { key: 'Enter' });
+          fireEvent.click(retry);
+        }
+        await waitFor(() => expect(view.container.querySelector(`article[data-turn="${link.latePart! * tc.turnsPerSegment}"]`)).not.toBeNull());
+      }
+      await waitFor(() => expect(turnAtTop(view.container)).toBe(opensAt));
       if (link.opensAt === undefined) expect(view.container.querySelector('article[data-turn]')?.getAttribute('data-turn')).toBe('0');
       await act(async () => { await new Promise((settle) => setTimeout(settle, 50)); });
-      expect(stream().scrollTop).toBe((link.opensAt ?? 0) * turnHeight);
+      expect(turnAtTop(view.container)).toBe(opensAt);
       const current = [...view.container.querySelectorAll('article[data-turn]:has(.txn-active)')];
       // a system turn is one compact row with no card to mark; at the top the first turn is current
-      const opensAt = link.opensAt ?? 0;
       expect(current.map((row) => Number(row.getAttribute('data-turn')))).toEqual(opensAt === tc.systemAt ? [] : [opensAt]);
 
       expect(view.container.textContent).not.toContain('opened the nearest user turn');
@@ -999,18 +1075,125 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
         view.rerender(sessionPage(tc));
         await act(async () => { await new Promise((settle) => setTimeout(settle, 50)); });
         view.rerender(sessionPage(tc, search));
-        await waitFor(() => expect(stream().scrollTop).toBe(link.requestedPosition! * turnHeight));
+        await waitFor(() => expect(turnAtTop(view.container)).toBe(link.requestedPosition));
       }
       if (link.notice) {
         expect(view.container.textContent).toContain(link.notice);
-        expect(view.container.textContent).toContain(`Turn ${tc.requestedTurn} is absent from this transcript`);
+        expect(view.container.textContent).toContain(`this session has no turn ${tc.requestedTurn}, so it opened at the top.`);
         fireEvent.click(within(view.container).getByRole('button', { name: link.action }));
         expect(routerReplace).toHaveBeenCalledWith(`/projects/${PROJECT_HASH}/session`);
       } else {
-        expect(view.container.textContent).not.toContain('linked turn is no longer available');
+        expect(view.container.textContent).not.toContain("that turn isn't here");
       }
     } finally {
-      rectSpy.mockRestore();
+      restoreLayout();
+    }
+  });
+
+  it.each(fixture.cases.filter((c) => c.link?.readerMoves !== undefined))('$name', async (tc) => {
+    const link = tc.link!;
+    const moves = link.readerMoves!;
+    const heldPart = deferred();
+    let stale = false;
+    stubLinkedReads(tc, (part) => {
+      if (stale) return Response.json({ error: 'stale representation' }, { status: 409 });
+      return part === link.latePart || (link.slowPart && part > 0) ? heldPart.promise : undefined;
+    });
+    const restoreLayout = mockLayout(TURN_HEIGHT);
+
+    try {
+      const search = `?turn=${tc.requestedTurn}`;
+      const view = mountSession(tc, search);
+      const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 100)); });
+      const stream = () => view.container.querySelector<HTMLElement>('.txn-stream')!;
+      await waitFor(() => expect(view.container.textContent).toContain('segment 0 turn 0 content'));
+      if (!moves.beforeLanding) await waitFor(() => expect(turnAtTop(view.container)).toBe(link.opensAt));
+      await settle();
+
+      act(() => {
+        if (moves.stepsBack) fireEvent.keyDown(window, { key: 'k' });
+        else if (moves.pressesTurn) fireEvent.pointerDown(view.container.querySelector('article[data-turn] .txn-turn')!);
+        else {
+          if (moves.dragsScrollbar) fireEvent.pointerDown(stream());
+          else fireEvent.wheel(stream());
+          stream().scrollTop = moves.to * TURN_HEIGHT;
+          fireEvent.scroll(stream());
+        }
+      });
+      await settle();
+      await act(async () => { heldPart.resolve(); });
+      await waitFor(() => expect(view.container.textContent).toContain(`turn ${link.opensAt} content`));
+      if (link.latePart !== undefined) await waitFor(() => expect(view.container.querySelector(`article[data-turn="${link.latePart! * tc.turnsPerSegment}"]`)).not.toBeNull());
+      await settle();
+      expect(turnAtTop(view.container)).toBe(moves.to);
+
+      if (!moves.beforeLanding) {
+        // the session changed: everything is read again, and the reader still isn't taken back
+        stale = true;
+        fireEvent.click(view.container.querySelector<HTMLButtonElement>('[data-segment-boundary] button')!);
+        const reload = await waitFor(() => {
+          const button = view.container.querySelector<HTMLButtonElement>(`[data-read-failure="${PositionedReadFailureKind.Stale}"] button`);
+          if (!button) throw new Error('expected the button that reads the session again');
+          return button;
+        });
+        stale = false;
+        // with every turn gone the reader is at the top
+        stream().scrollTop = 0;
+        fireEvent.click(reload);
+        await waitFor(() => expect(view.container.textContent).toContain(`turn ${link.opensAt} content`));
+        await settle();
+        expect(turnAtTop(view.container)).toBe(0);
+      }
+
+      // the same link, opened again, opens its turn
+      view.rerender(sessionPage(tc));
+      await settle();
+      view.rerender(sessionPage(tc, search));
+      await waitFor(() => expect(turnAtTop(view.container)).toBe(link.opensAt));
+    } finally {
+      restoreLayout();
+    }
+  });
+
+  it.each(fixture.cases.filter((c) => c.toolOnlyAt !== undefined))('$name', async (tc) => {
+    const link = tc.link!;
+    const content = deferred();
+    let linked = !link.hiddenCategory;
+    let busy = link.busyFirst === true;
+    stubLinkedReads(tc, () => {
+      if (busy) return Response.json({ error: 'busy' }, { status: 503, headers: { 'Retry-After': '1' } });
+      return linked ? content.promise : undefined;
+    });
+    const restoreLayout = mockLayout(TURN_HEIGHT);
+
+    try {
+      const search = `?turn=${tc.requestedTurn}`;
+      const view = mountSession(tc, linked ? search : '');
+      const marked = () => [...view.container.querySelectorAll('article[data-turn]:has(.txn-active)')].map((row) => Number(row.getAttribute('data-turn')));
+      if (link.hiddenCategory) {
+        await waitFor(() => expect(view.container.textContent).toContain('segment 0 turn 0 content'));
+        await openFilters();
+        fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`^${link.hiddenCategory}`) }));
+        linked = true;
+        view.rerender(sessionPage(tc, search));
+      }
+
+      // the rows are here without their content, so nothing can say yet where the turn will be drawn
+      await waitFor(() => expect(view.container.querySelectorAll(`[data-content-state="${TurnContentState.Loading}"]`)).toHaveLength(tc.turnsPerSegment));
+      if (busy) await waitFor(() => expect(view.container.querySelector(`[data-read-failure="${PositionedReadFailureKind.Busy}"]`)).not.toBeNull());
+      busy = false;
+      await act(async () => { await new Promise((settle) => setTimeout(settle, 50)); });
+      expect(turnAtTop(view.container)).toBe(0);
+      expect(marked()).not.toContain(tc.toolOnlyAt);
+
+      await act(async () => { content.resolve(); });
+      if (link.opensCall) await waitFor(() => expect(view.container.textContent).toContain('all checks passed'), { timeout: 4000 });
+      await waitFor(() => expect(turnAtTop(view.container)).toBe(link.opensAt));
+      await act(async () => { await new Promise((settle) => setTimeout(settle, 50)); });
+      expect(turnAtTop(view.container)).toBe(link.opensAt);
+      if (!link.opensCall) expect(marked()).toEqual([link.opensAt]);
+    } finally {
+      restoreLayout();
     }
   });
 
