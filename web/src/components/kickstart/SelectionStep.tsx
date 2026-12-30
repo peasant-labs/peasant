@@ -119,6 +119,9 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
   }, [field]);
 
   const { ids: chosen, select } = useSelectedIds(selection.ids ?? NO_IDS, api.selectIds);
+  // Before the scan has ended and its rows are here, an empty list is not known to be all there is.
+  const nothingFound = tree !== null && rows.length === 0 && scan !== null && scan.state === KickstartScanState.Done && !api.treeLoading;
+  const listing = api.treeError === null && (tree === null || (rows.length === 0 && !nothingFound && scan?.state !== KickstartScanState.Error));
   const sessions = rows.filter((node) => node.kind === SelectionNodeKind.Session.wire).length;
 
   return (
@@ -152,8 +155,8 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
           <ServerText>{selection.error}</ServerText>
         </FeedbackPanel>
       )}
-      {tree === null && api.treeError === null && <Skeleton label="listing your sessions" lines={3} />}
-      {tree !== null && selection.ids !== null && (
+      {listing && <Skeleton label="listing your sessions" lines={3} />}
+      {tree !== null && selection.ids !== null && (rows.length > 0 || nothingFound) && (
         <div className="ks-select">
           {rows.length === 0 ? (
             <FeedbackPanel variant="empty" title={SETUP_COPY.noSessionsTitle}>
