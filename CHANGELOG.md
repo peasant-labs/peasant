@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.47.2] - 2026-12-30
+
+- show matched words in bold, and update open lists when a publish ends (#1580)
+- open links and search results at the turn they name (#1582)
+
 ## [0.47.1] - 2026-12-29
 
 - name a session the same in search as on home (#1569)
