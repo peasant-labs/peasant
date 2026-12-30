@@ -439,8 +439,7 @@ func (s *Service) ChangeDetail(ctx context.Context, projectHash schema.ProjectHa
 	rangeHashes := commitsInRangeSet(ctx, repo, st.MergeBase, branch)
 	bindings := classifySessions(pd, branch, rangeHashes, changedSet)
 
-	costSum := 0.0
-	costKnown := false
+	var bound []string
 	for _, b := range bindings {
 		sess := pd.sessionByID[b.sessionID]
 		cs := schema.NewChangeSession(b.sessionID, b.binding)
@@ -467,19 +466,12 @@ func (s *Service) ChangeDetail(ctx context.Context, projectHash schema.ProjectHa
 		if b.binding != schema.ChangeBindingBound {
 			continue
 		}
-		if m, ok := pd.metrics[b.sessionID]; ok {
-			if m.outputTokens != nil {
-				payload.OutputTokens += int64(*m.outputTokens)
-			}
-			if m.costTotalUSD != nil {
-				costSum += *m.costTotalUSD
-				costKnown = true
-			}
+		bound = append(bound, b.sessionID)
+		if m, ok := pd.metrics[b.sessionID]; ok && m.outputTokens != nil {
+			payload.OutputTokens += int64(*m.outputTokens)
 		}
 	}
-	if costKnown {
-		payload.CostUsd = &costSum
-	}
+	payload.CostUsd = pd.totalCost(bound)
 
 	// What's unusual (neutral rate-elevation vs the project baseline).
 	payload.Unusual = unusualSignals(pd, bindings)

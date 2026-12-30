@@ -809,6 +809,6 @@ bareErrorTexts:
   - {file: 'src/app/review/[[...segments]]/ReviewPageClient.tsx', count: 1, why: 'its callers mark the server part'}
   - {file: 'src/app/map/[[...segments]]/MapRail.tsx', count: 2, why: 'two fixed sentences of peasant'}
   - {file: src/components/settings/LocalOwnershipRow.tsx, count: 2, why: 'the .srow-error selector hides them'}
-  - {file: src/components/kickstart/SelectionStep.tsx, count: 1, why: 'inside the preview, which is hidden'}
+  - {file: src/components/kickstart/RowPreview.tsx, count: 1, why: 'its hosts hide the whole preview'}
   - {file: src/components/kickstart/SessionPreview.tsx, count: 3, why: 'its hosts hide the whole preview'}
   - {file: src/components/feedback/FeedbackPanel.tsx, count: 1, why: 'the panel is never in a screenshot'}

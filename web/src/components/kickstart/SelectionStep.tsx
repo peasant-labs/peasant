@@ -1,22 +1,18 @@
 'use client';
 
-import { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Button, FeedbackPanel, Progress, SelectionNodeKind, SelectionTree, Skeleton } from '@/lib/ft-ui';
 import type { KickstartField, KickstartScan } from '@/lib/kickstart/model';
 import type { KickstartSessionApi } from '@/lib/kickstart/useKickstartSession';
-import { useKickstartPreview } from '@/lib/kickstart/usePreview';
 import { scanPercent, selectedIds } from '@/lib/kickstart/view';
 import { KickstartScanState } from '@/lib/kickstart/values';
-import { ExampleLines } from './PrivacyStep';
 import PreviewSlot, { PreviewSlotContent } from './PreviewSlot';
+import { RowPreview } from './RowPreview';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { useSelectedIds } from '@/lib/kickstart/useSelectedIds';
 import { SETUP_COPY } from '@/lib/setup/copy';
 import { ServerText } from '@/components/ServerText';
-
-// The transcript viewer is large; it loads the first time a session row is previewed.
-const SessionPreview = lazy(() => import('./SessionPreview'));
 
 /**
  * The selection stop: the server's forest in fairtrade's SelectionTree, the
@@ -105,11 +101,6 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
   // The rows are the contract's own, validated where they were read; the tree
   // draws their kind and state, so the page names neither.
   const rows = tree === null ? NO_ROWS : tree.nodes;
-  // A session row is read raw over the socket, in the transcript viewer; a
-  // project or branch row keeps the server's typed lines over HTTP.
-  const highlightedRow = highlighted === null ? null : rows.find((node) => node.id === highlighted) ?? null;
-  const sessionRow = highlightedRow !== null && highlightedRow.kind === SelectionNodeKind.Session.wire ? highlightedRow : null;
-  const preview = useKickstartPreview(session?.id ?? null, sessionRow === null ? highlighted : null);
   const selection = useMemo(() => {
     try {
       return { ids: selectedIds(field), error: null };
@@ -173,16 +164,7 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
                 <p className="ks-help">click a title to read the start of it. previewing does not select it. use its checkbox to import it.</p>
               </PreviewSlot>
             )}
-            {sessionRow !== null && session !== null && (
-              <Suspense fallback={<PreviewSlot content={PreviewSlotContent.State}><Skeleton label="reading the preview" avatar={false} lines={2} /></PreviewSlot>}>
-                <SessionPreview sessionId={session.id} nodeId={sessionRow.id} label={sessionRow.label} scanGeneration={finishedScans} />
-              </Suspense>
-            )}
-            {preview.loading && <Skeleton label="reading the preview" avatar={false} lines={2} />}
-            {preview.error !== null && <p className="ks-refusal" role="alert">{preview.error.message}</p>}
-            {preview.lines !== null && (preview.lines.length === 0
-              ? <p className="ks-help">this row has nothing to preview.</p>
-              : <ExampleLines lines={preview.lines} label="preview lines" />)}
+            <RowPreview sessionId={session?.id ?? null} rowId={highlighted} rows={rows} scanGeneration={finishedScans} />
           </div>
         </div>
       )}

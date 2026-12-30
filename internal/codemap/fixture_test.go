@@ -138,6 +138,7 @@ func seedEntries(t *testing.T, s *store.Store, sessionID string, specs []entrySp
 }
 
 // seedMetrics saves a session_metrics row with the codemap-relevant fields.
+// The cost is one whose input and output are both known.
 func seedMetrics(t *testing.T, s *store.Store, sessionID, title string, outcome schema.SessionOutcome, outputTokens, retryLoops int, cost *float64) {
 	t.Helper()
 	computeVersion := 1
@@ -151,7 +152,10 @@ func seedMetrics(t *testing.T, s *store.Store, sessionID, title string, outcome 
 	}
 	m.OutputTokens = &outputTokens
 	m.RetryLoops = &retryLoops
-	m.CostTotalUSD = cost
+	if cost != nil {
+		half := *cost / 2
+		m.CostInputUSD, m.CostOutputUSD, m.CostTotalUSD = &half, &half, cost
+	}
 	if err := s.SaveMetrics(context.Background(), m); err != nil {
 		t.Fatalf("seedMetrics(%s): %v", sessionID, err)
 	}

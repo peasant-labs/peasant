@@ -23,6 +23,8 @@ requiredNames:
   - an-empty-computer-names-the-harnesses
   - a-failed-scan-offers-another
   - a-preview-has-a-close-only-while-it-is-open
+  - a-project-and-a-branch-open-their-own-preview
+  - an-open-preview-stays-until-another-one-is-opened
   - import-shows-the-servers-count-and-ends-on-the-finish
   - no-count-until-the-server-has-one
   - an-import-shows-how-far-each-project-is
@@ -211,6 +213,39 @@ cases:
       - click: preview fix the ledger rounding
       - click: close preview
       - expectControl: {role: button, name: close preview, present: false}
+
+  - name: a-project-and-a-branch-open-their-own-preview
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree/p-ledger/preview": {body: {lines: [{kind: text, text: the sessions of this project}]}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree/g-export/preview": {body: {lines: [{kind: text, text: the sessions of this branch}]}}
+    steps:
+      - expectText: [3 sessions]
+      - click: preview ledger
+      - expectText: [the sessions of this project]
+      - expectControl: {role: button, name: close preview, present: true}
+      - click: preview export
+      - expectText: [the sessions of this branch]
+      - expectNoText: [the sessions of this project]
+      - click: close preview
+      - expectNoText: [the sessions of this branch]
+      - expectNoCalls: "^PATCH "
+
+  # Folding, picking and narrowing the list leave an open preview alone. A session
+  # is read over the socket, so its preview asks for no lines.
+  - name: an-open-preview-stays-until-another-one-is-opened
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree/p-ledger/preview": {body: {lines: [{kind: text, text: the sessions of this project}]}}
+    steps:
+      - expectText: [3 sessions]
+      - click: preview fix the ledger rounding
+      - expectControl: {role: button, name: close preview, present: true}
+      - click: hide ledger
+      - toggle: group by Git branch
+      - expectControl: {role: button, name: close preview, present: true}
+      - expectNoCalls: "/preview$"
+      - click: preview ledger
+      - expectText: [the sessions of this project]
+      - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-selection/tree/p-ledger/preview", count: 1}
 
   - name: import-shows-the-servers-count-and-ends-on-the-finish
     server:

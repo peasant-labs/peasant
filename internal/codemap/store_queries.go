@@ -40,11 +40,14 @@ ORDER BY s.start_ms DESC, s.session_id`
 
 	// sqlMetricsForProject reads the per-session metric columns the payloads
 	// need: title, outcome, output tokens (the only summable token figure),
-	// retry loops, and nullable total cost.
+	// retry loops, and nullable total cost. A cost is read only when it covers
+	// both sides: a missing price or a missing token count leaves one of them
+	// NULL or 0, and what is stored then is a part of the cost.
 	sqlMetricsForProject = `SELECT
     m.session_id, COALESCE(m.title, ''), COALESCE(m.outcome, ''),
     CASE WHEN s.active_generation_id IS NOT NULL THEN c.tokens_out ELSE m.output_tokens END,
-    m.retry_loops, m.cost_total_usd
+    m.retry_loops,
+    CASE WHEN (m.cost_input_usd > 0) = (m.cost_output_usd > 0) THEN m.cost_total_usd END
 FROM session_metrics m
 JOIN sessions s ON s.session_id = m.session_id
 LEFT JOIN session_captured_stats c ON c.session_id = m.session_id

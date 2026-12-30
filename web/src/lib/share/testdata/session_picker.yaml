@@ -47,6 +47,26 @@ chooser:
     - {name: status-needs-update, status: needs update, listed: [s-export]}
     - {name: status-published, status: published, listed: [s-footer]}
     - {name: nothing-matches, search: no such session, listed: []}
+# The tokens beside the number of picked sessions. A count of 0 is one the harness
+# did not record. A member is a helper thread, read when its group opens. An id
+# in picked that is in neither list has not been read.
+tally:
+  requiredNames:
+    - every-picked-session-has-a-count
+    - one-picked-session-has-no-count
+    - no-picked-session-has-a-count
+    - a-session-that-is-not-picked-does-not-matter
+    - a-picked-member-counts
+    - a-picked-member-without-a-count
+    - a-picked-member-that-was-not-read
+  cases:
+    - {name: every-picked-session-has-a-count, sessions: {s-a: 400, s-b: 1800}, picked: [s-a, s-b], says: '2 selected, 2k tokens'}
+    - {name: one-picked-session-has-no-count, sessions: {s-a: 400, s-b: 0}, picked: [s-a, s-b], says: 2 selected}
+    - {name: no-picked-session-has-a-count, sessions: {s-a: 0, s-b: 0}, picked: [s-a, s-b], says: 2 selected}
+    - {name: a-session-that-is-not-picked-does-not-matter, sessions: {s-a: 400, s-b: 0}, picked: [s-a], says: '1 selected, 400 tokens'}
+    - {name: a-picked-member-counts, sessions: {s-a: 400}, members: {m-a: 200}, picked: [s-a, m-a], says: '2 selected, 600 tokens'}
+    - {name: a-picked-member-without-a-count, sessions: {s-a: 400}, members: {m-a: 0}, picked: [s-a, m-a], says: 2 selected}
+    - {name: a-picked-member-that-was-not-read, sessions: {s-a: 400}, picked: [s-a, m-a], says: 2 selected}
 # What the list calls its projects: the names home gives them. Each project has one session.
 projectNames:
   requiredNames:

@@ -76,15 +76,15 @@ func TestMapNodeDetail_Package(t *testing.T) {
 
 	// Footnotes: retry loops summed over touching sessions (0 + 2); re-edits
 	// = files under the node re-edited within one session (a.go by session
-	// 2); cost = the known costs summed (session 2's is unknown).
+	// 2); no cost, because session 2's is unknown.
 	if payload.RetryLoops != 2 {
 		t.Errorf("RetryLoops = %d, want 2", payload.RetryLoops)
 	}
 	if payload.ReEdits != 1 {
 		t.Errorf("ReEdits = %d, want 1", payload.ReEdits)
 	}
-	if payload.CostUsd == nil || *payload.CostUsd != 1.5 {
-		t.Errorf("CostUsd = %v, want 1.5", payload.CostUsd)
+	if payload.CostUsd != nil {
+		t.Errorf("CostUsd = %v, want none", *payload.CostUsd)
 	}
 
 	assertNoNullArrays(t, payload)

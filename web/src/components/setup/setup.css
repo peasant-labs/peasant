@@ -543,6 +543,13 @@
   isolation: isolate;
   min-width: 0;
 }
+/* The lines of a project or a branch have no frame of their own, as the viewer has. They keep clear of the close button. */
+.setup-preview > :is(.ks-lines, .ks-help, .ks-refusal) {
+  min-height: var(--control-h);
+  padding: var(--sp-4);
+  padding-inline-end: calc(var(--control-h) + var(--sp-4));
+  border: var(--bd);
+}
 .setup-preview-close {
   position: absolute;
   top: 0;

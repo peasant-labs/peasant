@@ -1,0 +1,10 @@
+requiredNames:
+  - every_session_has_a_cost
+  - one_session_has_no_cost
+  - one_session_has_no_metrics
+  - no_session_has_a_cost
+  - one_session_has_no_price_for_its_output
+  - one_session_has_no_price_for_its_input
+  - one_session_has_no_output_count
+  - one_session_has_no_price_at_all
+  - one_session_ran_a_free_model

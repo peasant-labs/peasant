@@ -27,6 +27,7 @@ interface PickerFixture {
     labels: Record<string, { turns: string; status: string }>;
     cases: { name: string; search?: string; status?: string; listed: string[] }[];
   };
+  tally: { requiredNames: string[]; cases: { name: string; sessions: Record<string, number>; members?: Record<string, number>; picked: string[]; says: string }[] };
   projectNames: { requiredNames: string[]; cases: { name: string; projects: string[]; search?: string; shown: string[] }[] };
 }
 
@@ -173,5 +174,30 @@ describe('what the publish chooser calls a project', () => {
     if (search) await userEvent.type(screen.getByRole('searchbox', { name: SessionPickerLabels.Search }), search);
     expect([...document.querySelectorAll('.share-project-name')].map((name) => name.textContent)).toEqual(shown);
     for (const name of shown) expect(screen.getByRole('checkbox', { name: SessionPickerLabels.project(name) })).toBeEnabled();
+  });
+});
+
+describe('the tokens of the picked sessions', () => {
+  const { cases, requiredNames } = fixture.tally;
+  const session = ([id, totalTokens]: [string, number]): ShareHierarchySession => ({
+    id, provider: 'claude-code', projectName: 'orchard', projectHash: 'hash-orchard', hostSlug: 'fixture-host',
+    startTime: '2026-08-12T00:00:00Z', durationMins: 1, totalTokens, conversationTurns: 1, model: 'fixture-model',
+    shareStatus: 'new', preview: 'water the seedlings', locationLabel: 'workspace', repositoryLocationId: 'location-1', branch: 'main',
+  });
+
+  it('names its fixture cases', () => {
+    expect(cases.map((row) => row.name).sort()).toEqual([...requiredNames].sort());
+  });
+
+  it.each(cases)('$name', ({ sessions, members = {}, picked, says }) => {
+    render(<SessionPicker
+      sessions={Object.entries(sessions).map(session)}
+      memberSessions={new Map(Object.entries(members).map((member) => [member[0], session(member)]))}
+      selectedIds={new Set(picked)}
+      onSelectionChange={() => undefined}
+      onNext={() => undefined}
+      onFooterActionsChange={() => undefined}
+    />);
+    expect(document.querySelector('.gms-tally')).toHaveTextContent(new RegExp(`^${says}$`));
   });
 });

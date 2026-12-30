@@ -65,24 +65,13 @@ func (s *Service) nodeDetail(pd *projectData, asm *assembly, node *schema.MapNod
 	payload.RecentCommits = recentCommits
 
 	// Footnote metrics over the touching sessions.
-	costSum := 0.0
-	costKnown := false
-	for _, id := range sortedKeys(sessionSet) {
-		m, ok := pd.metrics[id]
-		if !ok {
-			continue
-		}
-		if m.retryLoops != nil {
+	touchedBy := sortedKeys(sessionSet)
+	for _, id := range touchedBy {
+		if m, ok := pd.metrics[id]; ok && m.retryLoops != nil {
 			payload.RetryLoops += *m.retryLoops
 		}
-		if m.costTotalUSD != nil {
-			costSum += *m.costTotalUSD
-			costKnown = true
-		}
 	}
-	if costKnown {
-		payload.CostUsd = &costSum
-	}
+	payload.CostUsd = pd.totalCost(touchedBy)
 
 	// Re-edited files within the node (a session edited the file >= 2 times).
 	for _, f := range sortedKeys(asm.stats) {
@@ -180,4 +169,21 @@ func commitsForSessions(pd *projectData, sessionSet map[string]bool, limit int) 
 		refs = append(refs, ref)
 	}
 	return refs, nil
+}
+
+// totalCost adds up what the sessions cost. It is nil when there are none, or
+// when the cost of one is not known: a part must not read as the total.
+func (pd *projectData) totalCost(sessionIDs []string) *float64 {
+	if len(sessionIDs) == 0 {
+		return nil
+	}
+	total := 0.0
+	for _, id := range sessionIDs {
+		cost := pd.metrics[id].costTotalUSD
+		if cost == nil {
+			return nil
+		}
+		total += *cost
+	}
+	return &total
 }

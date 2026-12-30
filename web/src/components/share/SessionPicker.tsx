@@ -6,7 +6,7 @@ import { Button, Checkbox, ProviderName, PublishStateLabel } from '@/lib/ft-ui';
 import { SearchField } from '@/components/SearchField';
 import { ChoiceMenu } from '@/components/ChoiceMenu';
 import { formatRelative } from '@/app/review/[[...segments]]/format';
-import type { ShareHierarchySession, ShareHelperContext, ShareHelperGroup } from '@/lib/share/types';
+import type { ShareHierarchySession, ShareHelperContext, ShareHelperGroup, ShareSession } from '@/lib/share/types';
 import { ALL_CHOOSER_STATUSES, ChooserStatus, chooserPublishState, filterChooserSessions, isSingleBranchProject, parseChooserStatus } from '@/lib/share/chooserFilter';
 import { groupShareHierarchy, isSelectable } from '@/lib/share/group';
 import { projectNames } from '@/lib/quality/projectNames';
@@ -33,6 +33,8 @@ interface SessionPickerProps {
   onFooterActionsChange: SetShareFooterActions;
   /** Helper-only grouped results with no ordinary owner row. */
   helperContexts?: ShareHelperContext[];
+  /** The helper members read so far, by id: one can be picked, and its tokens count. */
+  memberSessions?: ReadonlyMap<string, ShareSession>;
   /** Toggle exactly one helper member's transcript id. */
   onMemberToggle?: (id: string, checked: boolean) => void;
   /** Fetch one authorized helper member page for an exact scope. */
@@ -147,6 +149,7 @@ export function SessionPicker({
   onNext,
   onFooterActionsChange,
   helperContexts,
+  memberSessions,
   onMemberToggle,
   loadMembers,
   onScopeExpired,
@@ -265,7 +268,12 @@ export function SessionPicker({
     for (const id of listedIds) unlisted.delete(id);
     handleChange(unlisted);
   };
-  const selectedTokens = useMemo(() => sessions.reduce((total, session) => selectedIds.has(session.id) ? total + session.totalTokens : total, 0), [sessions, selectedIds]);
+  // Zero, and so not shown, unless every picked session has a count: a part must not read as the total.
+  const selectedTokens = useMemo(() => {
+    const picked = [...sessions, ...memberSessions?.values() ?? []].filter((session) => selectedIds.has(session.id));
+    const counts = new Map(picked.map((session) => [session.id, session.totalTokens]));
+    return counts.size === selectedIds.size && [...counts.values()].every(hasTokenCount) ? [...counts.values()].reduce((total, count) => total + count, 0) : 0;
+  }, [sessions, memberSessions, selectedIds]);
   const selectedTokensLabel = selectedTokens >= 1000 ? `${Math.round(selectedTokens / 1000)}k` : String(selectedTokens);
 
   useLayoutEffect(() => {

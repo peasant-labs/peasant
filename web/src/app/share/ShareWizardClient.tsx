@@ -806,6 +806,7 @@ export function ShareWizardClient() {
               onNext={goNext}
               onFooterActionsChange={setFooterActions}
               helperContexts={disc.helperContexts}
+              memberSessions={memberSessions}
               onMemberToggle={toggleMember}
               loadMembers={loadMembersForWizard}
               onScopeExpired={refreshSessions}
