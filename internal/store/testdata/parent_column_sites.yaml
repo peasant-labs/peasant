@@ -370,6 +370,11 @@ routed:
     reason: >-
       The migration projection embeds LogicalParentSQL directly instead of
       re-spelling the parent rule in frozen text.
+  - name: store-session-starts
+    file: internal/store/auto_publish_reads.go
+    declaration: Store.SessionStarts
+    class: routed
+    reason: Every session above the asked one, rendered at each step.
   - name: store-all-sessions
     file: internal/store/reader.go
     declaration: sqlAllSessions

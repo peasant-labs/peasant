@@ -30,7 +30,10 @@ cases:
     level: standard
     mustContain:
       - "created"
+      - "the sessions you start in this repository from now on"
+      - "private: only you can read it"
     mustNotContain:
+      - "anyone can read"
       - "committable-hook"
       - "push.visibility resolves to"
       - "redaction.level"
@@ -54,6 +57,8 @@ cases:
     level: standard
     mustContain:
       - "created"
+      - "the sessions you start in this repository from now on"
+      - "public: anyone can read it"
     mustNotContain:
       - "committable-hook"
       - "sessions publicly"

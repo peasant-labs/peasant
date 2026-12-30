@@ -9,7 +9,16 @@ Manage the opt-in Git hooks that upload a repository's indexed sessions to peasa
 A managed hook runs 'peasant village push --non-interactive --quiet --timeout 5s --repository <resolved-repository>'
 for the repository git is acting on, and nothing else. Explicit path overrides
 supplied during installation are included in that same displayed and executed
-command. --quiet keeps an ordinary commit or push from filling with push output;
+command. An installed hook publishes only the sessions you start after you install
+it, or, for the hook of an auto-publish rule, after you turn the rule on: its
+command names that time with --started-since, or the rule keeps it. A session you
+began before is not sent by itself, even when you go on with it; one you already
+published is still updated, and an update adds no reader. A session with no
+recorded start is not sent. Installing over the hook again keeps the time, and
+uninstalling and installing sets a new one. To publish an earlier session, run
+'peasant village push' yourself. A hook that names no time yet gets it on its next
+run, or when you install over it. --quiet keeps an ordinary commit or push from
+filling with push output;
 errors, a waiting prompt request, and a final result line are still printed. --non-interactive answers the
 public-visibility confirmation on your behalf. Hooks honor the configured
 push.visibility on a session's first publication: Peasant publishes content and,
@@ -28,7 +37,7 @@ applies the rules, so saving a rule changes what an installed hook publishes.
 --timeout caps the WHOLE upload, so a peasant online server that accepts a connection and then
 stops answering cannot hold git up: the per-request client timeout does not bound
 a push, which issues several requests in sequence. Giving up is a warning, not a
-failure, and the next commit or push tries again; to finish a large first upload,
+failure, and the next commit or push tries again; to finish a large upload,
 run 'peasant village push --repository <repo>' once by hand without the budget.
 The upload is synchronous: it needs network access and a valid peasant online login, and
 it adds its own latency to the git command.

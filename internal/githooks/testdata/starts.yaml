@@ -1,0 +1,42 @@
+# When a hook installed without a rule started, and what keeps or sets it.
+#
+# hook is the pre-push hook in the repository first: none, plain, plain with no
+# start in its command, rule, or by-hand (the section Peasant offers for a file
+# it did not write, with no start). started is the plain hook's start. steps
+# then run in order: install and install-rule install over it, install-longer
+# does with another time budget, uninstall removes it, and run is an upload
+# that names no start asking whose it is.
+#
+# want is the start in the hook afterwards: kept, now, or none. answer is what
+# the last run was told: kept, now, or none, which means it was not a hook's.
+# error is part of the reason a run is refused.
+requiredNames:
+  - a-new-hook-starts-now
+  - installing-again-keeps-the-start
+  - a-new-time-budget-keeps-the-start
+  - removing-and-installing-starts-again
+  - installing-over-a-hook-with-no-start-starts-now
+  - a-rule-hook-names-no-start
+  - a-rule-hook-installed-over-a-plain-one-names-no-start
+  - a-plain-hook-installed-over-a-rule-hook-starts-now
+  - the-first-run-of-a-hook-with-no-start-starts-it
+  - a-second-run-at-the-same-moment-gets-the-same-start
+  - an-upload-beside-a-started-hook-is-not-its-own
+  - an-upload-beside-a-rule-hook-is-not-its-own
+  - an-upload-with-no-hook-is-not-its-own
+  - a-by-hand-section-with-no-start-is-refused
+cases:
+  - {name: a-new-hook-starts-now, hook: none, steps: [install], want: now}
+  - {name: installing-again-keeps-the-start, hook: plain, started: 2026-01-31T09:00:00.5Z, steps: [install], want: kept}
+  - {name: a-new-time-budget-keeps-the-start, hook: plain, started: 2026-01-31T09:00:00.5Z, steps: [install-longer], want: kept}
+  - {name: removing-and-installing-starts-again, hook: plain, started: 2026-01-31T09:00:00Z, steps: [uninstall, install], want: now}
+  - {name: installing-over-a-hook-with-no-start-starts-now, hook: plain-no-start, steps: [install], want: now}
+  - {name: a-rule-hook-names-no-start, hook: none, steps: [install-rule], want: none}
+  - {name: a-rule-hook-installed-over-a-plain-one-names-no-start, hook: plain, started: 2026-01-31T09:00:00Z, steps: [install-rule], want: none}
+  - {name: a-plain-hook-installed-over-a-rule-hook-starts-now, hook: rule, steps: [install], want: now}
+  - {name: the-first-run-of-a-hook-with-no-start-starts-it, hook: plain-no-start, steps: [run], want: now, answer: now}
+  - {name: a-second-run-at-the-same-moment-gets-the-same-start, hook: plain-no-start, steps: [run, run], want: now, answer: now}
+  - {name: an-upload-beside-a-started-hook-is-not-its-own, hook: plain, started: 2026-01-31T09:00:00Z, steps: [run], want: kept, answer: none}
+  - {name: an-upload-beside-a-rule-hook-is-not-its-own, hook: rule, steps: [run], want: none, answer: none}
+  - {name: an-upload-with-no-hook-is-not-its-own, hook: none, steps: [run], want: none, answer: none}
+  - {name: a-by-hand-section-with-no-start-is-refused, hook: by-hand, steps: [run], want: none, error: "--started-since"}

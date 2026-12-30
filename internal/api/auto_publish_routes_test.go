@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/autopublish"
 	"github.com/peasant-labs/peasant/internal/autopublish/autopublishtest"
@@ -134,7 +135,7 @@ func runGit(t *testing.T, dir string, args ...string) {
 // seedRecordedSession stores a session recorded in worktree.
 func seedRecordedSession(t *testing.T, db *store.Store, sessionID string, project schema.ProjectHash, remote, worktree string) {
 	t.Helper()
-	const startMs int64 = 1700000000000
+	const startMs = recordedSessionStartMs
 	ingested := startMs + 120000
 	branch := "main"
 	meta := ingest.NewUnifiedMetadata()
@@ -149,6 +150,26 @@ func seedRecordedSession(t *testing.T, db *store.Store, sessionID string, projec
 	meta.Git = ingest.GitContext{Remote: &remote, Branch: &branch, Worktree: &worktree}
 	text := "a synthetic turn"
 	testutil.SeedReadyPublication(t, db, &meta, []schema.SessionEntry{{SessionID: meta.SessionID, EntryIndex: 1, Role: schema.RoleUser, Harness: schema.Harness(defaults.HarnessClaudeCode), EntryType: schema.EntryTypeText, ContentPreview: &text}})
+}
+
+// recordedSessionStartMs is when every recorded session starts, and
+// beforeRecordedSessions a second earlier.
+const recordedSessionStartMs int64 = 1700000000000
+
+var beforeRecordedSessions = time.UnixMilli(recordedSessionStartMs - 1000)
+
+// startRules makes every publishing rule start before the recorded sessions,
+// as if it had been set up then.
+func startRules(t *testing.T, path string) {
+	t.Helper()
+	if err := autopublish.Update(path, func(rules []autopublish.Rule) ([]autopublish.Rule, error) {
+		for i := range rules {
+			rules[i].Since = beforeRecordedSessions
+		}
+		return rules, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // prePushHook reads the pre-push hook of repo, or nil when there is none.
@@ -389,6 +410,10 @@ func TestAutoPublishRoutesChangeNoHookOnTheirOwn(t *testing.T) {
 	if hook := string(prePushHook(t, world.recorded)); !strings.Contains(hook, "--config-dir "+clicommand.ShellQuote(world.hs.Config)) || !strings.Contains(hook, "--data-dir "+clicommand.ShellQuote(world.hs.Data)) || !strings.Contains(hook, "--state-dir "+clicommand.ShellQuote(world.hs.State)) {
 		t.Errorf("the installed hook does not bind this server's config and data directories, so it would not read its rules and store:\n%s", hook)
 	}
+	if got := autoPublish(); got[recordedInsideSessionID] {
+		t.Fatalf("autoPublish = %v; the session began before the rule was saved", got)
+	}
+	startRules(t, world.rulesPath())
 	if got := autoPublish(); !got[recordedInsideSessionID] || got[recordedOutsideSessionID] {
 		t.Fatalf("autoPublish after the install = %v; the listed session publishes and the one the selection leaves out does not", got)
 	}
@@ -466,7 +491,10 @@ func TestPublicationHookBindingFixtures(t *testing.T) {
 			Events         []schema.AutoPublishEvent `yaml:"events"`
 			RetainedEvents []schema.AutoPublishEvent `yaml:"retainedEvents"`
 			Delete         bool                      `yaml:"delete"`
+			StartsLater    bool                      `yaml:"startsLater"`
+			NoStart        bool                      `yaml:"noStart"`
 			Expect         bool                      `yaml:"expect"`
+			ExpectUpdate   *bool                     `yaml:"expectUpdate"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(publicationHookBindingsYAML, &fixture); err != nil {
@@ -479,7 +507,13 @@ func TestPublicationHookBindingFixtures(t *testing.T) {
 			if c.Events != nil {
 				world.save(t, "work", schema.AutoPublishRuleRequest{Kind: schema.AutoPublishRuleFolder, Match: world.recorded, Events: c.Events, Collectives: []schema.VillageUUID{publishingCollectives["platform"].ID}})
 			}
-			binding := githooks.Binding{ConfigDir: world.hs.Config, DataDir: world.hs.Data, StateDir: world.hs.State, RequireAutoPublishRule: c.Guarded}
+			binding := githooks.Binding{ConfigDir: world.hs.Config, DataDir: world.hs.Data, StateDir: world.hs.State, RequireAutoPublishRule: c.Guarded, StartedSince: beforeRecordedSessions}
+			if c.StartsLater {
+				binding.StartedSince = time.Now()
+			}
+			if c.NoStart {
+				binding.StartedSince = time.Time{}
+			}
 			hookPath := filepath.Join(world.recorded, ".git", "hooks", "pre-push")
 			if c.Manual {
 				// Data: the hook reader inspects the pasted section; nothing runs it.
@@ -526,6 +560,9 @@ func TestPublicationHookBindingFixtures(t *testing.T) {
 				status, body := world.request(t, http.MethodDelete, ruleRoute("work"), nil)
 				decodeContract(t, status, body, &removed)
 			}
+			if !c.StartsLater {
+				startRules(t, world.rulesPath())
+			}
 			if c.Corrupt {
 				if err := os.MkdirAll(filepath.Dir(world.rulesPath()), 0o700); err != nil {
 					t.Fatal(err)
@@ -538,6 +575,14 @@ func TestPublicationHookBindingFixtures(t *testing.T) {
 			world.decode(t, http.MethodGet, defaults.RoutePublications.String()+"?sessionIds="+recordedInsideSessionID, &got)
 			if len(got.Publications) != 1 || got.Publications[0].AutoPublish != c.Expect {
 				t.Fatalf("publications: %+v; expected autoPublish=%v", got.Publications, c.Expect)
+			}
+			wantUpdate := c.Expect
+			if c.ExpectUpdate != nil {
+				wantUpdate = *c.ExpectUpdate
+			}
+			handler := &publishingHandler{store: world.db, configHome: world.hs.Config}
+			if got := handler.autoPublicationChecker(t.Context())(world.recorded, recordedSessionStartMs, true); got != wantUpdate {
+				t.Fatalf("a published session is kept up to date = %v, want %v", got, wantUpdate)
 			}
 			var home schema.LocalSyncSessionPage
 			world.decode(t, http.MethodGet, defaults.RouteSyncSessions.String()+"?view=home", &home)

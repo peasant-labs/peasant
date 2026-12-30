@@ -34,7 +34,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -309,10 +308,15 @@ type Binding struct {
 	RequireAutoPublishRule bool
 	// AutoPublishEvent is the hook event whose active binding grants consent.
 	AutoPublishEvent Event
-	ConfigPath       string
-	ConfigDir        string
-	DataDir          string
-	StateDir         string
+	// StartedSince pins a hook installed without a rule to the sessions started
+	// after it, which is when the hook was installed. A rule keeps its own
+	// start, so a rule-installed hook carries none. Zero means now. Rewriting
+	// such a hook keeps the start it has.
+	StartedSince time.Time
+	ConfigPath   string
+	ConfigDir    string
+	DataDir      string
+	StateDir     string
 	// Timeout is the overall budget bound into the generated hook's upload
 	// command. Zero means DefaultUploadBudget.
 	//
@@ -333,8 +337,18 @@ func (b Binding) Command() clicommand.Binding {
 func (b Binding) forEvent(event Event) Binding {
 	if b.RequireAutoPublishRule {
 		b.AutoPublishEvent = event
+		b.StartedSince = time.Time{}
 	}
 	return b
+}
+
+// forSlot is the binding a hook written into slot carries: the slot's event,
+// and the start a hook installed there without a rule already has.
+func (b Binding) forSlot(slot Slot) Binding {
+	if slot.Managed() && !slot.RequireAutoPublishRule && !slot.StartedSince.IsZero() {
+		b.StartedSince = slot.StartedSince
+	}
+	return b.forEvent(slot.Event)
 }
 
 // UploadBudget is the overall time budget a hook built from this binding pins
@@ -363,7 +377,10 @@ type Request struct {
 type Slot struct {
 	// RequireAutoPublishRule is the guard the Peasant upload command carries.
 	RequireAutoPublishRule bool
-	Event                  Event
+	// StartedSince is the start an upload command without that guard carries,
+	// or zero when it has none.
+	StartedSince time.Time
+	Event        Event
 	// Path is the absolute hook slot Git reports for Event, already accounting
 	// for any configured hooks directory. When it is a symlink, LinkTarget is the
 	// file Git executes.
@@ -508,6 +525,8 @@ func (p Plan) Uploads() bool {
 // Plan is the read-only answer to "what would install do for this event".
 type Plan struct {
 	Slot
+	// Binding is what a hook written into this slot carries.
+	Binding Binding
 	// Action is what Install would do.
 	Action Action
 	// Refusal classifies why Action is ActionRefuse. RefusalNone otherwise.
@@ -572,16 +591,17 @@ func (r ChangeReport) Blocked() bool {
 	return false
 }
 
-// Uploads reports whether git runs an upload from a hook in the repository.
-func (l *Lifecycle) Uploads(ctx context.Context, root string, activeEvents []Event) bool {
+// UploadSlots lists the hooks git runs an upload from in the repository.
+func (l *Lifecycle) UploadSlots(ctx context.Context, root string) ([]Slot, error) {
 	report, err := l.Status(ctx, Request{Dir: root})
 	if err != nil {
-		return false
+		return nil, err
 	}
+	var slots []Slot
 	for _, plan := range report.Plans {
-		if plan.Uploads() && (!plan.RequireAutoPublishRule || slices.Contains(activeEvents, plan.Event)) {
-			return true
+		if plan.Uploads() {
+			slots = append(slots, plan.Slot)
 		}
 	}
-	return false
+	return slots, nil
 }

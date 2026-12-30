@@ -58,7 +58,7 @@ var fieldsOf = map[Driver][]string{
 	DriverValidate:    {"rules", "rulesFile", "invalid"},
 	DriverInstall:     {"rules", "install", "foreignHook", "remoteRecorded", "status", "code", "hooks", "remedyContains", "snippetContains", "label", "installed"},
 	DriverRuleBody:    {"method", "body", "rulesFile", "unavailable", "status", "code"},
-	DriverPush:        {"rules", "rulesFile", "config", "flags", "unscoped", "noRemote", "sessions", "before", "villagePublic", "failShare", "stallShare", "failTranscriptRead", "failShareRead", "selected", "historical", "deleteRule", "reads", "outputOmits", "villageDecides", "privateBeforeAgain", "again", "errorContains", "outputContains", "publishes", "visibilityIntent", "public", "license", "audience", "others", "ownerUpdates", "ownerVisibilities", "attemptContains"},
+	DriverPush:        {"rules", "rulesFile", "rulesLocked", "unknownStart", "hookWithoutStart", "config", "flags", "unscoped", "noRemote", "sessions", "before", "villagePublic", "failShare", "stallShare", "failTranscriptRead", "failShareRead", "selected", "historical", "deleteRule", "reads", "outputOmits", "villageDecides", "privateBeforeAgain", "again", "errorContains", "outputContains", "publishes", "visibilityIntent", "public", "license", "audience", "others", "ownerUpdates", "ownerVisibilities", "attemptContains"},
 	DriverHook:        {"uploadExits"},
 	DriverVillageAuto: {"failTranscriptRead", "rules", "foreignHook", "handAdded", "forkUpstream", "hooksPath", "publications", "unrecorded", "signedOut", "errorContains", "outputContains", "output", "rule", "ruleIds", "installed", "binding", "statusContains"},
 }
@@ -72,6 +72,9 @@ const (
 	SessionLinked        SessionRole = "linked"
 	SessionUnrelated     SessionRole = "unrelated"
 	SessionGoneSubfolder SessionRole = "gone-subfolder"
+	// SessionLater is recorded in the world's repository and starts a minute
+	// after the world's session.
+	SessionLater SessionRole = "started-later"
 	// SessionEmptyAlpha and SessionEmptyBeta recorded no directory at all and
 	// different remotes, so their repository cache key differs only by remote.
 	SessionEmptyAlpha SessionRole = "empty-alpha"
@@ -84,7 +87,7 @@ const (
 )
 
 // AllSessionRoles is the closed session arrangement set.
-var AllSessionRoles = []SessionRole{SessionClone, SessionGone, SessionLinked, SessionUnrelated, SessionGoneSubfolder, SessionEmptyAlpha, SessionEmptyBeta, SessionGoneSharedAlpha, SessionGoneSharedBeta}
+var AllSessionRoles = []SessionRole{SessionClone, SessionGone, SessionLinked, SessionUnrelated, SessionGoneSubfolder, SessionLater, SessionEmptyAlpha, SessionEmptyBeta, SessionGoneSharedAlpha, SessionGoneSharedBeta}
 
 // RepositoryRole identifies a repository in a mounted installation world.
 type RepositoryRole string
@@ -129,6 +132,13 @@ type Case struct {
 	Rules []autopublish.Rule `yaml:"rules"`
 	// RulesFile, when set, is hooks.yaml verbatim instead of Rules.
 	RulesFile string `yaml:"rulesFile"`
+	// RulesLocked makes hooks.yaml impossible to change. UnknownStart records
+	// the world's session as a harness that writes no start leaves it.
+	// HookWithoutStart installs the plain pre-push hook in the repository, in
+	// the form that names no start.
+	RulesLocked      bool `yaml:"rulesLocked"`
+	UnknownStart     bool `yaml:"unknownStart"`
+	HookWithoutStart bool `yaml:"hookWithoutStart"`
 	// Repository is what the matcher reads; "~/" in its root is the home
 	// directory.
 	Repository struct {

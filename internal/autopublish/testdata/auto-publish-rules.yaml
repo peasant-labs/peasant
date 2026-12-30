@@ -29,6 +29,26 @@
 # Every case is required by name. The first eight are the acceptance cases
 # of auto-publish rules; the rest guard the behavior around them.
 requiredNames:
+  - hook-leaves-a-session-that-began-before-the-rule
+  - hook-leaves-a-session-that-began-in-the-same-millisecond
+  - hook-sends-only-the-session-that-began-after-the-rule
+  - hook-updates-an-earlier-published-session-without-new-readers
+  - hook-shares-only-with-the-rule-that-started-earlier
+  - hook-under-a-rule-with-no-start-sends-later-sessions-only
+  - hook-under-a-rule-that-starts-later-sends-nothing
+  - hook-sends-the-same-sessions-on-every-push
+  - hook-leaves-a-chosen-session-that-began-before-the-rule
+  - hook-leaves-a-session-with-no-recorded-start
+  - hook-sends-nothing-when-the-start-cannot-be-saved
+  - push-by-hand-sends-a-session-that-began-before-the-rule
+  - plain-hook-sends-only-the-session-that-began-after-it
+  - plain-hook-updates-an-earlier-published-session
+  - plain-hook-with-a-later-rule-shares-with-no-one
+  - plain-hook-start-that-is-no-time-is-refused
+  - plain-hook-start-with-a-rule-hook-is-refused
+  - plain-hook-with-no-start-starts-at-its-first-run
+  - push-by-hand-beside-a-plain-hook-with-no-start-sends
+  - village-auto-again-keeps-the-start
   - uncovered-public-push-requests-an-owner-update
   - multiple-documents-refuse-a-save
   - active-document-followed-by-paused-document
@@ -724,7 +744,7 @@ cases:
     publications:
       - shared: {review: pending, platform: approved}
     expect:
-      output: "peasant: this repo now publishes automatically on git push, to platform, review · change it in settings\n"
+      output: "peasant: this repo now publishes the sessions you start from now on automatically on git push, to platform, review · change it in settings\n"
       rule: {kind: remote, match: "{remote}", events: [pre-push], collectives: [platform, review]}
       installed: [recorded]
       binding: true
@@ -735,7 +755,7 @@ cases:
       - shared: {platform: approved}
       - shared: {review: approved, research: retracted, platform: rejected}
     expect:
-      output: "peasant: this repo now publishes automatically on git push, to review · change it in settings\n"
+      output: "peasant: this repo now publishes the sessions you start from now on automatically on git push, to review · change it in settings\n"
       rule: {kind: remote, match: "{remote}", events: [pre-push], collectives: [review]}
       installed: [recorded]
 
@@ -746,7 +766,7 @@ cases:
     publications:
       - shared: {platform: approved}
     expect:
-      output: "peasant: this repo now publishes automatically on git commit and git push, to platform · change it in settings\n"
+      output: "peasant: this repo now publishes the sessions you start from now on automatically on git commit and git push, to platform · change it in settings\n"
       rule: {kind: remote, match: "{remote}", events: [post-commit, pre-push], collectives: [platform]}
       installed: [recorded]
 
@@ -757,7 +777,7 @@ cases:
     publications:
       - shared: {platform: approved}
     expect:
-      output: "peasant: this repo now publishes automatically on git push, to research, platform · change it in settings\n"
+      output: "peasant: this repo now publishes the sessions you start from now on automatically on git push, to research, platform · change it in settings\n"
       installed: [recorded]
 
   - name: village-auto-binds-the-origin-of-a-fork-branch
@@ -766,7 +786,7 @@ cases:
     publications:
       - shared: {platform: approved}
     expect:
-      output: "peasant: this repo now publishes automatically on git push, to platform · change it in settings\n"
+      output: "peasant: this repo now publishes the sessions you start from now on automatically on git push, to platform · change it in settings\n"
       rule: {kind: remote, match: "{remote}", events: [pre-push], collectives: [platform]}
       installed: [recorded]
 
@@ -777,7 +797,7 @@ cases:
     publications:
       - shared: {platform: approved}
     expect:
-      output: "peasant: this repo now publishes automatically on git push, to platform · change it in settings\n"
+      output: "peasant: this repo now publishes the sessions you start from now on automatically on git push, to platform · change it in settings\n"
       ruleIds: [mine]
       installed: [recorded]
 
@@ -788,7 +808,7 @@ cases:
     publications:
       - shared: {platform: approved}
     expect:
-      output: "peasant: this repo now publishes automatically on git push, to platform · change it in settings\n"
+      output: "peasant: this repo now publishes the sessions you start from now on automatically on git push, to platform · change it in settings\n"
       ruleIds: [repo-3cf7e729e15b, repo-3cf7e729e15b-2]
       installed: [recorded]
 
@@ -798,7 +818,7 @@ cases:
     publications:
       - shared: {platform: approved}
     expect:
-      output: "peasant: this repo now publishes automatically on git push, to platform · change it in settings\n"
+      output: "peasant: this repo now publishes the sessions you start from now on automatically on git push, to platform · change it in settings\n"
       installed: []
 
   - name: village-auto-warns-of-a-committable-hook
@@ -807,7 +827,7 @@ cases:
     publications:
       - shared: {platform: approved}
     expect:
-      output: "peasant: this repo now publishes automatically on git push, to platform · change it in settings\n"
+      output: "peasant: this repo now publishes the sessions you start from now on automatically on git push, to platform · change it in settings\n"
       outputContains: [committable-hook]
       installed: []
 
@@ -820,7 +840,7 @@ cases:
     publications:
       - shared: {}
     expect:
-      output: "peasant: this repo now publishes automatically on git push, a new transcript is private to you, and an update keeps its readers · change it in settings\n"
+      output: "peasant: this repo now publishes the sessions you start from now on automatically on git push, a new transcript is private to you, and an update keeps its readers · change it in settings\n"
       rule: {kind: remote, match: "{remote}", events: [pre-push], collectives: []}
       statusContains: ["cover this repository; a new transcript is private to you, and an update keeps its readers\n"]
       installed: [recorded]
@@ -988,7 +1008,7 @@ cases:
     driver: push
     deleteRule: acme
     rules:
-      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform]}
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
     config: {visibility: public, license: CC-BY-4.0}
     again: [--force, --require-auto-publish-rule]
     expect: {visibilityIntent: private, public: false, publishes: 1, audience: {platform: approved}}
@@ -997,8 +1017,8 @@ cases:
     driver: push
     deleteRule: platform
     rules:
-      - {id: platform, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform]}
-      - {id: research, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [research]}
+      - {id: platform, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+      - {id: research, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [research], since: 2023-11-14T22:13:19Z}
     config: {visibility: public, license: CC-BY-4.0}
     again: [--force, --require-auto-publish-rule]
     expect: {visibilityIntent: private, public: false, publishes: 2, audience: {platform: approved, research: approved}}
@@ -1067,8 +1087,8 @@ cases:
     driver: push
     flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
     rules:
-      - {id: push, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform]}
-      - {id: commit, kind: remote, match: github.com/acme/tools, events: [post-commit], collectives: [review]}
+      - {id: push, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+      - {id: commit, kind: remote, match: github.com/acme/tools, events: [post-commit], collectives: [review], since: 2023-11-14T22:13:19Z}
     deleteRule: push
     again: [--force, --require-auto-publish-rule, --auto-publish-event, pre-push]
     config: {visibility: public, license: CC-BY-4.0}
@@ -1077,8 +1097,8 @@ cases:
     driver: push
     flags: [--require-auto-publish-rule, --auto-publish-event, post-commit]
     rules:
-      - {id: push, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform]}
-      - {id: commit, kind: remote, match: github.com/acme/tools, events: [post-commit], collectives: [review]}
+      - {id: push, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+      - {id: commit, kind: remote, match: github.com/acme/tools, events: [post-commit], collectives: [review], since: 2023-11-14T22:13:19Z}
     deleteRule: push
     again: [--force, --require-auto-publish-rule, --auto-publish-event, post-commit]
     config: {visibility: public, license: CC-BY-4.0}
@@ -1161,3 +1181,264 @@ cases:
       # The double does not apply owner updates, so the session is not
       # sent and the run exits 1.
       errorContains: [1 session(s) could not be published]
+
+  # The world's session starts at 2023-11-14T22:13:20Z, and the "started-later" one a
+  # minute after it. A hook sends the sessions that start after the rule or the
+  # hook did, and updates to the ones already published.
+  - name: hook-leaves-a-session-that-began-before-the-rule
+    driver: push
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:30Z}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 0
+      audience: {}
+      outputContains: ["1 here began before that"]
+
+  - name: hook-leaves-a-session-that-began-in-the-same-millisecond
+    driver: push
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:20Z}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 0
+      audience: {}
+
+  - name: hook-sends-only-the-session-that-began-after-the-rule
+    driver: push
+    sessions: [started-later]
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:30Z}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 1
+      audience: {}
+      others: {started-later: {platform: approved}}
+
+  - name: hook-updates-an-earlier-published-session-without-new-readers
+    driver: push
+    before: true
+    flags: [--force, --require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:30Z}
+    config: {visibility: private}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 2
+      audience: {}
+
+  - name: hook-shares-only-with-the-rule-that-started-earlier
+    driver: push
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: early, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+      - {id: late, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [research], since: 2023-11-14T22:13:30Z}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 1
+      audience: {platform: approved}
+
+  - name: hook-under-a-rule-with-no-start-sends-later-sessions-only
+    driver: push
+    sessions: [started-later]
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform]}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 0
+      audience: {}
+      others: {started-later: {}}
+
+  - name: hook-under-a-rule-that-starts-later-sends-nothing
+    driver: push
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2999-01-01T00:00:00Z}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 0
+      audience: {}
+
+  - name: hook-sends-the-same-sessions-on-every-push
+    driver: push
+    historical: 5
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    again: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:30Z}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 0
+      audience: {}
+      outputContains: ["6 here began before that"]
+
+  - name: hook-leaves-a-chosen-session-that-began-before-the-rule
+    driver: push
+    selected: true
+    sessions: [started-later]
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:30Z}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 0
+      audience: {}
+      others: {started-later: {}}
+
+  - name: hook-leaves-a-session-with-no-recorded-start
+    driver: push
+    unknownStart: true
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 0
+      audience: {}
+
+  - name: hook-sends-nothing-when-the-start-cannot-be-saved
+    driver: push
+    rulesLocked: true
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform]}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 0
+      audience: {}
+      errorContains: ["could not be saved", "nothing was uploaded"]
+
+  - name: push-by-hand-sends-a-session-that-began-before-the-rule
+    driver: push
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:30Z}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 1
+      audience: {platform: approved}
+
+  - name: plain-hook-sends-only-the-session-that-began-after-it
+    driver: push
+    sessions: [started-later]
+    flags: [--timeout, 60s, --started-since, "2023-11-14T22:13:30Z"]
+    rules: []
+    config: {visibility: private}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 1
+      audience: {}
+      others: {started-later: {}}
+
+  - name: plain-hook-updates-an-earlier-published-session
+    driver: push
+    before: true
+    flags: [--force, --started-since, "2023-11-14T22:13:30Z"]
+    rules: []
+    config: {visibility: private}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 2
+      audience: {}
+
+  - name: plain-hook-with-a-later-rule-shares-with-no-one
+    driver: push
+    flags: [--started-since, "2023-11-14T22:13:19Z"]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:30Z}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 1
+      audience: {}
+
+  - name: plain-hook-start-that-is-no-time-is-refused
+    driver: push
+    flags: [--started-since, yesterday]
+    rules: []
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 0
+      audience: {}
+      errorContains: ["is not a time", "nothing was uploaded"]
+
+  - name: plain-hook-start-with-a-rule-hook-is-refused
+    driver: push
+    flags: [--require-auto-publish-rule, --started-since, "2023-11-14T22:13:19Z"]
+    rules: []
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 0
+      audience: {}
+      errorContains: ["a rule keeps its own start", "nothing was uploaded"]
+
+  - name: plain-hook-with-no-start-starts-at-its-first-run
+    driver: push
+    hookWithoutStart: true
+    sessions: [started-later]
+    flags: [--timeout, 60s]
+    again: [--timeout, 60s]
+    rules: []
+    config: {visibility: public, license: CC-BY-4.0}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 0
+      audience: {}
+      others: {started-later: {}}
+
+  - name: push-by-hand-beside-a-plain-hook-with-no-start-sends
+    driver: push
+    hookWithoutStart: true
+    rules: []
+    config: {visibility: private}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 1
+      audience: {}
+
+  - name: village-auto-again-keeps-the-start
+    driver: village-auto
+    rules:
+      - {id: mine, kind: remote, match: "{remote}", events: [pre-push], collectives: [research], since: 2026-01-31T09:00:00Z}
+    publications:
+      - shared: {platform: approved}
+    expect:
+      output: "peasant: this repo now publishes the sessions started after 2026-01-31T09:00:00Z automatically on git push, to platform · change it in settings\n"
+      rule: {kind: remote, match: "{remote}", events: [pre-push], collectives: [platform]}
+      statusContains: ["mine sends sessions started after 2026-01-31T09:00:00Z"]
+      installed: [recorded]

@@ -15,6 +15,7 @@
 package autopublish
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/githooks"
 	"github.com/peasant-labs/peasant/internal/village"
@@ -42,6 +44,73 @@ type Rule struct {
 	Events []schema.AutoPublishEvent `yaml:"events"`
 	// Collectives are the Village collectives each transcript is shared with.
 	Collectives []schema.VillageUUID `yaml:"collectives"`
+	// Since is when the rule started to publish: it was set up, resumed, or
+	// pointed at another pattern then. A hook sends only sessions started after
+	// it. Peasant writes it (see Load and Update), never the app. A paused rule
+	// holds none.
+	Since time.Time `yaml:"since,omitempty"`
+}
+
+// startedAfter reports whether a session started after since. An unknown start
+// (0), or a since that is not saved, is not after it. Both are compared in
+// milliseconds, and the same millisecond is not after.
+func startedAfter(startMs int64, since time.Time) bool {
+	return startMs > 0 && !since.IsZero() && startMs > since.UnixMilli()
+}
+
+// samePattern reports whether two rules cover the same repositories: the same
+// folder glob, or the same remote pattern however it is written.
+func samePattern(a, b Rule) bool {
+	if a.Kind != b.Kind {
+		return false
+	}
+	switch a.Kind {
+	case schema.AutoPublishRuleFolder:
+		x, errX := folderSegments(a.Match)
+		y, errY := folderSegments(b.Match)
+		return errX == nil && errY == nil && slices.Equal(x, y)
+	case schema.AutoPublishRuleRemote:
+		x, errX := remotePatternLabel(a.Match)
+		y, errY := remotePatternLabel(b.Match)
+		return errX == nil && errY == nil && x == y
+	default:
+		return false
+	}
+}
+
+// Save puts rule in place of the one with its identifier, or adds it. The
+// saved rule keeps its Since while its pattern stays the same and it was
+// publishing; otherwise Update gives it the time of this save.
+func Save(rules []Rule, rule Rule) []Rule {
+	rule.Since = time.Time{}
+	i := slices.IndexFunc(rules, func(existing Rule) bool { return existing.ID == rule.ID })
+	if i < 0 {
+		return append(rules, rule)
+	}
+	if samePattern(rules[i], rule) {
+		rule.Since = rules[i].Since
+	}
+	rules[i] = rule
+	return rules
+}
+
+// SaveOnce is Save for a rule asked for while publishing one session, under a
+// new identifier each time: when another rule already says exactly the same,
+// this one takes its place and its Since, so the rules don't grow a copy that
+// would keep publishing after the developer pauses the other.
+func SaveOnce(rules []Rule, rule Rule) []Rule {
+	for i, existing := range rules {
+		if samePattern(existing, rule) && sameMembers(existing.Events, rule.Events) && sameMembers(existing.Collectives, rule.Collectives) &&
+			!slices.ContainsFunc(rules, func(r Rule) bool { return r.ID == rule.ID }) {
+			rules[i].ID = rule.ID
+		}
+	}
+	return Save(rules, rule)
+}
+
+// sameMembers reports whether two lists hold the same values in any order.
+func sameMembers[T cmp.Ordered](a, b []T) bool {
+	return slices.Equal(slices.Compact(slices.Sorted(slices.Values(a))), slices.Compact(slices.Sorted(slices.Values(b))))
 }
 
 // Validate checks the rule the way the contract does, and that its pattern can
@@ -127,11 +196,16 @@ type Decision struct {
 	// developer bound the repository, so a push must not publish it another
 	// way.
 	Paused []string
+	// NotYet are the identifiers of the rules that would publish the session,
+	// had it started after the rule did. Only a hook's decision has them.
+	NotYet []string
 }
 
 // Covered reports whether any rule covers the repository, publishing or
 // paused.
-func (d Decision) Covered() bool { return len(d.Rules) > 0 || len(d.Paused) > 0 }
+func (d Decision) Covered() bool {
+	return len(d.Rules) > 0 || len(d.NotYet) > 0 || len(d.Paused) > 0
+}
 
 // Outcome is what a decision means for a session of the repository.
 type Outcome int
@@ -145,6 +219,9 @@ const (
 	Paused
 	// Bound: a rule publishes the repository, private, to its collectives.
 	Bound
+	// NotYet: a rule publishes the repository, and the session started before
+	// it did, or at an unknown time, so the rule adds no reader to it.
+	NotYet
 )
 
 // Outcome says what the decision means for a session of the repository. It
@@ -154,6 +231,8 @@ func (d Decision) Outcome() Outcome {
 	switch {
 	case len(d.Rules) > 0:
 		return Bound
+	case len(d.NotYet) > 0:
+		return NotYet
 	case len(d.Paused) > 0:
 		return Paused
 	default:
@@ -162,14 +241,58 @@ func (d Decision) Outcome() Outcome {
 }
 
 // Decide runs the one matcher: which rules cover the repository, and what they
-// publish it to.
+// publish it to. It reads no session, so it is the answer for a push run by
+// hand and for a repository as a whole.
 func Decide(rules []Rule, repo Repository) Decision {
-	return DecideForEvent(rules, repo, "")
+	return decide(rules, repo, "", func(Rule) bool { return true })
 }
 
-// DecideForEvent uses the canonical matcher with the consent for one hook event.
-// An empty event keeps the ordinary explicit-push behavior.
-func DecideForEvent(rules []Rule, repo Repository, event schema.AutoPublishEvent) Decision {
+// Hook is the upload hook a run comes from.
+type Hook struct {
+	// RequireRule says a rule installed the hook, so it sends only what an
+	// active rule binds.
+	RequireRule bool
+	// Event, when set, is the hook event whose rules count.
+	Event schema.AutoPublishEvent
+	// Since is when a hook installed without a rule was installed. Such a hook
+	// sends the sessions started after it whatever the rules say.
+	Since time.Time
+}
+
+// Session is what a hook's decision reads of one session.
+type Session struct {
+	Repository Repository
+	// StartMs is when the session started, or 0 when that is not known.
+	StartMs int64
+	// Published says this account already published it.
+	Published bool
+}
+
+// Decide is what the hook does with one session, by the same matcher: the
+// rules that bind it, and whether the hook sends it. A rule counts only for a
+// session started after it. A session no rule or hook is early enough for is
+// sent only as an update of what this account already published, and then the
+// decision names no collective, so the update adds no reader.
+func (h Hook) Decide(rules []Rule, session Session) (Decision, bool) {
+	decision := decide(rules, session.Repository, h.Event, func(rule Rule) bool {
+		return startedAfter(session.StartMs, rule.Since)
+	})
+	own := session.Published || startedAfter(session.StartMs, h.Since)
+	switch decision.Outcome() {
+	case Bound:
+		return decision, true
+	case NotYet:
+		return decision, own
+	case Paused:
+		return decision, false
+	default:
+		return decision, own && !h.RequireRule
+	}
+}
+
+// decide is the one matcher. counts says whether a rule that covers the
+// repository and names the event also counts for the session asked about.
+func decide(rules []Rule, repo Repository, event schema.AutoPublishEvent, counts func(Rule) bool) Decision {
 	var decision Decision
 	for _, rule := range rules {
 		if !rule.Covers(repo) {
@@ -180,6 +303,10 @@ func DecideForEvent(rules []Rule, repo Repository, event schema.AutoPublishEvent
 			continue
 		}
 		if event != "" && !slices.Contains(rule.Events, event) {
+			continue
+		}
+		if !counts(rule) {
+			decision.NotYet = append(decision.NotYet, rule.ID)
 			continue
 		}
 		decision.Rules = append(decision.Rules, rule.ID)

@@ -67,6 +67,47 @@ WHERE s.session_id IN (`+sqlPlaceholders(len(batch))+`)`, &sqlitex.ExecOptions{A
 	return out, nil
 }
 
+// SessionStarts returns when each named session started, in Unix milliseconds,
+// or 0 when that is not known. A subagent session is part of the session that
+// started it, so it starts when the oldest session above it did, and has no known
+// start when a session above it is not known or not held. A harness that records
+// no start leaves the last write in both the start and the end, so a session
+// whose start equals its end has no known start. A session the store does not
+// hold is absent.
+func (s *Store) SessionStarts(ctx context.Context, sessionIDs []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return out, nil
+	}
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: session starts take connection: %w", err)
+	}
+	defer s.pool.Put(conn)
+	for start := 0; start < len(sessionIDs); start += indexFormatReadBatchSize {
+		batch := sessionIDs[start:min(start+indexFormatReadBatchSize, len(sessionIDs))]
+		// UNION, not UNION ALL: a cycle in the stored parents ends the walk.
+		err = sqlitex.ExecuteTransient(conn, `WITH RECURSIVE above(session_id, ancestor_id) AS (
+  SELECT session_id, session_id FROM sessions WHERE session_id IN (`+sqlPlaceholders(len(batch))+`)
+  UNION
+  SELECT above.session_id, `+LogicalParentSQL("s")+` FROM above JOIN sessions s ON s.session_id = above.ancestor_id
+)
+SELECT above.session_id, MIN(CASE
+  WHEN s.session_id IS NULL OR s.start_ms = s.end_ms OR `+ParentUnresolvedSQL("s")+` THEN 0
+  ELSE MAX(s.start_ms, 0) END)
+FROM above LEFT JOIN sessions s ON s.session_id = above.ancestor_id
+WHERE above.ancestor_id IS NOT NULL
+GROUP BY above.session_id`, &sqlitex.ExecOptions{Args: sessionIDArgs(batch), ResultFunc: func(stmt *sqlite.Stmt) error {
+			out[stmt.ColumnText(0)] = stmt.ColumnInt64(1)
+			return nil
+		}})
+		if err != nil {
+			return nil, fmt.Errorf("store: session starts query: %w", err)
+		}
+	}
+	return out, nil
+}
+
 // LatestPublication returns the receipt this account on this Village updated
 // last, for any session, or nil when the account has published nothing from
 // this computer.

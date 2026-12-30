@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -44,14 +45,18 @@ repository's, which covers every worktree. Peasant installs a hook only in a
 repository it has indexed sessions in, so run it in a repository you have
 opened a session of.
 
-From then on, every git push runs the upload for this repository. Its
-sessions are published redacted and private, with no license, and each
+From then on, every git push sends the sessions you start from now on in this
+repository. A session you began before is not sent by itself, even when you go
+on with it; one you already published is still updated, and an update adds no
+reader. A session with no recorded start is not sent. Sessions
+are published redacted and private, with no license, and each new
 transcript the push sends is shared with the rule's collectives, if it names
 any. A transcript that is already public is not updated by a rule. Nothing is
 held back for review: running this command is the consent. The hook always
 exits successfully, so a failed upload never blocks the push.
 
-Running it again updates the rule to the collectives you published to last.
+Running it again updates the rule to the collectives you published to last,
+and the rule keeps the time it was turned on.
 Nothing is installed in any other repository. To pause the rule, set its
 events to [] in hooks.yaml; to remove it, delete it from hooks.yaml; to remove
 the hook, run 'peasant village hooks uninstall'. A hook installed for a rule
@@ -68,6 +73,12 @@ like this:
       match: github.com/acme/tools
       events: [pre-push]    # and/or post-commit; [] pauses the rule
       collectives: [11111111-1111-4111-8111-111111111111]
+      since: 2026-01-31T09:00:00Z
+
+Peasant writes since: the rule sends only sessions started after it. A rule
+without one, such as a rule you write by hand, gets the time Peasant first reads
+it. A paused rule has none, so a resumed rule starts when you resume it. If you
+change match by hand, delete since too, so the rule starts again from then.
 
 Folder globs name the repository root, with case-sensitive matching. '*' stays
 within one segment, '**' spans depth, and '~' means home. A symlink in the
@@ -90,6 +101,7 @@ printed, and the command fails.`,
 
 func runVillageAuto(cmd *cobra.Command, dir string) error {
 	ctx := cmd.Context()
+	started := time.Now()
 	if err := checkHookRedactionLevel(cmd); err != nil {
 		return err
 	}
@@ -174,8 +186,14 @@ func runVillageAuto(cmd *cobra.Command, dir string) error {
 	if len(decision.Collectives) > 0 {
 		readers = "to " + strings.Join(collectiveNames(ctx, client, decision.Collectives, names), ", ")
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "peasant: this repo now publishes automatically on %s, %s · change it in settings\n",
-		describeEvents(decision.Events), readers)
+	sessions := "the sessions you start from now on"
+	for _, saved := range rules {
+		if saved.ID == rule.ID && saved.Since.Before(started.Truncate(time.Millisecond)) {
+			sessions = "the sessions started after " + saved.Since.Format(time.RFC3339)
+		}
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "peasant: this repo now publishes %s automatically on %s, %s · change it in settings\n",
+		sessions, describeEvents(decision.Events), readers)
 	return nil
 }
 

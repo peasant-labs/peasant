@@ -46,6 +46,7 @@ requiredResidual:
   - store-offset-page-child-count
 requiredRouted:
   - store-parent-state-logical-parent
+  - store-session-starts
   - store-all-sessions
   - store-session-detail-query
   - store-child-sessions

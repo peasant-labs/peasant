@@ -714,7 +714,8 @@ func runLifecycleCase(t *testing.T, testCase lifecycleFixtureCase) {
 	requested := requestedSet(testCase.RequestedEvents)
 
 	// Status is read-only and describes exactly what install will do.
-	planReport, err := lifecycle.Status(ctx, githooks.Request{Dir: repo, Events: testCase.RequestedEvents})
+	binding := githooks.Binding{StartedSince: hookStarted}
+	planReport, err := lifecycle.Status(ctx, githooks.Request{Dir: repo, Events: testCase.RequestedEvents, Binding: binding})
 	if err != nil {
 		t.Fatalf("status: %v", err)
 	}
@@ -761,7 +762,7 @@ func runLifecycleCase(t *testing.T, testCase lifecycleFixtureCase) {
 	// Install acts per event and never touches an unrequested slot.
 	installer, writeSabotage := stageLifecycle(t, repo, testCase, mutateBeforeWrite)
 	installReport, err := withinStageBudget(t, "install", func() (githooks.ChangeReport, error) {
-		return installer.Install(ctx, githooks.Request{Dir: repo, Events: testCase.RequestedEvents})
+		return installer.Install(ctx, githooks.Request{Dir: repo, Events: testCase.RequestedEvents, Binding: binding})
 	})
 	if err != nil {
 		t.Fatalf("install: %v", err)

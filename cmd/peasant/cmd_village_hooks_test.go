@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/githooks"
@@ -450,7 +451,7 @@ func TestVillageHooks_BindsExplicitDirectoryOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install: %v (out=%s)", err, out)
 	}
-	binding := githooks.Binding{DataDir: dataDir, ConfigDir: configDir}
+	binding := githooks.Binding{DataDir: dataDir, ConfigDir: configDir, StartedSince: hookStart(t, repo, githooks.EventPostCommit)}
 	wantCommand := githooks.RepositoryCommand(repo, binding)
 	if !strings.Contains(out, "It runs "+wantCommand+" and never blocks git.") {
 		t.Errorf("install output must show the exact repository-scoped command; got:\n%s", out)
@@ -473,7 +474,7 @@ func TestVillageHooks_BindsExplicitDirectoryOverrides(t *testing.T) {
 		t.Fatalf("install: %v (out=%s)", err, out)
 	}
 	unbound := hooksReadFile(t, hooksSlotPath(t, plain, githooks.EventPostCommit))
-	if !strings.Contains(unbound, "\n"+githooks.RepositoryCommand(plain, githooks.Binding{})+" </dev/null\n") {
+	if !strings.Contains(unbound, "\n"+githooks.RepositoryCommand(plain, githooks.Binding{StartedSince: hookStart(t, plain, githooks.EventPostCommit)})+" </dev/null\n") {
 		t.Errorf("an install without overrides must leave normal resolution in force; got:\n%s", unbound)
 	}
 }
@@ -514,7 +515,7 @@ func TestVillageHooks_GitExecutionFixtures(t *testing.T) {
 			}
 
 			recorded := strings.TrimSpace(hooksReadFile(t, log))
-			wantArgs := strings.Join(hooksUploadArgv(repo), "\n")
+			wantArgs := strings.Join(hooksUploadArgv(t, repo, testCase.Event), "\n")
 			if recorded != wantArgs {
 				t.Errorf("the hook must invoke the quiet, non-interactive village push; peasant saw %q, want %q", recorded, wantArgs)
 			}
@@ -571,12 +572,31 @@ func TestVillageHooks_LeavesTheCheckoutHooksUntouched(t *testing.T) {
 // client's own timeout is per request and a push issues several in sequence, so
 // without an overall budget a village that stops answering stalls git for
 // minutes. The budget is read from the constant so it cannot drift.
-func hooksUploadArgv(repo string) []string {
+func hooksUploadArgv(t *testing.T, repo string, event githooks.Event) []string {
+	t.Helper()
 	return []string{
 		"village", "push", "--non-interactive", "--quiet",
+		githooks.StartedSinceFlag, hookStart(t, repo, event).Format(time.RFC3339Nano),
 		"--timeout", githooks.DefaultUploadBudget.String(),
 		"--repository", repo,
 	}
+}
+
+// hookStart is when the hook installed in repo for event starts to send
+// sessions, read from its command.
+func hookStart(t *testing.T, repo string, event githooks.Event) time.Time {
+	t.Helper()
+	slots, err := githooks.New(githooks.NewExecGit()).UploadSlots(t.Context(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range slots {
+		if slot.Event == event && !slot.StartedSince.IsZero() {
+			return slot.StartedSince
+		}
+	}
+	t.Fatalf("the %s hook in %s names no start: %+v", event, repo, slots)
+	return time.Time{}
 }
 
 // runVillageHooks executes `peasant village hooks <args...>` through a root that

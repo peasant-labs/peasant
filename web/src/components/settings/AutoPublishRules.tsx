@@ -641,7 +641,7 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
               </Checkbox>
             ))}
           </fieldset>
-          <p className="stg-note">sessions indexed where this rule matches publish redacted to these collectives, with no review. with none, a new one is private to you, and an update keeps its readers. saving installs no hook.</p>
+          <p className="stg-note">sessions you start from now on where this rule matches publish redacted to these collectives, with no review. with none, a new one is private to you, and an update keeps its readers. saving installs no hook.</p>
           <div className="stg-form-actions">
             <Button type="submit" variant="primary" size="sm" disabled={busy || draft.match.trim() === ''}>save rule</Button>
             <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => { setDraft(null); setFormStatus({ state: 'idle' }); }}>cancel</Button>

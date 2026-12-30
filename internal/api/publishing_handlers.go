@@ -165,6 +165,10 @@ func (h *publishingHandler) localPublications(ctx context.Context, ids []string,
 	if err != nil {
 		return nil, err
 	}
+	starts, err := h.store.SessionStarts(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	// A hook push applies the saved selection, so a session the selection
 	// leaves out is never published by a hook, whatever is installed.
 	// Many sessions share a repository, so each directory is resolved to its
@@ -182,7 +186,8 @@ func (h *publishingHandler) localPublications(ctx context.Context, ids []string,
 			continue
 		}
 		row := schema.LocalPublication{SessionID: id, State: schema.LocalPublicationUnpublished, OutsideSelection: !inSelection}
-		row.AutoPublish = inSelection && autoPublishes(dirs[id])
+		_, published := receipts[id]
+		row.AutoPublish = inSelection && autoPublishes(dirs[id], starts[id], published)
 		if attempt, ok := attempts[id]; ok {
 			row.LastAttempt = &schema.LocalPublicationAttemptFailure{AttemptedAt: time.UnixMilli(attempt.AttemptedAt).UTC(), Message: attempt.Message}
 		}
@@ -199,36 +204,62 @@ func (h *publishingHandler) localPublications(ctx context.Context, ids []string,
 	return publications, nil
 }
 
-func (h *publishingHandler) autoPublicationChecker(ctx context.Context) func(string) bool {
+// autoPublicationChecker answers, for a session recorded in dir that started
+// at startMs, whether the next run of an installed hook sends it: the same
+// decision the hook makes, for each hook git runs there. A session this
+// account published is one a hook keeps up to date.
+func (h *publishingHandler) autoPublicationChecker(ctx context.Context) func(dir string, startMs int64, published bool) bool {
 	rules, rulesErr := autopublish.Load(autopublish.Path(defaults.ResolveConfigDirPathWith(h.configHome)))
 	remotes := slices.ContainsFunc(rules, func(rule autopublish.Rule) bool { return rule.Kind == schema.AutoPublishRuleRemote })
 	lifecycle := githooks.New(githooks.NewExecGit())
 	git := &ingest.ExecGitResolver{}
-	byDir := map[string]bool{}
-	uploads := map[string]bool{}
-	return func(dir string) bool {
+	// A place holds what does not change between the sessions recorded there:
+	// the rules that cover it are found once, not once per session.
+	type place struct {
+		repo  autopublish.Repository
+		rules []autopublish.Rule
+		hooks []autopublish.Hook
+	}
+	places := map[string]place{}
+	hooksByRoot := map[string][]autopublish.Hook{}
+	hooksOf := func(root string) []autopublish.Hook {
+		if known, ok := hooksByRoot[root]; ok {
+			return known
+		}
+		// Hooks that cannot be read are not known to send anything.
+		slots, _ := lifecycle.UploadSlots(ctx, root)
+		hooks := make([]autopublish.Hook, 0, len(slots))
+		for _, slot := range slots {
+			hook := autopublish.Hook{RequireRule: slot.RequireAutoPublishRule, Since: slot.StartedSince}
+			if hook.RequireRule {
+				hook.Event = schema.AutoPublishEvent(slot.Event)
+			}
+			hooks = append(hooks, hook)
+		}
+		hooksByRoot[root] = hooks
+		return hooks
+	}
+	return func(dir string, startMs int64, published bool) bool {
 		if rulesErr != nil || dir == "" {
 			return false
 		}
-		if known, ok := byDir[dir]; ok {
-			return known
-		}
-		publishes := false
-		if repo, err := autopublish.Resolve(ctx, git, dir, remotes); err == nil {
-			decision := autopublish.Decide(rules, repo)
-			if _, known := uploads[repo.Root]; !known {
-				events := make([]githooks.Event, len(decision.Events))
-				for i, event := range decision.Events {
-					events[i] = githooks.Event(event)
+		at, ok := places[dir]
+		if !ok {
+			if repo, err := autopublish.Resolve(ctx, git, dir, remotes); err == nil {
+				at = place{repo: repo, hooks: hooksOf(repo.Root)}
+				for _, rule := range rules {
+					if rule.Covers(repo) {
+						at.rules = append(at.rules, rule)
+					}
 				}
-				uploads[repo.Root] = lifecycle.Uploads(ctx, repo.Root, events)
 			}
-			publishes = uploads[repo.Root] && decision.Outcome() != autopublish.Paused
+			places[dir] = at
 		}
-		byDir[dir] = publishes
-		return publishes
+		return slices.ContainsFunc(at.hooks, func(hook autopublish.Hook) bool {
+			_, sends := hook.Decide(at.rules, autopublish.Session{Repository: at.repo, StartMs: startMs, Published: published})
+			return sends
+		})
 	}
-
 }
 
 // publicationReaders lists the collectives that can read the transcript, or

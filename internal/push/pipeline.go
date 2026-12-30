@@ -815,6 +815,16 @@ func (p *Pipeline) scopedEmptyReason(all []ingest.PushSessionRow, allErr error, 
 			"--force re-pushes already-pushed sessions; it cannot widen a selection, and it cannot widen a repository scope.",
 			priorCandidateNote(baseCount))
 	}
+	if p.runCfg.StartedBefore > 0 {
+		return clicontract.EmptyFiltersExcludedAll, p.renderEmpty(
+			joinSentences(
+				fmt.Sprintf(
+					"No new sessions to push for scope %s. Automatic publishing sends the sessions you start after you turn it on: %d here began before that, or have no recorded start. To publish one of them, choose it with '%s'.",
+					scope.Summary(), p.runCfg.StartedBefore, p.manualPushCommand("")),
+				stale),
+			"Scope: "+scope.Describe(),
+			priorCandidateNote(baseCount))
+	}
 	return clicontract.EmptyNothingChanged, p.renderEmpty(
 		joinSentences(
 			fmt.Sprintf(

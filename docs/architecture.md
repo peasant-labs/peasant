@@ -448,7 +448,8 @@ The hook exists only after `peasant village hooks install --event post-commit` o
 auto` or the settings install route. The hook always exits 0, so a Village failure never blocks
 git. When an auto-publish rule in `hooks.yaml` binds a session the upload sends, the upload
 publishes collectives-only (private, no license) and then shares each bound transcript it sent
-with its rule's collectives.
+with its rule's collectives. A hook sends only the sessions started after automatic publishing was
+turned on, and updates to the ones already published.
 
 ```mermaid
 sequenceDiagram
@@ -651,7 +652,8 @@ sequenceDiagram
 
 `internal/githooks/script.go` renders the hook command. `cmd/peasant/cmd_push.go` runs it. Before
 the upload, `cmd/peasant/cmd_push_auto_publish.go` matches each session the run would send against
-the rules (`autopublish.Decide`); when a rule binds one, the run publishes collectives-only and
+the rules (`autopublish.Hook.Decide` for a hook, which also compares the session's start with when
+the rule or the hook started; `autopublish.Decide` for a push run by hand); when a rule binds one, the run publishes collectives-only and
 `push.RuleShare` then shares each bound transcript it sent with its rule's collectives.
 
 ```mermaid

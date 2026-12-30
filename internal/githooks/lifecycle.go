@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -56,9 +57,54 @@ func (l *Lifecycle) Install(ctx context.Context, req Request) (ChangeReport, err
 	}
 	results := make([]Result, 0, len(report.Plans))
 	for _, plan := range report.Plans {
-		results = append(results, l.installOne(plan, report.Repository, req.Binding))
+		results = append(results, l.installOne(plan, report.Repository))
 	}
 	return ChangeReport{Repository: report.Repository, Results: results}, nil
+}
+
+// justStarted is how long after a start a run without one can still be the
+// same hook: git had already read the file when another run rewrote it.
+const justStarted = time.Minute
+
+// StartHooks answers an upload that carries no start and looks like one a hook
+// runs. When a hook of the repository runs such an upload, that hook starts
+// now: Peasant writes now into the hook file and returns it. It returns zero
+// when no hook here runs one, so the upload was typed or scripted by hand. A
+// start it cannot write is an error, and the upload must then send nothing.
+func (l *Lifecycle) StartHooks(ctx context.Context, root string, now time.Time) (time.Time, error) {
+	if _, err := l.git.Root(ctx, root); err != nil {
+		// Git runs no hook outside a repository.
+		return time.Time{}, nil
+	}
+	slots, err := l.UploadSlots(ctx, root)
+	if err != nil {
+		return time.Time{}, err
+	}
+	var start time.Time
+	for _, slot := range slots {
+		if slot.RequireAutoPublishRule {
+			continue
+		}
+		if !slot.StartedSince.IsZero() {
+			if start.IsZero() && now.Sub(slot.StartedSince).Abs() < justStarted {
+				start = slot.StartedSince
+			}
+			continue
+		}
+		start = now
+		if !slot.Managed() {
+			return time.Time{}, fmt.Errorf("the upload section in %s names no start, so it is not known which sessions it may send, and Peasant does not change a file it did not write; in that file, write %q in place of %q", slot.FileToEdit(), uploadCommandHead+StartedSinceFlag+" "+formatStart(now), strings.TrimSpace(uploadCommandHead))
+		}
+		content, readable := readRegularSlot(slot.Path)
+		if !readable {
+			return time.Time{}, fmt.Errorf("the hook at %s could not be read again to write when it started; run 'peasant village hooks status'", slot.Path)
+		}
+		script := strings.ReplaceAll(string(content), uploadCommandHead, uploadCommandHead+StartedSinceFlag+" "+formatStart(now)+" ")
+		if err := replaceHook(slot.Path, script); err != nil {
+			return time.Time{}, err
+		}
+	}
+	return start, nil
 }
 
 // Uninstall removes the village upload hook for each requested event, or for
@@ -95,6 +141,9 @@ func (l *Lifecycle) plan(ctx context.Context, req Request, op intent, requireExp
 		return PlanReport{}, err
 	}
 	repo := Repository{RequestedDir: requested, Root: root, GitDir: gitDir}
+	if req.Binding.StartedSince.IsZero() {
+		req.Binding.StartedSince = time.Now()
+	}
 
 	plans := make([]Plan, 0, len(events))
 	for _, event := range events {
@@ -226,7 +275,7 @@ func inspect(event Event, path string) (Slot, error) {
 		// non-executable target as actively uploading.
 		slot.Mode = targetInfo.Mode()
 		slot.Size = targetInfo.Size()
-		slot.RequireAutoPublishRule = strings.Contains(string(content), "--require-auto-publish-rule")
+		slot.readUploadGuard(content)
 		classifyForeign(&slot, content)
 		return slot, nil
 	}
@@ -251,7 +300,7 @@ func inspect(event Event, path string) (Slot, error) {
 			event, path, err,
 		)
 	}
-	slot.RequireAutoPublishRule = strings.Contains(string(content), "--require-auto-publish-rule")
+	slot.readUploadGuard(content)
 	if IsManaged(content) {
 		slot.Ownership = OwnershipPeasant
 		slot.EmbeddedRoot = EmbeddedRepository(content)
@@ -259,7 +308,6 @@ func inspect(event Event, path string) (Slot, error) {
 		return slot, nil
 	}
 	slot.Ownership = OwnershipForeign
-	slot.RequireAutoPublishRule = strings.Contains(string(content), "--require-auto-publish-rule")
 	classifyForeign(&slot, content)
 	return slot, nil
 }
@@ -361,8 +409,8 @@ func linkTarget(path string) string {
 // explains it in that operation's own words. owner is the repository that runs
 // a shared hook path, or "" when none does; it is ignored for a private path.
 func planFor(slot Slot, repo Repository, binding Binding, op intent, owner string) (Plan, error) {
-	binding = binding.forEvent(slot.Event)
-	plan := Plan{Slot: slot}
+	binding = binding.forSlot(slot)
+	plan := Plan{Slot: slot, Binding: binding}
 	if !privateHookPath(slot, repo) {
 		plan.Action = ActionRefuse
 		plan.Refusal = RefusalSharedPath
@@ -976,8 +1024,8 @@ func executableByGit(mode fs.FileMode) bool {
 
 // installOne performs one event's mutation, re-verifying ownership immediately
 // before touching the file.
-func (l *Lifecycle) installOne(plan Plan, repo Repository, binding Binding) Result {
-	binding = binding.forEvent(plan.Event)
+func (l *Lifecycle) installOne(plan Plan, repo Repository) Result {
+	binding := plan.Binding
 	result := Result{Slot: plan.Slot, Reason: plan.Reason}
 	switch plan.Action {
 	case ActionRefuse:
