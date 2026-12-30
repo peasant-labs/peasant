@@ -33,8 +33,10 @@ published is still updated, and an update adds no reader. A session with no
 recorded start is not sent. Installing over the hook again keeps the time, and
 uninstalling and installing sets a new one. To publish an earlier session, run
 'peasant village push' yourself. A hook that names no time yet gets it on its next
-run, or when you install over it. --quiet keeps an ordinary commit or push from
-filling with push output;
+run, or when you install over it: a hook installed by an earlier version starts at
+its first run after the upgrade, so sessions begun between the two are not sent by
+themselves, and 'peasant village push' sends them. --quiet keeps an ordinary commit
+or push from filling with push output;
 errors, a waiting prompt request, and a final result line are still printed. --non-interactive answers the
 public-visibility confirmation on your behalf. Hooks honor the configured
 push.visibility on a session's first publication: Peasant publishes content and,
@@ -597,9 +599,18 @@ func renderAutoPublishHookStatus(cmd *cobra.Command, report githooks.PlanReport)
 		return err
 	}
 	for _, plan := range report.Plans {
-		if plan.Uploads() && !plan.RequireAutoPublishRule && !plan.StartedSince.IsZero() {
-			fmt.Fprintf(cmd.OutOrStdout(), "\nThe %s hook sends sessions started after %s.\n", plan.Event, plan.StartedSince.Format(time.RFC3339))
+		if !plan.Uploads() || plan.RequireAutoPublishRule {
+			continue
 		}
+		starts := "sends sessions started after " + plan.StartedSince.Format(time.RFC3339) + "."
+		switch {
+		case !plan.StartedSince.IsZero():
+		case plan.Managed():
+			starts = "has no start yet: it starts at its next run, or when you install over it. Sessions you start before that are not sent by themselves; 'peasant village push' sends them."
+		default:
+			starts = "is in a file Peasant does not change, and has no start: it sends nothing until you add the one its next run prints."
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "\nThe %s hook %s\n", plan.Event, starts)
 	}
 	repo := autopublish.SessionRepository(cmd.Context(), &ingest.ExecGitResolver{}, root, "", true)
 	decision := autopublish.Decide(rules, repo)
@@ -630,7 +641,7 @@ func renderAutoPublishHookStatus(cmd *cobra.Command, report githooks.PlanReport)
 			}
 		}
 		if plain {
-			fmt.Fprintln(cmd.OutOrStdout(), "\nauto-publish: no rule covers this repository; its separately installed upload hook publishes the sessions you start after it was installed, using push.visibility and push.license; use 'peasant village hooks uninstall' to stop it")
+			fmt.Fprintln(cmd.OutOrStdout(), "\nauto-publish: no rule covers this repository; its separately installed upload hook publishes the sessions you start after the hook's own start, using push.visibility and push.license; use 'peasant village hooks uninstall' to stop it")
 		} else {
 			fmt.Fprintln(cmd.OutOrStdout(), "\nauto-publish: no active binding covers this repository; rule-installed hooks publish nothing")
 		}

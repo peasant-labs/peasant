@@ -17,8 +17,10 @@ published is still updated, and an update adds no reader. A session with no
 recorded start is not sent. Installing over the hook again keeps the time, and
 uninstalling and installing sets a new one. To publish an earlier session, run
 'peasant village push' yourself. A hook that names no time yet gets it on its next
-run, or when you install over it. --quiet keeps an ordinary commit or push from
-filling with push output;
+run, or when you install over it: a hook installed by an earlier version starts at
+its first run after the upgrade, so sessions begun between the two are not sent by
+themselves, and 'peasant village push' sends them. --quiet keeps an ordinary commit
+or push from filling with push output;
 errors, a waiting prompt request, and a final result line are still printed. --non-interactive answers the
 public-visibility confirmation on your behalf. Hooks honor the configured
 push.visibility on a session's first publication: Peasant publishes content and,
