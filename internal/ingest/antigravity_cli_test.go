@@ -76,6 +76,9 @@ type antigravityCLICase struct {
 	// the end, the form of a start that is not known.
 	DBUnreadableAfterDiscovery bool `yaml:"dbUnreadableAfterDiscovery"`
 	WantUnknownStart           bool `yaml:"wantUnknownStart"`
+	// WantDatabaseWarning wants the metadata to name the summaries database
+	// it could not read.
+	WantDatabaseWarning bool `yaml:"wantDatabaseWarning"`
 }
 
 func TestAntigravityCLIAdapterCases(t *testing.T) {
@@ -260,6 +263,11 @@ func TestAntigravityCLIAdapterCases(t *testing.T) {
 			}
 			if tc.DBUnreadableAfterDiscovery && !slices.ContainsFunc(meta.Diagnostics.Warnings, func(w ingest.DiagnosticEntry) bool { return w.ErrorType == "sqlite_read_warning" }) {
 				t.Errorf("the metadata read did not report the failed database: warnings=%+v", meta.Diagnostics.Warnings)
+			}
+			if tc.WantDatabaseWarning && !slices.ContainsFunc(meta.Diagnostics.Warnings, func(w ingest.DiagnosticEntry) bool {
+				return w.ErrorType == "sqlite_read_warning" && w.Location == filepath.Join(root, "conversation_summaries.db")
+			}) {
+				t.Errorf("no warning names the unreadable database: warnings=%+v", meta.Diagnostics.Warnings)
 			}
 			if tc.WantWarningLocation != "" {
 				matched := false
