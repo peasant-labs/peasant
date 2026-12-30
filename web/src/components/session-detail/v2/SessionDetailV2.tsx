@@ -1,6 +1,6 @@
 'use client';
 
-import { Children, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Children, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Copy, Download, Link as LinkIcon, X } from 'lucide-react';
@@ -22,8 +22,8 @@ import {
   PositionedLanding,
   PositionedReadFailureKind,
   PositionedReadStatus,
-  TranscriptScrollCause,
   TranscriptTab,
+  TurnContentState,
   type AdaptTranscriptOptions,
   type CommitVM,
   type SegmentVM,
@@ -35,7 +35,7 @@ import {
   type TranscriptViewModel,
   type WholeDocument,
 } from '@peasant-labs/fairtrade/ui';
-import type { TurnOutlineSubagentStub, UnverifiedPullRequestSource } from '@peasant-labs/schema';
+import { Role, type TurnOutlineSubagentStub, type UnverifiedPullRequestSource } from '@peasant-labs/schema';
 import { useTheme } from '@/hooks/useTheme';
 import { useSessionExtras } from '@/hooks/useSessionExtras';
 import { useUsualComparison } from '@/hooks/useUsualComparison';
@@ -530,6 +530,40 @@ function PartialRecordsNote({ onDownload, downloading }: { onDownload: () => voi
   );
 }
 
+/** The transcript's scroller around what an event hit, if it hit something in there. */
+function streamAt(target: EventTarget): Element | null {
+  return target instanceof Element ? target.closest('.txn-stream') : null;
+}
+
+/** A turn, or the scroller itself with its scrollbar: not a button that stands above the turns, like the one that reads a part again. */
+function isReadingAt(target: EventTarget): boolean {
+  const stream = streamAt(target);
+  return stream !== null && target instanceof Element && (target === stream || target.closest('article[data-turn]') !== null);
+}
+
+/** Says that a link names a turn this transcript doesn't have, and takes it out of the address. */
+function MissingTurnNote({ turn }: { turn: number }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const removeTurn = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete(TurnParam);
+    const query = next.toString();
+    router.replace(`${pathname}${query ? `?${query}` : ''}`);
+  };
+  return (
+    <div role="alert">
+      <FeedbackPanel variant="empty" title="that turn isn't here">
+        this session has no turn {turn}, so it opened at the top.
+        <span className="mt-3 block">
+          <Button variant="secondary" size="sm" onClick={removeTurn}>clear the link</Button>
+        </span>
+      </FeedbackPanel>
+    </div>
+  );
+}
+
 /**
  * What stands above the first turn. The viewer gives anything it is handed a
  * margin of its own, so a session with nothing to say there hands over nothing
@@ -560,6 +594,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     connectionFault,
     refreshDetail,
     sessionCommits,
+    activeTab,
     setActiveTab,
     sessionTitle,
     breadcrumb,
@@ -645,7 +680,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   const positioned = usePositionedTranscript({
     transport,
     target,
-    landing: PositionedLanding.Snapped,
+    landing: PositionedLanding.Exact,
     session: sessionMeta,
   });
 
@@ -657,49 +692,58 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   const loadedSegmentCount = loadedSegments.length;
   const positionedStatus = positioned.viewerProps.positionedRead?.status;
   const positionedFailure = positioned.viewerProps.positionedRead?.failure ?? null;
-  const landing = positioned.controls.landing;
+  // Until the answer for a new link is here, the reader still holds the one for the link before it.
+  const answered = positioned.controls.landing;
+  const landing = requestedTurn != null && answered?.requestedAnchor === requestedTurn ? answered : undefined;
+  // The server answered for this turn and found no row that shows it.
+  const linkedTurnMissing = requestedTurn != null && landing !== undefined && landing.requestedPosition === undefined;
+  const linkKey = `${sessionId}:${requestedTurn}`;
+  // The link whose turn the reader's own filters hide: it opens at the user turn before it.
+  const [hiddenLinkKey, setHiddenLinkKey] = useState<string | null>(null);
+  // The link the reader has moved on from: nothing takes them back to it.
+  const [movedLinkKey, setMovedLinkKey] = useState<string | null>(null);
+  // Leaving the link forgets both, so that opening it again starts afresh.
+  useEffect(() => () => {
+    setHiddenLinkKey(null);
+    setMovedLinkKey(null);
+  }, [linkKey]);
+  const landingPosition = hiddenLinkKey === linkKey ? landing?.anchorPosition : landing?.position;
+  // A row without its content yet is drawn on its own whatever the turn holds and the filters hide,
+  // so where the turn ends up is known only once the content is here.
+  const landingTurn = useMemo(
+    () => loadedSegments.flatMap((segment) => segment.turns)
+      .find((turn) => turn.position === landingPosition && turn.contentState !== TurnContentState.Loading),
+    [loadedSegments, landingPosition],
+  );
+  // A part that arrives above the linked turn pushes it down, and so does the line that says how much is
+  // loaded, so the viewer lands on it again. It first corrects the scroll for that line: the new landing
+  // is asked for after that, and before the browser paints.
+  const partsAbove = landingTurn ? loadedSegments.findIndex((segment) => segment.turns.includes(landingTurn)) : 0;
+  const above = `${partsAbove}:${positionedStatus}`;
+  const [landedBelow, setLandedBelow] = useState(above);
+  useLayoutEffect(() => setLandedBelow(above), [above]);
 
-  // Wire TranscriptScrollHandle for ?turn=N deep-link reliability across paged
-  // segments: once the landed row mounts, ensure it sits in view unless the
-  // reader has already scrolled manually.
-  const deepLinkSettledRef = useRef<string | null>(null);
+  // The viewer lands on the linked turn itself. The page only looks, once, whether that turn is there:
+  // its content arrives in the same pass that draws it, so one that is missing then is one the reader's
+  // filters hide. Not so for a hidden system turn, which the viewer shows by itself.
+  const landingSeenRef = useRef<string | null>(null);
+  const landingAnchor = landing?.anchorPosition;
   useEffect(() => {
-    if (requestedTurn == null) {
-      deepLinkSettledRef.current = null;
-      return;
-    }
-    const landingPos = landing?.position;
-    if (landingPos === undefined || !Number.isInteger(landingPos)) return;
-    const key = `${sessionId}:${requestedTurn}:${landingPos}`;
-    if (deepLinkSettledRef.current === key) return;
-
+    if (requestedTurn == null) landingSeenRef.current = null;
     const handle = scrollHandleRef.current;
-    if (!handle) return;
-
-    let canceled = false;
-    const unsubscribe = handle.subscribeScroll((event) => {
-      if (event.cause === TranscriptScrollCause.ReaderInput) {
-        canceled = true;
-        deepLinkSettledRef.current = key;
-      }
-    });
-
-    const applyScroll = () => {
-      if (canceled) return;
-      if (handle.isRowInView(landingPos)) {
-        deepLinkSettledRef.current = key;
-        return;
-      }
-      if (handle.restoreRowOffset(landingPos, 0)) {
-        deepLinkSettledRef.current = key;
-      }
-    };
-    applyScroll();
-    return () => {
-      canceled = true;
-      unsubscribe();
-    };
-  }, [sessionId, requestedTurn, landing?.position, loadedSegmentCount, positionedStatus]);
+    // a turn that isn't here opens the top, and there is nothing to look for
+    if (linkedTurnMissing) landingSeenRef.current = linkKey;
+    if (requestedTurn == null || !landingTurn || !handle || landingSeenRef.current === linkKey) return;
+    if (handle.getRowOffset(landingTurn.index) !== undefined || landingTurn.role === Role.System) {
+      landingSeenRef.current = linkKey;
+    } else if (landingAnchor !== undefined && handle.getRowOffset(landingAnchor) !== undefined) {
+      landingSeenRef.current = linkKey;
+      setHiddenLinkKey(linkKey);
+    }
+  }, [linkKey, requestedTurn, linkedTurnMissing, landingTurn, landingAnchor, loadedSegmentCount, activeTab]);
+  const leaveLink = useCallback(() => {
+    if (requestedTurn != null) setMovedLinkKey(linkKey);
+  }, [linkKey, requestedTurn]);
 
   const [sourcePosition, setSourcePosition] = useState<(UnverifiedPullRequestSource & { requestKey: string }) | null>(null);
   const sourceSequence = useRef(0);
@@ -807,7 +851,9 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   const handleActiveTurnChange = useCallback((turnIndex: number) => {
     positionedOnActiveTurn?.(turnIndex);
     setActiveTurn(turnIndex);
-  }, [positionedOnActiveTurn, setActiveTurn]);
+    // the viewer keeps the turn it landed on until the reader scrolls or picks another
+    if (landingSeenRef.current === linkKey && (linkedTurnMissing || turnIndex !== landingPosition)) leaveLink();
+  }, [positionedOnActiveTurn, setActiveTurn, linkKey, linkedTurnMissing, landingPosition, leaveLink]);
 
   const relationships = useMemo(() => (detail ? cookRelationshipRows(detail) : []), [detail]);
   const vm = useMemo<TranscriptViewModel>(() => {
@@ -990,22 +1036,22 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
         </Button>
       </div>
     ),
-    landing?.snapped && landing.requestedAnchor !== undefined && landing.anchorTurn !== undefined && (
-      <div role="status">
-        <FeedbackPanel variant="empty" title="opened the nearest user turn">
-          Turn {landing.requestedAnchor} is not a user turn, so the viewer opened turn {landing.anchorTurn}.
-        </FeedbackPanel>
-      </div>
-    ),
+    linkedTurnMissing && <MissingTurnNote turn={requestedTurn} />,
   );
 
-  const initialPosition: TranscriptInitialPosition | undefined = sourcePosition
+  const initialPosition: TranscriptInitialPosition | null = sourcePosition
     ? { kind: 'tool-call', ...sourcePosition }
     // With no turn asked for, the page opens at its top like the inline reader:
     // the first turn can have rows above it that say where the session came from.
     : requestedTurn == null
       ? { kind: 'top' }
-      : positioned.viewerProps.initialPosition ?? undefined;
+      : movedLinkKey === linkKey
+        ? null
+        : linkedTurnMissing
+          ? { kind: 'top', requestKey: `missing-turn:${requestedTurn}` }
+          : landingTurn
+            ? { kind: 'turn', turnIndex: landingTurn.index, requestKey: `linked-turn:${requestedTurn}:${landedBelow}` }
+            : null;
 
   // the flow graph draws the stored session once it is read, and the loaded part until then
   const graphTurns = whole?.turns ?? loadedWireTurns;
@@ -1025,6 +1071,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       historyDisclosure={positionedEarlierOpen}
       onEarlierHistoryOpenChange={positionedEarlierChange}
       onActiveTurnChange={handleActiveTurnChange}
+      onReaderMove={leaveLink}
       targetPosition={initialPosition}
       streamPrelude={streamPrelude}
       publish={publish}
@@ -1128,13 +1175,6 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
     if (filteringScope) router.replace(`${pathname}${clearScopeQuery(searchParams)}`);
   }, [filteringScope, pathname, router, searchParams]);
 
-  const clearMissingTurn = useCallback(() => {
-    const next = new URLSearchParams(searchParams);
-    next.delete(TurnParam);
-    const query = next.toString();
-    router.replace(`${pathname}${query ? `?${query}` : ''}`);
-  }, [pathname, router, searchParams]);
-
   const copyMarkdown = useCallback(() => {
     const md = turnsToMarkdown(displayTurns ?? turns);
     if (!navigator.clipboard) return;
@@ -1195,13 +1235,7 @@ function SessionDetailV2Inline(props: SharedSessionState & { detail: SessionDeta
       />
     ),
     requestedTurn != null && !requestedTurnExists && (
-      <div role="alert">
-        <FeedbackPanel variant="empty" title="linked turn is no longer available">
-          Turn {requestedTurn} is absent from this transcript, so the viewer opened at the top. Remove the stale turn target and copy a fresh link.
-          {' '}
-          <button type="button" onClick={clearMissingTurn}>remove stale turn target</button>
-        </FeedbackPanel>
-      </div>
+      <MissingTurnNote turn={requestedTurn} />
     ),
     requestedTurn != null && requestedTurnExists && !requestedTurnVisible && (
       <div role="status">
@@ -1239,6 +1273,8 @@ interface SessionDetailViewerBodyProps extends SharedSessionState {
   historyDisclosure?: EarlierHistoryOpen;
   onEarlierHistoryOpenChange?: (open: EarlierHistoryOpen) => void;
   onActiveTurnChange: (turnIndex: number) => void;
+  /** The reader scrolled, or pressed or typed in a turn. */
+  onReaderMove?: () => void;
   targetPosition: TranscriptInitialPosition | null | undefined;
   streamPrelude: React.ReactNode;
   publish: ReturnType<typeof useTranscriptPublish>;
@@ -1289,6 +1325,7 @@ function SessionDetailViewerBody({
   historyDisclosure: earlierHistoryOpen,
   onEarlierHistoryOpenChange,
   onActiveTurnChange,
+  onReaderMove,
   targetPosition: initialPosition,
   streamPrelude,
   publish,
@@ -1332,7 +1369,14 @@ function SessionDetailViewerBody({
             </FeedbackPanel>
           </div>
         )}
-        <div className="flex-1 min-h-0" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
+        <div
+          className="flex-1 min-h-0"
+          {...feedbackMaskProps(MaskCategory.TranscriptContent)}
+          onWheelCapture={(event) => { if (streamAt(event.target)) onReaderMove?.(); }}
+          onTouchMoveCapture={(event) => { if (streamAt(event.target)) onReaderMove?.(); }}
+          onPointerDownCapture={(event) => { if (isReadingAt(event.target)) onReaderMove?.(); }}
+          onKeyDownCapture={(event) => { if (isReadingAt(event.target)) onReaderMove?.(); }}
+        >
           <TranscriptViewer
             ref={scrollHandleRef}
             {...positionedSpread}

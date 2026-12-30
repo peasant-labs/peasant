@@ -36,7 +36,7 @@ const OUT = process.env.PEASANT_TRANSCRIPT_SEGMENTS_CAPTURE_DIR || resolve(REPO,
 // positions (so a build on an earlier pin fails here), and this checkout's
 // projects page.
 const MARKER = 'data-segment-mode'
-const PROVENANCE_MARKERS = [MARKER, 'data-segment-boundaries', 'data-mounted-turn-bound', 'no conversation turns', 'opened the nearest user turn']
+const PROVENANCE_MARKERS = [MARKER, 'data-segment-boundaries', 'data-mounted-turn-bound', 'no conversation turns', "that turn isn't here"]
 // The viewer fills the viewport. Capturing beyond the viewport lays the page out
 // again at another size for the shot, which starts the outline rail's width
 // transition, so the image shows a rail the page never rests at.

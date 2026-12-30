@@ -13,7 +13,7 @@ loaderMutations:
   - {name: negative target depth is rejected, target: cases, find: "    targetRole: user\n    targetDepth: 0\n    expectedInitialKind: top", replace: "    targetRole: user\n    targetDepth: -1\n    expectedInitialKind: top", expectedError: "role, depth, or index"}
   - {name: unknown route query is rejected, target: cases, find: "    search: turn=42&scope=task&scopeVal=0&origin=Map", replace: "    search: turn=42&scope=branch&scopeVal=main&origin=Map", expectedError: search is outside}
   - {name: unknown request key is rejected, target: cases, find: "    expectedInitialRequestKey: missing-turn:42", replace: "    expectedInitialRequestKey: stale:42", expectedError: requestKey is outside}
-  - {name: unknown feedback token is rejected, target: cases, find: "    expectedFeedback: linked turn is no longer available", replace: "    expectedFeedback: maybe unavailable", expectedError: feedback is outside}
+  - {name: unknown feedback token is rejected, target: cases, find: "    expectedFeedback: that turn isn't here", replace: "    expectedFeedback: maybe unavailable", expectedError: feedback is outside}
   - {name: visible target action contradiction is rejected, target: cases, find: "    expectedFeedback: none\n    action: none\n    expectedReplace: none", replace: "    expectedFeedback: none\n    action: reveal linked turn\n    expectedReplace: none", expectedError: visible-target cross-relations}
 expectedMutationCount: 2
 mutations:

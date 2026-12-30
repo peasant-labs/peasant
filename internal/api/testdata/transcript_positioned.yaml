@@ -2,6 +2,8 @@ required_names:
   - header_outline_and_directory_open_zero_content_blobs
   - claude_compacted_session_opens_on_pre_compaction_first_turn
   - codex_resumed_session_is_one_timeline_with_inline_resume_marker
+  - codex_resumed_session_opens_linked_entries_in_its_main_part
+  - claude_thinking_row_does_not_hold_the_answers_tool_call
   - opencode_fork_opens_at_fork_turn_with_history_partition_for_parent_prefix
   - zero_blob_directory_cut_matches_segment_hydration_bytes
   - paged_child_sessions_order_and_validation
@@ -40,6 +42,11 @@ cases:
     earlier_state: uncertain_unresolved
     earlier_turns: 5
     turn_count: 7
+    # The fork and the parent session's part both count entries from 0, so a
+    # link always names the fork's own entry. One without a position has no row.
+    linked_entries:
+      - {name: answer in the fork, entry: 3, position: 3}
+      - {name: past the end, entry: 7}
 
   - name: zero_blob_directory_cut_matches_segment_hydration_bytes
     harness: claude-code
@@ -68,6 +75,43 @@ cases:
     mode: v2
     turn_count: 3
     folded_tool_pattern: true
+    linked_entries:
+      - {name: user turn, entry: 0, position: 0}
+      - {name: answer, entry: 1, position: 1}
+      - {name: tool call in the answer, entry: 3, position: 1}
+      - {name: tool result in the answer, entry: 5, position: 1}
+      - {name: next answer, entry: 6, position: 2}
+      - {name: past the end, entry: 9}
+
+  # The thinking has a row of its own, between the answer and the answer's call.
+  - name: claude_thinking_row_does_not_hold_the_answers_tool_call
+    harness: claude-code
+    mode: v2
+    turn_count: 4
+    folded_tool_pattern: true
+    thinking_row: true
+    linked_entries:
+      - {name: thinking, entry: 2, position: 2}
+      - {name: tool call in the answer, entry: 3, position: 1}
+      - {name: record that carries the result, entry: 4, position: 1}
+      - {name: tool result in the answer, entry: 5, position: 1}
+      - {name: next answer, entry: 6, position: 3}
+
+  # Both parts count their entries from zero. The earlier one has rows 0 to 3.
+  - name: codex_resumed_session_opens_linked_entries_in_its_main_part
+    harness: codex
+    mode: v2
+    earlier_state: uncertain_migrated
+    earlier_turns: 4
+    turn_count: 3
+    folded_tool_pattern: true
+    linked_entries:
+      - {name: number of an earlier user turn, entry: 0, position: 0}
+      - {name: answer, entry: 1, position: 5}
+      - {name: tool call in the answer, entry: 3, position: 5}
+      - {name: tool result in the answer, entry: 5, position: 5}
+      - {name: next answer, entry: 6, position: 6}
+      - {name: past the end, entry: 9}
 
   - name: unknown_session_returns_404_across_all_progressive_endpoints
     harness: claude-code

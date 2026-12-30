@@ -180,25 +180,25 @@ function loadRecoveryCases(manifestText = recoveryManifestSource, casesText = re
     if (!Array.isArray(row.turns) || row.turns.some((turn) => !Number.isSafeInteger(turn) || (turn as number) < 0) || new Set(row.turns).size !== row.turns.length) throw new Error(`transcript target recovery cases[${index}] has invalid turn values`);
     if (!['user', 'assistant'].includes(row.targetRole as string) || !Number.isSafeInteger(row.targetDepth) || (row.targetDepth as number) < 0 || !Number.isSafeInteger(row.expectedInitialTurn) || !Number.isSafeInteger(row.expectedAfterActionTurn)) throw new Error(`transcript target recovery cases[${index}] has invalid role, depth, or index values`);
     if (!['none', 'top', 'turn'].includes(row.expectedInitialKind as string) || !['none', 'top', 'turn'].includes(row.expectedAfterActionKind as string)) throw new Error(`transcript target recovery cases[${index}] has invalid position kind`);
-    if (!['none', 'reveal linked turn', 'remove stale turn target'].includes(row.action as string) || (row.expectedReplace !== 'none' && !/^\/projects\/alpha-project\/sess-12345678(?:\?.+)?$/.test(row.expectedReplace as string))) throw new Error(`transcript target recovery cases[${index}] has invalid action or router result`);
+    if (!['none', 'reveal linked turn', 'clear the link'].includes(row.action as string) || (row.expectedReplace !== 'none' && !/^\/projects\/alpha-project\/sess-12345678(?:\?.+)?$/.test(row.expectedReplace as string))) throw new Error(`transcript target recovery cases[${index}] has invalid action or router result`);
     if (!/^turn=\d+(?:&scope=task&scopeVal=\d+&origin=Map)?$/.test(row.search as string)) throw new Error(`transcript target recovery cases[${index}] search is outside the allowed route-query domain`);
     const requestedTurn = Number(new URLSearchParams(row.search as string).get('turn'));
     const requestKeys = [row.expectedInitialRequestKey, row.expectedAfterActionRequestKey] as string[];
     if (requestKeys.some((key) => key !== 'none' && !/^missing-turn:\d+$/.test(key))) throw new Error(`transcript target recovery cases[${index}] requestKey is outside the allowed domain`);
-    if (![row.expectedFeedback].every((value) => ['none', 'linked turn is no longer available', 'linked turn is hidden by the current view'].includes(value as string))) throw new Error(`transcript target recovery cases[${index}] feedback is outside the allowed domain`);
+    if (![row.expectedFeedback].every((value) => ['none', "that turn isn't here", 'linked turn is hidden by the current view'].includes(value as string))) throw new Error(`transcript target recovery cases[${index}] feedback is outside the allowed domain`);
     if (!['none', '/projects/alpha-project/sess-12345678', `/projects/alpha-project/sess-12345678?turn=${requestedTurn}&origin=Map`].includes(row.expectedReplace as string)) throw new Error(`transcript target recovery cases[${index}] call token is outside the allowed domain`);
     for (const [kindField, turnField] of [['expectedInitialKind', 'expectedInitialTurn'], ['expectedAfterActionKind', 'expectedAfterActionTurn']] as const) {
       if ((row[kindField] === 'turn') !== ((row[turnField] as number) >= 0)) throw new Error(`transcript target recovery cases[${index}] has inconsistent position kind and turn sentinel`);
     }
-    if (row.action === 'remove stale turn target' && row.expectedReplace === 'none') throw new Error(`transcript target recovery cases[${index}] stale-target removal must replace the route`);
+    if (row.action === 'clear the link' && row.expectedReplace === 'none') throw new Error(`transcript target recovery cases[${index}] stale-target removal must replace the route`);
     const targetExists = (row.turns as number[]).includes(requestedTurn);
     const targetVisible = targetExists && row.expectedInitialKind === 'turn';
     if (!targetExists) {
-      if (row.expectedInitialKind !== 'top' || row.expectedInitialRequestKey !== `missing-turn:${requestedTurn}` || row.expectedFeedback !== 'linked turn is no longer available' || row.action !== 'remove stale turn target') throw new Error(`transcript target recovery cases[${index}] violates the absent-target cross-relations`);
+      if (row.expectedInitialKind !== 'top' || row.expectedInitialRequestKey !== `missing-turn:${requestedTurn}` || row.expectedFeedback !== "that turn isn't here" || row.action !== 'clear the link') throw new Error(`transcript target recovery cases[${index}] violates the absent-target cross-relations`);
     } else if (!targetVisible) {
       if (row.expectedInitialKind !== 'none' || row.expectedInitialRequestKey !== 'none' || row.expectedFeedback !== 'linked turn is hidden by the current view' || row.action !== 'reveal linked turn') throw new Error(`transcript target recovery cases[${index}] violates the hidden-target cross-relations`);
     } else if (row.expectedInitialTurn !== requestedTurn || row.expectedInitialRequestKey !== 'none' || row.expectedFeedback !== 'none' || row.action !== 'none') throw new Error(`transcript target recovery cases[${index}] violates the visible-target cross-relations`);
-    const expectedAfterKind = row.action === 'reveal linked turn' ? 'turn' : row.action === 'remove stale turn target' ? 'top' : row.expectedInitialKind;
+    const expectedAfterKind = row.action === 'reveal linked turn' ? 'turn' : row.action === 'clear the link' ? 'top' : row.expectedInitialKind;
     const expectedAfterTurn = expectedAfterKind === 'turn' ? requestedTurn : -1;
     if (row.expectedAfterActionKind !== expectedAfterKind || row.expectedAfterActionTurn !== expectedAfterTurn || row.expectedAfterActionRequestKey !== 'none') throw new Error(`transcript target recovery cases[${index}] violates the post-action cross-relations`);
   });

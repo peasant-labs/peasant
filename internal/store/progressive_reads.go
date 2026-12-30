@@ -6,6 +6,7 @@ import (
 	"fmt"
 	regexp "github.com/wasilibs/go-re2"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +29,7 @@ const maxSafeJSONInt = 9007199254740991
 type PartitionCutRow struct {
 	Position        int
 	PartitionID     int
+	ShowsLinked     bool // the row shows the entry the read was asked for
 	FirstEntryIndex int
 	LastEntryIndex  int
 	EntryCount      int
@@ -696,7 +698,7 @@ func (s *Store) ReadFirstPageTurnOutlines(ctx context.Context, id ingest.Session
 // ReadPartitionCutMetadata reads the zero-blob structural metadata and SQLite
 // byte lengths for every served partition of a session. Zero content blobs are
 // opened on disk or in chunk tables.
-func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionID) (PartitionCutMetadata, error) {
+func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionID, linkedEntry *int) (PartitionCutMetadata, error) {
 	facts, err := s.loadImageFactsForFold(ctx, id)
 	if err != nil {
 		return PartitionCutMetadata{}, err
@@ -758,9 +760,11 @@ func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionI
 				return PartitionCutMetadata{}, err
 			}
 			folded := foldStructuralPartition(partEntries, facts, meta.Harness, hasMigrated && pid == 0, &numberState, len(mainRows))
+			first := len(mainRows)
 			for _, f := range folded {
 				mainRows = append(mainRows, foldedTurnToCutRow(f))
 			}
+			markLinkedEntry(mainRows[first:], partEntries, folded, linkedEntry)
 		}
 		meta.MainRows = mainRows
 
@@ -776,6 +780,7 @@ func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionI
 			for i, f := range folded {
 				histRows[i] = foldedTurnToCutRow(f)
 			}
+			markLinkedEntry(histRows, histEntries, folded, linkedEntry)
 			meta.History = append(meta.History, PartitionHistoryMeta{
 				SectionIndex: idx,
 				PartitionID:  sec.partitionID,
@@ -797,6 +802,7 @@ func (s *Store) ReadPartitionCutMetadata(ctx context.Context, id ingest.SessionI
 	for i, f := range folded {
 		mainRows[i] = foldedTurnToCutRow(f)
 	}
+	markLinkedEntry(mainRows, v1Entries, folded, linkedEntry)
 	meta.MainRows = mainRows
 	return meta, nil
 }
@@ -1250,6 +1256,66 @@ func foldStructuralPartition(
 		}
 	}
 	return folded
+}
+
+// markLinkedEntry marks the row of one partition that shows the linked entry, if
+// a row does. rows and folded are the same turns in the same order.
+func markLinkedEntry(rows []PartitionCutRow, raw []structuralEntryRow, folded []foldedStructuralTurn, linkedEntry *int) {
+	if linkedEntry == nil {
+		return
+	}
+	if i := turnShowingEntry(raw, folded, *linkedEntry); i >= 0 {
+		rows[i].ShowsLinked = true
+	}
+}
+
+// turnShowingEntry returns the index of the folded turn that shows an entry, or -1
+// when none does. A result is shown with the call it answers, and so is the record
+// that carries it, even when another turn stands between them: the entry spans
+// overlap there and cannot tell.
+func turnShowingEntry(raw []structuralEntryRow, folded []foldedStructuralTurn, entryIndex int) int {
+	turnOf := func(index int) int {
+		return slices.IndexFunc(folded, func(f foldedStructuralTurn) bool { return f.turn.Index == index })
+	}
+	if i := turnOf(entryIndex); i >= 0 {
+		return i
+	}
+	at := slices.IndexFunc(raw, func(r structuralEntryRow) bool { return r.entry.EntryIndex == entryIndex })
+	if at < 0 {
+		return -1
+	}
+	entry := raw[at].entry
+	isResult := func(e schema.SessionEntry) bool {
+		return e.EntryType == schema.EntryTypeToolResult && e.ToolCallID != nil
+	}
+	result := entry
+	if !isResult(entry) {
+		if child := slices.IndexFunc(raw, func(r structuralEntryRow) bool {
+			return isResult(r.entry) && r.entry.ParentIndex != nil && *r.entry.ParentIndex == entryIndex
+		}); child >= 0 {
+			result = raw[child].entry
+		}
+	}
+	if isResult(result) {
+		if i := slices.IndexFunc(folded, func(f foldedStructuralTurn) bool {
+			return slices.ContainsFunc(f.turn.ToolCalls, func(call ingest.ToolCall) bool { return call.ID == *result.ToolCallID })
+		}); i >= 0 {
+			return i
+		}
+	}
+	if entry.ParentIndex != nil {
+		if i := turnOf(*entry.ParentIndex); i >= 0 {
+			return i
+		}
+	}
+	// Anything else belongs to the turn before it, as in foldStructuralPartition.
+	before := -1
+	for i, f := range folded {
+		if f.turn.Index < entryIndex {
+			before = i
+		}
+	}
+	return before
 }
 
 func foldedTurnToCutRow(f foldedStructuralTurn) PartitionCutRow {

@@ -8,8 +8,8 @@ cases:
     expectedInitialKind: top
     expectedInitialTurn: -1
     expectedInitialRequestKey: missing-turn:42
-    expectedFeedback: linked turn is no longer available
-    action: remove stale turn target
+    expectedFeedback: that turn isn't here
+    action: clear the link
     expectedReplace: /projects/alpha-project/sess-12345678
     expectedAfterActionKind: top
     expectedAfterActionTurn: -1
