@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.49.1] - 2026-12-30
+
+- publish automatically only sessions whose folder is known (#1614)
+- serve only a segment's own turns when a reply's span contains its thinking (#1574)
+
 ## [0.49.0] - 2026-12-30
 
 - show where a pull request was recorded (#1602)
