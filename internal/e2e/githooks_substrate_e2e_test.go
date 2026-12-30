@@ -164,11 +164,15 @@ type claudeReseed struct {
 	// identifiers.
 	RootSessionID     string
 	SubagentSessionID string
+	// StartedAt moves the copy's recorded times so its first session starts then.
+	// A hook sends only sessions started after it was installed. Zero keeps the
+	// committed times.
+	StartedAt time.Time
 }
 
 // reseedClaudeFixture copies the committed Claude fixture into
 // reseed.Destination, rewriting the recorded working directory and, when asked,
-// the session identifiers.
+// the session identifiers and the recorded times.
 //
 // The cwd rewrite decodes the first JSONL line and sets its `cwd` field, because
 // that is the field and the line the Claude adapter actually reads to resolve git
@@ -215,6 +219,12 @@ func reseedClaudeFixture(t *testing.T, reseed claudeReseed) string {
 			if err != nil {
 				return fmt.Errorf("rewrite first transcript line in %s: %w", path, err)
 			}
+			if !reseed.StartedAt.IsZero() {
+				contents, err = moveTranscriptTimes(contents, reseed.StartedAt.Sub(fixtureClaudeStart(t)))
+				if err != nil {
+					return fmt.Errorf("move the recorded times in %s: %w", path, err)
+				}
+			}
 		}
 		return os.WriteFile(target, []byte(rename(string(contents))), 0o600)
 	}); err != nil {
@@ -244,6 +254,57 @@ func rewriteFirstTranscriptCWD(transcript []byte, workingDirectory string) ([]by
 		return nil, fmt.Errorf("encode rewritten first JSONL line: %w", err)
 	}
 	return append(append(rewritten, '\n'), transcript[newline+1:]...), nil
+}
+
+// fixtureClaudeStart is when the committed Claude fixture's root session starts.
+func fixtureClaudeStart(t *testing.T) time.Time {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(FixtureSourcePath(), "*", FixtureRootSessionID+".jsonl"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("find the committed root transcript under %s: %d matches, %v", FixtureSourcePath(), len(matches), err)
+	}
+	contents, err := os.ReadFile(matches[0])
+	if err != nil {
+		t.Fatalf("read the committed root transcript: %v", err)
+	}
+	line, _, _ := strings.Cut(string(contents), "\n")
+	start, err := transcriptLineTime(line)
+	if err != nil {
+		t.Fatalf("read the start of %s: %v", matches[0], err)
+	}
+	return start
+}
+
+func transcriptLineTime(line string) (time.Time, error) {
+	var row struct {
+		Timestamp time.Time `json:"timestamp"`
+	}
+	if err := json.Unmarshal([]byte(line), &row); err != nil {
+		return time.Time{}, fmt.Errorf("decode the timestamp of a transcript line: %w", err)
+	}
+	if row.Timestamp.IsZero() {
+		return time.Time{}, fmt.Errorf("transcript line has no timestamp")
+	}
+	return row.Timestamp, nil
+}
+
+// moveTranscriptTimes adds shift to the timestamp of every transcript line. The
+// rest of a line keeps its bytes.
+func moveTranscriptTimes(transcript []byte, shift time.Duration) ([]byte, error) {
+	const recorded = "2006-01-02T15:04:05.000Z"
+	lines := strings.Split(strings.TrimSuffix(string(transcript), "\n"), "\n")
+	for index, line := range lines {
+		at, err := transcriptLineTime(line)
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", index+1, err)
+		}
+		was := `"timestamp":"` + at.UTC().Format(recorded) + `"`
+		if strings.Count(line, was) != 1 {
+			return nil, fmt.Errorf("line %d: %s occurs %d times, want once", index+1, was, strings.Count(line, was))
+		}
+		lines[index] = strings.Replace(line, was, `"timestamp":"`+at.Add(shift).UTC().Format(recorded)+`"`, 1)
+	}
+	return []byte(strings.Join(lines, "\n") + "\n"), nil
 }
 
 func writeClaudeOnlyConfig(t *testing.T, sandbox disposableSandbox, fixtureRoot string) {
