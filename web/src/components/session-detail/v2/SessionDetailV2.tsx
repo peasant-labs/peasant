@@ -71,6 +71,7 @@ import {
   type CrumbItem,
 } from './lib/scopeTurns';
 import { peasantPositionedTarget, peasantPositionedTransport, type PositionedInitialRead } from './lib/positionedTransport';
+import { useRecordedSource } from './lib/useRecordedSource';
 import { useSessionChildren } from './lib/useSessionChildren';
 import { downloadSessionJson } from './lib/downloadSessionJson';
 import { TurnLabelPopover } from './canvas/TurnLabelPopover';
@@ -98,6 +99,9 @@ export const SessionDetailTestId = Object.freeze({
 
 /** What the page says when "copy as markdown" copied nothing. */
 const COPY_UNREAD = 'could not read the whole session, so nothing was copied. try again.';
+
+/** What the page says when the call that recorded a pull request can't be opened. */
+const SOURCE_NOT_FOUND = "couldn't open the place it was recorded. try again.";
 
 /** Shared button/menu labels for the copy, progressive subagent paging and JSON download. */
 export const SESSION_DETAIL_ACTIONS = Object.freeze({
@@ -745,14 +749,23 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     if (requestedTurn != null) setMovedLinkKey(linkKey);
   }, [linkKey, requestedTurn]);
 
-  const [sourcePosition, setSourcePosition] = useState<(UnverifiedPullRequestSource & { requestKey: string }) | null>(null);
-  const sourceSequence = useRef(0);
-  useEffect(() => setSourcePosition(null), [requestedTurn]);
+  const { position: sourcePosition, select: goToSource, drop: dropSource, clear: clearSource } = useRecordedSource({
+    transport,
+    segments: loadedSegments,
+    directory: positioned.viewerProps.directory,
+    onLoadPosition: positioned.viewerProps.onLoadWindow,
+    onNotFound: useCallback(() => toast.err(SOURCE_NOT_FOUND), [toast]),
+  });
+  useEffect(() => clearSource(), [requestedTurn, clearSource]);
   const selectSource = useCallback((source: UnverifiedPullRequestSource) => {
     setActiveTab(TranscriptTab.Trace);
-    sourceSequence.current += 1;
-    setSourcePosition({ ...source, requestKey: `source:${sourceSequence.current}` });
-  }, [setActiveTab]);
+    leaveLink();
+    goToSource(source);
+  }, [setActiveTab, leaveLink, goToSource]);
+  const readOn = useCallback(() => {
+    leaveLink();
+    dropSource();
+  }, [leaveLink, dropSource]);
 
   // the loaded turns, without their tool calls: whoever needs those reads the whole session
   const loadedWireTurns = useMemo<TurnDetail[]>(() => {
@@ -1040,7 +1053,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
   );
 
   const initialPosition: TranscriptInitialPosition | null = sourcePosition
-    ? { kind: 'tool-call', ...sourcePosition }
+    ? sourcePosition
     // With no turn asked for, the page opens at its top like the inline reader:
     // the first turn can have rows above it that say where the session came from.
     : requestedTurn == null
@@ -1071,7 +1084,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       historyDisclosure={positionedEarlierOpen}
       onEarlierHistoryOpenChange={positionedEarlierChange}
       onActiveTurnChange={handleActiveTurnChange}
-      onReaderMove={leaveLink}
+      onReaderMove={readOn}
       targetPosition={initialPosition}
       streamPrelude={streamPrelude}
       publish={publish}
