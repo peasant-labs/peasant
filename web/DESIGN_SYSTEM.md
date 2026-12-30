@@ -325,7 +325,7 @@ corporate. "Your work." "On your machine." "The commons." Short sentences.
 > These briefs define the current Map / Review / Contribute composition.
 
 - **Foundation — primitives:** `components/ui/*`, `DataTable`,
-  `SessionFilterBar`, `Breadcrumbs`, `MultiSelectPopover`, `ProviderIcon`.
+  `Breadcrumbs`, `ProviderIcon`.
   Strip shadcn rounding/shadow/blur; map `primary→mark`,
   `secondary→surface/ink`, `destructive→danger`, borders→`rule`; `focus-mono`;
   tabular-nums on numeric cells. **Public props/APIs unchanged.**

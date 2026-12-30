@@ -192,7 +192,6 @@ rules:
     web/src/components/LayoutShell.capabilities.test.tsx: 7
     web/src/components/LocalOfflineNotice.test.tsx: 7
     web/src/components/LocalSidebar.test.tsx: 17
-    web/src/components/MultiSelectPopover.test.tsx: 4
     web/src/components/Term.test.tsx: 2
     web/src/components/command/CommandPalette.test.tsx: 3
     web/src/components/dev/DevAnnotateOverlay.test.tsx: 12
