@@ -1,0 +1,60 @@
+# How the text of a search result is split into the words that were searched and the rest.
+# `text` is what SQLite's snippet() answers for `query`: it puts [ and ] around each match,
+# next to any bracket the text has itself. In `shows`, « and » stand around a marked match.
+cases:
+  - name: a word inside code
+    query: rain
+    text: 'station.read(day).get("[rain]_mm")'
+    shows: 'station.read(day).get("«rain»_mm")'
+  - name: a word the text itself has in brackets
+    query: rain
+    text: 'x[[rain]] [[rain], snow] [rain]…'
+    shows: 'x[«rain»] [«rain», snow] «rain»…'
+  - name: a match that ends before a bracket of the text
+    query: 'a[0]'
+    text: 'see [a[0]] and items[[a[0]]] then done'
+    shows: 'see «a[0»] and items[«a[0»]] then done'
+  - name: brackets around more than the match
+    query: docs
+    text: 'read [the [[docs]] here] plain'
+    shows: 'read [the [«docs»] here] plain'
+  - name: letters with and without accents, in any case
+    query: café
+    text: 'a [café] in Köln, [CAFE] again [[cafe]]'
+    shows: 'a «café» in Köln, «CAFE» again [«cafe»]'
+  - name: several words
+    query: 'foo-bar baz'
+    text: 'it is [foo-bar] [baz] ok'
+    shows: 'it is «foo-bar» «baz» ok'
+  - name: words that overlap are one match
+    query: 'retry-queue queue-worker'
+    text: '[retry-queue] then [queue-worker], [retry queue worker]'
+    shows: '«retry-queue» then «queue-worker», «retry queue worker»'
+  - name: signs around a searched word
+    query: '(foo-bar) --'
+    text: 'it is [foo-bar] baz ok'
+    shows: 'it is «foo-bar» baz ok'
+  - name: an accent left out of the query, after an apostrophe
+    query: l'ete
+    text: 'raining, [l''été] [été] naïve'
+    shows: 'raining, «l''été» [été] naïve'
+  - name: quotes in the query
+    query: '"rain gauge"'
+    text: 'the [rain] [gauge] says "[rain] [gauge]"'
+    shows: 'the «rain» «gauge» says "«rain» «gauge»"'
+  - name: a star in the query, which finds the whole word only
+    query: 'rain*'
+    text: 'the [rain] gauge, raining'
+    shows: 'the «rain» gauge, raining'
+  - name: a bracket pair with no searched word stays
+    query: rain
+    text: 'list[int] and [ ] and [] and [snow'
+    shows: 'list[int] and [ ] and [] and [snow'
+  - name: markup in the text is text
+    query: script
+    text: '<[script]>alert(1)</[script]>'
+    shows: '<«script»>alert(1)</«script»>'
+  - name: no query marks nothing
+    query: ''
+    text: 'the [rain] today'
+    shows: 'the [rain] today'

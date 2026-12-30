@@ -3,6 +3,7 @@
 import { Role, type HelperGroupSummary } from '@peasant-labs/schema';
 import { Button, HelperGroupListItem } from '@/lib/ft-ui';
 import { ServerText } from '@/components/ServerText';
+import { MatchedText } from '@/components/sessions/MatchedText';
 import { SessionFamily } from '@/components/sessions/sessionRow';
 import type { SessionTableRow } from '@/components/sessions/SessionTable';
 import type { HelperGroups, HelperGroupState } from '@/components/sessions/useHelperGroups';
@@ -82,13 +83,13 @@ function HelperPages({ group, state: { paging, loading, error }, onRead }: {
   );
 }
 
-/** The words a search matched, with who said them. */
-function Snippet({ row }: { row: LocalSessionRow }) {
+/** The text a search matched, with who said it. */
+function Snippet({ row, query }: { row: LocalSessionRow; query: string }) {
   const match = row.matches?.[0];
   if (!match?.snippet) return null;
   return (
     <p className="session-snippet" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
-      <span className="session-snippet-role">{match.role === Role.User ? 'you' : match.role}: </span>{match.snippet}
+      <span className="session-snippet-role">{match.role === Role.User ? 'you' : match.role}: </span><MatchedText text={match.snippet} query={query} />
     </p>
   );
 }
@@ -97,8 +98,9 @@ function Snippet({ row }: { row: LocalSessionRow }) {
  * The lines of a grouped list: each session, then the threads of its open
  * groups one step in, as home lists subagents. A thread can have groups of its
  * own. A group whose session is not in the list gets a line that says why.
+ * `query` is the search the items answer, for the words to mark.
  */
-export function groupedRows(items: readonly LocalSessionListItem[], groups: HelperGroups, onRefreshList: () => void): SessionTableRow[] {
+export function groupedRows(items: readonly LocalSessionListItem[], groups: HelperGroups, onRefreshList: () => void, query = ''): SessionTableRow[] {
   const rows: SessionTableRow[] = [];
   const walk = (item: LocalSessionListItem, depth: number, groupKey: string | null, under: string) => {
     const { transcript, context } = item;
@@ -121,7 +123,7 @@ export function groupedRows(items: readonly LocalSessionListItem[], groups: Help
       name: transcript ? sessionName(transcript.title, transcript.session.preview) : null,
       more: (transcript?.matches?.[0]?.snippet || families.length > 0) && (
         <>
-          {transcript && <Snippet row={transcript} />}
+          {transcript && <Snippet row={transcript} query={query} />}
           {families.map((family) => {
             const { group, state, members } = family;
             return <SessionFamily

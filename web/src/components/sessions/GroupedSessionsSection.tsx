@@ -109,6 +109,8 @@ export function GroupedSessionsSection({
   onScopeUnavailable,
 }: GroupedSessionsSectionProps) {
   const [payload, setPayload] = useState<LocalSessionListPayload | null>(null);
+  // The search `payload` answers: the old results stay until the next ones are here.
+  const [answered, setAnswered] = useState('');
   // Every committed read advances the generation, so each helper group's
   // loaded members belong to the read that rendered the group.
   const [listGeneration, setListGeneration] = useState(INITIAL_LIST_GENERATION);
@@ -145,6 +147,7 @@ export function GroupedSessionsSection({
         }
         pages.current.set(next.page, next);
         setPayload(next);
+        setAnswered(query ?? '');
         setListGeneration(nextListGeneration);
         setLoading(false);
       })
@@ -193,7 +196,7 @@ export function GroupedSessionsSection({
   }, [listed, projectName]);
 
   const groups = useHelperGroups(listGeneration);
-  const rows = useMemo(() => groupedRows(payload?.items ?? [], groups, refresh), [payload, groups, refresh]);
+  const rows = useMemo(() => groupedRows(payload?.items ?? [], groups, refresh, answered), [payload, groups, refresh, answered]);
 
   if (scopeUnavailable) return null;
 

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act, within } from '@testing-library/react';
+import { markedText } from '@/test/markedText';
 import { parseStrictYAML, requireExactRequiredFields, requireRecord } from '@/test/strictYaml';
 import {
   CommandPalette,
@@ -234,7 +235,7 @@ describe('CommandPalette', () => {
       const button = hits[index].closest('button') as HTMLButtonElement;
       const label = within(button).getByTestId('command-label');
       expect(label.firstElementChild).toHaveTextContent(shown.title);
-      expect(button.querySelector('[data-search-detail]')?.textContent).toBe(shown.detail);
+      expect(markedText(button.querySelector('[data-search-detail]')!)).toBe(shown.detail);
       const time = new Date(entry.results[index].startTime).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
       const about = shown.about.replace('{time}', time).replace(/\s+/g, ' ');
       const seen = hits[index].cloneNode(true) as HTMLElement;
