@@ -1198,7 +1198,12 @@ describe.each(automaticFixture.cases)('automatic publishing consent: $name', (en
     const offer = await within(dialog()).findByRole('switch', { name: PopupControl.Automatic }, WAIT);
     if (entry.intent === true) expect(offer).toBeChecked();
     else expect(offer).not.toBeChecked();
-    if (entry.action === 'toggle') await user.click(offer);
+    const saysWhatItDoes = () => { for (const text of automaticFixture.disclosure) expect(dialog()).toHaveTextContent(text); };
+    saysWhatItDoes();
+    if (entry.action === 'toggle') {
+      await user.click(offer);
+      saysWhatItDoes();
+    }
     for (const name of entry.add ?? []) await runStep(`add ${name}`, user);
     expect(mutations).toEqual([]);
     expect(world.pushRequests).toEqual([]);

@@ -35,8 +35,8 @@ export function loadAutomaticConsent(source, fixture) {
   function fields(value, names, required = names) {
     if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some((key) => !names.includes(key)) || required.some((key) => !(key in value))) throw new Error('automatic consent fixture fields differ');
   }
-  fields(root, ['requiredNames', 'repository', 'cases']);
-  if (!Array.isArray(root.requiredNames) || [...root.requiredNames].sort().join() !== [...REQUIRED_AUTOMATIC_NAMES].sort().join() || typeof root.repository !== 'string' || !root.repository || !Array.isArray(root.cases)) throw new Error('automatic consent fixture requires every named case and its repository');
+  fields(root, ['requiredNames', 'repository', 'disclosure', 'cases']);
+  if (!Array.isArray(root.requiredNames) || [...root.requiredNames].sort().join() !== [...REQUIRED_AUTOMATIC_NAMES].sort().join() || typeof root.repository !== 'string' || !root.repository || !Array.isArray(root.disclosure) || root.disclosure.length === 0 || root.disclosure.some((text) => typeof text !== 'string' || !text) || !Array.isArray(root.cases)) throw new Error('automatic consent fixture requires every named case, its repository and what the switch says');
   const names = new Set();
   for (const entry of root.cases) {
     fields(entry, ['name', 'intent', 'value', 'action', 'base', 'setup', 'leave', 'expect', 'add'], ['name', 'intent', 'value', 'action', 'base', 'setup', 'leave', 'expect']);
