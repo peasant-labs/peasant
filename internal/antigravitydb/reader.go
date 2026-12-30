@@ -73,16 +73,24 @@ func OpenConn(ctx context.Context, dbPath string, busyTimeout time.Duration) (*s
 	if busyTimeout > 0 {
 		conn.SetBusyTimeout(busyTimeout)
 	}
+	if err := guardConn(ctx, conn); err != nil {
+		return nil, errors.Join(err, conn.Close())
+	}
+	return conn, nil
+}
+
+// guardConn makes conn refuse every write and every read outside the
+// allowlist. It leaves conn open when it fails: the caller closes it after the
+// interrupt is restored, because a closed connection takes no interrupt.
+func guardConn(ctx context.Context, conn *sqlite.Conn) error {
 	oldInterrupt := conn.SetInterrupt(ctx.Done())
 	defer conn.SetInterrupt(oldInterrupt)
 
 	if err := sqlitex.ExecuteTransient(conn, "PRAGMA query_only = ON", nil); err != nil {
-		closeErr := conn.Close()
-		return nil, errors.Join(fmt.Errorf("antigravitydb.OpenConn: enable PRAGMA query_only: %w", err), closeErr)
+		return fmt.Errorf("antigravitydb.OpenConn: enable PRAGMA query_only: %w", err)
 	}
 	if err := conn.SetAuthorizer(sqlite.AuthorizeFunc(authorizeSQLite)); err != nil {
-		closeErr := conn.Close()
-		return nil, errors.Join(fmt.Errorf("antigravitydb.OpenConn: install SQLite authorizer: %w", err), closeErr)
+		return fmt.Errorf("antigravitydb.OpenConn: install SQLite authorizer: %w", err)
 	}
 	var queryOnly int64
 	if err := sqlitex.ExecuteTransient(conn, "PRAGMA query_only", &sqlitex.ExecOptions{
@@ -91,14 +99,12 @@ func OpenConn(ctx context.Context, dbPath string, busyTimeout time.Duration) (*s
 			return nil
 		},
 	}); err != nil {
-		closeErr := conn.Close()
-		return nil, errors.Join(fmt.Errorf("antigravitydb.OpenConn: verify PRAGMA query_only: %w", err), closeErr)
+		return fmt.Errorf("antigravitydb.OpenConn: verify PRAGMA query_only: %w", err)
 	}
 	if queryOnly != 1 {
-		closeErr := conn.Close()
-		return nil, errors.Join(fmt.Errorf("antigravitydb.OpenConn: PRAGMA query_only verified %d instead of 1", queryOnly), closeErr)
+		return fmt.Errorf("antigravitydb.OpenConn: PRAGMA query_only verified %d instead of 1", queryOnly)
 	}
-	return conn, nil
+	return nil
 }
 
 func authorizeSQLite(action sqlite.Action) sqlite.AuthResult {
@@ -145,6 +151,16 @@ func OpenReader(ctx context.Context, dbPath string, busyTimeout time.Duration) (
 	if err != nil {
 		return nil, err
 	}
+	reader, err := prepareReader(ctx, conn)
+	if err != nil {
+		return nil, errors.Join(err, conn.Close())
+	}
+	return reader, nil
+}
+
+// prepareReader reads which columns the database has and prepares the lookup.
+// Like guardConn, it leaves conn open when it fails.
+func prepareReader(ctx context.Context, conn *sqlite.Conn) (*Reader, error) {
 	oldInterrupt := conn.SetInterrupt(ctx.Done())
 	defer conn.SetInterrupt(oldInterrupt)
 
@@ -155,7 +171,6 @@ func OpenReader(ctx context.Context, dbPath string, busyTimeout time.Duration) (
 			return nil
 		},
 	}); err != nil {
-		_ = conn.Close()
 		return nil, err
 	}
 	if !tableFound {
@@ -169,7 +184,6 @@ func OpenReader(ctx context.Context, dbPath string, busyTimeout time.Duration) (
 			return nil
 		},
 	}); err != nil {
-		_ = conn.Close()
 		return nil, err
 	}
 	if !cols["conversation_id"] {
@@ -206,7 +220,6 @@ func OpenReader(ctx context.Context, dbPath string, busyTimeout time.Duration) (
 	querySQL := fmt.Sprintf("SELECT %s FROM conversation_summaries WHERE conversation_id = ?1 LIMIT 1", strings.Join(selected, ", "))
 	stmt, err := conn.Prepare(querySQL)
 	if err != nil {
-		_ = conn.Close()
 		return nil, err
 	}
 	reader.stmt = stmt

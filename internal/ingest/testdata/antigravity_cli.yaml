@@ -34,6 +34,17 @@ cases:
       INSERT INTO conversation_summaries VALUES ('33333333-3333-4333-8333-333333333333', '["file:///synthetic/never-discovered"]');
     wantSessionIDs: [11111111-1111-4111-8111-111111111111]
 
+  - name: damaged_summaries_db_tolerated_with_a_warning
+    sessions:
+      - id: 11111111-1111-4111-8111-111111111111
+        transcript: |
+          {"type":"USER_INPUT","source":"USER_EXPLICIT","content":"Damaged DB here"}
+    extraFiles:
+      conversation_summaries.db: "only text, not a database"
+    wantSessionIDs: [11111111-1111-4111-8111-111111111111]
+    wantTitle: Damaged DB here
+    wantDatabaseWarning: true
+
   - name: absent_summaries_db_tolerated
     sessions:
       - id: 11111111-1111-4111-8111-111111111111

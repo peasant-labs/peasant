@@ -1,0 +1,23 @@
+# What opening conversation_summaries.db does when the file is not in order.
+# Opening must end in an error the caller can report, never in a panic.
+#
+# state  sound      -> the database as Antigravity writes it.
+#        text       -> a text file under the database's name.
+#        cut-short  -> the database without its end.
+#        schema     -> the database with its first page overwritten.
+#        locked     -> the sound database while another connection writes to it.
+#        cancelled  -> the sound database, opened by a run that was stopped.
+requiredNames:
+  - a-sound-database-is-read
+  - a-text-file-is-an-error
+  - a-database-cut-short-is-an-error
+  - a-damaged-first-page-is-an-error
+  - a-database-being-written-is-read
+  - a-stopped-run-is-an-error
+cases:
+  - {name: a-sound-database-is-read, state: sound}
+  - {name: a-text-file-is-an-error, state: text, wantError: true}
+  - {name: a-database-cut-short-is-an-error, state: cut-short, wantError: true}
+  - {name: a-damaged-first-page-is-an-error, state: schema, wantError: true}
+  - {name: a-database-being-written-is-read, state: locked}
+  - {name: a-stopped-run-is-an-error, state: cancelled, wantError: true}

@@ -2,6 +2,7 @@ requiredNames:
   - transcript_full_preferred_over_transcript
   - transcript_fallback_when_full_absent
   - ignores_tempmedia_non_uuid_and_logless_dirs
+  - damaged_summaries_db_tolerated_with_a_warning
   - absent_summaries_db_tolerated
   - minimal_schema_summaries_db_tolerated
   - db_without_summaries_table_tolerated
