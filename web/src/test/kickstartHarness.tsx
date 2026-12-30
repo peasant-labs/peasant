@@ -73,8 +73,11 @@ export interface Step {
   settle?: true;
   expectText?: string[];
   expectNoText?: string[];
-  /** Assert a control by role and accessible name. */
-  expectControl?: { role: string; name: string; present?: boolean; disabled?: boolean; checked?: boolean; valueNow?: number; level?: number; count?: number };
+  /**
+   * Assert a control by role and accessible name. `brand` is the mark drawn in
+   * it, and `shows` the words a sighted person reads on it.
+   */
+  expectControl?: { role: string; name: string; brand?: string; shows?: string; present?: boolean; disabled?: boolean; checked?: boolean; valueNow?: number; level?: number; count?: number };
   /** No control of this role has an accessible name matching the pattern. */
   expectNoControlMatching?: { role: string; pattern: string };
   /** No request was made whose `METHOD path` matches the pattern. */
@@ -606,7 +609,7 @@ export async function runSteps(steps: readonly Step[], mounted: Mounted, where?:
       expect(q.queryAllByText(text, { exact: false }), `${at}: expected no text ${JSON.stringify(text)}`).toHaveLength(0);
     }
     if (step.expectControl) {
-      const { role, name, present = true, disabled, checked, valueNow, level, count } = step.expectControl;
+      const { role, name, brand, shows, present = true, disabled, checked, valueNow, level, count } = step.expectControl;
       const found = q.queryAllByRole(role as never, { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'), ...(level === undefined ? {} : { level }) });
       if (count !== undefined) expect(found, `${at}: expected exactly ${count} ${role} named ${name}`).toHaveLength(count);
       if (!present) {
@@ -622,6 +625,12 @@ export async function runSteps(steps: readonly Step[], mounted: Mounted, where?:
           else expect(found[0]).not.toBeChecked();
         }
         if (valueNow !== undefined) expect(found[0]).toHaveAttribute('aria-valuenow', String(valueNow));
+        if (brand !== undefined) expect(found[0].querySelector('[data-brand]'), `${at}: the mark on ${name}`).toHaveAttribute('data-brand', brand);
+        if (shows !== undefined) {
+          const seen = found[0].cloneNode(true) as HTMLElement;
+          seen.querySelectorAll('.sr-only').forEach((spoken) => spoken.remove());
+          expect(seen.textContent?.trim(), `${at}: the words on ${name}`).toBe(shows);
+        }
       }
     }
     if (step.expectNoControlMatching) {

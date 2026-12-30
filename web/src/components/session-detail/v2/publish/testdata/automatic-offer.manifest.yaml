@@ -1,0 +1,5 @@
+requiredNames:
+  - a project known by its remote
+  - a project known by its folder
+  - a session with no project name
+  - a setting that could not be read is said first

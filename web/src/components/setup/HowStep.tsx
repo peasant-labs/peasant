@@ -6,6 +6,7 @@ import type { KickstartField } from '@/lib/kickstart/model';
 import type { VillageSignIn } from '@/lib/kickstart/useVillageSignIn';
 import { KickstartConnectAnswer } from '@/lib/kickstart/values';
 import { SETUP_COPY } from '@/lib/setup/copy';
+import { GitHubIcon } from '@/components/GitHubIcon';
 import { ServerText } from '@/components/ServerText';
 
 /**
@@ -79,7 +80,7 @@ export function HowStep({
                     stop waiting
                   </Button>
                 )}
-                <Button variant={failed ? 'secondary' : 'primary'} className="setup-btn" loading={signIn.waiting} disabled={signIn.waiting} onClick={onLogIn}>
+                <Button variant={failed ? 'secondary' : 'primary'} className="setup-btn" icon={failed ? undefined : GitHubIcon} loading={signIn.waiting} disabled={signIn.waiting} onClick={onLogIn}>
                   {failed ? 'try again' : 'log in with github'}
                 </Button>
               </div>

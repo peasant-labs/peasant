@@ -10,7 +10,7 @@ export interface AutomaticConsentCase {
   expect: string;
   add?: string[];
 }
-export interface AutomaticConsentFixture { repository: string; cases: AutomaticConsentCase[] }
+export interface AutomaticConsentFixture { repository: string; disclosure: string[]; cases: AutomaticConsentCase[] }
 export function loadAutomaticConsent(source: string, fixture: PublishStatesFixture): AutomaticConsentFixture;
 export function createAutomaticConsentWorld(fixture: PublishStatesFixture, automaticFixture: AutomaticConsentFixture, entry: AutomaticConsentCase, context: { sessionId: string; turns: readonly { timestamp: string }[] }): {
   world: PublishWorld;

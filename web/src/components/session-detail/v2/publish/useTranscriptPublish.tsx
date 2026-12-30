@@ -32,6 +32,7 @@ import { fetchSettings } from '@/lib/api/settings';
 import { settingsSectionHref } from '@/lib/settings/catalog';
 import { usePublishJobs } from '@/contexts/PublishJobsContext';
 import { publishSteps, sizeSoFar } from '@/lib/share/publishJobs';
+import { automaticOfferWords } from './automaticOffer';
 import { AutomaticPublishingError, enableAutomaticPublishing } from './automaticPublishing';
 import { privacyNoticeHref } from '@/lib/village/links';
 import {
@@ -98,6 +99,8 @@ export interface TranscriptPublishOptions {
   title: string;
   /** The stored title, absent when the session has none and `title` stands in for it. */
   storedTitle?: string;
+  /** The session's project as it is stored. */
+  project?: string;
   /** Every turn the page received. Counted only when the directory is fully loaded. */
   turns: readonly { timestamp: string }[];
   /** Store revision, when provided. Otherwise the per-session turn count versions the scan. */
@@ -156,7 +159,7 @@ function useTimeLeft(job: SyncJob | undefined): string | undefined {
  */
 export function useTranscriptPublish(options: TranscriptPublishOptions): TranscriptPublish {
   const router = useRouter();
-  const { sessionId, title, storedTitle, turns, revision, turnCount, coverage, loaded, moreItems, openOnArrival, onArrivalHandled, heldSession, onReindexed } = options;
+  const { sessionId, title, storedTitle, project = '', turns, revision, turnCount, coverage, loaded, moreItems, openOnArrival, onArrivalHandled, heldSession, onReindexed } = options;
   const { redactionCache, updateRedactionCache, publishing, answered, settled, publish } = usePublishState();
   const { jobs, running, cancel, wasCancelled, dismiss, follow } = usePublishJobs();
 
@@ -757,7 +760,10 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       checked: automaticChecked,
       onChange: setAutomaticChecked,
       settingsHref: AUTOMATIC_SETTINGS,
-      hint: automaticPreference.status === 'error' ? 'your setting could not be read, so this starts off.' : undefined,
+      ...automaticOfferWords({
+        project,
+        settingUnread: automaticPreference.status === 'error' && !automaticChecked,
+      }),
     };
 
   const dialog = (

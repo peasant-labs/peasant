@@ -30,6 +30,7 @@ type webStartModeCase struct {
 	Name        string   `yaml:"name"`
 	Args        []string `yaml:"args"`
 	OpenerFails bool     `yaml:"openerFails"`
+	Configured  bool     `yaml:"configured"`
 	Spare       bool     `yaml:"spareConnection"`
 	Held        bool     `yaml:"held"`
 	Stop        string   `yaml:"stop"`
@@ -119,6 +120,15 @@ func runWebStartMode(t *testing.T, bin string, tc webStartModeCase) {
 	port := freeTCPPort(t)
 	url := dashboardBaseURL(port)
 	env, opened := browserStandIn(t, isolatedXDGEnv(t), tc.OpenerFails)
+	if tc.Configured {
+		settings := filepath.Join(envValue(env, defaults.EnvXDGConfigHome.String()), "peasant", "config.yaml")
+		if err := os.MkdirAll(filepath.Dir(settings), defaults.PublicDirPerm); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(settings, []byte("redaction:\n  level: standard\n"), defaults.PublicFilePerm); err != nil {
+			t.Fatal(err)
+		}
+	}
 	pidFile := filepath.Join(envValue(env, defaults.EnvXDGStateHome.String()), "peasant", filepath.Base(pidFilePath(port)))
 	stop := func() ([]byte, error) {
 		cmd := exec.Command(bin, "web", "stop", "--port", strconv.Itoa(port))

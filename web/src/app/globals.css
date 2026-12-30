@@ -799,6 +799,12 @@ textarea::placeholder {
 @media (max-width: 47.99rem) {
   .harness-list { grid-template-columns: repeat(2, auto); }
 }
+/* On the empty metrics page they take the row above its buttons, beside a drawing that leaves less room. */
+.metrics-harnesses { flex: 1 0 100%; padding-block-end: var(--sp-2); }
+.metrics-harnesses .harness-list { margin: 0; }
+@media (max-width: 79.99rem) and (min-width: 64rem) {
+  .metrics-harnesses .harness-list { grid-template-columns: repeat(2, auto); }
+}
 /* The publish page with no sessions yet, under the steps, and the buttons of its empty and failed states. */
 .share-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-4); padding-block: var(--sp-5); }
 .share-empty h2,
@@ -866,7 +872,7 @@ label.share-send-row { cursor: pointer; }
   max-width: 100%;
   overflow-x: auto;
 }
-.share-page .helper-thread-provider {
+.share-page .helper-thread-fact {
   flex-wrap: wrap;
 }
 /* On the narrowest viewport, render the tree at its natural width and let the

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -22,6 +23,16 @@ type webStartScreen struct {
 	// address is on the screen.
 	openBrowser func(url string) error
 	noBrowser   bool
+	// configPath is the settings file setup writes. The app opens on setup
+	// until it exists.
+	configPath string
+}
+
+// opensOnSetup reports whether the app sends the browser to setup. It asks what
+// the app's first-run redirect asks the server: whether the settings file exists.
+func (s webStartScreen) opensOnSetup() bool {
+	_, err := os.Stat(s.configPath)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // started prints the address, opens the browser unless it was turned off, and
@@ -29,14 +40,19 @@ type webStartScreen struct {
 func (s webStartScreen) started(url string) {
 	style := newCLIStyle(s.out)
 	fmt.Fprintf(s.out, "%s peasant is running at %s\n", style.done("✓"), style.link(url))
+	opened := "it"
+	if s.opensOnSetup() {
+		opened = "setup"
+	}
 	switch {
 	case s.noBrowser:
-		fmt.Fprintln(s.out, "  not opened (--no-browser). open the link above in your browser.")
+		fmt.Fprintln(s.out, "  not opened (--no-browser). paste the link above in your browser.")
 	default:
 		if err := s.openBrowser(url); err != nil {
-			fmt.Fprintln(s.out, "  the browser did not open. open the link above in your browser.")
+			fmt.Fprintln(s.out, "  the browser did not open. paste the link above in your browser.")
 		} else {
-			fmt.Fprintln(s.out, "  opened it in your browser")
+			// An opener can report success and still show nothing.
+			fmt.Fprintf(s.out, "  opened %s in your browser. nothing opened? paste the link above.\n", opened)
 		}
 	}
 	fmt.Fprintf(s.out, "\npress %s to stop\n", style.strong("ctrl+c"))
