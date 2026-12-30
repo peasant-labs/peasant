@@ -4,15 +4,24 @@ expectedCaseCount: 4
 cases:
   - name: post_commit_publishes_the_configured_repository_to_a_real_village
     outcome: publishes
-    # Sessions the configured repository publishes, and sessions a second
-    # repository records that must never leave it.
+    # Sessions started in the configured repository once its hook is installed,
+    # and sessions that must stay unpublished: two started there earlier and two
+    # started in a second repository.
     expected_transcripts: 2
-    excluded_transcripts: 2
+    excluded_transcripts: 4
     # The identifiers the second repository's copy of the committed Claude
     # fixture is renamed onto, so both copies coexist in one store and the
     # exclusion assertion can name the sessions that must stay unpublished.
     second_root_session_id: 7b57cde9-c476-5719-cf8e-6712f3eea916
     second_subagent_session_id: agent-b194171
+    # A copy recorded in the configured repository before the hook is installed.
+    # The hook sends the sessions started after it, so these stay unpublished.
+    earlier_root_session_id: 3f0c6a52-8d1e-5b47-9a36-c1e27d80f4b9
+    earlier_subagent_session_id: agent-c275382
+    # A copy recorded in the configured repository while peasant online is down.
+    # It is what the hook then tries to send.
+    later_root_session_id: 9a1b7e34-2f60-5c8d-b1e5-740d6c93a2f8
+    later_subagent_session_id: agent-d386493
     # Configured values the real hook run applies. Public is verified from
     # authoritative Village state; unsupported redaction still refuses.
     redaction_level: standard

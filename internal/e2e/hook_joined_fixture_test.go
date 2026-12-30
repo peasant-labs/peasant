@@ -73,18 +73,28 @@ type hookJoinedEvidenceCase struct {
 	// --- publishing cases -------------------------------------------------
 
 	// ExpectedTranscripts is how many sessions the configured repository
-	// publishes; ExcludedTranscripts is how many a second repository records
-	// and must never publish.
+	// publishes; ExcludedTranscripts is how many must never be published: those
+	// a second repository records, and those the configured repository recorded
+	// before its hook was installed.
 	ExpectedTranscripts int `yaml:"expected_transcripts,omitempty"`
 	ExcludedTranscripts int `yaml:"excluded_transcripts,omitempty"`
 	// SecondRootSessionID and SecondSubagentSessionID are the identifiers the
 	// second repository's copy of the committed Claude fixture is renamed onto.
 	// Without them the two copies would collide on one session identity and the
 	// exclusion assertion would have nothing to name.
-	SecondRootSessionID     string             `yaml:"second_root_session_id,omitempty"`
-	SecondSubagentSessionID string             `yaml:"second_subagent_session_id,omitempty"`
-	Visibility              schema.Visibility  `yaml:"visibility,omitempty"`
-	IdentityBasis           push.IdentityBasis `yaml:"identity_basis,omitempty"`
+	SecondRootSessionID     string `yaml:"second_root_session_id,omitempty"`
+	SecondSubagentSessionID string `yaml:"second_subagent_session_id,omitempty"`
+	// EarlierRootSessionID and EarlierSubagentSessionID are the identifiers of
+	// the copy the configured repository recorded before its hook was installed.
+	EarlierRootSessionID     string `yaml:"earlier_root_session_id,omitempty"`
+	EarlierSubagentSessionID string `yaml:"earlier_subagent_session_id,omitempty"`
+	// LaterRootSessionID and LaterSubagentSessionID are the identifiers of the
+	// copy the configured repository records while Village is unavailable. The
+	// unavailable run needs work to send, or it would prove nothing.
+	LaterRootSessionID     string             `yaml:"later_root_session_id,omitempty"`
+	LaterSubagentSessionID string             `yaml:"later_subagent_session_id,omitempty"`
+	Visibility             schema.Visibility  `yaml:"visibility,omitempty"`
+	IdentityBasis          push.IdentityBasis `yaml:"identity_basis,omitempty"`
 	// InstallDisclosureContains is every sentence the install consent surface
 	// owes. Install is the last point before automated publishing begins, so a
 	// setting the user asked for and will not get has to be stated there, not
@@ -123,6 +133,10 @@ func (c hookJoinedEvidenceCase) publishingFields() []hookJoinedEvidenceField {
 	return []hookJoinedEvidenceField{
 		{"second_root_session_id", c.SecondRootSessionID},
 		{"second_subagent_session_id", c.SecondSubagentSessionID},
+		{"earlier_root_session_id", c.EarlierRootSessionID},
+		{"earlier_subagent_session_id", c.EarlierSubagentSessionID},
+		{"later_root_session_id", c.LaterRootSessionID},
+		{"later_subagent_session_id", c.LaterSubagentSessionID},
 		{"success_result", c.SuccessResult},
 		{"visibility", c.Visibility.String()},
 		{"identity_basis", string(c.IdentityBasis)},
@@ -327,7 +341,7 @@ func validateHookJoinedEvidencePublish(index int, evidenceCase hookJoinedEvidenc
 	if evidenceCase.ExpectedTranscripts <= 0 || evidenceCase.ExcludedTranscripts <= 0 {
 		return hookJoinedEvidenceCaseError(index,
 			fmt.Sprintf("expected_transcripts=%d and excluded_transcripts=%d must both be positive", evidenceCase.ExpectedTranscripts, evidenceCase.ExcludedTranscripts),
-			"fix=state how many sessions the configured repository publishes and how many a second repository must keep out of scope")
+			"fix=state how many sessions the configured repository publishes and how many must stay unpublished")
 	}
 	if !evidenceCase.Visibility.IsValid() {
 		return hookJoinedEvidenceCaseError(index, fmt.Sprintf("visibility %q is not in the contract's closed set", evidenceCase.Visibility),

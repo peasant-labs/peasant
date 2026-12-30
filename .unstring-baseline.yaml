@@ -846,7 +846,7 @@ rules:
     internal/discovery/scan_phases_test.go: 1
     internal/e2e/fixture.go: 5
     internal/e2e/githooks_substrate_e2e_test.go: 1
-    internal/e2e/hook_joined_e2e_test.go: 4
+    internal/e2e/hook_joined_e2e_test.go: 3
     internal/e2e/pi_roundtrip_test.go: 1
     internal/e2e/project_identity_e2e_test.go: 2
     internal/e2e/publication_convergence_e2e_test.go: 2

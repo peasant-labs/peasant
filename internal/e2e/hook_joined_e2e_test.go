@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -44,22 +46,39 @@ func TestPostCommitHookPublishesConfiguredRepositoryToRealVillage(t *testing.T) 
 
 	configuredRepository := sandbox.initRepository(t, "configured-repository")
 	otherRepository := sandbox.initRepository(t, "other-repository")
-	configuredSource := reseedClaudeFixture(t, claudeReseed{
-		Destination:              filepath.Join(sandbox.root, "fixtures", "configured-repository"),
+	fixtures := filepath.Join(sandbox.root, "fixtures")
+	configuredSource, otherSource := filepath.Join(fixtures, "configured-repository"), filepath.Join(fixtures, "other-repository")
+	earlierSource := reseedClaudeFixture(t, claudeReseed{
+		Destination:              filepath.Join(fixtures, "configured-repository-earlier"),
 		RecordedWorkingDirectory: configuredRepository,
+		RootSessionID:            want.EarlierRootSessionID,
+		SubagentSessionID:        want.EarlierSubagentSessionID,
 	})
-	otherSource := reseedClaudeFixture(t, claudeReseed{
-		Destination:              filepath.Join(sandbox.root, "fixtures", "other-repository"),
+	writeHookEvidenceConfig(t, sandbox, want, configuredSource, earlierSource, otherSource)
+	_ = mintDemoCredentials(t, bins.setupDemo, stack.dsn, stack.villageURL, sandbox.configHome)
+	installOut := runPeasantInSandbox(t, peasantBin, sandbox, "village", "hooks", "install", "--event", "post-commit", "--dir", configuredRepository, "--timeout", "45s")
+	assertDisclosed(t, "hook install consent output", want.InstallDisclosureContains, installOut)
+
+	// Both repositories record work after the hook is installed, so only the
+	// hook's repository scope keeps the second one's sessions out.
+	installed := time.Now()
+	reseedClaudeFixture(t, claudeReseed{
+		Destination:              configuredSource,
+		RecordedWorkingDirectory: configuredRepository,
+		StartedAt:                installed,
+	})
+	reseedClaudeFixture(t, claudeReseed{
+		Destination:              otherSource,
 		RecordedWorkingDirectory: otherRepository,
 		RootSessionID:            want.SecondRootSessionID,
 		SubagentSessionID:        want.SecondSubagentSessionID,
+		StartedAt:                installed,
 	})
-	writeHookEvidenceConfig(t, sandbox, configuredSource, otherSource, want)
-	_ = mintDemoCredentials(t, bins.setupDemo, stack.dsn, stack.villageURL, sandbox.configHome)
 	runPeasantInSandbox(t, peasantBin, sandbox, "ingest", "--include-active")
 
+	localStore := filepath.Join(sandbox.dataHome, string(defaults.AppName), "peasant.db")
 	seeded := want.ExpectedTranscripts + want.ExcludedTranscripts
-	if got := len(readSessionIDs(t, filepath.Join(sandbox.dataHome, string(defaults.AppName), "peasant.db"))); got != seeded {
+	if got := len(readSessionIDs(t, localStore)); got != seeded {
 		t.Fatalf("seeded sessions = %d, want %d", got, seeded)
 	}
 	status := runPeasantInSandbox(t, peasantBin, sandbox, "village", "push", "--dry-run", "--repository", configuredRepository)
@@ -67,8 +86,6 @@ func TestPostCommitHookPublishesConfiguredRepositoryToRealVillage(t *testing.T) 
 	if !strings.Contains(status, basis) {
 		t.Fatalf("repository scope did not report identity basis %q:\n%s", want.IdentityBasis, status)
 	}
-	installOut := runPeasantInSandbox(t, peasantBin, sandbox, "village", "hooks", "install", "--event", "post-commit", "--dir", configuredRepository, "--timeout", "45s")
-	assertDisclosed(t, "hook install consent output", want.InstallDisclosureContains, installOut)
 
 	commitOut, commitErr := gitCommand(sandbox.environment, configuredRepository, "commit", "--allow-empty", "-m", "publish configured repository")
 	if commitErr != nil {
@@ -104,13 +121,26 @@ func TestPostCommitHookPublishesConfiguredRepositoryToRealVillage(t *testing.T) 
 		if row.LocalID == want.SecondRootSessionID || row.LocalID == want.SecondSubagentSessionID {
 			t.Errorf("session %s recorded in the second repository escaped repository scope", row.LocalID)
 		}
+		if row.LocalID == want.EarlierRootSessionID || row.LocalID == want.EarlierSubagentSessionID {
+			t.Errorf("session %s started before the hook was installed and was published", row.LocalID)
+		}
 	}
+	assertIndexed(t, localStore, want.EarlierRootSessionID, want.EarlierSubagentSessionID)
 	assertLocalPublicationReceiptsMatchVillage(t, sandbox, stack.villageURL, ownerID, rows)
 	// Nothing is asserted about the redaction of published CONTENT. That is a
 	// deliberate decision, not a gap; see the corpus.
 	villageTranscriptByLocalID(t, rows, FixtureRootSessionID)
 
 	stack.village.stop()
+	reseedClaudeFixture(t, claudeReseed{
+		Destination:              configuredSource,
+		RecordedWorkingDirectory: configuredRepository,
+		RootSessionID:            want.LaterRootSessionID,
+		SubagentSessionID:        want.LaterSubagentSessionID,
+		StartedAt:                time.Now(),
+	})
+	runPeasantInSandbox(t, peasantBin, sandbox, "ingest", "--include-active")
+	assertIndexed(t, localStore, want.LaterRootSessionID, want.LaterSubagentSessionID)
 	beforeHead := strings.TrimSpace(runGit(t, sandbox.environment, configuredRepository, "rev-parse", "HEAD"))
 	failureOut, failureErr := gitCommand(sandbox.environment, configuredRepository, "commit", "--allow-empty", "-m", "village unavailable")
 	if failureErr != nil {
@@ -123,6 +153,17 @@ func TestPostCommitHookPublishesConfiguredRepositoryToRealVillage(t *testing.T) 
 	assertDisclosed(t, "unavailable-Village warning", want.WarningContains, failureOut)
 	t.Logf("joined hook evidence: published=%d excluded=%d visibility=%s redaction=%s basis=%s",
 		len(rows), want.ExcludedTranscripts, want.Visibility, want.RedactionLevel, want.IdentityBasis)
+}
+
+// assertIndexed requires each session to be in the local store.
+func assertIndexed(t *testing.T, dbPath string, ids ...string) {
+	t.Helper()
+	indexed := readSessionIDs(t, dbPath)
+	for _, id := range ids {
+		if !containsValue(indexed, id) {
+			t.Errorf("session %s is not in the local store: %v", id, indexed)
+		}
+	}
 }
 
 func assertLocalPublicationReceiptsMatchVillage(t *testing.T, sandbox disposableSandbox, origin, ownerID string, rows []villageTranscript) {
@@ -321,15 +362,19 @@ func requireNeedle(t *testing.T, what, needle string) string {
 	return needle
 }
 
-func writeHookEvidenceConfig(t *testing.T, sandbox disposableSandbox, configuredSource, otherSource string, want hookJoinedEvidenceCase) {
+func writeHookEvidenceConfig(t *testing.T, sandbox disposableSandbox, want hookJoinedEvidenceCase, sources ...string) {
 	t.Helper()
+	paths := make([]string, len(sources))
+	for index, source := range sources {
+		paths[index] = strconv.Quote(source)
+	}
 	writeDisposableSandboxConfig(t, sandbox, fmt.Sprintf(`version: 1
 redaction:
   level: %s
 sources:
   claude-code:
     enabled: true
-    paths: [%q, %q]
+    paths: [%s]
   opencode: {enabled: false}
   codex: {enabled: false}
   cursor: {enabled: false}
@@ -339,7 +384,7 @@ output:
   basePath: %q
 push:
   visibility: %s
-`, want.RedactionLevel, configuredSource, otherSource, sandbox.transcriptOutputPath(), want.Visibility))
+`, want.RedactionLevel, strings.Join(paths, ", "), sandbox.transcriptOutputPath(), want.Visibility))
 }
 
 // readAPIKey reads the sandbox credential the harness minted, so content is
