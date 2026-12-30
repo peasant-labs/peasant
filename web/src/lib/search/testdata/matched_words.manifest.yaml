@@ -1,0 +1,15 @@
+requiredNames:
+  - a word inside code
+  - a word the text itself has in brackets
+  - a match that ends before a bracket of the text
+  - brackets around more than the match
+  - letters with and without accents, in any case
+  - several words
+  - words that overlap are one match
+  - signs around a searched word
+  - an accent left out of the query, after an apostrophe
+  - quotes in the query
+  - a star in the query, which finds the whole word only
+  - a bracket pair with no searched word stays
+  - markup in the text is text
+  - no query marks nothing

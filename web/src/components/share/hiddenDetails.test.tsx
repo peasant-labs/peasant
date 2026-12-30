@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { parse } from 'yaml';
 import type { SyncRedactionsResponse } from '@peasant-labs/schema';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
+import { PublishProvider } from '@/contexts/PublishContext';
 import { PushStep } from '@/components/share/PushStep';
 import { RedactionStep, RedactionStepLabels } from '@/components/share/RedactionStep';
 import type { ShareFooterActions } from '@/components/share/footer-actions';
@@ -63,7 +64,7 @@ function mount(entry: Case) {
       <footer>{actions && <button type="button" disabled={actions.primary.disabled} onClick={actions.primary.onClick}>{actions.primary.label}</button>}</footer>
     </>;
   }
-  render(<Wizard />);
+  render(<Wizard />, { wrapper: PublishProvider });
 }
 
 describe('how much a publish hides', () => {

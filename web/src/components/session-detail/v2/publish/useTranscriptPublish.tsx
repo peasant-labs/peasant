@@ -206,11 +206,6 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     ? new Set([...readers, ...(pushJob.collectives?.add ?? [])].filter((id) => !pushJob.collectives?.remove?.includes(id))).size
     : undefined);
   const sentElsewhere = pushJob !== undefined && sentHere === undefined;
-  const sawElsewhere = useRef(false);
-  useEffect(() => {
-    if (!sentElsewhere && sawElsewhere.current) setReadNonce((nonce) => nonce + 1);
-    sawElsewhere.current = sentElsewhere;
-  }, [sentElsewhere]);
 
   // ── the popup ────────────────────────────────────────────────────────────
   const [open, setOpen] = useState(false);

@@ -1,0 +1,14 @@
+# A publish that ends while home and an older session list are open. `from` says who sent it:
+# the share page of this tab, or another tab, which this one knows only from the server's list.
+# `sends` are the sessions of the publish, `online` those that are online when it ends.
+# `answer` is what the push says of each session, or `none` when it got no answer. `cancel`:
+# cancel is pressed while it runs. A failed one can still have put something online, so every
+# end is one read.
+cases:
+  - {name: a publish of the share page, from: share page, sends: [sess-0], answer: [new], online: [sess-0]}
+  - {name: one publish of several sessions, from: share page, sends: [sess-0, sess-1], answer: [new, new], online: [sess-0, sess-1]}
+  - {name: a publish that failed, from: share page, sends: [sess-0], answer: [error], online: []}
+  - {name: a publish that got no answer after a part was sent, from: share page, sends: [sess-0, sess-1], answer: none, online: [sess-0]}
+  - {name: a cancelled publish, from: share page, sends: [sess-0], cancel: true, answer: [error], online: []}
+  - {name: a publish of another tab, from: another tab, sends: [sess-0], online: [sess-0]}
+  - {name: several sessions of another tab, from: another tab, sends: [sess-0, sess-1], online: [sess-0, sess-1]}

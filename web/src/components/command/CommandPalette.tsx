@@ -9,6 +9,7 @@ import { visibleNavSections } from '@/lib/nav/sections';
 import { useServerCapabilities } from '@/contexts/ServerCapabilitiesContext';
 import { fetchGroupedSearchMatches, type SearchHit } from '@/lib/api/grouped';
 import { discoveryErrorMessage } from '@/lib/selectionGuidance';
+import { MatchedText } from '@/components/sessions/MatchedText';
 import { ProjectName, titleWords } from '@/components/sessions/sessionRow';
 import { projectNames, recordedProject } from '@/lib/quality/projectNames';
 import { sessionName } from '@/lib/sessionName';
@@ -152,6 +153,8 @@ export function CommandPalette() {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [messages, setMessages] = useState<SearchHit[]>([]);
+  /** The search that `messages` answers. The field can be ahead of it. */
+  const [searched, setSearched] = useState('');
   const [searchError, setSearchError] = useState<unknown>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
@@ -186,6 +189,7 @@ export function CommandPalette() {
         .then((hits) => {
           if (!cancelled) {
             setMessages(hits);
+            setSearched(q);
             setSearchError(null);
           }
         })
@@ -369,7 +373,7 @@ export function CommandPalette() {
                       className="min-w-0 [overflow-wrap:anywhere]"
                     >
                       <span className={c.searchAnnotation && 'block text-base font-bold leading-snug text-ink-strong'}>{c.label}</span>
-                      {c.searchAnnotation && <span className="mt-1 line-clamp-2 leading-snug" data-search-detail="true">{c.searchAnnotation.detail}</span>}
+                      {c.searchAnnotation && <span className="mt-1 line-clamp-2 leading-snug" data-search-detail="true"><MatchedText text={c.searchAnnotation.detail} query={searched} /></span>}
                     </span>
                    <span className="flex shrink-0 items-center justify-between gap-3 sm:ml-auto sm:justify-end">
                      {c.searchAnnotation && (

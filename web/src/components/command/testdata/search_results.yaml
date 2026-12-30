@@ -1,7 +1,8 @@
 # What the search window shows for each transcript hit. The name is the one home gives the
 # session: its stored title, else its first message in quotes, else its short id. Under it
-# stand the matched text, then the project's short name and the day. `about` is read without
-# its spaces, and {time} stands for the start time on the reader's clock.
+# stand the matched text, then the project's short name and the day. In `detail`, « and »
+# stand around the marked words. `about` is read without its spaces, and {time} stands for
+# the start time on the reader's clock.
 cases:
   - name: a text match is named by its session
     query: pipeline
@@ -14,7 +15,7 @@ cases:
         preview: review the release notes
         startTime: 2026-05-20T12:00:00Z
     shows:
-      - {title: Make the nightly import retry, detail: "fix the [pipeline] retry", about: "alpha-project·Jun 1, 2026"}
+      - {title: Make the nightly import retry, detail: "fix the «pipeline» retry", about: "alpha-project·Jun 1, 2026"}
       - {title: “review the release notes”, detail: "<script>alert('unsafe')</script> pipeline", about: "beta-project·May 20, 2026"}
     open: {row: 1, href: /projects/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/sess-two?turn=7}
   - name: a typed session id finds that session
@@ -45,7 +46,7 @@ cases:
       - match: {sessionId: sess-untitled, project: /work/alpha-project, projectHash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, entryIndex: 2, role: user, snippet: "[retry] twice", score: 1}
         startTime: 2026-06-01T12:00:00Z
     shows:
-      - {title: sess-unt, detail: "[retry] twice", about: "alpha-project·Jun 1, 2026"}
+      - {title: sess-unt, detail: "«retry» twice", about: "alpha-project·Jun 1, 2026"}
     open: {row: 0, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sess-untitled?turn=2}
   - name: two sessions that read the same also show their time
     query: deploy
@@ -60,9 +61,9 @@ cases:
         preview: deploy the site
         startTime: 2026-06-01T12:40:00Z
     shows:
-      - {title: “deploy the site”, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026, {time}"}
-      - {title: “deploy the site”, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026, {time}"}
-      - {title: “deploy the site”, detail: "[deploy] again", about: "beta-project·Jun 1, 2026"}
+      - {title: “deploy the site”, detail: "«deploy» again", about: "alpha-project·Jun 1, 2026, {time}"}
+      - {title: “deploy the site”, detail: "«deploy» again", about: "alpha-project·Jun 1, 2026, {time}"}
+      - {title: “deploy the site”, detail: "«deploy» again", about: "beta-project·Jun 1, 2026"}
     open: {row: 1, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sess-later?turn=1}
   - name: two matches in one session show no time
     query: deploy
@@ -74,8 +75,8 @@ cases:
         preview: deploy the site
         startTime: 2026-06-01T12:00:00Z
     shows:
-      - {title: “deploy the site”, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026"}
-      - {title: “deploy the site”, detail: "[deploy] again", about: "alpha-project·Jun 1, 2026"}
+      - {title: “deploy the site”, detail: "«deploy» again", about: "alpha-project·Jun 1, 2026"}
+      - {title: “deploy the site”, detail: "«deploy» again", about: "alpha-project·Jun 1, 2026"}
     open: {row: 1, href: /projects/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sess-morning?turn=5}
   - name: the same title in projects that share a name shows whose project it is
     query: deploy
@@ -90,9 +91,9 @@ cases:
         title: Deploy the site
         startTime: 2026-06-01T12:40:00Z
     shows:
-      - {title: Deploy the site, detail: "[deploy] again", about: "wren/orchard·Jun 1, 2026"}
-      - {title: Deploy the site, detail: "[deploy] again", about: "hale/orchard·Jun 1, 2026"}
-      - {title: Deploy the site, detail: "[deploy] again", about: "grain-mill·Jun 1, 2026"}
+      - {title: Deploy the site, detail: "«deploy» again", about: "wren/orchard·Jun 1, 2026"}
+      - {title: Deploy the site, detail: "«deploy» again", about: "hale/orchard·Jun 1, 2026"}
+      - {title: Deploy the site, detail: "«deploy» again", about: "grain-mill·Jun 1, 2026"}
     open: {row: 1, href: /projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/sess-hale?turn=1}
   - name: the same title in two projects recorded under one name also shows the time
     query: deploy
@@ -104,6 +105,6 @@ cases:
         title: Deploy the site
         startTime: 2026-06-01T12:20:00Z
     shows:
-      - {title: Deploy the site, detail: "[deploy] again", about: "orchard·Jun 1, 2026, {time}"}
-      - {title: Deploy the site, detail: "[deploy] again", about: "orchard·Jun 1, 2026, {time}"}
+      - {title: Deploy the site, detail: "«deploy» again", about: "orchard·Jun 1, 2026, {time}"}
+      - {title: Deploy the site, detail: "«deploy» again", about: "orchard·Jun 1, 2026, {time}"}
     open: {row: 1, href: /projects/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/sess-second?turn=1}
