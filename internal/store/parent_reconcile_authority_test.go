@@ -6,11 +6,13 @@ import (
 	_ "embed"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
@@ -258,7 +260,7 @@ func authorityIndependentHarness(t *testing.T, tc parentReconcileAuthorityCase) 
 // healed child's origin verdict: the child settles unknown at the current rule
 // version while its parent is absent, the parent is stored and settled, and the
 // real reverse lookup and reconciliation heal the cache. The healed child must
-// come back at origin version 0 with its verdict unchanged, while the parent,
+// come back at origin version 0 with the verdict a parent gives, while the parent,
 // which the heal does not touch, keeps its settled watermark. The result must
 // survive a SQLite reopen.
 func runParentReconcileHealResetCase(t *testing.T, fixture parentReconcileAuthorityFixture, tc parentReconcileAuthorityCase) {
@@ -292,7 +294,7 @@ func runParentReconcileHealResetCase(t *testing.T, fixture parentReconcileAuthor
 	want := authorityOptionalID(t, fixture, tc.ExpectParentCache)
 	expectedOrigins := map[ingest.SessionID]int{child: 0, *harvest: ingest.OriginRuleVersion}
 	assertAuthorityParentCache(t, ctx, db, child, want)
-	assertAuthorityOrigins(t, ctx, db, expectedOrigins)
+	assertAuthorityOrigins(t, ctx, db, expectedOrigins, child)
 
 	if err := db.Close(); err != nil {
 		t.Fatalf("close before reopen: %v", err)
@@ -300,7 +302,7 @@ func runParentReconcileHealResetCase(t *testing.T, fixture parentReconcileAuthor
 	reopened := reopenAuthorityStore(t, dir)
 	t.Cleanup(func() { _ = reopened.Close() })
 	assertAuthorityParentCache(t, ctx, reopened, child, want)
-	assertAuthorityOrigins(t, ctx, reopened, expectedOrigins)
+	assertAuthorityOrigins(t, ctx, reopened, expectedOrigins, child)
 }
 
 // runParentReconcileInvalidateCase proves the bounded origin invalidation's
@@ -425,9 +427,9 @@ func settleAuthorityOrigin(t *testing.T, ctx context.Context, db *Store, id inge
 }
 
 // assertAuthorityOrigins re-reads origin state through the resolve pass's own
-// stale-row listing and requires each named row at the given version with its
-// verdict still unknown.
-func assertAuthorityOrigins(t *testing.T, ctx context.Context, db *Store, want map[ingest.SessionID]int) {
+// stale-row listing and requires each named row at the given version, with the
+// verdict agent for the rows in agents and still unknown for the others.
+func assertAuthorityOrigins(t *testing.T, ctx context.Context, db *Store, want map[ingest.SessionID]int, agents ...ingest.SessionID) {
 	t.Helper()
 	rows, err := db.ListStaleOriginSessions(ctx, ingest.OriginRuleVersion+1, ingest.AllStoredSessions())
 	if err != nil {
@@ -442,8 +444,12 @@ func assertAuthorityOrigins(t *testing.T, ctx context.Context, db *Store, want m
 		if !ok {
 			t.Fatalf("origin state of %s missing from the stale-origin listing", id)
 		}
-		if row.OriginVersion != version || row.StoredOrigin != "unknown" {
-			t.Fatalf("origin state of %s = %q@%d, want \"unknown\"@%d", id, row.StoredOrigin, row.OriginVersion, version)
+		origin := sessionorigin.Unknown
+		if slices.Contains(agents, id) {
+			origin = sessionorigin.Agent
+		}
+		if row.OriginVersion != version || row.StoredOrigin != origin.String() {
+			t.Fatalf("origin state of %s = %q@%d, want %q@%d", id, row.StoredOrigin, row.OriginVersion, origin, version)
 		}
 	}
 }

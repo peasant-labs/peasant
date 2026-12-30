@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
@@ -93,6 +94,22 @@ func startedByTarget(relationships []schema.SessionRelationship) *schema.Session
 	return nil
 }
 
+// parentLinkedOrigin is who drove a session that another session started, by the
+// one rule. A write that stores a parent stores this verdict with it, so the
+// lists count a new subagent as one from its first import. The write leaves
+// origin_version at 0, and the resolve pass still settles the row.
+var parentLinkedOrigin, _ = sessionorigin.Classify(sessionorigin.Evidence{HasParent: true})
+
+// logicalParentOf is the parent new metadata names, by the two tiers of
+// LogicalParentSQL: relationship evidence alone when there is any, else the
+// recorded ParentUUID.
+func logicalParentOf(m *ingest.UnifiedMetadata) *ingest.SessionID {
+	if hasRelationshipAuthority(m.Relationships) {
+		return startedByTarget(m.Relationships)
+	}
+	return m.ParentUUID
+}
+
 // writeParentCacheOnConn applies the one standalone cache write for one child:
 // it resolves the FK-safe value with DesiredParentCacheID (the parent-existence
 // check is the availability input) and applies it NULL-ONLY, so a populated
@@ -101,7 +118,8 @@ func startedByTarget(relationships []schema.SessionRelationship) *schema.Session
 // The heal and the origin requeue move in ONE statement: the same UPDATE resets
 // origin_version to 0, so no child is ever observable with a repaired parent
 // link still carrying the origin verdict judged before the link existed, and
-// the next resolve pass re-judges it against its current parent.
+// the next resolve pass re-judges it against its current parent. Until then the
+// row carries parentLinkedOrigin.
 //
 // The NULL-only predicate is an ADDITIONAL invariant, not a replacement for a
 // caller's own guards: the reverse reconciliation decides NULL-only in Go and
@@ -122,8 +140,8 @@ func writeParentCacheOnConn(conn *sqlite.Conn, sessionID ingest.SessionID, logic
 	if cache == nil {
 		return nil
 	}
-	if err := sqlitex.ExecuteTransient(conn, `UPDATE sessions SET parent_id = ?, origin_version = 0 WHERE session_id = ? AND parent_id IS NULL`, &sqlitex.ExecOptions{
-		Args: []any{string(*cache), string(sessionID)},
+	if err := sqlitex.ExecuteTransient(conn, `UPDATE sessions SET parent_id = ?, session_origin = ?, origin_version = 0 WHERE session_id = ? AND parent_id IS NULL`, &sqlitex.ExecOptions{
+		Args: []any{string(*cache), parentLinkedOrigin.String(), string(sessionID)},
 	}); err != nil {
 		return fmt.Errorf("store: write the parent cache of session %s from its logical parent %s: %w; the availability cache was left unchanged; restore database access and retry", sessionID, *logicalParent, err)
 	}

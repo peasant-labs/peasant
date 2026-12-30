@@ -466,10 +466,14 @@ func (s *Store) insertSessionsOnConn(conn *sqlite.Conn, entries []ingest.StoreEn
 		// no origin evidence — every non-Claude adapter today — leaves it
 		// empty; the store resolves that to Unknown, because sessions never
 		// carries the cache table's "record incomplete" empty-string marker
-		// (internal/ingest/claude_evidence.go).
+		// (internal/ingest/claude_evidence.go). Without evidence, a named
+		// parent decides.
 		sessionOrigin := sorted[i].Session.Origin
 		if sessionOrigin == "" {
 			sessionOrigin = sessionorigin.Unknown
+		}
+		if sessionOrigin == sessionorigin.Unknown && logicalParentOf(m) != nil {
+			sessionOrigin = parentLinkedOrigin
 		}
 
 		// The canonical thinking level is a closed set mirrored by the

@@ -13,8 +13,8 @@
 # runs the authority reconcile driver described above. arm: heal stores the
 # child and then its parent, settles both unknown at the current origin rule
 # version, and runs the real reverse lookup and heal: the healed child must be
-# re-queued (origin version 0) by the same statement that set its cache, while
-# the parent keeps its settled watermark. arm: invalidate needs no harvest
+# re-queued (origin agent, version 0) by the same statement that set its cache,
+# while the parent keeps its settled watermark. arm: invalidate needs no harvest
 # target: it stores the shared parent (legacy) first, then the stuck child
 # (harness from the case) and a Claude Code control (alternate) under it,
 # settles all three unknown at the current rule version, and calls the bounded

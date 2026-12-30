@@ -32,6 +32,9 @@ const (
 	ShapeLongHeader Shape = "long-header"
 	// ShapeUnnamedSubagent is a Codex review thread that names no parent.
 	ShapeUnnamedSubagent Shape = "unnamed-subagent"
+	// ShapeReviewThread is a Codex thread that reviews a command. It names its
+	// parent when the session has one.
+	ShapeReviewThread Shape = "review-thread"
 	// ShapeJSONFile is an OpenCode session in the older JSON file layout.
 	ShapeJSONFile Shape = "json-file"
 )
@@ -125,6 +128,7 @@ type records struct {
 func (r records) IsSubagent() bool      { return r.Parent != "" }
 func (r records) NoConversation() bool  { return r.Shape == ShapeNoConversation }
 func (r records) UnnamedSubagent() bool { return r.Shape == ShapeUnnamedSubagent }
+func (r records) ReviewThread() bool    { return r.Shape == ShapeReviewThread }
 
 func render(layout string, session Session) ([]byte, error) {
 	values := records{Session: session, Native: session.ID, Millis: session.Activity.UnixMilli(), Stamp: session.Activity.UTC().Format("2006-01-02T15:04:05.000Z")}

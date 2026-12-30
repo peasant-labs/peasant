@@ -2,7 +2,7 @@
 # A session's place decides which row it seeds:
 #   session            a person's own session
 #   subagent           a subagent: recorded origin agent, with a parent
-#   thread             a review thread: a parent, and no recorded origin
+#   thread             a review thread whose origin is not recorded yet, with a parent
 #   program            a root session a program started: recorded origin agent
 #   notOpenable        a person's session with no index pass yet
 requiredNames:
