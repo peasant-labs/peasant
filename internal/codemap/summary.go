@@ -68,12 +68,18 @@ func invalidLegacyProjectLabel(project string) bool {
 	return strings.IndexFunc(project, unicode.IsControl) >= 0
 }
 
-// ProjectSummaries builds the home-picker rows: one per store project, with
+// ListedProjects names the projects a picker offers, each with the number of
+// its sessions the sessions list shows. The caller owns both decisions, because
+// it owns the sessions list; this package only reads them.
+type ListedProjects map[schema.ProjectHash]int
+
+// ProjectSummaries builds the home-picker rows: one per listed project, with
 // session count, recorded coverage, last work, and open-change count.
 //
-// Every stored project and every stored session in it is listed. The saved
-// kickstart selection is not applied: it decides what Peasant ingests next, not
-// which already-ingested projects the viewer shows.
+// The session count is the listed one. Coverage and last work read every stored
+// session of the project, because what a subagent edited is work in the project
+// too. The saved kickstart selection is not applied: it decides what Peasant
+// ingests next, not which already-ingested projects the viewer shows.
 //
 // Coverage reuses the existing aggregation (gitops ListFiles at HEAD +
 // recorded edits) — deliberately NO codegraph parsing and NO graph build:
@@ -82,7 +88,7 @@ func invalidLegacyProjectLabel(project string) bool {
 // recorded-edit-only coverage mode (as elsewhere) and reports OpenChanges 0.
 // Rows are ordered by display name (hash tie-break) for determinism.
 // Everything is computed live per request — no caching layer.
-func (s *Service) ProjectSummaries(ctx context.Context) (*ProjectSummariesResult, error) {
+func (s *Service) ProjectSummaries(ctx context.Context, listed ListedProjects) (*ProjectSummariesResult, error) {
 	projects, err := s.queryProjects(ctx)
 	if err != nil {
 		return nil, err
@@ -94,6 +100,10 @@ func (s *Service) ProjectSummaries(ctx context.Context) (*ProjectSummariesResult
 	}
 
 	for _, project := range projects {
+		listedSessions, offered := listed[project.hash]
+		if !offered {
+			continue
+		}
 		sessions, queryErr := s.querySessions(ctx, project.hash)
 		if queryErr != nil {
 			return nil, queryErr
@@ -102,9 +112,7 @@ func (s *Service) ProjectSummaries(ctx context.Context) (*ProjectSummariesResult
 		if summaryErr != nil {
 			return nil, summaryErr
 		}
-		if row == nil {
-			continue
-		}
+		row.Sessions = listedSessions
 		result.Projects = append(result.Projects, *row)
 	}
 	sort.SliceStable(result.Projects, func(i, j int) bool {
@@ -118,7 +126,8 @@ func (s *Service) ProjectSummaries(ctx context.Context) (*ProjectSummariesResult
 }
 
 // projectSummary measures one project's recorded activity from the store,
-// coverage against the tracked files at HEAD, and the open-branch count.
+// coverage against the tracked files at HEAD, and the open-branch count. The
+// caller sets the session count.
 func (s *Service) projectSummary(ctx context.Context, p projectRow, sessions []sessionRow) (*schema.ProjectSummary, error) {
 	tasks, err := s.loadTasks(ctx, p.cwd, sessions)
 	if err != nil {
@@ -134,7 +143,6 @@ func (s *Service) projectSummary(ctx context.Context, p projectRow, sessions []s
 	row := &schema.ProjectSummary{
 		ProjectHash: p.hash,
 		Project:     name,
-		Sessions:    len(sessions),
 		LastWorkMs:  lastWorkMs(sessions),
 	}
 

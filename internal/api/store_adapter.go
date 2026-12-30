@@ -144,9 +144,20 @@ func (p *StoreDataProvider) Sessions(ctx context.Context) ([]ingest.Session, err
 // session origin. The saved kickstart selection is NOT applied: it decides what
 // Peasant ingests next, not which already-ingested rows the library shows.
 func (p *StoreDataProvider) SessionSummaries(ctx context.Context) ([]SessionSummary, error) {
-	rows, err := p.store.AllSessions(ctx)
+	rows, err := p.listedSessionRows(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("store adapter: session summaries: %w", err)
+	}
+	return p.summariesFromRows(ctx, rows)
+}
+
+// listedSessionRows reads the stored sessions the discovery lists show. The
+// sessions list and the project list's counts both read it, so a project's
+// count is the number of its sessions in the list.
+func (p *StoreDataProvider) listedSessionRows(ctx context.Context) ([]store.SessionRow, error) {
+	rows, err := p.store.AllSessions(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	visibleRows := make([]store.SessionRow, 0, len(rows))
@@ -165,14 +176,13 @@ func (p *StoreDataProvider) SessionSummaries(ctx context.Context) ([]SessionSumm
 		}
 		visible, err := p.discoverableSessionRow(&rows[i])
 		if err != nil {
-			return nil, fmt.Errorf("store adapter: session summaries visibility: %w", err)
+			return nil, fmt.Errorf("discovery scope: %w", err)
 		}
 		if visible {
 			visibleRows = append(visibleRows, rows[i])
 		}
 	}
-
-	return p.summariesFromRows(ctx, visibleRows)
+	return visibleRows, nil
 }
 
 // SessionSummariesByID returns summaries for exactly the named sessions, in the

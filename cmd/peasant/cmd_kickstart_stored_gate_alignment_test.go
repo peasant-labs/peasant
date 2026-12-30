@@ -18,14 +18,13 @@ import (
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"gopkg.in/yaml.v3"
 
-	"github.com/peasant-labs/peasant/internal/codegraph"
-	"github.com/peasant-labs/peasant/internal/codemap"
+	"github.com/peasant-labs/peasant/internal/api"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
-	"github.com/peasant-labs/peasant/internal/gitops"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/selectionprojection"
+	"github.com/peasant-labs/peasant/internal/sessionvisibility"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
@@ -478,6 +477,13 @@ func seedKickstartStoredGateWorld(t *testing.T, testCase kickstartStoredGateCase
 			db.Close()
 			t.Fatalf("insert stored gate sessions: %v", err)
 		}
+		// The viewer lists a session once it can be opened.
+		for _, entry := range entries {
+			if err := db.UpdateIndexState(t.Context(), entry.Metadata.SessionID, ingest.HarvesterVersionRegistry[entry.Metadata.ModelHarness].IndexerVersion, 1705276800000); err != nil {
+				db.Close()
+				t.Fatalf("mark stored gate session %s indexed: %v", entry.Metadata.SessionID, err)
+			}
+		}
 		writeKickstartStoredGateMetadata(t, world.OutputBase, entries)
 	}
 	if testCase.StoreState == kickstartStoredGateQueryFailure {
@@ -796,11 +802,7 @@ func assertKickstartStoredGateCrossSurfaces(t *testing.T, testCase kickstartStor
 
 	// Browsing applies no saved selection: every stored row and project is
 	// listed, while the push chooser below still reports the saved selector.
-	viewer := codemap.NewService(
-		db,
-		func(path string) gitops.Repository { return gitops.NewExecGitRepository(path) },
-		codegraph.NewGraphBuilder(),
-	)
+	viewer := api.NewStoreDataProvider(db, sessionvisibility.New(configured.Selection))
 	summaries, err := viewer.ProjectSummaries(t.Context())
 	if err != nil {
 		t.Fatalf("load real stored gate ProjectSummaries: %v", err)

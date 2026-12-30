@@ -134,7 +134,7 @@ func TestIngestedLibraryBrowsingIgnoresSavedSelection(t *testing.T) {
 				RepositoryIdentityResolver: fixtureRepositoryResolver{},
 			})
 
-			assertLibraryProviderViews(t, provider)
+			assertLibraryProviderViews(t, provider, fixture.HomeProjectHashes)
 			assertLibraryFlatSessions(t, base)
 			assertLibraryGroupedSessions(t, base)
 			assertLibraryGroupedSearch(t, base)
@@ -162,7 +162,7 @@ func seedIngestedLibrary(t *testing.T, db *store.Store, sessions []helperGroupLi
 		"/library/helper-project", "git@example.test:helper/repo.git", libraryHelperHash.String())
 }
 
-func assertLibraryProviderViews(t *testing.T, provider *StoreDataProvider) {
+func assertLibraryProviderViews(t *testing.T, provider *StoreDataProvider, homeProjectHashes []string) {
 	t.Helper()
 	ctx := context.Background()
 
@@ -210,15 +210,19 @@ func assertLibraryProviderViews(t *testing.T, provider *StoreDataProvider) {
 	if err != nil {
 		t.Fatalf("ProjectSummaries: %v", err)
 	}
-	if len(projects.Projects) != 4 {
-		t.Fatalf("ProjectSummaries = %+v, want all 4 stored projects", projects.Projects)
-	}
+	// The projects are the ones home's filter offers, and they count the
+	// sessions SessionSummaries lists.
+	projectHashes := make([]string, 0, len(projects.Projects))
 	totalSessions := 0
 	for _, project := range projects.Projects {
+		projectHashes = append(projectHashes, project.ProjectHash.String())
 		totalSessions += project.Sessions
 	}
-	if totalSessions != 4 {
-		t.Fatalf("ProjectSummaries sessions = %d, want all 4 stored sessions", totalSessions)
+	if !equalIDSequence(projectHashes, homeProjectHashes) {
+		t.Fatalf("ProjectSummaries = %v, want home's projects %v regardless of selection", projectHashes, homeProjectHashes)
+	}
+	if totalSessions != len(summaries) {
+		t.Fatalf("ProjectSummaries sessions = %d, want the %d listed sessions", totalSessions, len(summaries))
 	}
 	if projects.Selection.Active || projects.Selection.HiddenProjects != 0 || projects.Selection.HiddenSessions != 0 {
 		t.Fatalf("ProjectSummaries reported an active selection filter: %+v", projects.Selection)
