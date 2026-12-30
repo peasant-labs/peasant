@@ -1,5 +1,5 @@
 'use client';
-import { SessionListItemKind as SchemaSessionListItemKind } from '@peasant-labs/schema';
+import { SessionListItemKind as SchemaSessionListItemKind, SessionOrigin as SchemaSessionOrigin } from '@peasant-labs/schema';
 
 import { displayedTurnCount } from '@/lib/sessions/displayedTurnCount';
 import { useCallback, useState, useEffect, useMemo, useRef } from 'react';
@@ -62,6 +62,7 @@ type BackendSessionSummary = Pick<
   | 'id' | 'harness' | 'startTime' | 'durationMins' | 'totalTokens'
   | 'turnCount' | 'conversationTurnCount' | 'toolCallCount' | 'inputSubmissionCount'
   | 'project' | 'projectHash' | 'preview' | 'outcome'
+  | 'sessionOrigin' | 'parentSessionId' | 'parentUnresolved'
 > & {
   shareStatus?: ShareSession['shareStatus'];
 };
@@ -91,6 +92,14 @@ function mapHelperGroups(groups: HelperGroupSummary[] | null | undefined): Share
   }));
 }
 
+/**
+ * A program started the session, and it has a parent. A review thread names no
+ * origin and a scripted run has no parent: the lists count both as sessions.
+ */
+function isSubagent({ sessionOrigin, parentSessionId, parentUnresolved }: BackendSessionSummary): boolean {
+  return sessionOrigin === SchemaSessionOrigin.Agent && (parentSessionId != null || parentUnresolved === true);
+}
+
 function mapBackendToShareSession(backend: BackendSessionSummary): ShareSession {
   const projectHash = backend.projectHash?.trim();
   if (!projectHash) {
@@ -110,6 +119,7 @@ function mapBackendToShareSession(backend: BackendSessionSummary): ShareSession 
     shareStatus: backend.shareStatus ?? 'new',
     preview: backend.preview ?? '',
     outcome: backend.outcome,
+    subagent: isSubagent(backend),
   };
 }
 
@@ -135,6 +145,7 @@ function mapGroupedToShareSession(row: LocalSessionRow): ShareSession {
     preview: backend.preview ?? '',
     title: row.title,
     outcome: backend.outcome,
+    subagent: isSubagent(backend),
   };
 }
 

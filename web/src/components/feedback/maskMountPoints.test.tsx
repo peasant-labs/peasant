@@ -585,7 +585,7 @@ const RENDERERS: Record<string, MountRenderer> = {
           session: null,
           opening: false,
           openError: null,
-          scan: null,
+          scan: { state: KickstartScanState.Done, phase: null, notice: null, done: 0, total: 0, error: null, lockedNodes: 0, droppedSelections: 0, droppedLabels: [] },
           ingest: null,
           tree: { nodes: [] },
           treeLoading: false,

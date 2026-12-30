@@ -9,7 +9,8 @@ import { formatRelative } from '@/app/review/[[...segments]]/format';
 import type { ShareHierarchySession, ShareHelperContext, ShareHelperGroup } from '@/lib/share/types';
 import { ALL_CHOOSER_STATUSES, ChooserStatus, chooserPublishState, filterChooserSessions, isSingleBranchProject, parseChooserStatus } from '@/lib/share/chooserFilter';
 import { groupShareHierarchy, isSelectable } from '@/lib/share/group';
-import { decodeProjectPath, displayProject } from '@/lib/quality/utils';
+import { projectNames } from '@/lib/quality/projectNames';
+import { decodeProjectPath } from '@/lib/quality/utils';
 import { sessionTitle, titleHoldsWords } from '@/lib/share/sessionLabel';
 import { HelperGroupTree, type HelperMembersPage } from '@/components/share/HelperGroupTree';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
@@ -71,6 +72,14 @@ const projectNodeKey = (projectKey: string) => `p:${projectKey}`;
 const locationNodeKey = (projectKey: string, locationId: string) => `l:${projectKey}:${locationId}`;
 const branchNodeKey = (projectKey: string, locationId: string, branch: string) => `b:${projectKey}:${locationId}:${branch}`;
 
+const counted = (count: number, one: string, many: string) => (count > 0 ? [`${count.toLocaleString('en-US')} ${count === 1 ? one : many}`] : []);
+
+/** What a project lists: "36 sessions, 3 subagents". A part without any goes unsaid. */
+const projectCounts = (sessions: number, subagents: number) => [
+  ...counted(sessions, 'session', 'sessions'),
+  ...counted(subagents, 'subagent', 'subagents'),
+].join(', ');
+
 const SESSION_CHECKBOX = 'select session ';
 
 /** The accessible name of a session's checkbox on the share chooser. */
@@ -90,7 +99,7 @@ export const SessionPickerLabels = Object.freeze({
   /** Any session's checkbox. */
   AnySession: new RegExp(`^${SESSION_CHECKBOX}`),
   project: (name: string) => `select project ${name}`,
-  projectRow: (name: string, count: number) => `${name} ${count.toLocaleString('en-US')} ${count === 1 ? 'session' : 'sessions'}`,
+  projectRow: (name: string, sessions: number, subagents = 0) => `${name} ${projectCounts(sessions, subagents)}`,
   location: (label: string) => `repository location ${label}`,
   branch: (name: string) => `branch ${name || 'unknown'}`,
 } as const);
@@ -147,7 +156,9 @@ export function SessionPicker({
   const [status, setStatus] = useState<ChooserStatus>(ChooserStatus.All);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const filtering = query.trim() !== '' || status !== ChooserStatus.All;
-  const listed = useMemo(() => filterChooserSessions(sessions, query, status), [sessions, query, status]);
+  // Named among every project here, so a search or a filter never renames one.
+  const projectName = useMemo(() => projectNames(sessions.map((session) => [session.projectHash, session.projectName])), [sessions]);
+  const listed = useMemo(() => filterChooserSessions(sessions, query, status, projectName), [sessions, query, status, projectName]);
   const groups = useMemo(() => groupShareHierarchy(listed), [listed]);
   const toggleProject = (key: string) => setCollapsed((previous) => {
     const next = new Set(previous);
@@ -320,21 +331,24 @@ export function SessionPicker({
         {groups.length === 0 && filtering && <p className="share-choose-empty">{SessionPickerLabels.NoMatch}</p>}
         <div className="share-rows">
         {groups.map((project) => {
-          const cleanName = displayProject(project.projectName);
+          const cleanName = projectName(project.projectName);
           const fullPath = decodeProjectPath(project.projectName);
            const projectKey = projectNodeKey(project.key);
            const projectIds = selectionIndex.eligibleIds.get(projectKey) ?? [];
             const projectState = selectionState(projectKey);
           const open = !collapsed.has(project.key);
           const listId = `share-project-${project.key}`;
-          const count = project.locations.reduce((total, location) => total + location.branches.reduce((sum, branch) => sum + branch.sessions.length, 0), 0);
+          const listed = project.locations.flatMap((location) => location.branches.flatMap((branch) => branch.sessions));
+          const subagents = listed.filter((session) => session.subagent).length;
           return <section key={project.key} className="share-project" aria-label={`project ${cleanName}`}>
             <h2 className="share-project-head px-4 py-3" title={fullPath !== cleanName ? fullPath : undefined}>
               <TriStateCheckbox {...projectState} onChange={() => toggleDescendants(projectIds)} label={SessionPickerLabels.project(cleanName)} />
               <button type="button" className="share-project-toggle focus-mono" aria-expanded={open} aria-controls={open ? listId : undefined} onClick={() => toggleProject(project.key)}>
                 {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
-                <span className="share-project-name" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{cleanName}</span>
-                <span className="share-project-count tabular-nums">{count.toLocaleString('en-US')} {count === 1 ? 'session' : 'sessions'}</span>
+                <span className="share-project-words">
+                  <span className="share-project-name" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{cleanName}</span>
+                  <span className="share-project-count tabular-nums">{projectCounts(listed.length - subagents, subagents)}</span>
+                </span>
               </button>
             </h2>
             {open && <div id={listId} className="share-subtree">

@@ -47,3 +47,15 @@ chooser:
     - {name: status-needs-update, status: needs update, listed: [s-export]}
     - {name: status-published, status: published, listed: [s-footer]}
     - {name: nothing-matches, search: no such session, listed: []}
+# What the list calls its projects: the names home gives them. Each project has one session.
+projectNames:
+  requiredNames:
+    - a-repository-is-its-name
+    - two-owners-of-one-name-are-told-apart
+    - a-search-does-not-rename-a-project
+    - a-folder-is-found-by-the-name-it-shows
+  cases:
+    - {name: a-repository-is-its-name, projects: ['github.com:wren/orchard', 'github.com:hale/grain-mill'], shown: [orchard, grain-mill]}
+    - {name: two-owners-of-one-name-are-told-apart, projects: ['github.com:wren/orchard', 'github.com:hale/orchard', 'github.com:hale/grain-mill'], shown: [wren/orchard, hale/orchard, grain-mill]}
+    - {name: a-search-does-not-rename-a-project, projects: ['github.com:wren/orchard', 'github.com:hale/orchard'], search: wren, shown: [wren/orchard]}
+    - {name: a-folder-is-found-by-the-name-it-shows, projects: [/home/wren/work/orchard, /home/wren/old/orchard], search: old/orchard, shown: [old/orchard]}

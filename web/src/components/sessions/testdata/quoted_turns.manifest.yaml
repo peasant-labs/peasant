@@ -1,0 +1,6 @@
+requiredNames:
+  - opens-at-the-turn-it-quotes
+  - opens-at-the-first-of-several-matches
+  - opens-at-the-first-line-when-that-is-quoted
+  - opens-at-the-top-for-a-session-found-by-its-id
+  - opens-at-the-top-without-a-match

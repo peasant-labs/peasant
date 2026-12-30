@@ -52,6 +52,8 @@ requiredNames:
   - a-done-scan-with-no-notice-draws-none
   - a-phase-on-a-done-scan-is-not-drawn
   - a-notice-is-drawn-only-once-the-scan-is-done
+  - an-empty-list-is-loading-until-the-scan-is-done
+  - a-scan-that-failed-does-not-say-there-are-no-sessions
   - a-preview-row-that-is-gone-says-so-and-the-session-goes-on
   - saved-choices-no-longer-on-disk-name-their-labels
 cases:
@@ -666,6 +668,33 @@ cases:
       - push: {kind: scan, sessionId: ses-selection, revision: 2, scan: {state: done, done: 2, total: 2}}
       - expectText: [fix the ledger rounding]
       - expectNoText: ["note from the scan:"]
+
+  # While the first scan runs there is nothing to list yet, and nothing known to
+  # be missing. The list is read again when the scan ends, and that answer counts.
+  - name: an-empty-list-is-loading-until-the-scan-is-done
+    kind: page
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-scanning}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: empty}}
+    steps:
+      - expectText: [reading projects]
+      - expectControl: {role: status, name: listing your sessions}
+      - expectNoText: ["didn't find any sessions", scan again once you've used a harness, click a title to read]
+      - push: {kind: scan, sessionId: ses-selection, revision: 6, scan: {state: done, done: 4, total: 4}}
+      - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-selection/tree", count: 2}
+      - expectText: ["didn't find any sessions", scan again once you've used a harness]
+      - expectControl: {role: status, name: listing your sessions, present: false}
+
+  - name: a-scan-that-failed-does-not-say-there-are-no-sessions
+    kind: page
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-scanning}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: empty}}
+    steps:
+      - push: {kind: scan, sessionId: ses-selection, revision: 6, scan: {state: error, error: the projects folder could not be read, done: 1, total: 4}}
+      - expectText: [the scan did not finish, the projects folder could not be read]
+      - expectNoText: ["didn't find any sessions"]
+      - expectControl: {role: status, name: listing your sessions, present: false}
 
   # The progress line's phase is for a scan that is running. A phase left on a
   # done scan is not drawn, and is not where the notice is read from.

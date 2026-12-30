@@ -17,6 +17,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import type { SessionOrigin } from '@peasant-labs/schema';
 
 export type GroupedSyncPurpose = 'unknown' | 'interaction' | 'delegated_work' | 'helper_review';
 export type GroupedSyncStatus = 'new' | 'updated' | 'synced' | 'held';
@@ -46,6 +47,10 @@ export interface GroupedSyncSessionSpec {
   preview?: string;
   outcome?: string;
   inputSubmissionCount?: number;
+  /** Who started the session, and the session it was started from; left off the wire when absent. */
+  sessionOrigin?: SessionOrigin;
+  parentSessionId?: string;
+  parentUnresolved?: true;
   /** Sync status menu: new / updated / synced / held. Defaults to new. */
   syncStatus?: GroupedSyncStatus;
   /**
@@ -110,6 +115,9 @@ function transcriptItem(session: GroupedSyncSessionSpec) {
         preview: session.preview,
         outcome: session.outcome,
         inputSubmissionCount: session.inputSubmissionCount,
+        sessionOrigin: session.sessionOrigin,
+        parentSessionId: session.parentSessionId,
+        parentUnresolved: session.parentUnresolved,
       },
       sync: {
         id: session.id,
@@ -125,6 +133,8 @@ function transcriptItem(session: GroupedSyncSessionSpec) {
         ...(session.conversationTurnCount === undefined ? {} : { conversationTurnCount: session.conversationTurnCount }),
         model: session.model ?? 'fixture-model',
         inputSubmissionCount: session.inputSubmissionCount,
+        parentSessionId: session.parentSessionId,
+        parentUnresolved: session.parentUnresolved,
         syncStatus: session.syncStatus ?? 'new',
         previouslyPushed:
           session.previouslyPushed ?? (session.syncStatus === 'synced' || session.syncStatus === 'updated'),

@@ -53,11 +53,11 @@ function matchesStatus(session: ShareSession, status: ChooserStatus): boolean {
   return status.lists === null || chooserPublishState(session.shareStatus) === status.lists;
 }
 
-/** The sessions the search and the status filter list, in their given order. */
-export function filterChooserSessions<T extends ShareSession>(sessions: readonly T[], query: string, status: ChooserStatus): T[] {
+/** The sessions the search and the status filter list, in their given order. `projectName` is what the list calls a project. */
+export function filterChooserSessions<T extends ShareSession>(sessions: readonly T[], query: string, status: ChooserStatus, projectName: (project: string) => string): T[] {
   const needle = query.trim().toLowerCase();
   return sessions.filter((session) => matchesStatus(session, status) && (needle === ''
-    || [sessionTitle(session), session.preview, session.id, displayProject(session.projectName), session.provider]
+    || [sessionTitle(session), session.preview, session.id, displayProject(session.projectName), projectName(session.projectName), session.provider]
       .some((text) => text.toLowerCase().includes(needle))));
 }
 

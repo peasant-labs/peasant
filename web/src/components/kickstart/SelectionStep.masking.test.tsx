@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { FEEDBACK_MASK_ATTRIBUTE, isInsideMaskedElement } from '@/lib/feedback/masking';
 import { MaskCategory, MaskMode } from '@/lib/feedback/types';
-import type { KickstartField } from '@/lib/kickstart/model';
+import type { KickstartField, KickstartScan } from '@/lib/kickstart/model';
 import type { KickstartSessionApi } from '@/lib/kickstart/useKickstartSession';
-import { KickstartFieldKind, KickstartLineKind } from '@/lib/kickstart/values';
+import { KickstartFieldKind, KickstartLineKind, KickstartScanState } from '@/lib/kickstart/values';
 import { ExampleLines } from './PrivacyStep';
 import PreviewSlot, { PREVIEW_REGION_LABEL, PreviewSlotContent } from './PreviewSlot';
 import { SelectionStep } from './SelectionStep';
@@ -46,6 +46,10 @@ function makeApi(overrides: Partial<KickstartSessionApi> = {}): KickstartSession
   };
 }
 
+const FINISHED_SCAN: KickstartScan = {
+  state: KickstartScanState.Done, phase: null, notice: null, done: 0, total: 0, error: null, lockedNodes: 0, droppedSelections: 0, droppedLabels: [],
+};
+
 function makeTreeField(): KickstartField {
   return {
     key: 'selection',
@@ -65,7 +69,7 @@ describe('kickstart preview masking', () => {
   });
 
   it('marks .ks-preview inside SelectionStep as transcript-masked by default', () => {
-    const { container } = render(<SelectionStep field={makeTreeField()} api={makeApi()} />);
+    const { container } = render(<SelectionStep field={makeTreeField()} api={makeApi({ scan: FINISHED_SCAN })} />);
     const preview = container.querySelector('.ks-preview');
     expect(preview).not.toBeNull();
     expect(preview).toHaveAttribute(FEEDBACK_MASK_ATTRIBUTE, MaskCategory.TranscriptContent.wire);

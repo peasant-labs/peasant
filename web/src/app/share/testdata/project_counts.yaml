@@ -1,0 +1,21 @@
+# What a project says it lists on the publish page. Each session has a program or
+# nobody named as the one who started it, and may have a parent.
+cases:
+  - name: counts-subagents-apart
+    sessions: [{}, {}, { sessionOrigin: agent, parentSessionId: s-0 }, { sessionOrigin: agent, parentSessionId: s-0 }, { sessionOrigin: agent, parentSessionId: s-1 }]
+    says: 2 sessions, 3 subagents
+  - name: names-one-of-each
+    sessions: [{}, { sessionOrigin: agent, parentSessionId: s-0 }]
+    says: 1 session, 1 subagent
+  - name: leaves-out-subagents-when-there-are-none
+    sessions: [{ sessionOrigin: unknown }, { sessionOrigin: user }]
+    says: 2 sessions
+  - name: leaves-out-sessions-when-there-are-only-subagents
+    sessions: [{ sessionOrigin: agent, parentSessionId: elsewhere }]
+    says: 1 subagent
+  - name: counts-a-subagent-whose-parent-has-no-name
+    sessions: [{}, { sessionOrigin: agent, parentUnresolved: true }]
+    says: 1 session, 1 subagent
+  - name: counts-a-review-thread-and-a-scripted-run-as-sessions
+    sessions: [{}, { parentSessionId: s-0 }, { sessionOrigin: agent }]
+    says: 3 sessions

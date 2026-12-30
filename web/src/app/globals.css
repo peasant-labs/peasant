@@ -739,8 +739,9 @@ textarea::placeholder {
   cursor: pointer;
 }
 .share-project-toggle .lucide { width: var(--ic-sm); height: var(--ic-sm); flex: none; }
+/* the count goes under a name it has no room beside */
+.share-project-words { display: flex; flex-wrap: wrap; gap: 0 var(--sp-3); min-width: 0; }
 .share-project-name { min-width: 0; overflow-wrap: anywhere; font-weight: 700; color: var(--ink-strong); }
-.share-project-count { flex: none; }
 .share-session { display: flex; align-items: center; gap: var(--sp-3); border-bottom: var(--bd); }
 .share-session-name { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 /* A stored title can be a whole first prompt: two lines of it name the row. */

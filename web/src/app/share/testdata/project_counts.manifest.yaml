@@ -1,0 +1,7 @@
+requiredNames:
+  - counts-subagents-apart
+  - names-one-of-each
+  - leaves-out-subagents-when-there-are-none
+  - leaves-out-sessions-when-there-are-only-subagents
+  - counts-a-subagent-whose-parent-has-no-name
+  - counts-a-review-thread-and-a-scripted-run-as-sessions

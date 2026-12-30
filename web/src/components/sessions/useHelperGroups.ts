@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HelperGroupSummary } from '@peasant-labs/schema';
 import { fetchHelperGroupMembers, isGroupScopeExpired, type GroupedMemberRow } from '@/lib/api/grouped';
 import { firstHelperMemberPage, withHelperMemberTotal, type HelperMemberPaging } from '@/lib/sessions/helperGroups';
@@ -41,7 +41,8 @@ export function useHelperGroups(generation: ListGeneration): HelperGroups {
     setStates(latest.current);
   }, []);
 
-  useEffect(() => {
+  // Before the new list can be clicked: later, this would close a group that was just opened.
+  useLayoutEffect(() => {
     if (current.current === generation) return;
     current.current = generation;
     latest.current = new Map();

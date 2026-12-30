@@ -1,6 +1,6 @@
 'use client';
 
-import { Role, type HelperGroupSummary } from '@peasant-labs/schema';
+import { Role, type HelperGroupSummary, type SearchResult } from '@peasant-labs/schema';
 import { Button, HelperGroupListItem } from '@/lib/ft-ui';
 import { ServerText } from '@/components/ServerText';
 import { MatchedText } from '@/components/sessions/MatchedText';
@@ -83,10 +83,14 @@ function HelperPages({ group, state: { paging, loading, error }, onRead }: {
   );
 }
 
+/** The match a row quotes: its best one. A match on the session's id has no text to quote. */
+function quotedMatch(row: LocalSessionRow | null | undefined): SearchResult | null {
+  const best = row?.matches?.[0];
+  return best?.snippet.trim() ? best : null;
+}
+
 /** The text a search matched, with who said it. */
-function Snippet({ row, query }: { row: LocalSessionRow; query: string }) {
-  const match = row.matches?.[0];
-  if (!match?.snippet) return null;
+function Snippet({ match, query }: { match: SearchResult; query: string }) {
   return (
     <p className="session-snippet" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
       <span className="session-snippet-role">{match.role === Role.User ? 'you' : match.role}: </span><MatchedText text={match.snippet} query={query} />
@@ -104,6 +108,7 @@ export function groupedRows(items: readonly LocalSessionListItem[], groups: Help
   const rows: SessionTableRow[] = [];
   const walk = (item: LocalSessionListItem, depth: number, groupKey: string | null, under: string) => {
     const { transcript, context } = item;
+    const quoted = quotedMatch(transcript);
     if (!transcript && under) {
       throw new Error('A helper thread could not be listed because the answer names no session for it. Nothing was shown in its place. Confirm the Peasant server and @peasant-labs/schema contract versions match, then reload the page.');
     }
@@ -121,9 +126,10 @@ export function groupedRows(items: readonly LocalSessionListItem[], groups: Help
       session: transcript?.session ?? null,
       standIn: transcript ? undefined : <HelperGroupListItem ownerStatus={context?.ownerStatus}>{null}</HelperGroupListItem>,
       name: transcript ? sessionName(transcript.title, transcript.session.preview) : null,
-      more: (transcript?.matches?.[0]?.snippet || families.length > 0) && (
+      turn: quoted?.entryIndex,
+      more: (quoted !== null || families.length > 0) && (
         <>
-          {transcript && <Snippet row={transcript} query={query} />}
+          {quoted && <Snippet match={quoted} query={query} />}
           {families.map((family) => {
             const { group, state, members } = family;
             return <SessionFamily

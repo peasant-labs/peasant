@@ -33,6 +33,8 @@ export interface ShareSession {
    * `SessionSummary.outcome` (Go). Empty when no outcome was computed.
    */
   outcome?: string;
+  /** True for a session that another session started. Its project counts it apart. */
+  subagent?: boolean;
 }
 
 export interface ShareHierarchySession extends ShareSession {
