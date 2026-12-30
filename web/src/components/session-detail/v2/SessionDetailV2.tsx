@@ -749,10 +749,10 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     if (requestedTurn != null) setMovedLinkKey(linkKey);
   }, [linkKey, requestedTurn]);
 
-  const { position: sourcePosition, select: goToSource, clear: clearSource } = useRecordedSource({
+  const { position: sourcePosition, select: goToSource, drop: dropSource, clear: clearSource } = useRecordedSource({
     transport,
     segments: loadedSegments,
-    directoryRead: (positioned.viewerProps.directory?.totalSegments ?? 0) > 0,
+    directory: positioned.viewerProps.directory,
     onLoadPosition: positioned.viewerProps.onLoadWindow,
     onNotFound: useCallback(() => toast.err(SOURCE_NOT_FOUND), [toast]),
   });
@@ -762,6 +762,10 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
     leaveLink();
     goToSource(source);
   }, [setActiveTab, leaveLink, goToSource]);
+  const readOn = useCallback(() => {
+    leaveLink();
+    dropSource();
+  }, [leaveLink, dropSource]);
 
   // the loaded turns, without their tool calls: whoever needs those reads the whole session
   const loadedWireTurns = useMemo<TurnDetail[]>(() => {
@@ -1080,7 +1084,7 @@ function SessionDetailV2Positioned(props: SharedSessionState) {
       historyDisclosure={positionedEarlierOpen}
       onEarlierHistoryOpenChange={positionedEarlierChange}
       onActiveTurnChange={handleActiveTurnChange}
-      onReaderMove={leaveLink}
+      onReaderMove={readOn}
       targetPosition={initialPosition}
       streamPrelude={streamPrelude}
       publish={publish}

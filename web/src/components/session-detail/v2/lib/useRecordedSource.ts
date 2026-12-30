@@ -1,12 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { PositionedReadTransport, SegmentVM, TranscriptInitialPosition } from '@peasant-labs/fairtrade/ui';
+import { TurnContentState, type PositionedReadTransport, type SegmentDirectoryVM, type SegmentVM, type TranscriptInitialPosition } from '@peasant-labs/fairtrade/ui';
 import { TranscriptSegmentPartitionKind, zPositionedWindow, type UnverifiedPullRequestSource } from '@peasant-labs/schema';
 
 interface SourceRequest {
   source: UnverifiedPullRequestSource;
   requestKey: string;
+  /** The place of the row, as the server names it. Asked for when no loaded row shows the call. */
+  place?: number;
 }
 
 /**
@@ -25,14 +27,14 @@ function rowOf(segments: readonly SegmentVM[], source: UnverifiedPullRequestSour
  * part with the call isn't loaded it is read first, and until then the reader
  * stays where they are.
  */
-export function useRecordedSource({ transport, segments, directoryRead, onLoadPosition, onNotFound }: {
+export function useRecordedSource({ transport, segments, directory, onLoadPosition, onNotFound }: {
   transport: PositionedReadTransport;
   segments: readonly SegmentVM[];
-  /** The list of parts is here, so a place can be turned into a part. */
-  directoryRead: boolean;
-  /** Reads the part that holds a place. When that fails the viewer says so and offers to try again. */
+  /** The list of parts. It can arrive after the first turns. */
+  directory: SegmentDirectoryVM | null | undefined;
+  /** Reads the part that holds a place. When that fails the viewer says so, and its "try again" finishes the way there. */
   onLoadPosition: ((position: number) => void | Promise<unknown>) | undefined;
-  /** The server names no place for the call, or didn't answer. */
+  /** No row shows the call, or the server didn't say where it is. */
   onNotFound: () => void;
 }) {
   const [request, setRequest] = useState<SourceRequest | null>(null);
@@ -44,6 +46,8 @@ export function useRecordedSource({ transport, segments, directoryRead, onLoadPo
     sequence.current += 1;
     setRequest({ source, requestKey: `source:${sequence.current}` });
   }, []);
+  /** The reader moved on, so a part that arrives later doesn't take them along. */
+  const drop = useCallback(() => setRequest(null), []);
   const clear = useCallback(() => {
     setRequest(null);
     setPosition(null);
@@ -56,25 +60,42 @@ export function useRecordedSource({ transport, segments, directoryRead, onLoadPo
     setRequest(null);
   }, [request, row]);
 
-  const unloaded = directoryRead && row === undefined ? request : null;
+  const unplaced = request && row === undefined && request.place === undefined ? request : null;
   useEffect(() => {
-    if (!unloaded) return undefined;
+    if (!unplaced) return undefined;
     const reading = new AbortController();
-    const target = { partition: { kind: TranscriptSegmentPartitionKind.Main }, turn: unloaded.source.turnIndex };
+    const target = { partition: { kind: TranscriptSegmentPartitionKind.Main }, turn: unplaced.source.turnIndex };
     transport.window(target, reading.signal)
       .then((answer) => (answer.status === 200 ? zPositionedWindow.parse(answer.body).requestedPosition : undefined))
       .catch(() => undefined)
       .then((place) => {
         if (reading.signal.aborted) return;
-        if (place !== undefined) {
-          void onLoadPosition?.(place);
-          return;
-        }
-        setRequest(null);
-        onNotFound();
+        setRequest(place === undefined ? null : { ...unplaced, place });
+        if (place === undefined) onNotFound();
       });
     return () => reading.abort();
-  }, [unloaded, transport, onLoadPosition, onNotFound]);
+  }, [unplaced, transport, onNotFound]);
 
-  return { position, select, clear };
+  const place = row === undefined ? request?.place : undefined;
+  const placeLoaded = place !== undefined && segments.some((segment) => segment.turns.some((turn) => (
+    turn.position === place && turn.contentState !== TurnContentState.Loading
+  )));
+  const parts = directory?.segments ?? [];
+  const placeListed = place !== undefined && parts.some((part) => (
+    (part.sourceFirstPosition ?? Infinity) <= place && place <= (part.sourceLastPosition ?? -1)
+  ));
+  const allListed = parts.length > 0 && parts.length >= (directory?.totalSegments ?? Infinity);
+  useEffect(() => {
+    if (place !== undefined && placeListed && !placeLoaded) void onLoadPosition?.(place);
+  }, [place, placeListed, placeLoaded, onLoadPosition]);
+
+  // The part is here and the call isn't in it: waiting on would take the reader away at some later read.
+  const missing = place !== undefined && (placeLoaded || (allListed && !placeListed));
+  useEffect(() => {
+    if (!missing) return;
+    setRequest(null);
+    onNotFound();
+  }, [missing, onNotFound]);
+
+  return { position, select, drop, clear };
 }

@@ -78,7 +78,15 @@ interface PositionedReaderCase {
     readsPart?: number;
     /** that part fails first, and comes when the reader asks for it again */
     partFails?: boolean;
-    /** the server can't name the place, and the page says this */
+    /** the reader scrolls on instead */
+    readsOn?: boolean;
+    /** the place the server names, when it isn't the command's own */
+    place?: number;
+    /** a part the reader reads afterwards */
+    laterPart?: number;
+    /** the list of parts arrives after the reader asked */
+    listLate?: boolean;
+    /** the page can't go there and says this */
     notice?: string;
   };
   link?: {
@@ -370,7 +378,7 @@ function makeWindow(
     };
   }
   if (anchorParam !== null) {
-    const requested = Number(anchorParam) - (tc.foldedBefore ?? 0);
+    const requested = tc.source?.place ?? Number(anchorParam) - (tc.foldedBefore ?? 0);
     const segIdx = Math.min(segCount - 1, Math.floor(requested / turnsPer));
     const firstPos = segIdx * turnsPer;
     const lastPos = firstPos + turnsPer - 1;
@@ -490,7 +498,7 @@ const recordedPullRequest = (tc: PositionedReaderCase) => ({
 });
 
 /** Answers the reads of a session opened at a link. A part waits for what `held` returns for it, which can be its answer. */
-function stubLinkedReads(tc: PositionedReaderCase, held: (part: number) => Promise<void> | Response | undefined) {
+function stubLinkedReads(tc: PositionedReaderCase, held: (part: number) => Promise<void> | Response | undefined, listHeld?: Promise<void>) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const { pathname, searchParams } = new URL(String(input), 'http://localhost');
     if (pathname === LocalRoute.GetSessionTranscriptOutline.path({ id: tc.sessionId })) return Response.json(makeOutline(tc));
@@ -498,10 +506,11 @@ function stubLinkedReads(tc: PositionedReaderCase, held: (part: number) => Promi
       return Response.json({ pullRequests: [], unverified_pull_requests: [recordedPullRequest(tc)] });
     }
     if (pathname === LocalRoute.GetSessionTranscriptWindow.path({ id: tc.sessionId })) {
-      if (tc.source?.notice && searchParams.has('anchor')) return Response.json({ error: 'could not read' }, { status: 500 });
+      if (tc.source?.notice && tc.source.place === undefined && searchParams.has('anchor')) return Response.json({ error: 'could not read' }, { status: 500 });
       return Response.json(makeWindow(tc, searchParams.get('anchor')));
     }
     if (pathname === LocalRoute.GetSessionTranscriptSegments.path({ id: tc.sessionId })) {
+      await listHeld;
       return Response.json(makeDirectory(tc, TranscriptSegmentPartitionKind.Main));
     }
     const part = pathname.match(/\/transcript\/segments\/(\d+)$/);
@@ -1222,7 +1231,8 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
   });
 
   it.each(fixture.cases.filter((c) => c.source !== undefined))('$name', async (tc) => {
-    const { readsPart, partFails, notice } = tc.source!;
+    const { readsPart, partFails, readsOn, laterPart, listLate, notice } = tc.source!;
+    const list = deferred();
     const part = deferred();
     const partsRead: number[] = [];
     let fails = partFails === true;
@@ -1230,7 +1240,8 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       partsRead.push(index);
       if (index !== readsPart) return undefined;
       return fails ? Response.json({ error: 'could not read' }, { status: 500 }) : part.promise;
-    });
+    }, listLate ? list.promise : undefined);
+    const placesAsked = () => vi.mocked(fetch).mock.calls.filter(([url]) => new URL(String(url), 'http://localhost').searchParams.has('anchor')).length;
     const restoreLayout = mockLayout(TURN_HEIGHT);
 
     try {
@@ -1241,9 +1252,46 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       await settle();
       showWhereRecorded();
 
+      if (listLate) {
+        await waitFor(() => expect(placesAsked()).toBe(1));
+        await settle();
+        expect(partsRead).not.toContain(readsPart);
+        await act(async () => { list.resolve(); });
+      }
       if (notice) {
+        await act(async () => { part.resolve(); });
         await waitFor(() => expect(screen.getByText(notice)).toBeInTheDocument());
         expect(turnAtTop(view.container)).toBe(0);
+        if (laterPart !== undefined) {
+          fireEvent.click([...view.container.querySelectorAll<HTMLButtonElement>('[data-segment-boundary] button')].at(-1)!);
+          await waitFor(() => expect(partsRead).toContain(laterPart));
+          await waitFor(() => expect(view.container.textContent).toContain('make check'));
+          await settle();
+          expect(view.container.textContent).not.toContain('all checks passed');
+          expect(turnAtTop(view.container)).toBe(0);
+        }
+        return;
+      }
+      if (readsOn) {
+        const retry = await waitFor(() => {
+          const button = view.container.querySelector<HTMLButtonElement>('[data-read-failure] button.txn-read-action');
+          if (!button) throw new Error('expected the button that reads the part again');
+          return button;
+        });
+        const stream = view.container.querySelector<HTMLElement>('.txn-stream')!;
+        act(() => {
+          fireEvent.wheel(stream);
+          stream.scrollTop = 2 * TURN_HEIGHT;
+          fireEvent.scroll(stream);
+        });
+        await settle();
+        fails = false;
+        fireEvent.click(retry);
+        await act(async () => { part.resolve(); });
+        await waitFor(() => expect(view.container.textContent).toContain('make check'));
+        await settle();
+        expect(view.container.textContent).not.toContain('all checks passed');
+        expect(turnAtTop(view.container)).toBe(2);
         return;
       }
       if (readsPart !== undefined) {
@@ -1264,6 +1312,8 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       await waitFor(() => expect(command).toHaveFocus());
       // only the part with the command is read for it
       expect(new Set(partsRead)).toEqual(new Set(readsPart === undefined ? [0] : [0, readsPart]));
+      // and the server is asked for the place once
+      expect(placesAsked()).toBe(readsPart === undefined ? 0 : 1);
     } finally {
       restoreLayout();
     }
