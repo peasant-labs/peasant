@@ -130,8 +130,8 @@ func TestSelectionStateFixtureGuards(t *testing.T) {
 
 // TestProjectSummaries_SelectionState drives ProjectSummaries' retained
 // SelectionState carrier over the fixture corpus. Every case carries a saved
-// selection (restrictive, empty, or mode all) and every case must list every
-// stored project and session with an inactive, zero-hidden state: the saved
+// selection (restrictive, empty, or mode all) and every case must return every
+// listed project with an inactive, zero-hidden state: the saved
 // selection controls future ingestion, never browsing.
 func TestProjectSummaries_SelectionState(t *testing.T) {
 	t.Parallel()
@@ -140,8 +140,10 @@ func TestProjectSummaries_SelectionState(t *testing.T) {
 		t.Run(fixtureCase.Name, func(t *testing.T) {
 			database := storetest.Open(t)
 			base := fxBase()
+			listed := codemap.ListedProjects{}
 			for pIndex, project := range fixtureCase.Input.Projects {
 				projectHash := schema.ProjectHash(fmt.Sprintf("%02d%062x", pIndex+1, pIndex+1))
+				listed[projectHash] = len(project.Sessions)
 				for sIndex, session := range project.Sessions {
 					startMs := base + int64(pIndex*100+sIndex+1)*1000
 					endMs := startMs + 500
@@ -190,7 +192,7 @@ func TestProjectSummaries_SelectionState(t *testing.T) {
 				codegraph.NewGraphBuilder(),
 				codemap.WithPathIdentityResolver(selectionStatePathResolver{}),
 			)
-			result, err := service.ProjectSummaries(context.Background())
+			result, err := service.ProjectSummaries(context.Background(), listed)
 			if err != nil {
 				t.Fatalf("ProjectSummaries: %v", err)
 			}

@@ -24,14 +24,42 @@ func newCodemapService(s *store.Store, resolver ingest.PathIdentityResolver) *co
 	)
 }
 
-// ProjectSummaries lists the home-picker rows: one per store project, plus
+// ProjectSummaries lists the home-picker rows: one per listed project, plus
 // selection-state metadata from the map contract extension.
 func (p *StoreDataProvider) ProjectSummaries(ctx context.Context) (*codemap.ProjectSummariesResult, error) {
-	result, err := p.codemap.ProjectSummaries(ctx)
+	listed, err := p.listedProjects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store adapter: project summaries: %w", err)
+	}
+	result, err := p.codemap.ProjectSummaries(ctx, listed)
 	if err != nil {
 		return nil, fmt.Errorf("store adapter: project summaries: %w", err)
 	}
 	return result, nil
+}
+
+// listedProjects names the projects a picker offers, each with the number of
+// its sessions the sessions list shows. A project is offered when home's
+// project filter offers it or when the sessions list shows one of its sessions.
+// So a project that has only subagents is not offered, and one whose sessions
+// were all driven by a program is offered with 0.
+func (p *StoreDataProvider) listedProjects(ctx context.Context) (codemap.ListedProjects, error) {
+	options, err := p.store.RootProjectOptions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := p.listedSessionRows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	listed := make(codemap.ListedProjects, len(options))
+	for _, option := range options {
+		listed[schema.ProjectHash(option.ProjectHash)] = 0
+	}
+	for i := range rows {
+		listed[schema.ProjectHash(rows[i].ProjectHash)]++
+	}
+	return listed, nil
 }
 
 // ResolveProject resolves one explicit deep link without enumerating projects.

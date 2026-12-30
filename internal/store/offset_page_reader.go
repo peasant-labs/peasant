@@ -286,6 +286,25 @@ WHERE s.parent_state='` + ParentStateRoot.String() + `'`
 	return options, nil
 }
 
+// ProjectRemotes returns the recorded git remote of every project that has one,
+// by project hash. A project without a remote is absent from the map.
+func (s *Store) ProjectRemotes(ctx context.Context) (map[string]string, error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store.ProjectRemotes: acquire store connection: %w; no project remotes were read; retry", err)
+	}
+	defer s.pool.Put(conn)
+	remotes := make(map[string]string)
+	err = sqlitex.ExecuteTransient(conn, `SELECT project_hash, canonical_remote FROM projects WHERE canonical_remote IS NOT NULL AND canonical_remote <> ''`, &sqlitex.ExecOptions{ResultFunc: func(stmt *sqlite.Stmt) error {
+		remotes[stmt.ColumnText(0)] = stmt.ColumnText(1)
+		return nil
+	}})
+	if err != nil {
+		return nil, fmt.Errorf("store.ProjectRemotes: read recorded git remotes: %w; no project remotes were read; inspect the store and retry", err)
+	}
+	return remotes, nil
+}
+
 // PushableSessionExists reports whether id names one stored pushable session.
 // The child page uses it to refuse an unknown parent without reading the root
 // cohort.

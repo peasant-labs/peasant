@@ -2,7 +2,7 @@
    count a filters trigger carries. Fairtrade tokens only, radius 0. */
 .choice-menu-trigger { gap: var(--sp-2); }
 .choice-menu-trigger .lucide { width: var(--ic-sm); height: var(--ic-sm); flex: none; }
-.choice-menu-pop { min-width: 17.5rem; max-height: min(70vh, 32rem); overflow-y: auto; }
+.choice-menu-pop { min-width: min(17.5rem, calc(100vw - var(--sp-7) * 2)); max-height: min(70vh, 32rem); overflow-y: auto; }
 .choice-menu-check { display: inline-flex; width: var(--ic-sm); flex: none; color: var(--amber); }
 .choice-menu-check .lucide { color: var(--amber); }
 .choice-menu-item[aria-checked='true'] { color: var(--ink-strong); background: var(--surface-2); }

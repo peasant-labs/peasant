@@ -1,0 +1,9 @@
+# The session count of each project in home's "projects" view, mounted: first
+# while the project summaries are still being read, then with them. `sessions`
+# is how many sessions of a project the sessions channel carries, and the server
+# counts the same ones in its summary.
+cases:
+  - name: the count stays when the file counts arrive
+    projects:
+      - {project: github.com:wren/orchard, sessions: 4, recordedFiles: 2, totalFiles: 9}
+      - {project: /work/garden, sessions: 1, recordedFiles: 0, totalFiles: 3}

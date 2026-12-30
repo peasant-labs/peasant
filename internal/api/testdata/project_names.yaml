@@ -1,0 +1,18 @@
+# Every local read gives a project one name: its git remote's where it has one,
+# else the folder it was recorded in.
+requiredNames:
+  - a project with a git remote
+  - a project without one
+  - a project whose remote names no repository
+cases:
+  - name: a project with a git remote
+    folder: /work/orchard
+    remote: github.com/wren/orchard
+    want: github.com:wren/orchard
+  - name: a project without one
+    folder: /work/orchard
+    want: /work/orchard
+  - name: a project whose remote names no repository
+    folder: /work/orchard
+    remote: orchard
+    want: /work/orchard

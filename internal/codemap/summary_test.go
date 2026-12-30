@@ -36,6 +36,34 @@ func seedSecondProject(t *testing.T, s *store.Store) {
 	})
 }
 
+// fxListed offers both fixture projects with the number of sessions each has.
+func fxListed() codemap.ListedProjects {
+	return codemap.ListedProjects{fxProjectHash: 2, fxProjectHash2: 1}
+}
+
+// TestProjectSummaries_CountIsTheListedOne: the count is the caller's, while
+// coverage and last work still read every stored session of the project, and a
+// project the caller does not list has no row.
+func TestProjectSummaries_CountIsTheListedOne(t *testing.T) {
+	t.Parallel()
+	svc, s := newFixtureService(t, fxStubRepo())
+	seedSecondProject(t, s)
+
+	all, err := svc.ProjectSummaries(context.Background(), fxListed())
+	if err != nil {
+		t.Fatalf("ProjectSummaries, every session listed: %v", err)
+	}
+	some, err := svc.ProjectSummaries(context.Background(), codemap.ListedProjects{fxProjectHash: 1})
+	if err != nil {
+		t.Fatalf("ProjectSummaries, one session listed: %v", err)
+	}
+	want := all.Projects[1]
+	want.Sessions = 1
+	if !reflect.DeepEqual(some.Projects, []schema.ProjectSummary{want}) {
+		t.Errorf("projects = %+v, want only %+v", some.Projects, want)
+	}
+}
+
 // TestProjectSummaries_RepoFound: the fixture project gets one row with
 // session count, last work, coverage at HEAD (universe = tracked ∪ edited,
 // recorded = tracked ∧ edited), and the open-branch count (branch list minus
@@ -44,7 +72,7 @@ func TestProjectSummaries_RepoFound(t *testing.T) {
 	t.Parallel()
 	svc, _ := newFixtureService(t, fxStubRepo())
 
-	payload, err := svc.ProjectSummaries(context.Background())
+	payload, err := svc.ProjectSummaries(context.Background(), fxListed())
 	if err != nil {
 		t.Fatalf("ProjectSummaries: %v", err)
 	}
@@ -89,7 +117,7 @@ func TestProjectSummaries_RepoMissing(t *testing.T) {
 	t.Parallel()
 	svc, _ := newFixtureService(t, noRepo())
 
-	payload, err := svc.ProjectSummaries(context.Background())
+	payload, err := svc.ProjectSummaries(context.Background(), fxListed())
 	if err != nil {
 		t.Fatalf("ProjectSummaries: %v", err)
 	}
@@ -121,7 +149,7 @@ func TestProjectSummaries_MergedBranchesSubtracted(t *testing.T) {
 	repo.BranchList = []string{fxBranch, fxMergedBranch} // merged ref still local
 	svc, _ := newFixtureService(t, repo)
 
-	payload, err := svc.ProjectSummaries(context.Background())
+	payload, err := svc.ProjectSummaries(context.Background(), fxListed())
 	if err != nil {
 		t.Fatalf("ProjectSummaries: %v", err)
 	}
@@ -140,7 +168,7 @@ func TestProjectSummaries_OrderedByName(t *testing.T) {
 	svc, s := newFixtureService(t, fxStubRepo())
 	seedSecondProject(t, s)
 
-	payload, err := svc.ProjectSummaries(context.Background())
+	payload, err := svc.ProjectSummaries(context.Background(), fxListed())
 	if err != nil {
 		t.Fatalf("ProjectSummaries: %v", err)
 	}
@@ -181,11 +209,11 @@ func TestProjectSummaries_Deterministic(t *testing.T) {
 	svc, s := newFixtureService(t, fxStubRepo())
 	seedSecondProject(t, s)
 
-	first, err := svc.ProjectSummaries(context.Background())
+	first, err := svc.ProjectSummaries(context.Background(), fxListed())
 	if err != nil {
 		t.Fatalf("ProjectSummaries #1: %v", err)
 	}
-	second, err := svc.ProjectSummaries(context.Background())
+	second, err := svc.ProjectSummaries(context.Background(), fxListed())
 	if err != nil {
 		t.Fatalf("ProjectSummaries #2: %v", err)
 	}
@@ -200,7 +228,7 @@ func TestProjectSummaries_EmptyStore(t *testing.T) {
 	t.Parallel()
 	svc := newEmptyService(t)
 
-	payload, err := svc.ProjectSummaries(context.Background())
+	payload, err := svc.ProjectSummaries(context.Background(), fxListed())
 	if err != nil {
 		t.Fatalf("ProjectSummaries: %v", err)
 	}
@@ -262,7 +290,7 @@ func TestProjectSummaries_DisplayNamePrefersRemote(t *testing.T) {
 	base := fxBase()
 	seedSessionForProjectWithRemote(t, s, fxSession5, fxProjectHash2, fxCwd2, "https://github.com/example-org/garden-app.git", base+8000, base+9000)
 
-	result, err := svc.ProjectSummaries(context.Background())
+	result, err := svc.ProjectSummaries(context.Background(), fxListed())
 	if err != nil {
 		t.Fatalf("ProjectSummaries: %v", err)
 	}

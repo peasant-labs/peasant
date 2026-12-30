@@ -65,8 +65,8 @@ const LIST_SEARCH: ReadonlyMap<BrowseView, string> = new Map<BrowseView, string>
  * hides the mistake. Read after mount, so the exported HTML and hydration
  * agree; nothing renders, and nothing is read, until the address is known.
  */
-// A project choice reads as the table does: its short name, with the folder
-// it stands for as a quieter line under it when the two differ.
+// A project choice reads as the table does: its short name, with the remote or
+// the folder it stands for as a quieter line under it when the two differ.
 function projectChoice(value: string, projectName: string, name: string): ChoiceItem {
   const maskedName = <span {...feedbackMaskProps(MaskCategory.TranscriptContent)}>{name}</span>;
   return {

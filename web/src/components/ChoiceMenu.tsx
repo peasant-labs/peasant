@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import './choiceMenu.css';
@@ -42,6 +42,7 @@ export interface ChoiceMenuProps {
   ariaLabel: string;
   groups: readonly ChoiceGroup[];
   actions?: readonly ChoiceAction[];
+  /** The side of its button the menu lines up with. One that starts there and has no room lines up with the end. */
   align?: 'start' | 'end';
   /** Runs each time the menu opens, before the rows show. */
   onOpen?: () => void;
@@ -60,6 +61,7 @@ export interface ChoiceMenuProps {
  */
 export function ChoiceMenu({ trigger, ariaLabel, groups, actions = [], align = 'start', onOpen, closeOnChoose = true, className }: ChoiceMenuProps) {
   const [open, setOpen] = useState(false);
+  const [side, setSide] = useState(align);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -75,6 +77,7 @@ export function ChoiceMenu({ trigger, ariaLabel, groups, actions = [], align = '
   };
   const show = (which: 'first' | 'last' | 'checked') => {
     onOpen?.();
+    setSide(align);
     setOpen(true);
     focusRow(which);
   };
@@ -82,6 +85,11 @@ export function ChoiceMenu({ trigger, ariaLabel, groups, actions = [], align = '
     setOpen(false);
     if (returnFocus) triggerRef.current?.focus();
   };
+
+  // Before the menu is painted: a window with no room to its right turns it inward.
+  useLayoutEffect(() => {
+    if (open && (popRef.current?.getBoundingClientRect().right ?? 0) > document.documentElement.clientWidth) setSide('end');
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -127,7 +135,7 @@ export function ChoiceMenu({ trigger, ariaLabel, groups, actions = [], align = '
       >
         {trigger}
       </button>
-      <div ref={popRef} id={menuId} className="menu-pop menu-float choice-menu-pop" data-align={align} hidden={!open}>
+      <div ref={popRef} id={menuId} className="menu-pop menu-float choice-menu-pop" data-align={side} hidden={!open}>
         <div role="menu" aria-label={ariaLabel} onKeyDown={onMenuKey}>
           {groups.map((group, index) => (
             <div key={group.id}>
