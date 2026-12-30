@@ -1,9 +1,9 @@
 'use client';
 
-import { lazy, Suspense, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
-import { Checkbox, Select, SelectionNodeKind, SelectionTree, Skeleton, Switch } from '@/lib/ft-ui';
-import PreviewSlot, { PreviewSlotContent } from '@/components/kickstart/PreviewSlot';
+import { Checkbox, Select, SelectionTree, Switch } from '@/lib/ft-ui';
+import { RowPreview } from '@/components/kickstart/RowPreview';
 import { feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import { describeRows, foldableIds, foldedAtFirst, harnessesOf, newestFirst, selectableIds, sessionRows, viewForest, type ForestNode } from '@/lib/setup/forest';
@@ -12,9 +12,6 @@ import { harnessMarkColors } from '@/lib/setup/harnessMarks';
 import { LastActive } from '@/lib/setup/lastActive';
 import { harnessName } from '@/lib/harnessName';
 import { useSlashFocus } from '@/lib/setup/useSetupKeys';
-
-// The transcript viewer is large; it loads the first time a session is previewed.
-const SessionPreview = lazy(() => import('@/components/kickstart/SessionPreview'));
 
 const ALL_HARNESSES_OPTION = '';
 
@@ -69,7 +66,7 @@ export function FirstSessionsList({
     const here = new Set(selectable);
     onSelectionChange(heldHere === selectable.length ? chosen.filter((id) => !here.has(id)) : [...chosen, ...selectable.filter((id) => !held.has(id))]);
   };
-  const previewRow = previewId === null ? null : nodes.find((node) => node.id === previewId && node.kind === SelectionNodeKind.Session.wire) ?? null;
+  const previewRow = previewId === null ? null : nodes.find((node) => node.id === previewId) ?? null;
 
   return (
     <>
@@ -150,9 +147,7 @@ export function FirstSessionsList({
             <button type="button" className="setup-preview-close" aria-label="close preview" onClick={() => setPreviewId(null)}>
               <X aria-hidden="true" />
             </button>
-            <Suspense fallback={<PreviewSlot content={PreviewSlotContent.State}><Skeleton label="reading the preview" avatar={false} lines={2} /></PreviewSlot>}>
-              <SessionPreview sessionId={sessionId} nodeId={previewRow.id} label={previewRow.label} scanGeneration={scanGeneration} />
-            </Suspense>
+            <RowPreview sessionId={sessionId} rowId={previewRow.id} rows={nodes} scanGeneration={scanGeneration} />
           </div>
         )}
       </div>
