@@ -32,7 +32,7 @@ import { PublishProvider } from '@/contexts/PublishContext';
 import { SessionDetailV2, SessionDetailTestId } from './SessionDetailV2';
 import { artifactIdentityCases } from '@/test/fixtures/localOwner';
 import { loadContextNavigationFixture } from '@/test/contextNavigationFixture';
-import { openFilters } from '@/test/transcriptPlaces';
+import { openFilters, pullRequestEvidence, showWhereRecorded } from '@/test/transcriptPlaces';
 
 const PROJECT_HASH = 'c'.repeat(64) as ProjectHash;
 const CONTEXT_NAVIGATION_PATH = 'src/components/session-detail/v2/testdata/context_navigation.yaml';
@@ -70,6 +70,17 @@ interface PositionedReaderCase {
   systemAt?: number;
   /** a turn with one tool call and no text */
   toolOnlyAt?: number;
+  /** how many recorded turns before the first row have no row of their own */
+  foldedBefore?: number;
+  /** the reader asks where the command at toolOnlyAt was recorded */
+  source?: {
+    /** the part that is read for it */
+    readsPart?: number;
+    /** that part fails first, and comes when the reader asks for it again */
+    partFails?: boolean;
+    /** the server can't name the place, and the page says this */
+    notice?: string;
+  };
   link?: {
     requestedPosition?: number;
     anchorPosition: number;
@@ -216,12 +227,12 @@ function makeSegmentRows(tc: PositionedReaderCase, segIdx: number, isHistory = f
     return {
       position: pos,
       recordedIndexState: TranscriptRecordedIndexState.Present,
-      recordedIndex: pos,
+      recordedIndex: pos + (tc.foldedBefore ?? 0),
       displayNumber: label,
       ...(isResume ? { resumeBoundary: EarlierHistoryState.UncertainMigrated } : {}),
       ...(isSubagent ? { subagentStubs: [{ subagentSessionId: 'agent-a1b2c3' }] } : {}),
       turn: {
-        index: pos,
+        index: pos + (tc.foldedBefore ?? 0),
         role,
         entryType: isCompaction ? EntryType.System : EntryType.Text,
         depth: 0,
@@ -270,7 +281,7 @@ function makeOutline(tc: PositionedReaderCase, representation = REPRESENTATION_V
       return {
         position: pos,
         recordedIndexState: TranscriptRecordedIndexState.Present,
-        recordedIndex: pos,
+        recordedIndex: pos + (tc.foldedBefore ?? 0),
         displayNumber: label,
         role,
         entryType: EntryType.Text,
@@ -359,14 +370,14 @@ function makeWindow(
     };
   }
   if (anchorParam !== null) {
-    const requested = Number(anchorParam);
+    const requested = Number(anchorParam) - (tc.foldedBefore ?? 0);
     const segIdx = Math.min(segCount - 1, Math.floor(requested / turnsPer));
     const firstPos = segIdx * turnsPer;
     const lastPos = firstPos + turnsPer - 1;
     return {
       context: makeContext(tc, totalTurns, segCount, representation),
       partition,
-      requestedAnchor: requested,
+      requestedAnchor: Number(anchorParam),
       requestedPosition: requested,
       anchorPosition: requested,
       anchorTurn: requested,
@@ -469,12 +480,25 @@ afterEach(() => {
   routerReplace.mockClear();
 });
 
+/** The pull request that the command at toolOnlyAt printed. */
+const recordedPullRequest = (tc: PositionedReaderCase) => ({
+  owner: 'storytold',
+  repo: 'photocraft',
+  number: 42,
+  url: 'https://github.com/storytold/photocraft/pull/42',
+  source: { turnIndex: tc.toolOnlyAt! + (tc.foldedBefore ?? 0), toolCallIndex: 0, toolCallId: `call-${tc.toolOnlyAt}` },
+});
+
 /** Answers the reads of a session opened at a link. A part waits for what `held` returns for it, which can be its answer. */
 function stubLinkedReads(tc: PositionedReaderCase, held: (part: number) => Promise<void> | Response | undefined) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const { pathname, searchParams } = new URL(String(input), 'http://localhost');
     if (pathname === LocalRoute.GetSessionTranscriptOutline.path({ id: tc.sessionId })) return Response.json(makeOutline(tc));
+    if (tc.source && pathname === LocalRoute.GetSessionPullRequests.path({ id: tc.sessionId })) {
+      return Response.json({ pullRequests: [], unverified_pull_requests: [recordedPullRequest(tc)] });
+    }
     if (pathname === LocalRoute.GetSessionTranscriptWindow.path({ id: tc.sessionId })) {
+      if (tc.source?.notice && searchParams.has('anchor')) return Response.json({ error: 'could not read' }, { status: 500 });
       return Response.json(makeWindow(tc, searchParams.get('anchor')));
     }
     if (pathname === LocalRoute.GetSessionTranscriptSegments.path({ id: tc.sessionId })) {
@@ -1155,7 +1179,7 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
     }
   });
 
-  it.each(fixture.cases.filter((c) => c.toolOnlyAt !== undefined))('$name', async (tc) => {
+  it.each(fixture.cases.filter((c) => c.link && c.toolOnlyAt !== undefined))('$name', async (tc) => {
     const link = tc.link!;
     const content = deferred();
     let linked = !link.hiddenCategory;
@@ -1192,6 +1216,54 @@ describe('SessionDetailV2 progressive positioned reader (positioned_reader.yaml)
       await act(async () => { await new Promise((settle) => setTimeout(settle, 50)); });
       expect(turnAtTop(view.container)).toBe(link.opensAt);
       if (!link.opensCall) expect(marked()).toEqual([link.opensAt]);
+    } finally {
+      restoreLayout();
+    }
+  });
+
+  it.each(fixture.cases.filter((c) => c.source !== undefined))('$name', async (tc) => {
+    const { readsPart, partFails, notice } = tc.source!;
+    const part = deferred();
+    const partsRead: number[] = [];
+    let fails = partFails === true;
+    stubLinkedReads(tc, (index) => {
+      partsRead.push(index);
+      if (index !== readsPart) return undefined;
+      return fails ? Response.json({ error: 'could not read' }, { status: 500 }) : part.promise;
+    });
+    const restoreLayout = mockLayout(TURN_HEIGHT);
+
+    try {
+      const view = mountSession(tc);
+      const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+      await waitFor(() => expect(view.container.textContent).toContain('segment 0 turn 0 content'));
+      await waitFor(pullRequestEvidence);
+      await settle();
+      showWhereRecorded();
+
+      if (notice) {
+        await waitFor(() => expect(screen.getByText(notice)).toBeInTheDocument());
+        expect(turnAtTop(view.container)).toBe(0);
+        return;
+      }
+      if (readsPart !== undefined) {
+        await waitFor(() => expect(partsRead).toContain(readsPart));
+        await settle();
+        // the reader stays where they are until the command is here
+        expect(turnAtTop(view.container)).toBe(0);
+        if (fails) {
+          const retry = view.container.querySelector<HTMLButtonElement>('[data-read-failure] button.txn-read-action');
+          fails = false;
+          fireEvent.click(retry!);
+        }
+        await act(async () => { part.resolve(); });
+      }
+      await waitFor(() => expect(view.container.textContent).toContain('all checks passed'), { timeout: 4000 });
+      const command = screen.getByRole('button', { name: /make check/ });
+      expect(command).toHaveAttribute('aria-expanded', 'true');
+      await waitFor(() => expect(command).toHaveFocus());
+      // only the part with the command is read for it
+      expect(new Set(partsRead)).toEqual(new Set(readsPart === undefined ? [0] : [0, readsPart]));
     } finally {
       restoreLayout();
     }
