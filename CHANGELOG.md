@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.48.1] - 2026-12-30
+
+- show only whole totals, and open project previews in setup (#1596)
+- warn about an unreadable Antigravity database instead of stopping (#1598)
+
 ## [0.48.0] - 2026-12-30
 
 - give projects one session count and one name, and keep home's menus on the page (#1588)
