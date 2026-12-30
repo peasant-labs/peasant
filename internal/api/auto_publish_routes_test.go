@@ -53,6 +53,9 @@ type autoPublishWorldOptions struct {
 	remote bool
 	// level is the configured redaction level; empty keeps the default.
 	level redact.RedactionLevel
+	// selectAll saves a selection that lists every session, over a store that
+	// reads what a harvest writes.
+	selectAll bool
 }
 
 func (w *autoPublishWorld) repository(name autopublishtest.RepositoryRole) string {
@@ -89,7 +92,13 @@ func newAutoPublishWorld(t *testing.T, options autoPublishWorldOptions) *autoPub
 		t.Fatal(err)
 	}
 	storetest.CopyGoldenTo(t, hs.dbPath())
-	db, err := store.Open(hs.dbPath())
+	var storeOptions []store.OpenOption
+	if options.selectAll {
+		if storeOptions, err = store.ManagedGenerationOptions(filepath.Join(dir, "managed")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := store.Open(hs.dbPath(), storeOptions...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +114,9 @@ func newAutoPublishWorld(t *testing.T, options autoPublishWorldOptions) *autoPub
 	cfg.Selection = config.SelectionConfig{Mode: config.SelectionModeSelected, Harnesses: map[string]config.SelectionHarnessConfig{
 		defaults.HarnessClaudeCode.String(): {Projects: []config.ProjectSelection{{GitRemote: "git@github.com:acme/tools.git"}}},
 	}}
+	if options.selectAll {
+		cfg.Selection = config.SelectionConfig{Mode: config.SelectionModeAll}
+	}
 	policy := sessionvisibility.New(cfg.Selection)
 	ctx, cancel := context.WithCancel(context.Background())
 	server := NewServer(hs.config(ServerConfig{Port: 0, Store: db, Config: cfg, Provider: NewStoreDataProvider(db, policy)}))

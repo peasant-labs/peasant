@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
@@ -21,14 +22,21 @@ const (
 	CWDNotRecovered    CWDProvenanceKind = "not_recovered"
 )
 
+// AllCWDProvenanceKinds is the closed set a session row can store.
+var AllCWDProvenanceKinds = []CWDProvenanceKind{CWDSourceExact, CWDSourceWorkspace, CWDSourceWorktree, CWDSourceAbsent, CWDNotRecovered}
+
+// NamesFolder reports whether the kind says which folder a session was recorded
+// in. It is an allow-list: every other kind, and one added later, names none.
+func (k CWDProvenanceKind) NamesFolder() bool {
+	return k == CWDSourceExact || k == CWDSourceWorktree
+}
+
 func NewCWDProvenanceKind(raw string) (CWDProvenanceKind, error) {
 	v := CWDProvenanceKind(raw)
-	switch v {
-	case CWDSourceExact, CWDSourceWorkspace, CWDSourceWorktree, CWDSourceAbsent, CWDNotRecovered:
-		return v, nil
-	default:
+	if !slices.Contains(AllCWDProvenanceKinds, v) {
 		return "", fmt.Errorf("ingest: unknown CWD provenance during metadata capture; publication cannot use unverified evidence; inspect the source with peasant ingest and retry")
 	}
+	return v, nil
 }
 
 // PublicationReadiness describes capture/index consistency, not wire validation.

@@ -64,6 +64,11 @@ type autoPublishPlan struct {
 	// startedBefore counts the sessions a hook's run leaves out because they
 	// started before automatic publishing did, or at an unknown time.
 	startedBefore int
+	// unknownFolder are the sessions a hook's run leaves out because the folder
+	// they were recorded in is not known: a hook sends what was recorded in a
+	// repository the developer chose, and nobody can say these were. A push run
+	// by hand sends them.
+	unknownFolder map[string]bool
 	// publicHeld records the sessions updateHold held because their
 	// transcript is public, so a plan names that reason as a value. Nil
 	// records nothing.
@@ -229,12 +234,20 @@ func planAutoPublish(ctx context.Context, cmd *cobra.Command, db *store.Store, c
 	}
 	git := &ingest.ExecGitResolver{}
 	repositories := map[repositoryKey]autopublish.Repository{}
+	ids := make([]string, len(candidates))
+	for i, row := range candidates {
+		ids[i] = row.SessionID
+	}
+	folders, err := db.SessionDirectories(ctx, ids)
+	if err != nil {
+		return autoPublishPlan{}, fmt.Errorf("village push: read where the sessions were recorded: %w; nothing was uploaded", err)
+	}
 	repositoryOf := func(row ingest.PushSessionRow) autopublish.Repository {
-		key := repositoryKey{path: row.ProjectPath, remote: row.GitRemote}
+		key := repositoryKey{path: folders[row.SessionID], remote: row.GitRemote}
 		if repo, ok := repositories[key]; ok {
 			return repo
 		}
-		repo := autopublish.SessionRepository(ctx, git, row.ProjectPath, row.GitRemote, remotes)
+		repo := autopublish.SessionRepository(ctx, git, key.path, key.remote, remotes)
 		repositories[key] = repo
 		return repo
 	}
@@ -243,10 +256,6 @@ func planAutoPublish(ctx context.Context, cmd *cobra.Command, db *store.Store, c
 		return autopublish.Decide(rules, repositoryOf(row)), true
 	}
 	if hook != nil {
-		ids := make([]string, len(candidates))
-		for i, row := range candidates {
-			ids[i] = row.SessionID
-		}
 		starts, err := db.SessionStarts(ctx, ids)
 		if err != nil {
 			return autoPublishPlan{}, fmt.Errorf("village push: read when the sessions started: %w; nothing was uploaded", err)
@@ -261,8 +270,12 @@ func planAutoPublish(ctx context.Context, cmd *cobra.Command, db *store.Store, c
 		}
 	}
 
-	plan := autoPublishPlan{pinned: map[string]bool{}, collectives: map[string][]schema.VillageUUID{}, held: map[string]string{}}
+	plan := autoPublishPlan{pinned: map[string]bool{}, collectives: map[string][]schema.VillageUUID{}, held: map[string]string{}, unknownFolder: map[string]bool{}}
 	for _, row := range candidates {
+		if hook != nil && folders[row.SessionID] == "" {
+			plan.unknownFolder[row.SessionID] = true
+			continue
+		}
 		decision, sends := decide(row)
 		outcome := decision.Outcome()
 		if !sends && (outcome == autopublish.NotYet || (outcome == autopublish.Unbound && !hook.RequireRule)) {
@@ -354,6 +367,9 @@ func reportAutoPublishPlan(w io.Writer, quiet bool, plan autoPublishPlan) {
 	}
 	if !quiet && plan.startedBefore > 0 {
 		fmt.Fprintf(w, "auto-publish: %d session(s) began before automatic publishing was turned on, or have no recorded start, and are not sent\n", plan.startedBefore)
+	}
+	if !quiet && len(plan.unknownFolder) > 0 {
+		fmt.Fprintf(w, "auto-publish: %d session(s) have no known folder, so they are not sent automatically; you can publish them by hand\n", len(plan.unknownFolder))
 	}
 	if !quiet && plan.unbound > 0 {
 		fmt.Fprintf(w, "auto-publish: %d other session(s) of this push are bound by no rule; because the push publishes bound sessions, they publish private and are shared with no one, and they keep that audience; push them apart with --repository to publish them as configured\n", plan.unbound)

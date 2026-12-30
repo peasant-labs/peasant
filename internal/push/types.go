@@ -69,6 +69,10 @@ type PipelineConfig struct {
 	// PinnedSessionIDs because they started before automatic publishing did, or
 	// at an unknown time. A run that sends nothing says so.
 	StartedBefore int
+	// UnknownFolder counts the sessions a hook's run leaves out of
+	// PinnedSessionIDs because the folder they were recorded in is not known.
+	// A run that sends nothing says so.
+	UnknownFolder int
 	// UpdateHold, when set, is asked before the content of a session this
 	// account published to the Village before is sent again, and only then: a
 	// session the Village already holds unchanged is skipped before it is

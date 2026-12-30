@@ -52,6 +52,22 @@ cases:
     want_readiness: ready
     want_bound: true
     want_capture_revision: 8
+  # An index write reads the stored copy. With the same metadata it decides nothing
+  # new about where the session was recorded, in either direction.
+  - name: activation_keeps_a_known_folder
+    provenance: source_worktree
+    activation_capture: source_absent
+    want_provenance: source_worktree
+    want_readiness: ready
+    want_bound: true
+    want_capture_revision: 7
+  - name: activation_keeps_an_unknown_folder
+    provenance: source_absent
+    activation_capture: source_worktree
+    want_provenance: source_absent
+    want_readiness: ready
+    want_bound: true
+    want_capture_revision: 7
   # A kind the pipeline cannot certify is not a capture: the activation still
   # installs the generation, and the stored provenance stays exactly as it was.
   - name: activation_unproven_capture_leaves_provenance

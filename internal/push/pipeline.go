@@ -815,6 +815,16 @@ func (p *Pipeline) scopedEmptyReason(all []ingest.PushSessionRow, allErr error, 
 			"--force re-pushes already-pushed sessions; it cannot widen a selection, and it cannot widen a repository scope.",
 			priorCandidateNote(baseCount))
 	}
+	if p.runCfg.UnknownFolder > 0 && p.runCfg.StartedBefore == 0 {
+		return clicontract.EmptyFiltersExcludedAll, p.renderEmpty(
+			joinSentences(
+				fmt.Sprintf(
+					"No new sessions to push for scope %s. %d session(s) here have no known folder, and automatic publishing leaves those out. To publish one of them, choose it with '%s'.",
+					scope.Summary(), p.runCfg.UnknownFolder, p.manualPushCommand("")),
+				stale),
+			"Scope: "+scope.Describe(),
+			priorCandidateNote(baseCount))
+	}
 	if p.runCfg.StartedBefore > 0 {
 		return clicontract.EmptyFiltersExcludedAll, p.renderEmpty(
 			joinSentences(

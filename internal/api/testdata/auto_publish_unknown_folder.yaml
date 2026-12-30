@@ -1,0 +1,7 @@
+# Claude Code sessions, with an active rule and hook. cwd says whether the transcript
+# names the repository as its folder. automatic is whether the app says a push sends the session, and ruleStatus
+# is the answer to turning automatic publishing on from it.
+requiredNames: [the-transcript-names-its-folder, the-transcript-names-no-folder]
+cases:
+  - {name: the-transcript-names-its-folder, id: 77778888-9999-4aaa-8bbb-ccccddddee01, cwd: true, automatic: true, ruleStatus: 200}
+  - {name: the-transcript-names-no-folder, id: 77778888-9999-4aaa-8bbb-ccccddddee02, cwd: false, automatic: false, ruleStatus: 400}

@@ -207,7 +207,8 @@ func (h *publishingHandler) localPublications(ctx context.Context, ids []string,
 // autoPublicationChecker answers, for a session recorded in dir that started
 // at startMs, whether the next run of an installed hook sends it: the same
 // decision the hook makes, for each hook git runs there. A session this
-// account published is one a hook keeps up to date.
+// account published is one a hook keeps up to date. An empty dir is a folder that
+// is not known, and a hook never sends such a session.
 func (h *publishingHandler) autoPublicationChecker(ctx context.Context) func(dir string, startMs int64, published bool) bool {
 	rules, rulesErr := autopublish.Load(autopublish.Path(defaults.ResolveConfigDirPathWith(h.configHome)))
 	remotes := slices.ContainsFunc(rules, func(rule autopublish.Rule) bool { return rule.Kind == schema.AutoPublishRuleRemote })

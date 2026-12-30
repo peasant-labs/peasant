@@ -1,0 +1,56 @@
+# Which folder automatic publishing reads for a stored session. provenance is how the
+# harness led to the session's folder, worktree the git worktree ingest captured, and
+# project the folder the session is filed under. known is the session's folder, or
+# empty when it is not known.
+# listed is the folder a hook can be offered for when known is empty: a session that
+# was not read again yet, or is known only by a name, keeps its repository in that list.
+# parent names the case whose session started this one: a subagent session whose own
+# folder is not known was recorded where its parent was.
+requiredNames:
+  - claude-code-names-its-folder
+  - claude-code-leads-to-its-worktree
+  - claude-code-names-no-folder
+  - codex-names-its-folder
+  - codex-in-the-same-folder-as-claude-code
+  - codex-names-no-folder
+  - opencode-names-its-folder
+  - opencode-names-no-folder
+  - cursor-workspace-is-a-folder
+  - cursor-workspace-is-only-a-name
+  - antigravity-workspace
+  - antigravity-names-no-folder
+  - strike-names-its-worktree
+  - strike-names-no-folder
+  - a-folder-that-is-not-absolute
+  - a-worktree-stored-without-a-named-folder
+  - a-workspace-stored-without-a-named-folder
+  - a-worktree-that-is-gone
+  - a-session-not-read-again-yet
+  - a-subagent-follows-its-parent
+  - a-subagent-of-a-subagent-follows-both
+  - a-subagent-keeps-its-own-folder
+  - a-subagent-of-a-session-with-no-known-folder
+cases:
+  - {name: claude-code-names-its-folder, harness: claude-code, provenance: source_exact, project: /work/tools, known: /work/tools}
+  - {name: claude-code-leads-to-its-worktree, harness: claude-code, provenance: source_worktree, worktree: /work/kiln-feature, project: /work/kiln, known: /work/kiln-feature}
+  - {name: claude-code-names-no-folder, harness: claude-code, provenance: source_absent, project: /data/claude/notes, known: ""}
+  - {name: codex-names-its-folder, harness: codex, provenance: source_exact, project: /work/press, known: /work/press}
+  - {name: codex-in-the-same-folder-as-claude-code, harness: codex, provenance: source_exact, project: /work/tools, known: /work/tools}
+  - {name: codex-names-no-folder, harness: codex, provenance: source_absent, project: /data/codex/one, known: ""}
+  - {name: opencode-names-its-folder, harness: opencode, provenance: source_exact, project: /work/dye, known: /work/dye}
+  - {name: opencode-names-no-folder, harness: opencode, provenance: source_absent, project: /data/opencode, known: ""}
+  - {name: cursor-workspace-is-a-folder, harness: cursor, provenance: source_worktree, project: /work/mill, known: /work/mill}
+  - {name: cursor-workspace-is-only-a-name, harness: cursor, provenance: source_workspace, project: /data/cursor/work-gone, known: "", listed: /data/cursor/work-gone}
+  - {name: antigravity-workspace, harness: antigravity-cli, provenance: source_worktree, worktree: /work/loom, project: /work/loom, known: /work/loom}
+  - {name: antigravity-names-no-folder, harness: antigravity-cli, provenance: source_absent, project: /data/antigravity, known: ""}
+  - {name: strike-names-its-worktree, harness: strike, provenance: source_worktree, worktree: /work/forge, project: /work/forge, known: /work/forge}
+  - {name: strike-names-no-folder, harness: strike, provenance: source_absent, worktree: /data/strike, project: /data/strike, known: ""}
+  - {name: a-folder-that-is-not-absolute, harness: strike, provenance: source_worktree, worktree: forge, project: forge, known: ""}
+  - {name: a-worktree-stored-without-a-named-folder, harness: claude-code, provenance: source_absent, worktree: /work/guess, project: /work/guess, known: ""}
+  - {name: a-worktree-that-is-gone, harness: strike, provenance: source_worktree, worktree: /work/removed, project: /work/removed, known: /work/removed}
+  - {name: a-session-not-read-again-yet, harness: claude-code, provenance: not_recovered, project: /work/early, known: "", listed: /work/early}
+  - {name: a-subagent-follows-its-parent, parent: claude-code-names-its-folder, harness: claude-code, provenance: source_absent, project: /data/claude/one, known: /work/tools}
+  - {name: a-subagent-of-a-subagent-follows-both, parent: a-subagent-follows-its-parent, harness: claude-code, provenance: source_absent, project: /data/claude/two, known: /work/tools}
+  - {name: a-subagent-keeps-its-own-folder, parent: codex-names-no-folder, harness: codex, provenance: source_exact, project: /work/own, known: /work/own}
+  - {name: a-subagent-of-a-session-with-no-known-folder, parent: codex-names-no-folder, harness: codex, provenance: source_absent, project: /data/codex/two, known: ""}
+  - {name: a-workspace-stored-without-a-named-folder, harness: antigravity-cli, provenance: source_workspace, worktree: /work/reed, project: /work/reed, known: "", listed: /work/reed}

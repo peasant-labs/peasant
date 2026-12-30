@@ -38,6 +38,7 @@ type generationProvenanceCase struct {
 	CorruptCaptureHash       bool   `yaml:"corrupt_capture_hash"`
 	ActivationCapture        string `yaml:"activation_capture"`
 	ActivationForeignProject bool   `yaml:"activation_foreign_project"`
+	WantProvenance           string `yaml:"want_provenance"`
 	WantReadiness            string `yaml:"want_readiness"`
 	WantCaptureRevision      int64  `yaml:"want_capture_revision"`
 	WantBound                bool   `yaml:"want_bound"`
@@ -172,8 +173,8 @@ func provenanceCaptureMetadata(fixture generationProvenanceFixture, sid schema.S
 }
 
 // seedProvenanceCapture writes the captured publication metadata row and the
-// two revision columns the binding predicate compares against it, recording
-// provenance as the captured metadata's source evidence. corrupt replaces the
+// session columns a capture of that kind stores beside it, recording provenance as
+// the captured metadata's source evidence. corrupt replaces the
 // row's integrity digest with a foreign one so the captured snapshot can no
 // longer certify readiness.
 func seedProvenanceCapture(t *testing.T, s *Store, fixture generationProvenanceFixture, sid schema.SessionID, provenance string, corrupt bool) schema.UnifiedMetadata {
@@ -192,8 +193,8 @@ func seedProvenanceCapture(t *testing.T, s *Store, fixture generationProvenanceF
 	if corrupt {
 		runProvenanceSQL(t, s, `UPDATE session_publication_metadata SET metadata_hash = ? WHERE session_id = ?`, strings.Repeat("f", 64), string(sid))
 	}
-	runProvenanceSQL(t, s, `UPDATE sessions SET publication_capture_revision = ?, indexed_publication_capture_revision = ?, cwd_provenance_kind = ? WHERE session_id = ?`,
-		generationProvenanceCaptureRevision, generationProvenanceCaptureRevision, provenance, string(sid))
+	runProvenanceSQL(t, s, `UPDATE sessions SET publication_capture_revision = ?, indexed_publication_capture_revision = ?, session_cwd = ?, cwd_provenance_kind = ? WHERE session_id = ?`,
+		generationProvenanceCaptureRevision, generationProvenanceCaptureRevision, meta.CWD, provenance, string(sid))
 	return meta
 }
 
@@ -276,6 +277,9 @@ func TestGenerationActivationPreservesPublicationCapture(t *testing.T) {
 			wantProvenance := tc.Provenance
 			if tc.ActivationCapture != "" && !tc.WantRefused && tc.ActivationCapture != string(ingest.CWDNotRecovered) {
 				wantProvenance = tc.ActivationCapture
+			}
+			if tc.WantProvenance != "" {
+				wantProvenance = tc.WantProvenance
 			}
 			if got := readProvenanceScalar(t, s, `SELECT cwd_provenance_kind FROM sessions WHERE session_id = '`+string(sid)+`'`); got != wantProvenance {
 				t.Fatalf("activation changed the recorded provenance kind %s -> %q, want %q", tc.Provenance, got, wantProvenance)

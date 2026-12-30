@@ -562,6 +562,9 @@ func explainOne(id string, in planInputs, rows map[string]ingest.PushSessionRow,
 		entry.Verdict, entry.Reason = PlanExcluded, ReasonHarnessMismatch
 	case pinnedOut && in.autoPublish.held[id] != "":
 		entry.Verdict, entry.Detail = PlanHeld, in.autoPublish.held[id]
+	case pinnedOut && in.autoPublish.unknownFolder[id]:
+		entry.Verdict = PlanExcluded
+		entry.Detail = "the folder it was recorded in is not known, so it is not sent automatically; you can publish it by hand"
 	case pinnedOut:
 		// A rule-required run sends only sessions a rule binds.
 		entry.Verdict = PlanExcluded
