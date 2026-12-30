@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import YAML from 'yaml';
 import pushStepCases from '@/lib/share/testdata/push_step.yaml?raw';
 import { LocalRoute } from '@peasant-labs/schema/local-api';
+import { PublishProvider } from '@/contexts/PublishContext';
 import { PushStep, PushStepLabels } from '@/components/share/PushStep';
 import type { ShareFooterActions } from '@/components/share/footer-actions';
 import { SLOW_AFTER_MS } from '@/lib/share/checkingStage';
@@ -120,7 +121,7 @@ function mount(options: { statuses?: ShareStatus[]; collectives?: () => Response
       <footer>{actions && <button type="button" disabled={actions.primary.disabled} onClick={actions.primary.onClick}>{actions.primary.label}</button>}</footer>
     </>;
   }
-  render(<Harness />);
+  render(<Harness />, { wrapper: PublishProvider });
   return fetchMock;
 }
 

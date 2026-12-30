@@ -1048,6 +1048,7 @@ const RENDERERS: Record<string, MountRenderer> = {
         selectedIds={new Set(['push-sess-1'])}
         onFooterActionsChange={() => {}}
       />,
+      { wrapper: PublishProvider },
     );
     return screen.getByText(c.expectedText);
   },
@@ -1075,6 +1076,7 @@ const RENDERERS: Record<string, MountRenderer> = {
         selectedIds={new Set(['push-sess-1'])}
         onFooterActionsChange={() => {}}
       />,
+      { wrapper: PublishProvider },
     );
     return screen.findByText(c.expectedText);
   },

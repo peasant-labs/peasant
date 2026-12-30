@@ -22,7 +22,7 @@ import { SETUP_COPY } from '@/lib/setup/copy';
 import type { SetShareFooterActions } from '@/components/share/footer-actions';
 import { useReaders, type ReadersRead } from '@/components/share/useReaders';
 import { useWizardCollectives } from '@/components/share/useWizardCollectives';
-import { usePublishJobs } from '@/contexts/PublishJobsContext';
+import { usePublishState } from '@/contexts/PublishContext';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
 import { MaskCategory } from '@/lib/feedback/types';
 import ErrorCard from '@/components/ErrorCard';
@@ -69,7 +69,7 @@ const plural = (count: number, one: string) => `${count.toLocaleString('en-US')}
 function usePush(sessions: ShareSession[], redactionLevel: SelectableRedactionLevel) {
   const [push, setPush] = useState<Push>({ phase: 'idle' });
   const running = useRef(false);
-  const { watch } = usePublishJobs();
+  const { follow } = usePublishState();
 
   // A new selection is a new push.
   useEffect(() => { setPush({ phase: 'idle' }); }, [sessions]);
@@ -80,7 +80,7 @@ function usePush(sessions: ShareSession[], redactionLevel: SelectableRedactionLe
     setPush((previous) => ({ phase: 'pushing', startedAt: Date.now(), before: lastAnswer(previous) }));
     try {
       const push = runPush(sessions.map((session) => session.id), redactionLevel, { add, remove: [] });
-      watch(sessions, push);
+      follow(sessions, push);
       const response = await push;
       setPush({ phase: 'done', response });
     } catch (error: unknown) {
@@ -93,7 +93,7 @@ function usePush(sessions: ShareSession[], redactionLevel: SelectableRedactionLe
     } finally {
       running.current = false;
     }
-  }, [sessions, redactionLevel, watch]);
+  }, [sessions, redactionLevel, follow]);
 
   return { push, start };
 }

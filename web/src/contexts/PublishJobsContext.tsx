@@ -68,10 +68,16 @@ export interface PublishJobs {
   watch: (sessions: readonly WatchedSession[], push: Promise<SyncPushResponse>) => void;
   /** Read the list until the returned function is called. */
   follow: () => () => void;
+  /**
+   * Be told of publishes that ended and that no page of this tab sent, all that
+   * ended by one read of the list together. A push given to `watch` is not told:
+   * its sender knows its end. Returns how to stop.
+   */
+  onEndedElsewhere: (listener: (sessionIds: readonly string[]) => void) => () => void;
 }
 
 /** Outside the provider nothing is listed. A publish runs the same without its list. */
-const NOTHING_LISTED: PublishJobs = Object.freeze({ jobs: [], running: new Map(), cancel: async () => undefined, wasCancelled: () => false, dismiss: () => {}, watch: () => {}, follow: () => () => {} });
+const NOTHING_LISTED: PublishJobs = Object.freeze({ jobs: [], running: new Map(), cancel: async () => undefined, wasCancelled: () => false, dismiss: () => {}, watch: () => {}, follow: () => () => {}, onEndedElsewhere: () => () => {} });
 
 const PublishJobsContext = createContext<PublishJobs>(NOTHING_LISTED);
 
@@ -124,6 +130,7 @@ function usePublishJobsStore(): PublishJobs {
   const reading = useRef(false);
   const live = useRef(false);
   const settling = useRef(new WeakSet<SyncJob>());
+  const listeners = useRef(new Set<(sessionIds: readonly string[]) => void>());
 
   const change = useCallback((next: (previous: ReadonlyMap<string, Tracked>) => ReadonlyMap<string, Tracked>) => {
     if (!live.current) return;
@@ -180,7 +187,10 @@ function usePublishJobsStore(): PublishJobs {
           // The short id stands in for a title that could not be read.
           .catch(() => {});
       }
-      for (const [id, entry] of latest.current) if (!entry.ended && !now.has(id)) void settle(id, entry);
+      const over = [...latest.current].filter(([id, entry]) => !entry.ended && !now.has(id) && !settling.current.has(entry.job));
+      const elsewhere = over.map(([id]) => id).filter((id) => !answers.current.has(id));
+      for (const [id, entry] of over) void settle(id, entry);
+      if (elsewhere.length > 0) for (const listener of listeners.current) listener(elsewhere);
     } catch {
       // No answer says nothing about how a publish ended, so the list stays as it is.
       wait = JOBS_RETRY_MS;
@@ -231,6 +241,11 @@ function usePublishJobsStore(): PublishJobs {
       void read();
     };
   }, [read]);
+
+  const onEndedElsewhere = useCallback((listener: (sessionIds: readonly string[]) => void) => {
+    listeners.current.add(listener);
+    return () => { listeners.current.delete(listener); };
+  }, []);
 
   const cancel = useCallback(async (id: string) => {
     const tell = (pressed: boolean) => {
@@ -293,7 +308,7 @@ function usePublishJobsStore(): PublishJobs {
     ...(entry.refused && !entry.ended ? { line: `it was not cancelled. ${entry.refused}` } : {}),
   })), [tracked]);
 
-  return useMemo(() => ({ jobs, running, cancel, wasCancelled, dismiss, watch, follow }), [jobs, running, cancel, wasCancelled, dismiss, watch, follow]);
+  return useMemo(() => ({ jobs, running, cancel, wasCancelled, dismiss, watch, follow, onEndedElsewhere }), [jobs, running, cancel, wasCancelled, dismiss, watch, follow, onEndedElsewhere]);
 }
 
 /** Mounted once in the app shell, above every page. */

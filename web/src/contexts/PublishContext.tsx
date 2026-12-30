@@ -1,9 +1,9 @@
 'use client';
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SyncPushRequest, SyncPushResponse } from '@peasant-labs/schema';
 import type { RedactionCache, RedactionCacheUpdate } from '@/lib/share/redactionScan';
-import { usePublishJobs } from '@/contexts/PublishJobsContext';
+import { usePublishJobs, type WatchedSession } from '@/contexts/PublishJobsContext';
 import { publishSessions } from '@/lib/share/publishing';
 
 /**
@@ -18,8 +18,12 @@ import { publishSessions } from '@/lib/share/publishing';
  *
  * A publish is one request; it keeps running when its page unmounts. The
  * in-flight mark lives here so a transcript that is left and reopened while it
- * runs still says it is publishing and offers no second publish, and the
- * settled count tells the page to read the publication state again.
+ * runs still says it is publishing and offers no second publish.
+ *
+ * The settled count tells a page or a list to read the publication state again.
+ * It counts every publish the app follows, and only here: one of a session's own
+ * page (`publish`), one sent by another page of this tab (`follow`), and one that
+ * another tab sent.
  */
 export interface PublishState {
   redactionCache: RedactionCache;
@@ -32,6 +36,8 @@ export interface PublishState {
   settled: ReadonlyMap<string, number>;
   /** Publish one session. The promise settles with the server's answer. A cancelled publish skips `afterPublish`. `title` is the stored one, for the list of running publishes. */
   publish: (sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>, title?: string) => Promise<SyncPushResponse>;
+  /** Follow a push another page sends: it is listed while it runs, and its sessions settle together when it is done. */
+  follow: (sessions: readonly WatchedSession[], push: Promise<SyncPushResponse>) => void;
 }
 
 /**
@@ -66,7 +72,20 @@ function usePublishStateStore(): PublishState {
   const [settled, setSettled] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
   const running = useRef(new Map<string, Promise<SyncPushResponse>>());
-  const { watch, wasCancelled } = usePublishJobs();
+  const { watch, wasCancelled, onEndedElsewhere } = usePublishJobs();
+
+  /** One change for all of them, so one publish leads to one read. */
+  const settle = useCallback((sessionIds: readonly string[]) => setSettled((prev) => {
+    const next = new Map(prev);
+    for (const id of sessionIds) next.set(id, (prev.get(id) ?? 0) + 1);
+    return next;
+  }), []);
+  useEffect(() => onEndedElsewhere(settle), [onEndedElsewhere, settle]);
+  const follow = useCallback((sessions: readonly WatchedSession[], push: Promise<SyncPushResponse>) => {
+    watch(sessions, push);
+    const done = () => settle(sessions.map(({ id }) => id));
+    void push.then(done, done);
+  }, [settle, watch]);
 
   const publish = useCallback((sessionId: string, body: SyncPushRequest, collectives: number, afterPublish?: (response: SyncPushResponse) => Promise<void>, title?: string) => {
     const existing = running.current.get(sessionId);
@@ -89,15 +108,15 @@ function usePublishStateStore(): PublishState {
         next.delete(sessionId);
         return next;
       });
-      setSettled((prev) => new Map(prev).set(sessionId, (prev.get(sessionId) ?? 0) + 1));
+      settle([sessionId]);
     });
     running.current.set(sessionId, run);
     return run;
-  }, [wasCancelled, watch]);
+  }, [settle, wasCancelled, watch]);
 
   return useMemo(
-    () => ({ redactionCache, updateRedactionCache: setRedactionCache, publishing, answered, settled, publish }),
-    [redactionCache, publishing, answered, settled, publish],
+    () => ({ redactionCache, updateRedactionCache: setRedactionCache, publishing, answered, settled, publish, follow }),
+    [redactionCache, publishing, answered, settled, publish, follow],
   );
 }
 
