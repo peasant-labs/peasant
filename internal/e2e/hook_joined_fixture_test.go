@@ -86,10 +86,15 @@ type hookJoinedEvidenceCase struct {
 	SecondSubagentSessionID string `yaml:"second_subagent_session_id,omitempty"`
 	// EarlierRootSessionID and EarlierSubagentSessionID are the identifiers of
 	// the copy the configured repository recorded before its hook was installed.
-	EarlierRootSessionID     string             `yaml:"earlier_root_session_id,omitempty"`
-	EarlierSubagentSessionID string             `yaml:"earlier_subagent_session_id,omitempty"`
-	Visibility               schema.Visibility  `yaml:"visibility,omitempty"`
-	IdentityBasis            push.IdentityBasis `yaml:"identity_basis,omitempty"`
+	EarlierRootSessionID     string `yaml:"earlier_root_session_id,omitempty"`
+	EarlierSubagentSessionID string `yaml:"earlier_subagent_session_id,omitempty"`
+	// LaterRootSessionID and LaterSubagentSessionID are the identifiers of the
+	// copy the configured repository records while Village is unavailable. The
+	// unavailable run needs work to send, or it would prove nothing.
+	LaterRootSessionID     string             `yaml:"later_root_session_id,omitempty"`
+	LaterSubagentSessionID string             `yaml:"later_subagent_session_id,omitempty"`
+	Visibility             schema.Visibility  `yaml:"visibility,omitempty"`
+	IdentityBasis          push.IdentityBasis `yaml:"identity_basis,omitempty"`
 	// InstallDisclosureContains is every sentence the install consent surface
 	// owes. Install is the last point before automated publishing begins, so a
 	// setting the user asked for and will not get has to be stated there, not
@@ -130,6 +135,8 @@ func (c hookJoinedEvidenceCase) publishingFields() []hookJoinedEvidenceField {
 		{"second_subagent_session_id", c.SecondSubagentSessionID},
 		{"earlier_root_session_id", c.EarlierRootSessionID},
 		{"earlier_subagent_session_id", c.EarlierSubagentSessionID},
+		{"later_root_session_id", c.LaterRootSessionID},
+		{"later_subagent_session_id", c.LaterSubagentSessionID},
 		{"success_result", c.SuccessResult},
 		{"visibility", c.Visibility.String()},
 		{"identity_basis", string(c.IdentityBasis)},

@@ -76,8 +76,9 @@ func TestPostCommitHookPublishesConfiguredRepositoryToRealVillage(t *testing.T) 
 	})
 	runPeasantInSandbox(t, peasantBin, sandbox, "ingest", "--include-active")
 
+	localStore := filepath.Join(sandbox.dataHome, string(defaults.AppName), "peasant.db")
 	seeded := want.ExpectedTranscripts + want.ExcludedTranscripts
-	if got := len(readSessionIDs(t, filepath.Join(sandbox.dataHome, string(defaults.AppName), "peasant.db"))); got != seeded {
+	if got := len(readSessionIDs(t, localStore)); got != seeded {
 		t.Fatalf("seeded sessions = %d, want %d", got, seeded)
 	}
 	status := runPeasantInSandbox(t, peasantBin, sandbox, "village", "push", "--dry-run", "--repository", configuredRepository)
@@ -124,12 +125,22 @@ func TestPostCommitHookPublishesConfiguredRepositoryToRealVillage(t *testing.T) 
 			t.Errorf("session %s started before the hook was installed and was published", row.LocalID)
 		}
 	}
+	assertIndexed(t, localStore, want.EarlierRootSessionID, want.EarlierSubagentSessionID)
 	assertLocalPublicationReceiptsMatchVillage(t, sandbox, stack.villageURL, ownerID, rows)
 	// Nothing is asserted about the redaction of published CONTENT. That is a
 	// deliberate decision, not a gap; see the corpus.
 	villageTranscriptByLocalID(t, rows, FixtureRootSessionID)
 
 	stack.village.stop()
+	reseedClaudeFixture(t, claudeReseed{
+		Destination:              configuredSource,
+		RecordedWorkingDirectory: configuredRepository,
+		RootSessionID:            want.LaterRootSessionID,
+		SubagentSessionID:        want.LaterSubagentSessionID,
+		StartedAt:                time.Now(),
+	})
+	runPeasantInSandbox(t, peasantBin, sandbox, "ingest", "--include-active")
+	assertIndexed(t, localStore, want.LaterRootSessionID, want.LaterSubagentSessionID)
 	beforeHead := strings.TrimSpace(runGit(t, sandbox.environment, configuredRepository, "rev-parse", "HEAD"))
 	failureOut, failureErr := gitCommand(sandbox.environment, configuredRepository, "commit", "--allow-empty", "-m", "village unavailable")
 	if failureErr != nil {
@@ -142,6 +153,17 @@ func TestPostCommitHookPublishesConfiguredRepositoryToRealVillage(t *testing.T) 
 	assertDisclosed(t, "unavailable-Village warning", want.WarningContains, failureOut)
 	t.Logf("joined hook evidence: published=%d excluded=%d visibility=%s redaction=%s basis=%s",
 		len(rows), want.ExcludedTranscripts, want.Visibility, want.RedactionLevel, want.IdentityBasis)
+}
+
+// assertIndexed requires each session to be in the local store.
+func assertIndexed(t *testing.T, dbPath string, ids ...string) {
+	t.Helper()
+	indexed := readSessionIDs(t, dbPath)
+	for _, id := range ids {
+		if !containsValue(indexed, id) {
+			t.Errorf("session %s is not in the local store: %v", id, indexed)
+		}
+	}
 }
 
 func assertLocalPublicationReceiptsMatchVillage(t *testing.T, sandbox disposableSandbox, origin, ownerID string, rows []villageTranscript) {

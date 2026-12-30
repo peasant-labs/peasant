@@ -60,6 +60,10 @@ cases:
     # The hook sends the sessions started after it, so these stay unpublished.
     earlier_root_session_id: 3f0c6a52-8d1e-5b47-9a36-c1e27d80f4b9
     earlier_subagent_session_id: agent-c275382
+    # A copy recorded in the configured repository while peasant online is down.
+    # It is what the hook then tries to send.
+    later_root_session_id: 9a1b7e34-2f60-5c8d-b1e5-740d6c93a2f8
+    later_subagent_session_id: agent-d386493
     # Configured values the real hook run must apply. Public is verified from
     # Village's persisted row rather than from request intent or response text.
     redaction_level: standard
@@ -78,6 +82,9 @@ cases:
       - "downgraded safely to private visibility"
       - "set push.visibility to private"
     warning_contains:
+      # A run with nothing to send says "No new sessions to push" instead, so this
+      # line shows that the hook had the later copy to send.
+      - "pushed 0 session(s), 0 error(s)"
       - "peasant: peasant online upload did not complete"
       - "retry by hand with this exact bound command"
     success_result: "pushed 2 session(s), 0 error(s)"
