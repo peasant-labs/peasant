@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	regexp "github.com/wasilibs/go-re2"
 	"gopkg.in/yaml.v3"
 
 	"github.com/peasant-labs/peasant/internal/auth"
