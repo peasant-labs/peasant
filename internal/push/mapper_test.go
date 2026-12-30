@@ -171,6 +171,334 @@ func TestMapMetadata_PublishesDurableAssociations(t *testing.T) {
 	}
 }
 
+// TestMapMetadata_PublishesGitCommits verifies recorded commits reach the
+// publish wire with every field, including the per-commit repository that
+// names the nested repository a polyrepo root session committed to.
+func TestMapMetadata_PublishesGitCommits(t *testing.T) {
+	t.Parallel()
+	expected := []ingest.CommitInfo{
+		{
+			Hash:        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			Message:     "feat: work in the session repository",
+			AuthorName:  "Test Author",
+			AuthorEmail: "author@example.com",
+			CommitTime:  1740312100000,
+			AuthorTime:  1740312050000,
+		},
+		{
+			Hash:        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			Message:     "fix: work in a nested repository",
+			AuthorName:  "Test Author",
+			AuthorEmail: "author@example.com",
+			CommitTime:  1740312200000,
+			AuthorTime:  1740312150000,
+			Repository:  "git@github.com:peasant-labs/peasant.git",
+		},
+	}
+	meta := fixtureMetadata()
+	meta.Git.Commits = append([]ingest.CommitInfo(nil), expected...)
+
+	payload, err := push.MapMetadata(mapOpts(meta, nil, nil))
+	if err != nil {
+		t.Fatalf("MapMetadata: %v", err)
+	}
+	var request schema.PublishRequest
+	if err := json.Unmarshal(payload, &request); err != nil {
+		t.Fatalf("unmarshal publish request: %v", err)
+	}
+	if len(request.Git.Commits) != len(expected) {
+		t.Fatalf("published commits = %d, want %d", len(request.Git.Commits), len(expected))
+	}
+	for i, want := range expected {
+		if got := request.Git.Commits[i]; got != want {
+			t.Errorf("published commit[%d] = %+v, want %+v", i, got, want)
+		}
+	}
+	if got := request.Git.Commits[1].Repository; got != "git@github.com:peasant-labs/peasant.git" {
+		t.Errorf("published commit repository = %q, want the nested repository remote", got)
+	}
+}
+
+// TestMapMetadata_OmitsGitCommitsWhenNoneRecorded pins the no-commit wire shape:
+// the git object carries no commits key when the session recorded none.
+func TestMapMetadata_OmitsGitCommitsWhenNoneRecorded(t *testing.T) {
+	t.Parallel()
+	payload, err := push.MapMetadata(mapOpts(fixtureMetadata(), nil, nil))
+	if err != nil {
+		t.Fatalf("MapMetadata: %v", err)
+	}
+	var wire struct {
+		Git struct {
+			Commits json.RawMessage `json:"commits"`
+		} `json:"git"`
+	}
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		t.Fatalf("unmarshal publish request: %v", err)
+	}
+	if len(wire.Git.Commits) != 0 {
+		t.Errorf("git.commits should be absent when the session recorded no commits; got %s", wire.Git.Commits)
+	}
+}
+
+// TestMapMetadata_WithholdsCommitRepositoryWhenGitRemoteHidden holds the
+// gitRemote field-visibility contract: the per-commit repository is a git
+// remote, so it is withheld when the remote field is turned off while the
+// remaining commit evidence is still published.
+func TestMapMetadata_WithholdsCommitRepositoryWhenGitRemoteHidden(t *testing.T) {
+	t.Parallel()
+	redactor, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
+	if err != nil {
+		t.Fatalf("NewRedactor: %v", err)
+	}
+	meta := fixtureMetadata()
+	meta.Git.Commits = []ingest.CommitInfo{{
+		Hash:        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		Message:     "fix: contact author@example.com",
+		AuthorName:  "Test Author",
+		AuthorEmail: "author@example.com",
+		CommitTime:  1740312200000,
+		AuthorTime:  1740312150000,
+		Repository:  "ssh://git@gitlab.com/peasant-labs/peasant.git",
+	}}
+	opts := mapOpts(meta, nil, nil)
+	opts.Fields = config.PushFieldVisibility{GitRemote: testutil.BoolPtr(false)}.Resolve()
+	opts.Redactor = redactor
+	source := meta.Git.Commits[0]
+
+	payload, err := push.MapMetadata(opts)
+	if err != nil {
+		t.Fatalf("MapMetadata: %v", err)
+	}
+	var request schema.PublishRequest
+	if err := json.Unmarshal(payload, &request); err != nil {
+		t.Fatalf("unmarshal publish request: %v", err)
+	}
+	if len(request.Git.Commits) != 1 {
+		t.Fatalf("published commits = %d, want 1", len(request.Git.Commits))
+	}
+	want := meta.Git.Commits[0]
+	want.Repository = ""
+	want.Message = "fix: contact <EMAIL>"
+	want.AuthorEmail = "<EMAIL>"
+	if got := request.Git.Commits[0]; got != want {
+		t.Errorf("published commit = %+v, want every commit field kept (redacted) and repository withheld: %+v", got, want)
+	}
+	if got := meta.Git.Commits[0]; got != source {
+		t.Errorf("source commit = %+v, want it unchanged by mapping: %+v", got, source)
+	}
+	if strings.Contains(string(payload), "peasant-labs/peasant.git") {
+		t.Error("raw publish request leaked the hidden commit repository")
+	}
+	var wire struct {
+		Git struct {
+			Commits []struct {
+				Hash       string  `json:"hash"`
+				Repository *string `json:"repository"`
+			} `json:"commits"`
+		} `json:"git"`
+	}
+	if err := json.Unmarshal(payload, &wire); err != nil {
+		t.Fatalf("unmarshal raw publish request: %v", err)
+	}
+	if len(wire.Git.Commits) != 1 {
+		t.Fatalf("raw git.commits entries = %d, want 1", len(wire.Git.Commits))
+	}
+	if wire.Git.Commits[0].Repository != nil {
+		t.Error("raw git.commits entry should omit repository when gitRemote is hidden")
+	}
+	if wire.Git.Commits[0].Hash != "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" {
+		t.Errorf("raw git.commits entry hash = %q, want the commit evidence kept", wire.Git.Commits[0].Hash)
+	}
+}
+
+// TestMapMetadata_GitCommitsSurviveWholeDocumentRedaction verifies the
+// assembled-document redaction keeps a commit's repository URL and hash while
+// redacting sensitive free-text commit fields.
+func TestMapMetadata_GitCommitsSurviveWholeDocumentRedaction(t *testing.T) {
+	t.Parallel()
+	redactor, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
+	if err != nil {
+		t.Fatalf("NewRedactor: %v", err)
+	}
+	const secret = "sk-ant-api03-EXAMPLEKEY0000000000000"
+	repositories := []string{
+		"git@github.com:peasant-labs/peasant.git",
+		"ssh://git@gitlab.com/peasant-labs/schema.git",
+		"git@gitlab.company.com:peasant-labs/village.git",
+	}
+	meta := fixtureMetadata()
+	for i, repository := range repositories {
+		meta.Git.Commits = append(meta.Git.Commits, ingest.CommitInfo{
+			Hash:        strings.Repeat(string(rune('a'+i)), 40),
+			Message:     "fix: contact author@example.com with " + secret,
+			AuthorName:  "Test author@example.com",
+			AuthorEmail: "author@example.com",
+			CommitTime:  1740312200000,
+			AuthorTime:  1740312150000,
+			Repository:  repository,
+		})
+	}
+	opts := mapOpts(meta, nil, nil)
+	opts.Redactor = redactor
+
+	payload, err := push.MapMetadata(opts)
+	if err != nil {
+		t.Fatalf("MapMetadata: %v", err)
+	}
+	var request schema.PublishRequest
+	if err := json.Unmarshal(payload, &request); err != nil {
+		t.Fatalf("unmarshal publish request: %v", err)
+	}
+	if len(request.Git.Commits) != len(repositories) {
+		t.Fatalf("published commits = %d, want %d", len(request.Git.Commits), len(repositories))
+	}
+	for i, repository := range repositories {
+		commit := request.Git.Commits[i]
+		if commit.Hash != strings.Repeat(string(rune('a'+i)), 40) {
+			t.Errorf("published commit[%d] hash = %q, want it preserved", i, commit.Hash)
+		}
+		if commit.Repository != repository {
+			t.Errorf("published commit[%d] repository = %q, want canonical repository %q", i, commit.Repository, repository)
+		}
+		if commit.AuthorEmail != "<EMAIL>" {
+			t.Errorf("published commit[%d] author email = %q, want it redacted to <EMAIL>", i, commit.AuthorEmail)
+		}
+		if !strings.Contains(commit.Message, "fix: contact") || !strings.Contains(commit.Message, "<EMAIL>") || strings.Contains(commit.Message, secret) || strings.Contains(commit.Message, "author@example.com") {
+			t.Errorf("published commit[%d] message = %q, want context kept with secret and email redacted", i, commit.Message)
+		}
+		if commit.AuthorName != "Test <EMAIL>" {
+			t.Errorf("published commit[%d] author name = %q, want its email redacted", i, commit.AuthorName)
+		}
+	}
+}
+
+// TestMapMetadata_RedactsCredentialedCommitRepository verifies the repository
+// restore only repairs the credential-free git@ email false positive: embedded
+// credentials stay redacted, so the restore cannot bypass whole-document
+// redaction.
+func TestMapMetadata_RedactsCredentialedCommitRepository(t *testing.T) {
+	t.Parallel()
+	redactor, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
+	if err != nil {
+		t.Fatalf("NewRedactor: %v", err)
+	}
+	const token = "ghs_SECRETTOKEN0000000000000000000000"
+	credentialed := "https://x-access-token:" + token + "@github.com/peasant-labs/peasant.git"
+	meta := fixtureMetadata()
+	meta.Git.Commits = []ingest.CommitInfo{{
+		Hash:        "cccccccccccccccccccccccccccccccccccccccc",
+		Message:     "fix: credentialed remote",
+		AuthorName:  "Test Author",
+		AuthorEmail: "author@example.com",
+		CommitTime:  1740312200000,
+		AuthorTime:  1740312150000,
+		Repository:  credentialed,
+	}}
+	opts := mapOpts(meta, nil, nil)
+	opts.Redactor = redactor
+
+	payload, err := push.MapMetadata(opts)
+	if err != nil {
+		t.Fatalf("MapMetadata: %v", err)
+	}
+	var request schema.PublishRequest
+	if err := json.Unmarshal(payload, &request); err != nil {
+		t.Fatalf("unmarshal publish request: %v", err)
+	}
+	if len(request.Git.Commits) != 1 {
+		t.Fatalf("published commits = %d, want 1", len(request.Git.Commits))
+	}
+	commit := request.Git.Commits[0]
+	if commit.Hash != "cccccccccccccccccccccccccccccccccccccccc" {
+		t.Errorf("published commit hash = %q, want it preserved", commit.Hash)
+	}
+	if commit.Repository == credentialed || strings.Contains(commit.Repository, token) {
+		t.Errorf("published commit repository = %q, want embedded credentials redacted", commit.Repository)
+	}
+	if !strings.Contains(commit.Repository, "<BASIC_AUTH_URI>") || !strings.Contains(commit.Repository, "github.com/peasant-labs/peasant.git") {
+		t.Errorf("published commit repository = %q, want the credential redacted with host and path kept", commit.Repository)
+	}
+}
+
+// TestMapMetadata_ConfiguredPatternRedactsCommitRepository verifies the
+// email-userinfo mask does not hide a user-configured pattern matching the
+// repository host.
+func TestMapMetadata_ConfiguredPatternRedactsCommitRepository(t *testing.T) {
+	t.Parallel()
+	const pattern = `git@host\.example\.com`
+	redactor, err := redact.NewRedactor(redact.Standard, []redact.UserPattern{{
+		ID:          "private-host",
+		Category:    redact.CategoryProject,
+		Pattern:     pattern,
+		Replacement: "<PRIVATE_HOST>",
+	}}, redact.XDGPaths{})
+	if err != nil {
+		t.Fatalf("NewRedactor: %v", err)
+	}
+	const repository = "git@host.example.com:team/project.git"
+	meta := fixtureMetadata()
+	meta.Git.Commits = []ingest.CommitInfo{{
+		Hash:        "dddddddddddddddddddddddddddddddddddddddd",
+		Message:     "fix: configured pattern",
+		AuthorName:  "Test Author",
+		AuthorEmail: "author@example.com",
+		CommitTime:  1740312200000,
+		AuthorTime:  1740312150000,
+		Repository:  repository,
+	}}
+	opts := mapOpts(meta, nil, nil)
+	opts.CustomPatterns = []config.CustomPattern{{
+		ID:          "private-host",
+		Category:    config.CategoryProject,
+		Pattern:     pattern,
+		Replacement: "<PRIVATE_HOST>",
+	}}
+	opts.Redactor = redactor
+
+	payload, err := push.MapMetadata(opts)
+	if err != nil {
+		t.Fatalf("MapMetadata: %v", err)
+	}
+	var request schema.PublishRequest
+	if err := json.Unmarshal(payload, &request); err != nil {
+		t.Fatalf("unmarshal publish request: %v", err)
+	}
+	got := request.Git.Commits[0].Repository
+	if got == repository || strings.Contains(got, "host.example.com") || !strings.Contains(got, "<PRIVATE_HOST>") {
+		t.Errorf("published commit repository = %q, want the configured pattern applied", got)
+	}
+}
+
+// TestMapMetadata_CommitCountChangeDuringRedactionFailsClosed verifies a
+// redactor that drops commits stops the publish instead of matching evidence
+// by index.
+func TestMapMetadata_CommitCountChangeDuringRedactionFailsClosed(t *testing.T) {
+	t.Parallel()
+	redactor, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
+	if err != nil {
+		t.Fatalf("NewRedactor: %v", err)
+	}
+	meta := fixtureMetadata()
+	meta.Git.Commits = []ingest.CommitInfo{{
+		Hash:        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+		Message:     "fix: dropped by redactor",
+		AuthorName:  "Test Author",
+		AuthorEmail: "author@example.com",
+		CommitTime:  1740312200000,
+		AuthorTime:  1740312150000,
+		Repository:  "git@github.com:peasant-labs/peasant.git",
+	}}
+	opts := mapOpts(meta, nil, nil)
+	opts.Redactor = stubJSONRedactor{
+		json:   map[string]any{},
+		breaks: seamMetadata,
+		real:   redactor,
+	}
+	if _, err := push.MapMetadata(opts); err == nil || !strings.Contains(err.Error(), "commit count changed") {
+		t.Fatalf("MapMetadata error = %v, want commit count change refusal", err)
+	}
+}
+
 func TestMapMetadata_License(t *testing.T) {
 	t.Parallel()
 	t.Run("set license lands in the body", func(t *testing.T) {

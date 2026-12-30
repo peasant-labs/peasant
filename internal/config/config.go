@@ -314,8 +314,9 @@ const (
 // plaintext. The deprecated `projectHash` key is parsed (ProjectHashLegacy) only
 // to emit a one-line deprecation note; it never gates anything.
 type PushFieldVisibility struct {
-	// GitRemote controls whether git remote URL is included. Tri-state:
-	// nil (key absent) defaults to true; an explicit value is kept.
+	// GitRemote controls whether the git remote URL is included, including each
+	// git.commits[].repository. Tri-state: nil (key absent) defaults to true; an
+	// explicit value is kept.
 	GitRemote *bool `yaml:"gitRemote"`
 	// GitBranch controls whether branch name is included. Default: false — may contain feature descriptions.
 	GitBranch bool `yaml:"gitBranch"`
