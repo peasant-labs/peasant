@@ -429,7 +429,6 @@ rules:
     web/src/lib/share/checkingStage.ts: 1
     web/src/lib/share/types.ts: 1
   go-closed-set-literal:
-    cmd/peasant/auto_publish_test.go: 14
     cmd/peasant/browsing_startup_test.go: 2
     cmd/peasant/cmd_config_test.go: 9
     cmd/peasant/cmd_export.go: 1
@@ -893,7 +892,6 @@ rules:
     internal/sqliteforkaudit/audit.go: 1
     internal/sqliteforkaudit/audit_test.go: 3
     internal/store/analytics_aggregate_test.go: 4
-    internal/store/auto_publish_reads_test.go: 1
     internal/store/baseline_clock_test.go: 2
     internal/store/baseline_open_test.go: 9
     internal/store/content_family_inventory_test.go: 5

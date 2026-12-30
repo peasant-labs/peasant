@@ -43,7 +43,10 @@ type publicationCaptureCase struct {
 	// working directory and nothing else names one. Git is asked nothing about it
 	// (the harness's storage folder is never asked), so it has no remote and its
 	// project identity follows its path.
-	NoGitRemote              bool   `yaml:"no_git_remote"`
+	NoGitRemote bool `yaml:"no_git_remote"`
+	// IdentityPath is the path under the harness root the project identity
+	// follows when it is not the project's own folder.
+	IdentityPath             string `yaml:"identity_path"`
 	StripModel               bool   `yaml:"strip_model"`
 	RemoveSource             bool   `yaml:"remove_source"`
 	MismatchIdentity         bool   `yaml:"mismatch_identity"`
@@ -84,7 +87,8 @@ func loadPublicationCaptureCases(t *testing.T) []publicationCaptureCase {
 		"claude_literal_cwd_and_tracked_identity_repair": true, "claude_source_absent": true,
 		"codex_literal_cwd": true, "codex_directory_fallback_not_exact": true,
 		"cursor_workspace_not_exact": true, "antigravity_cli_workspace_not_exact": true,
-		"strike_worktree_not_exact": true,
+		"strike_source_absent": true, "strike_worktree_not_exact": true,
+		"opencode_json_project_folder": true, "opencode_json_no_folder": true,
 		"opencode_json_literal_cwd": true, "opencode_legacy_sqlite_capture": true,
 		"opencode_current_sqlite_capture": true, "missing_source_stays_unrecovered": true,
 		"mismatched_internal_identity_refuses": true, "codex_mismatched_internal_identity_refuses": true,
@@ -168,7 +172,7 @@ func TestPublicationCaptureNormalIngestRecovery(t *testing.T) {
 				root = filepath.Dir(source.Path)
 				environment["OPENCODE_DB"] = source.Path
 			}
-			if c.Harness == ingest.HarnessAntigravityCLI.String() && c.Provenance == string(ingest.CWDSourceWorkspace) {
+			if c.Harness == ingest.HarnessAntigravityCLI.String() && c.Provenance == string(ingest.CWDSourceWorktree) {
 				seedAntigravityCLISummaryDB(t, root, c.ID, `["file:///synthetic/workspace"]`)
 			}
 			harness := ingest.Harness(c.Harness)
@@ -345,6 +349,9 @@ func TestPublicationCaptureNormalIngestRecovery(t *testing.T) {
 			wantRemote, wantPath := git.Remote, session.CWD
 			if c.NoGitRemote {
 				wantRemote, wantPath = "", bundle.Metadata.Project.FilePath
+				if c.IdentityPath != "" {
+					wantPath = filepath.Join(root, c.IdentityPath)
+				}
 			}
 			wantProject, wantHost, err := ingest.DeriveProjectIdentifiers(installationSalt, wantRemote, wantPath)
 			if err != nil {

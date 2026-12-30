@@ -305,6 +305,10 @@ func (r *syncHomePageReader) autoRootPage(ctx context.Context, page, perPage int
 	if err != nil {
 		return nil, 0, 0, page, err
 	}
+	directories, err := r.publishing.store.SessionDirectories(ctx, asked)
+	if err != nil {
+		return nil, 0, 0, page, err
+	}
 	receipts := map[string]store.PublicationRecord{}
 	if r.account != nil {
 		if receipts, err = r.publishing.store.SessionPublications(ctx, r.account.VillageURL, r.account.UserID, asked); err != nil {
@@ -314,7 +318,7 @@ func (r *syncHomePageReader) autoRootPage(ctx context.Context, page, perPage int
 	checker := r.publishing.autoPublicationChecker(ctx)
 	auto := func(id string) bool {
 		_, published := receipts[id]
-		return checker(cohort.rows[id].Identity.GitWorktree, starts[id], published)
+		return checker(directories[id], starts[id], published)
 	}
 	filtered := make([]string, 0, len(roots))
 	for _, id := range roots {

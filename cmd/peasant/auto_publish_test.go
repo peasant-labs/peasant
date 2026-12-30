@@ -24,6 +24,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 )
 
@@ -107,16 +108,19 @@ func assertRuleActionRecordedEvidence(t *testing.T, w *autoPublishWorld, selecte
 }
 
 var autoPublishExtraIDs = map[autopublishtest.SessionRole]string{
-	"clone":                      "abcd1234-abcd-4bcd-8bcd-abcdef120000",
-	"gone":                       "abcd1234-abcd-4bcd-8bcd-abcdef120010",
-	"linked":                     "abcd1234-abcd-4bcd-8bcd-abcdef120020",
-	"unrelated":                  "abcd1234-abcd-4bcd-8bcd-abcdef120030",
-	autopublishtest.SessionLater: "abcd1234-abcd-4bcd-8bcd-abcdef120060",
-	"gone-subfolder":             "abcd1234-abcd-4bcd-8bcd-abcdef120040",
-	"empty-alpha":                "abcd1234-abcd-4bcd-8bcd-abcdef120050",
-	"empty-beta":                 "abcd1234-abcd-4bcd-8bcd-abcdef120051",
-	"gone-shared-alpha":          "abcd1234-abcd-4bcd-8bcd-abcdef120052",
-	"gone-shared-beta":           "abcd1234-abcd-4bcd-8bcd-abcdef120053",
+	autopublishtest.SessionClone:                 "abcd1234-abcd-4bcd-8bcd-abcdef120000",
+	autopublishtest.SessionGone:                  "abcd1234-abcd-4bcd-8bcd-abcdef120010",
+	autopublishtest.SessionLinked:                "abcd1234-abcd-4bcd-8bcd-abcdef120020",
+	autopublishtest.SessionUnrelated:             "abcd1234-abcd-4bcd-8bcd-abcdef120030",
+	autopublishtest.SessionLater:                 "abcd1234-abcd-4bcd-8bcd-abcdef120060",
+	autopublishtest.SessionGoneSubfolder:         "abcd1234-abcd-4bcd-8bcd-abcdef120040",
+	autopublishtest.SessionEmptyAlpha:            "abcd1234-abcd-4bcd-8bcd-abcdef120050",
+	autopublishtest.SessionEmptyBeta:             "abcd1234-abcd-4bcd-8bcd-abcdef120051",
+	autopublishtest.SessionGoneSharedAlpha:       "abcd1234-abcd-4bcd-8bcd-abcdef120052",
+	autopublishtest.SessionGoneSharedBeta:        "abcd1234-abcd-4bcd-8bcd-abcdef120053",
+	autopublishtest.SessionUnknownFolder:         "abcd1234-abcd-4bcd-8bcd-abcdef120070",
+	autopublishtest.SessionSubagentUnknownFolder: "abcd1234-abcd-4bcd-8bcd-abcdef120071",
+	autopublishtest.SessionNameOnlyFolder:        "abcd1234-abcd-4bcd-8bcd-abcdef120072",
 }
 
 // autoPublishLaterIDs are the sessions a later publication publishes, in order.
@@ -216,7 +220,7 @@ func newAutoPublishWorld(t *testing.T, fixture autopublishtest.Fixture, c autopu
 func (w *autoPublishWorld) seedExtra(t *testing.T, role autopublishtest.SessionRole, order int) {
 	t.Helper()
 	switch role {
-	case "gone-subfolder":
+	case autopublishtest.SessionGoneSubfolder:
 		sub := filepath.Join(w.repo, "services")
 		if err := os.MkdirAll(sub, 0o700); err != nil {
 			t.Fatal(err)
@@ -225,14 +229,14 @@ func (w *autoPublishWorld) seedExtra(t *testing.T, role autopublishtest.SessionR
 		if err := os.RemoveAll(sub); err != nil {
 			t.Fatal(err)
 		}
-	case "unrelated":
+	case autopublishtest.SessionUnrelated:
 		hooksGit(t, w.fresh, "", "remote", "set-url", "origin", "https://github.com/other/notes.git")
 		w.seed(t, autoPublishExtraIDs[role], w.fresh)
 	case autopublishtest.SessionLater:
 		w.seedAt(t, autoPublishExtraIDs[role], w.repo, autoPublishStartMs+60000, autoPublishStartMs+120000)
-	case "clone":
+	case autopublishtest.SessionClone:
 		w.seed(t, autoPublishExtraIDs[role], w.fresh)
-	case "gone":
+	case autopublishtest.SessionGone:
 		gone := filepath.Join(w.world, "gone")
 		if err := os.MkdirAll(gone, 0o700); err != nil {
 			t.Fatal(err)
@@ -245,13 +249,43 @@ func (w *autoPublishWorld) seedExtra(t *testing.T, role autopublishtest.SessionR
 		if err := os.RemoveAll(gone); err != nil {
 			t.Fatal(err)
 		}
-	case "linked":
+	case autopublishtest.SessionLinked:
 		linked := filepath.Join(w.repo, "feat")
 		hooksGit(t, w.repo, "", "-c", "user.name=dev", "-c", "user.email=dev@example.test", "commit", "--quiet", "--allow-empty", "-m", "start")
 		hooksGit(t, w.repo, "", "worktree", "add", "--quiet", "-b", "feat", linked)
 		w.seed(t, autoPublishExtraIDs[role], linked)
 	case autopublishtest.SessionEmptyAlpha, autopublishtest.SessionEmptyBeta:
 		w.seedRecorded(t, autoPublishExtraIDs[role], "", autoPublishRemoteFor(role), autoPublishExtraStartMs-int64(order)*10000)
+	case autopublishtest.SessionUnknownFolder, autopublishtest.SessionSubagentUnknownFolder:
+		notes := filepath.Join(w.repo, "notes")
+		if err := os.MkdirAll(notes, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		w.seedEntry(t, autoPublishExtraIDs[role], notes, autoPublishStartMs, autoPublishStartMs+60000, func(meta *schema.UnifiedMetadata) {
+			meta.Git = schema.GitContext{}
+			if role == autopublishtest.SessionSubagentUnknownFolder {
+				parent := schema.SessionID(autoPublishSessionID)
+				meta.ParentUUID = &parent
+			}
+		})
+	case autopublishtest.SessionNameOnlyFolder:
+		id := autoPublishExtraIDs[role]
+		w.seed(t, id, w.repo)
+		db := w.openStore(t)
+		defer db.Close()
+		conn, err := db.Pool().Take(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = sqlitex.ExecuteTransient(conn, `UPDATE sessions SET cwd_provenance_kind = ? WHERE session_id = ?`, &sqlitex.ExecOptions{Args: []any{string(ingest.CWDSourceWorkspace), id}})
+		// The store holds one connection here, and the read below needs it.
+		db.Pool().Put(conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if directories, err := db.RecordedDirectories(t.Context()); err != nil || !slices.Contains(directories, w.repo) {
+			t.Fatalf("the repository list = %v, %v; want %s", directories, err, w.repo)
+		}
 	case autopublishtest.SessionGoneSharedAlpha, autopublishtest.SessionGoneSharedBeta:
 		shared := filepath.Join(w.world, "gone-shared")
 		if err := os.MkdirAll(shared, 0o700); err != nil {
@@ -302,6 +336,12 @@ func (w *autoPublishWorld) seed(t *testing.T, sessionID, dir string) {
 // seedAt is seed for a session that starts and ends at the given times.
 func (w *autoPublishWorld) seedAt(t *testing.T, sessionID, dir string, startMs, endMs int64) {
 	t.Helper()
+	w.seedEntry(t, sessionID, dir, startMs, endMs, func(*schema.UnifiedMetadata) {})
+}
+
+// seedEntry is seedAt for a session whose metadata edit changes first.
+func (w *autoPublishWorld) seedEntry(t *testing.T, sessionID, dir string, startMs, endMs int64, edit func(*schema.UnifiedMetadata)) {
+	t.Helper()
 	db := w.openStore(t)
 	defer db.Close()
 	hash, _, err := ingest.DeriveProjectIdentifiersWithGit(t.Context(), db.InstallationSalt(), &ingest.ExecGitResolver{}, "", dir)
@@ -315,6 +355,7 @@ func (w *autoPublishWorld) seedAt(t *testing.T, sessionID, dir string, startMs, 
 	entry := makeCmdStoreEntry(t, sessionID, "github.com-acme-tools", remote, "main", startMs, dir)
 	entry.Metadata.Timestamp.End = endMs
 	entry.Metadata.Project.Hash = hash
+	edit(entry.Metadata)
 	testutil.SeedReadyPublication(t, db, entry.Metadata, nil)
 	w.sessions = append(w.sessions, sessionID)
 }

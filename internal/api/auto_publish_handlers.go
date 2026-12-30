@@ -138,7 +138,7 @@ func (h *autoPublishHandler) handleSaveRule(w http.ResponseWriter, r *http.Reque
 		directories, err = h.store.SessionDirectories(r.Context(), []string{id})
 		directory, recorded := directories[id]
 		if err == nil && !recorded {
-			err = errors.New("this computer has no session with this identifier, or no folder for it; reload the session before enabling automatic publishing")
+			err = errors.New("we don't know which folder this session was recorded in, so automatic publishing can't be turned on from it; the transcript itself can still be published")
 		}
 		if err == nil {
 			var repository autopublish.Repository

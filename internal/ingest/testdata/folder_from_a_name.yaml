@@ -1,0 +1,46 @@
+# Sessions that name no working directory. Claude Code and Cursor file a session in a
+# folder named after the project's path, so the name can still lead to the folder.
+# folder is that path below a repository on this computer, and present whether the
+# folder is there. also is a second folder that is there. A name that leads only to a parent, or nowhere, names no folder:
+# the parent is not where the session was recorded. Nor does a name that fits two
+# folders, because a dash stands for a separator and for a character in a name. The
+# Claude Code adapter reads a dash only as a separator or a dash, so a folder with
+# another character in its path is not found; the Cursor adapter finds it.
+requiredNames:
+  - claude-code-repository
+  - claude-code-folder-in-the-repository
+  - claude-code-gone-folder-in-the-repository
+  - claude-code-name-of-no-path
+  - cursor-repository
+  - cursor-folder-in-the-repository
+  - cursor-gone-folder-in-the-repository
+  - cursor-name-of-no-path
+  - claude-code-name-of-two-folders
+  - claude-code-name-of-two-spellings
+  - claude-code-dash-in-the-name
+  - cursor-name-of-two-folders
+  - cursor-name-of-two-spellings
+  - cursor-dash-in-the-name
+  - claude-code-underscore-in-the-name
+  - claude-code-dot-in-the-name
+  - cursor-underscore-in-the-name
+  - cursor-dot-in-the-name
+cases:
+  - {name: claude-code-repository, harness: claude-code, folder: "", present: true, want: source_worktree}
+  - {name: claude-code-folder-in-the-repository, harness: claude-code, folder: services, present: true, want: source_worktree}
+  - {name: claude-code-gone-folder-in-the-repository, harness: claude-code, folder: removed, want: source_absent}
+  - {name: claude-code-name-of-no-path, harness: claude-code, workspace: notes, want: source_absent}
+  - {name: cursor-repository, harness: cursor, folder: "", present: true, want: source_worktree}
+  - {name: cursor-folder-in-the-repository, harness: cursor, folder: services, present: true, want: source_worktree}
+  - {name: cursor-gone-folder-in-the-repository, harness: cursor, folder: removed, want: source_workspace}
+  - {name: cursor-name-of-no-path, harness: cursor, workspace: notes, want: source_workspace}
+  - {name: claude-code-name-of-two-folders, harness: claude-code, folder: services/press, present: true, also: services-press, want: source_absent}
+  - {name: claude-code-name-of-two-spellings, harness: claude-code, folder: services-press, present: true, also: services.press, want: source_absent}
+  - {name: claude-code-dash-in-the-name, harness: claude-code, folder: services-press, present: true, also: services, want: source_worktree}
+  - {name: cursor-name-of-two-folders, harness: cursor, folder: services/press, present: true, also: services-press, want: source_workspace}
+  - {name: cursor-name-of-two-spellings, harness: cursor, folder: services-press, present: true, also: services_press, want: source_workspace}
+  - {name: cursor-dash-in-the-name, harness: cursor, folder: services-press, present: true, also: services, want: source_worktree}
+  - {name: claude-code-underscore-in-the-name, harness: claude-code, folder: services_press, present: true, want: source_absent}
+  - {name: claude-code-dot-in-the-name, harness: claude-code, folder: services.press, present: true, want: source_absent}
+  - {name: cursor-underscore-in-the-name, harness: cursor, folder: services_press, present: true, want: source_worktree}
+  - {name: cursor-dot-in-the-name, harness: cursor, folder: services.press, present: true, want: source_worktree}

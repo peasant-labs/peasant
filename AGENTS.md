@@ -281,7 +281,9 @@ the server serves the newly built assets before you trust a screenshot or a comp
   installed without a rule carries `--started-since`. `autopublish.Hook.Decide` compares them with
   the session's start, rule by rule, so only a rule that started earlier adds its collectives; the
   local web's `autoPublish` mark asks the same function. A session with no known start is not
-  sent. A session already published by this account keeps its updates, and they add no reader.
+  sent. Neither is one whose folder is not known, new or already published:
+  `store.SessionDirectories` answers that for the hook, the mark and the settings route, from
+  `ingest.CWDProvenanceKind.NamesFolder`. A session already published by this account keeps its updates, and they add no reader.
   Pausing drops `since` and resuming sets a new one; a changed `match` sets a new one; changed
   collectives or events keep it. The server or the command writes `since`, never the app. A push
   run by hand has no such limit. A session a paused rule (no event) covers is not

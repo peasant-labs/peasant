@@ -8,5 +8,7 @@ requiredNames:
   - activation_records_capture_when_absent
   - activation_repeats_unchanged_capture
   - activation_advances_changed_capture_once
+  - activation_keeps_a_known_folder
+  - activation_keeps_an_unknown_folder
   - activation_unproven_capture_leaves_provenance
   - activation_refuses_conflicting_capture

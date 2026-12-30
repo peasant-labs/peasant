@@ -48,6 +48,14 @@ requiredNames:
   - plain-hook-start-with-a-rule-hook-is-refused
   - plain-hook-with-no-start-starts-at-its-first-run
   - push-by-hand-beside-a-plain-hook-with-no-start-sends
+  - rule-hook-leaves-a-session-with-no-known-folder
+  - folder-rule-hook-leaves-a-session-with-no-known-folder
+  - plain-hook-leaves-a-session-with-no-known-folder
+  - hook-does-not-update-a-published-session-with-no-known-folder
+  - hook-leaves-a-session-that-only-keeps-its-repository-listed
+  - hook-sends-a-subagent-with-no-known-folder-with-its-parent
+  - hook-sends-a-session-whose-known-folder-is-gone
+  - push-by-hand-sends-a-session-with-no-known-folder-without-readers
   - village-auto-again-keeps-the-start
   - uncovered-public-push-requests-an-owner-update
   - multiple-documents-refuse-a-save
@@ -1430,6 +1438,92 @@ cases:
       public: false
       publishes: 1
       audience: {}
+
+  # A session whose folder is not known is not sent automatically, and no rule adds
+  # readers to it. A push by hand sends it.
+  - name: rule-hook-leaves-a-session-with-no-known-folder
+    driver: push
+    sessions: [unknown-folder]
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+    config: {visibility: private}
+    expect: {visibilityIntent: private, public: false, publishes: 1, audience: {platform: approved}, others: {unknown-folder: {}}}
+
+  - name: folder-rule-hook-leaves-a-session-with-no-known-folder
+    driver: push
+    noRemote: true
+    sessions: [unknown-folder]
+    flags: [--verbose, --require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: folder, match: "{world}/**", events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+    config: {visibility: private}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 1
+      audience: {platform: approved}
+      others: {unknown-folder: {}}
+      outputContains: ["1 session(s) have no known folder"]
+
+  - name: plain-hook-leaves-a-session-with-no-known-folder
+    driver: push
+    sessions: [unknown-folder]
+    flags: [--timeout, 60s, --started-since, "2023-11-14T22:13:19Z"]
+    rules: []
+    config: {visibility: private}
+    expect: {visibilityIntent: private, public: false, publishes: 1, audience: {}, others: {unknown-folder: {}}}
+
+  - name: hook-does-not-update-a-published-session-with-no-known-folder
+    driver: push
+    before: true
+    sessions: [unknown-folder]
+    flags: [--force, --require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+    config: {visibility: private}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 3
+      audience: {platform: approved}
+      others: {unknown-folder: {}}
+
+  - name: hook-leaves-a-session-that-only-keeps-its-repository-listed
+    driver: push
+    sessions: [name-only-folder]
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+    config: {visibility: private}
+    expect: {visibilityIntent: private, public: false, publishes: 1, audience: {platform: approved}, others: {name-only-folder: {}}}
+
+  - name: hook-sends-a-subagent-with-no-known-folder-with-its-parent
+    driver: push
+    sessions: [subagent-unknown-folder]
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+    config: {visibility: private}
+    expect: {visibilityIntent: private, public: false, publishes: 2, audience: {platform: approved}, others: {subagent-unknown-folder: {platform: approved}}}
+
+  - name: hook-sends-a-session-whose-known-folder-is-gone
+    driver: push
+    sessions: [gone-subfolder]
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+    config: {visibility: private}
+    expect: {visibilityIntent: private, public: false, publishes: 2, audience: {platform: approved}, others: {gone-subfolder: {platform: approved}}}
+
+  - name: push-by-hand-sends-a-session-with-no-known-folder-without-readers
+    driver: push
+    noRemote: true
+    sessions: [unknown-folder]
+    rules:
+      - {id: acme, kind: folder, match: "{world}/**", events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+    config: {visibility: private}
+    expect: {visibilityIntent: private, public: false, publishes: 2, audience: {platform: approved}, others: {unknown-folder: {}}}
 
   - name: village-auto-again-keeps-the-start
     driver: village-auto

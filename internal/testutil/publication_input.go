@@ -106,6 +106,8 @@ func SeedReadyPublication(t testing.TB, db *store.Store, meta *schema.UnifiedMet
 	kind := ingest.CWDSourceAbsent
 	if meta.CWD != "" {
 		kind = ingest.CWDSourceExact
+	} else if meta.Git.Worktree != nil && *meta.Git.Worktree != "" {
+		kind = ingest.CWDSourceWorktree
 	}
 	revisions, err := db.InsertSessionsWithRevisions(context.Background(), []ingest.StoreEntry{{Metadata: meta, PublicationCapture: true, CWDProvenance: kind}})
 	if err != nil {

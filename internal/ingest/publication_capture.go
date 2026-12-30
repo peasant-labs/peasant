@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/peasant-labs/schema"
 )
@@ -108,23 +110,121 @@ func (fs *captureFileSystem) ReadDir(path string) ([]os.DirEntry, error) {
 	return entries, err
 }
 
+// publicationCWDProvenance says how the session's folder is known. A harness that
+// records the working directory gives source_exact. One that only leads to the
+// project's folder gives source_worktree. source_absent means no folder is known,
+// whatever folder the session is filed under. OpenCode sessions that name none
+// share one stored project, whose folder can be another session's. A Cursor
+// session whose workspace name leads to no one folder keeps source_workspace: only
+// the name is known. The transcript's path comes from the metadata, because a run
+// over stored sessions reads Peasant's own copy.
 func publicationCWDProvenance(meta *UnifiedMetadata, session DiscoveredSession) CWDProvenanceKind {
+	if meta.CWD != "" {
+		return CWDSourceExact
+	}
 	switch meta.ModelHarness {
-	case HarnessCursor, HarnessAntigravityCLI:
+	case HarnessCursor:
+		if cursorFolderKnown(meta.Source.FilePath, session.CWD) {
+			return CWDSourceWorktree
+		}
 		if session.CWD != "" {
 			return CWDSourceWorkspace
 		}
-	case HarnessStrike:
-		if session.CWD != "" {
+	case HarnessAntigravityCLI:
+		// The adapter stores a worktree only for a workspace it found, also
+		// when the discovered session did not carry one.
+		if session.CWD != "" || meta.Git.Worktree != nil {
 			return CWDSourceWorktree
 		}
-	default:
-		if meta.CWD != "" {
-			return CWDSourceExact
+	case HarnessStrike:
+		// Without a recorded worktree the adapter stores the transcript's own
+		// folder as one.
+		if worktree := meta.Git.Worktree; worktree != nil && *worktree != filepath.Dir(meta.Source.FilePath) {
+			return CWDSourceWorktree
 		}
-		return CWDSourceAbsent
+	case HarnessClaudeCode:
+		if claudeFolderKnown(meta.Source.FilePath) {
+			return CWDSourceWorktree
+		}
 	}
 	return CWDSourceAbsent
+}
+
+// cursorFolderKnown reports whether the folder discovery gave a Cursor session is
+// the one folder its workspace is named after. Discovery otherwise falls back to a
+// parent folder, or to the folder Cursor keeps the session in.
+func cursorFolderKnown(transcript, folder string) bool {
+	source, ok := parseCursorSourcePath(transcript)
+	if !ok || !filepath.IsAbs(folder) {
+		return false
+	}
+	root := filepath.VolumeName(folder) + string(filepath.Separator)
+	slug, ok := cutPrefixFold(cursorSlug(source.Workspace), cursorSlug(root))
+	return ok && onlyFolderNamed(root, strings.TrimPrefix(slug, "-"), folder, cursorSlug)
+}
+
+// claudeFolderKnown reports whether the name of a Claude Code session's transcript
+// folder leads to one folder on this computer, the one the adapter decodes.
+func claudeFolderKnown(transcript string) bool {
+	encoded := filepath.Base(filepath.Dir(transcript))
+	root, slug, ok := splitSlugRoot(encoded)
+	return ok && onlyFolderNamed(root, slug, DecodeClaudeSlug(encoded, osDirectoryExists), claudeSlugName)
+}
+
+// claudeSlugName writes a folder name the way Claude Code does: every character
+// other than an ASCII letter or digit is a dash.
+func claudeSlugName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, name)
+}
+
+// onlyFolderNamed reports whether folder is the one folder below root whose path
+// from there is written as slug. A dash can stand for a separator or for a
+// character in a name, so "a-b" can be "a/b" and "a-b" at once; then the name does
+// not say which. A folder that cannot be listed may hide a second one, so it
+// proves nothing either. Case is ignored, as many file systems do.
+func onlyFolderNamed(root, slug, folder string, nameSlug func(string) string) bool {
+	found, certain := foldersNamed(root, slug, nameSlug)
+	return certain && len(found) == 1 && strings.EqualFold(found[0], filepath.Clean(folder))
+}
+
+func foldersNamed(parent, slug string, nameSlug func(string) string) (folders []string, certain bool) {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return nil, false
+	}
+	for _, entry := range entries {
+		own := nameSlug(entry.Name())
+		rest, ok := cutPrefixFold(slug, own)
+		if own == "" || !ok || rest != "" && rest[0] != '-' {
+			continue
+		}
+		folder := filepath.Join(parent, entry.Name())
+		if !osDirectoryExists(folder) {
+			continue
+		}
+		if rest == "" {
+			folders = append(folders, folder)
+			continue
+		}
+		below, sure := foldersNamed(folder, rest[1:], nameSlug)
+		if !sure {
+			return nil, false
+		}
+		folders = append(folders, below...)
+	}
+	return folders, true
+}
+
+func cutPrefixFold(s, prefix string) (rest string, ok bool) {
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return s, false
+	}
+	return s[len(prefix):], true
 }
 
 // ValidatePublicationCaptureSnapshot reports why a recorded metadata snapshot

@@ -686,6 +686,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					}
 					runCfg.PinnedSessionIDs = autoPublish.pinned
 					runCfg.StartedBefore = autoPublish.startedBefore
+					runCfg.UnknownFolder = len(autoPublish.unknownFolder)
 				}
 				if autoPublish.publicHeld == nil {
 					autoPublish.publicHeld = &sync.Map{}

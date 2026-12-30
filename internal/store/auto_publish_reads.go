@@ -4,7 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
 
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
@@ -16,9 +20,35 @@ import (
 // projects p, so the push, prune, and the auto-publish rules agree on it.
 const sqlRecordedDirectory = `COALESCE(NULLIF(s.git_worktree, ''), p.canonical_cwd, '')`
 
-// RecordedDirectories returns every directory a stored session was recorded in,
-// each once. It is raw evidence: which repository a directory belongs to, if
-// any, is the caller's question.
+// sqlKnownDirectory is sqlRecordedDirectory for a session whose folder is known,
+// and empty for every other one, which is not sent automatically. The capture's
+// provenance decides, never the path. What automatic publishing sends reads only
+// this expression.
+var sqlKnownDirectory = `CASE WHEN ` + folderNamedSQL() + ` THEN ` + sqlRecordedDirectory + ` ELSE '' END`
+
+// sqlRepositoryListOnlyDirectory is the directory a session names a repository by,
+// for the list of repositories a hook can go into and nothing else. It is empty
+// only for a session read to have no known folder: one not read again yet, or known
+// only by a name, keeps its repository in the list, so a working setup does not
+// lose it. It proves nothing about where a session was recorded. What is sent reads
+// sqlKnownDirectory.
+const sqlRepositoryListOnlyDirectory = `CASE WHEN s.cwd_provenance_kind = '` + string(ingest.CWDSourceAbsent) + `' THEN '' ELSE ` + sqlRecordedDirectory + ` END`
+
+// folderNamedSQL renders ingest.CWDProvenanceKind.NamesFolder over sessions s.
+func folderNamedSQL() string {
+	var kinds []string
+	for _, kind := range ingest.AllCWDProvenanceKinds {
+		if kind.NamesFolder() {
+			kinds = append(kinds, "'"+string(kind)+"'")
+		}
+	}
+	return "s.cwd_provenance_kind IN (" + strings.Join(kinds, ",") + ")"
+}
+
+// RecordedDirectories returns every directory a stored session names a repository
+// by, each once, to list the repositories a hook can go into. It decides nothing
+// about a session: SessionDirectories says whether its folder is known. Which
+// repository a directory belongs to, if any, is the caller's question.
 func (s *Store) RecordedDirectories(ctx context.Context) ([]string, error) {
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
@@ -26,10 +56,12 @@ func (s *Store) RecordedDirectories(ctx context.Context) ([]string, error) {
 	}
 	defer s.pool.Put(conn)
 	var dirs []string
-	err = sqlitex.ExecuteTransient(conn, `SELECT DISTINCT `+sqlRecordedDirectory+` AS dir
+	err = sqlitex.ExecuteTransient(conn, `SELECT DISTINCT `+sqlRepositoryListOnlyDirectory+` AS dir
 FROM sessions s LEFT JOIN projects p ON p.project_hash = s.project_hash
 WHERE dir <> '' ORDER BY dir`, &sqlitex.ExecOptions{ResultFunc: func(stmt *sqlite.Stmt) error {
-		dirs = append(dirs, stmt.ColumnText(0))
+		if dir := stmt.ColumnText(0); filepath.IsAbs(dir) {
+			dirs = append(dirs, dir)
+		}
 		return nil
 	}})
 	if err != nil {
@@ -38,8 +70,10 @@ WHERE dir <> '' ORDER BY dir`, &sqlitex.ExecOptions{ResultFunc: func(stmt *sqlit
 	return dirs, nil
 }
 
-// SessionDirectories returns the directory each named session was recorded in.
-// A session that is not stored, or that recorded no directory, is absent.
+// SessionDirectories returns the directory each named session was recorded in. A
+// subagent session whose own directory is not known was recorded where the session
+// that started it was. A session that is not stored, or whose directory is not
+// known, is absent.
 func (s *Store) SessionDirectories(ctx context.Context, sessionIDs []string) (map[string]string, error) {
 	out := make(map[string]string, len(sessionIDs))
 	if len(sessionIDs) == 0 {
@@ -50,18 +84,40 @@ func (s *Store) SessionDirectories(ctx context.Context, sessionIDs []string) (ma
 		return nil, fmt.Errorf("store: session directories take connection: %w", err)
 	}
 	defer s.pool.Put(conn)
-	for start := 0; start < len(sessionIDs); start += indexFormatReadBatchSize {
-		batch := sessionIDs[start:min(start+indexFormatReadBatchSize, len(sessionIDs))]
-		err = sqlitex.ExecuteTransient(conn, `SELECT s.session_id, `+sqlRecordedDirectory+`
+	// Each round reads one step up. A session is read once, so a cycle in the
+	// stored parents ends the walk.
+	known, parents := map[string]string{}, map[string]string{}
+	for round := sessionIDs; len(round) > 0; {
+		var above []string
+		for start := 0; start < len(round); start += indexFormatReadBatchSize {
+			batch := round[start:min(start+indexFormatReadBatchSize, len(round))]
+			err = sqlitex.ExecuteTransient(conn, `SELECT s.session_id, `+sqlKnownDirectory+`, COALESCE(`+LogicalParentSQL("s")+`, '')
 FROM sessions s LEFT JOIN projects p ON p.project_hash = s.project_hash
 WHERE s.session_id IN (`+sqlPlaceholders(len(batch))+`)`, &sqlitex.ExecOptions{Args: sessionIDArgs(batch), ResultFunc: func(stmt *sqlite.Stmt) error {
-			if dir := stmt.ColumnText(1); dir != "" {
-				out[stmt.ColumnText(0)] = dir
+				id, dir, parent := stmt.ColumnText(0), stmt.ColumnText(1), stmt.ColumnText(2)
+				parents[id] = parent
+				if filepath.IsAbs(dir) {
+					known[id] = dir
+				} else if parent != "" {
+					above = append(above, parent)
+				}
+				return nil
+			}})
+			if err != nil {
+				return nil, fmt.Errorf("store: session directories query: %w", err)
 			}
-			return nil
-		}})
-		if err != nil {
-			return nil, fmt.Errorf("store: session directories query: %w", err)
+		}
+		slices.Sort(above)
+		round = slices.DeleteFunc(slices.Compact(above), func(id string) bool { _, read := parents[id]; return read })
+	}
+	for _, id := range sessionIDs {
+		at := id
+		for steps := 0; steps <= len(parents) && at != ""; steps++ {
+			if dir, ok := known[at]; ok {
+				out[id] = dir
+				break
+			}
+			at = parents[at]
 		}
 	}
 	return out, nil

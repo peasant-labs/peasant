@@ -881,6 +881,14 @@ func TestSyncHomeListsEveryPushableSessionRegardlessOfSelection(t *testing.T) {
 				if installed.Hooks[0].Status != schema.AutoPublishHookInstalled {
 					t.Fatalf("binding hook not installed: %+v", installed)
 				}
+				// The hook went into a repository whose sessions were not read
+				// again yet. They are automatic once their folder is known.
+				var unread schema.LocalSyncSessionPage
+				world.decode(t, http.MethodGet, defaults.RouteSyncSessions.String()+"?view=home&publication=auto", &unread)
+				if len(unread.Items) != 0 {
+					t.Fatalf("sessions not read again yet are automatic: %+v", unread.Items)
+				}
+				markFoldersKnown(t, db)
 				startRules(t, autopublish.Path(defaults.ResolveConfigDirPathWith(configHome)))
 			}
 			var p schema.LocalSyncSessionPage
@@ -922,6 +930,20 @@ func TestSyncHomeListsEveryPushableSessionRegardlessOfSelection(t *testing.T) {
 				assertHomePublicationParity(t, world, automatic.Items)
 			}
 		})
+	}
+}
+
+// markFoldersKnown records that the harness led to each stored session's folder,
+// as a harvest that reads the session does.
+func markFoldersKnown(t *testing.T, db *store.Store) {
+	t.Helper()
+	conn, err := db.Pool().Take(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Pool().Put(conn)
+	if err := sqlitex.ExecuteTransient(conn, `UPDATE sessions SET cwd_provenance_kind = ?`, &sqlitex.ExecOptions{Args: []any{string(ingest.CWDSourceWorktree)}}); err != nil {
+		t.Fatal(err)
 	}
 }
 

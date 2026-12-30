@@ -84,10 +84,18 @@ const (
 	// equal and the remote is the only evidence that tells them apart.
 	SessionGoneSharedAlpha SessionRole = "gone-shared-alpha"
 	SessionGoneSharedBeta  SessionRole = "gone-shared-beta"
+	// SessionUnknownFolder is a session whose folder is not known.
+	SessionUnknownFolder SessionRole = "unknown-folder"
+	// SessionSubagentUnknownFolder is one the world's session started.
+	SessionSubagentUnknownFolder SessionRole = "subagent-unknown-folder"
+	// SessionNameOnlyFolder is stored under the world's repository, but its
+	// harness gave only a name for its folder. It keeps the repository in the
+	// list a hook is offered for, and no hook sends it.
+	SessionNameOnlyFolder SessionRole = "name-only-folder"
 )
 
 // AllSessionRoles is the closed session arrangement set.
-var AllSessionRoles = []SessionRole{SessionClone, SessionGone, SessionLinked, SessionUnrelated, SessionGoneSubfolder, SessionLater, SessionEmptyAlpha, SessionEmptyBeta, SessionGoneSharedAlpha, SessionGoneSharedBeta}
+var AllSessionRoles = []SessionRole{SessionClone, SessionGone, SessionLinked, SessionUnrelated, SessionGoneSubfolder, SessionLater, SessionEmptyAlpha, SessionEmptyBeta, SessionGoneSharedAlpha, SessionGoneSharedBeta, SessionUnknownFolder, SessionSubagentUnknownFolder, SessionNameOnlyFolder}
 
 // RepositoryRole identifies a repository in a mounted installation world.
 type RepositoryRole string

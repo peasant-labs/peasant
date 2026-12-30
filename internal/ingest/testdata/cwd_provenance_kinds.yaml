@@ -1,0 +1,8 @@
+# Every way a session's folder can be known, and whether it names the folder. The
+# list is the whole closed set: a new kind must be placed here.
+kinds:
+  - {kind: source_exact, namesFolder: true}
+  - {kind: source_worktree, namesFolder: true}
+  - {kind: source_workspace, namesFolder: false}
+  - {kind: source_absent, namesFolder: false}
+  - {kind: not_recovered, namesFolder: false}

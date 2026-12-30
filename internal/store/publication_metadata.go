@@ -193,11 +193,14 @@ func readPublicationCaptureSnapshot(conn *sqlite.Conn, id ingest.SessionID) (sna
 // revision climb would resume for exactly the sessions whose index write is
 // held or failing, which are the ones that can least afford it.
 func (snapshot publicationCaptureSnapshot) unchangedCapture(entry ingest.StoreEntry) bool {
+	return snapshot.sameMetadata(entry) && snapshot.CWDProvenance == string(entry.CWDProvenance)
+}
+
+func (snapshot publicationCaptureSnapshot) sameMetadata(entry ingest.StoreEntry) bool {
 	m := entry.Metadata
 	return snapshot.Found && snapshot.Revision > 0 &&
 		snapshot.MetadataHash == m.MetadataHash && snapshot.ContentHash == m.ContentHash &&
-		snapshot.SchemaVersion == m.SchemaVersion && snapshot.CWD == m.CWD &&
-		snapshot.CWDProvenance == string(entry.CWDProvenance)
+		snapshot.SchemaVersion == m.SchemaVersion && snapshot.CWD == m.CWD
 }
 
 // persistActivationPublicationCapture records the certified publication-capture
@@ -206,6 +209,10 @@ func (snapshot publicationCaptureSnapshot) unchangedCapture(entry ingest.StoreEn
 // it records nothing, so the ingest proceeds and the stored provenance is left
 // exactly as it was. Any other disagreement refuses the whole write, so a
 // half-bound state is never committed.
+//
+// An index write reads the stored copy, which cannot lead to a folder the way the
+// harness's own files do. While the metadata is the one already captured, the
+// recorded provenance stays.
 func persistActivationPublicationCapture(conn *sqlite.Conn, sessionID ingest.SessionID, capture *ingest.PublicationCaptureWrite) (int64, bool, error) {
 	kind := capture.CWDProvenance
 	if kind == "" || kind == ingest.CWDNotRecovered {
@@ -225,6 +232,9 @@ func persistActivationPublicationCapture(conn *sqlite.Conn, sessionID ingest.Ses
 	prior, err := readPublicationCaptureSnapshot(conn, sessionID)
 	if err != nil {
 		return 0, false, err
+	}
+	if recorded := ingest.CWDProvenanceKind(prior.CWDProvenance); recorded != ingest.CWDNotRecovered && prior.sameMetadata(entry) {
+		entry.CWDProvenance = recorded
 	}
 	revision, err := persistPublicationCapture(conn, entry, prior)
 	if err != nil {
