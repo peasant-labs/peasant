@@ -34,6 +34,7 @@ type homeReader interface {
 	RootSessionIDs(context.Context, store.SyncWindowFilter) ([]string, error)
 	AllPushableSessionIDs(context.Context, store.SyncWindowFilter) ([]string, error)
 	RootProjectOptions(context.Context) ([]store.RootProjectOption, error)
+	projectRemotesReader
 	CountRootSessions(context.Context, store.SyncWindowFilter) (int, error)
 	CountPushableSessions(context.Context, store.SyncWindowFilter) (int, error)
 	CountResolvedChildren(context.Context, string) (int, error)
@@ -411,6 +412,10 @@ func (r *syncHomePageReader) hydrate(ctx context.Context, ids []string) ([]schem
 	for _, p := range publications {
 		publicationByID[p.SessionID] = p
 	}
+	names, err := readProjectNames(ctx, r.db)
+	if err != nil {
+		return nil, err
+	}
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -420,7 +425,7 @@ func (r *syncHomePageReader) hydrate(ctx context.Context, ids []string) ([]schem
 			return nil, fmt.Errorf("api.syncHomePageReader: session %q changed during hydration; no page returned; restart traversal", id)
 		}
 		status, hold := computeSyncStatus(row.Sync, false, push.PublicationMetadataReady(metadata[id]))
-		_, summary, err := buildSyncGroupedRow(syncSessionEntry{row: row.Sync, status: status, hold: hold, identity: parentByID[id]}, evidence[id], previews[id], teammateFor(teammates, id), ownerFor(owners, id))
+		_, summary, err := buildSyncGroupedRow(syncSessionEntry{row: row.Sync, status: status, hold: hold, identity: parentByID[id]}, names.of(row.Sync.ProjectHash, row.Sync.ProjectName), evidence[id], previews[id], teammateFor(teammates, id), ownerFor(owners, id))
 		if err != nil {
 			return nil, err
 		}
@@ -435,6 +440,10 @@ func (r *syncHomePageReader) projectOptions(ctx context.Context) (schema.LocalSy
 	if err != nil {
 		return options, err
 	}
+	names, err := readProjectNames(ctx, r.db)
+	if err != nil {
+		return options, err
+	}
 	for _, project := range projects {
 		if err := ctx.Err(); err != nil {
 			return options, err
@@ -443,7 +452,7 @@ func (r *syncHomePageReader) projectOptions(ctx context.Context) (schema.LocalSy
 		if err != nil {
 			return options, err
 		}
-		options.Projects = append(options.Projects, schema.LocalSyncProjectOption{ProjectHash: hash, ProjectName: project.ProjectName})
+		options.Projects = append(options.Projects, schema.LocalSyncProjectOption{ProjectHash: hash, ProjectName: names.of(project.ProjectHash, project.ProjectName)})
 	}
 	sort.Slice(options.Projects, func(i, j int) bool {
 		a, b := options.Projects[i], options.Projects[j]

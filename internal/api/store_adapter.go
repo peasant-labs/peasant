@@ -35,6 +35,27 @@ func displayProjectName(canonicalRemote *string, fallback string) string {
 	return projectlabel.Label(remote, fallback)
 }
 
+// projectRemotesReader is the store read that says which projects have a git
+// remote. *store.Store is the production implementation.
+type projectRemotesReader interface {
+	ProjectRemotes(ctx context.Context) (map[string]string, error)
+}
+
+// projectNames holds the recorded git remotes by project hash. It names a
+// project for a read whose rows carry only the recorded folder.
+type projectNames map[string]string
+
+func readProjectNames(ctx context.Context, db projectRemotesReader) (projectNames, error) {
+	return db.ProjectRemotes(ctx)
+}
+
+// of gives a project the name every other list gives it; recorded is its
+// folder, or its hash when no folder was recorded.
+func (n projectNames) of(projectHash, recorded string) string {
+	remote := n[projectHash]
+	return displayProjectName(&remote, recorded)
+}
+
 // StoreDataProvider adapts a store.Store to the DataProvider interface.
 // It maps store-native row types to the API payload types expected by
 // the server and WebSocket hub.

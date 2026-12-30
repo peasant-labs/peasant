@@ -69,6 +69,7 @@ func loadSyncEntries(ctx context.Context, db syncSessionReader) ([]syncSessionEn
 // the production implementation.
 type syncGroupedReader interface {
 	syncSessionReader
+	projectRemotesReader
 	GroupingEvidenceForSessions(ctx context.Context, sessionIDs []string) (map[string]store.GroupingEvidenceRow, error)
 	FirstUserMessageBulk(ctx context.Context, sessionIDs []string) (map[string]string, error)
 	SessionTitlesBulk(ctx context.Context, sessionIDs []string) (map[string]string, error)
@@ -139,12 +140,16 @@ func (h *syncHandler) gatherGroupedSyncCandidates(ctx context.Context, filters G
 	if err != nil {
 		return nil, fmt.Errorf("api.syncHandler.gatherGroupedSyncCandidates: read artifact owner evidence for the sync chooser: %w; no grouped rows were returned; retry, and if the failure repeats inspect the Peasant store", err)
 	}
+	names, err := readProjectNames(ctx, reader)
+	if err != nil {
+		return nil, fmt.Errorf("api.syncHandler.gatherGroupedSyncCandidates: read project names for the sync chooser: %w; no grouped rows were returned; retry, and if the failure repeats inspect the Peasant store", err)
+	}
 
 	candidates := make([]GroupedCandidate, 0, len(entries))
 	for _, entry := range entries {
 		row := entry.row
 		ev := evidence[row.SessionID]
-		summary, syncSummary, buildErr := buildSyncGroupedRow(entry, ev, previews[row.SessionID], teammateFor(teammates, row.SessionID), ownerFor(owners, row.SessionID))
+		summary, syncSummary, buildErr := buildSyncGroupedRow(entry, names.of(row.ProjectHash, row.ProjectName), ev, previews[row.SessionID], teammateFor(teammates, row.SessionID), ownerFor(owners, row.SessionID))
 		if buildErr != nil {
 			return nil, buildErr
 		}
@@ -173,7 +178,10 @@ func (h *syncHandler) gatherGroupedSyncCandidates(ctx context.Context, filters G
 // teammate identity) can only hold or fail closed here rather than downstream.
 // The teammate is one read's answer, so both summaries carry the same pointer
 // and cannot disagree about it.
-func buildSyncGroupedRow(entry syncSessionEntry, ev store.GroupingEvidenceRow, preview string, teammate *schema.SessionTeammate, owner *schema.LocalArtifactIdentity) (schema.SessionSummary, schema.LocalSyncSummary, error) {
+//
+// project is the name a list shows. It stays in these two summaries: a publish
+// names its sessions by id and builds the record from the stored metadata.
+func buildSyncGroupedRow(entry syncSessionEntry, project string, ev store.GroupingEvidenceRow, preview string, teammate *schema.SessionTeammate, owner *schema.LocalArtifactIdentity) (schema.SessionSummary, schema.LocalSyncSummary, error) {
 	row := entry.row
 	parentID, unresolved := syncParentMarkers(entry.identity)
 	projectHash, hashErr := schema.NewProjectHash(row.ProjectHash)
@@ -193,8 +201,8 @@ func buildSyncGroupedRow(entry syncSessionEntry, ev store.GroupingEvidenceRow, p
 		InputSubmissionCount:  ev.InputSubmissionCount,
 		ToolCallCount:         row.ToolCalls,
 		// The sync arm validates Project against Sync.ProjectName, so both carry
-		// the stored project name verbatim rather than a display transform.
-		Project:          row.ProjectName,
+		// the same name.
+		Project:          project,
 		ProjectHash:      projectHash,
 		Preview:          preview,
 		SessionOrigin:    schema.SessionOrigin(row.SessionOrigin),
@@ -208,7 +216,7 @@ func buildSyncGroupedRow(entry syncSessionEntry, ev store.GroupingEvidenceRow, p
 	syncSummary := schema.LocalSyncSummary{
 		ID:                    row.SessionID,
 		Harness:               harness,
-		ProjectName:           row.ProjectName,
+		ProjectName:           project,
 		ProjectHash:           projectHash,
 		HostSlug:              row.HostSlug,
 		StartTime:             start.UTC().Format(time.RFC3339),

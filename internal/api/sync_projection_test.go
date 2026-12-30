@@ -55,7 +55,7 @@ func TestSyncParentProjection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			summary, syncSummary, err := buildSyncGroupedRow(entries[0], store.GroupingEvidenceRow{}, "", nil, nil)
+			summary, syncSummary, err := buildSyncGroupedRow(entries[0], entries[0].row.ProjectName, store.GroupingEvidenceRow{}, "", nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
