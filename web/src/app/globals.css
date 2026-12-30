@@ -872,7 +872,7 @@ label.share-send-row { cursor: pointer; }
   max-width: 100%;
   overflow-x: auto;
 }
-.share-page .helper-thread-provider {
+.share-page .helper-thread-fact {
   flex-wrap: wrap;
 }
 /* On the narrowest viewport, render the tree at its natural width and let the
