@@ -13,6 +13,11 @@ import (
 	"github.com/peasant-labs/schema"
 )
 
+const (
+	latestPublicationPath = "testdata/latest_publication.yaml"
+	knownDirectoriesPath  = "testdata/known_directories.yaml"
+)
+
 //go:embed testdata/latest_publication.yaml
 var latestPublicationYAML []byte
 
@@ -43,7 +48,7 @@ func TestLatestPublicationIsTheAccountsLastReceipt(t *testing.T) {
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(latestPublicationYAML, &fixture); err != nil {
-		t.Fatalf("testdata/latest_publication.yaml: %v", err)
+		t.Fatalf("%s: %v", latestPublicationPath, err)
 	}
 	template := publicationRecordFromFixture(t, loadPublicationFixture(t).Records[0])
 	s := openTestStore(t)
@@ -134,7 +139,7 @@ func TestKnownDirectories(t *testing.T) {
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(knownDirectoriesYAML, &fixture); err != nil {
-		t.Fatalf("testdata/known_directories.yaml: %v", err)
+		t.Fatalf("%s: %v", knownDirectoriesPath, err)
 	}
 	s := openTestStore(t)
 	defer s.Close()

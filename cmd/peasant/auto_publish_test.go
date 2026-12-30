@@ -108,19 +108,19 @@ func assertRuleActionRecordedEvidence(t *testing.T, w *autoPublishWorld, selecte
 }
 
 var autoPublishExtraIDs = map[autopublishtest.SessionRole]string{
-	"clone":                      "abcd1234-abcd-4bcd-8bcd-abcdef120000",
-	"gone":                       "abcd1234-abcd-4bcd-8bcd-abcdef120010",
-	"linked":                     "abcd1234-abcd-4bcd-8bcd-abcdef120020",
-	"unrelated":                  "abcd1234-abcd-4bcd-8bcd-abcdef120030",
-	autopublishtest.SessionLater: "abcd1234-abcd-4bcd-8bcd-abcdef120060",
-	"gone-subfolder":             "abcd1234-abcd-4bcd-8bcd-abcdef120040",
-	"empty-alpha":                "abcd1234-abcd-4bcd-8bcd-abcdef120050",
-	"empty-beta":                 "abcd1234-abcd-4bcd-8bcd-abcdef120051",
-	"gone-shared-alpha":          "abcd1234-abcd-4bcd-8bcd-abcdef120052",
-	"gone-shared-beta":           "abcd1234-abcd-4bcd-8bcd-abcdef120053",
-	"unknown-folder":             "abcd1234-abcd-4bcd-8bcd-abcdef120070",
-	"subagent-unknown-folder":    "abcd1234-abcd-4bcd-8bcd-abcdef120071",
-	"name-only-folder":           "abcd1234-abcd-4bcd-8bcd-abcdef120072",
+	autopublishtest.SessionClone:                 "abcd1234-abcd-4bcd-8bcd-abcdef120000",
+	autopublishtest.SessionGone:                  "abcd1234-abcd-4bcd-8bcd-abcdef120010",
+	autopublishtest.SessionLinked:                "abcd1234-abcd-4bcd-8bcd-abcdef120020",
+	autopublishtest.SessionUnrelated:             "abcd1234-abcd-4bcd-8bcd-abcdef120030",
+	autopublishtest.SessionLater:                 "abcd1234-abcd-4bcd-8bcd-abcdef120060",
+	autopublishtest.SessionGoneSubfolder:         "abcd1234-abcd-4bcd-8bcd-abcdef120040",
+	autopublishtest.SessionEmptyAlpha:            "abcd1234-abcd-4bcd-8bcd-abcdef120050",
+	autopublishtest.SessionEmptyBeta:             "abcd1234-abcd-4bcd-8bcd-abcdef120051",
+	autopublishtest.SessionGoneSharedAlpha:       "abcd1234-abcd-4bcd-8bcd-abcdef120052",
+	autopublishtest.SessionGoneSharedBeta:        "abcd1234-abcd-4bcd-8bcd-abcdef120053",
+	autopublishtest.SessionUnknownFolder:         "abcd1234-abcd-4bcd-8bcd-abcdef120070",
+	autopublishtest.SessionSubagentUnknownFolder: "abcd1234-abcd-4bcd-8bcd-abcdef120071",
+	autopublishtest.SessionNameOnlyFolder:        "abcd1234-abcd-4bcd-8bcd-abcdef120072",
 }
 
 // autoPublishLaterIDs are the sessions a later publication publishes, in order.
@@ -220,7 +220,7 @@ func newAutoPublishWorld(t *testing.T, fixture autopublishtest.Fixture, c autopu
 func (w *autoPublishWorld) seedExtra(t *testing.T, role autopublishtest.SessionRole, order int) {
 	t.Helper()
 	switch role {
-	case "gone-subfolder":
+	case autopublishtest.SessionGoneSubfolder:
 		sub := filepath.Join(w.repo, "services")
 		if err := os.MkdirAll(sub, 0o700); err != nil {
 			t.Fatal(err)
@@ -229,14 +229,14 @@ func (w *autoPublishWorld) seedExtra(t *testing.T, role autopublishtest.SessionR
 		if err := os.RemoveAll(sub); err != nil {
 			t.Fatal(err)
 		}
-	case "unrelated":
+	case autopublishtest.SessionUnrelated:
 		hooksGit(t, w.fresh, "", "remote", "set-url", "origin", "https://github.com/other/notes.git")
 		w.seed(t, autoPublishExtraIDs[role], w.fresh)
 	case autopublishtest.SessionLater:
 		w.seedAt(t, autoPublishExtraIDs[role], w.repo, autoPublishStartMs+60000, autoPublishStartMs+120000)
-	case "clone":
+	case autopublishtest.SessionClone:
 		w.seed(t, autoPublishExtraIDs[role], w.fresh)
-	case "gone":
+	case autopublishtest.SessionGone:
 		gone := filepath.Join(w.world, "gone")
 		if err := os.MkdirAll(gone, 0o700); err != nil {
 			t.Fatal(err)
@@ -249,7 +249,7 @@ func (w *autoPublishWorld) seedExtra(t *testing.T, role autopublishtest.SessionR
 		if err := os.RemoveAll(gone); err != nil {
 			t.Fatal(err)
 		}
-	case "linked":
+	case autopublishtest.SessionLinked:
 		linked := filepath.Join(w.repo, "feat")
 		hooksGit(t, w.repo, "", "-c", "user.name=dev", "-c", "user.email=dev@example.test", "commit", "--quiet", "--allow-empty", "-m", "start")
 		hooksGit(t, w.repo, "", "worktree", "add", "--quiet", "-b", "feat", linked)
