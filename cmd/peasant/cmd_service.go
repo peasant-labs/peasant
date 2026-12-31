@@ -39,6 +39,10 @@ const (
 	serviceStartupDelay = 2 * time.Minute
 )
 
+// serviceRedactRetired is what the redact line of an already installed unit
+// prints in the journal.
+const serviceRedactRetired = "nothing redacted: the background service only harvests now. your saved sessions stay as they are."
+
 // systemctlRunner runs `systemctl --user <args>` and returns its combined
 // output. Tests inject a fake; production runs the real binary.
 type systemctlRunner func(ctx context.Context, args ...string) (string, error)
@@ -99,8 +103,7 @@ func buildServiceCommand(deps serviceDeps) *cobra.Command {
 		Use:   "service",
 		Short: "Run harvest on a schedule with a systemd user timer (Linux)",
 		Long: "Install, inspect, or remove a systemd user timer that runs 'peasant harvest' on a schedule.\n" +
-			"Each run is the normal 'peasant harvest' followed by 'peasant redact --all' on the local copies. " +
-			"It never publishes to the Village.\n" +
+			"Each run is the normal 'peasant harvest'. It never publishes.\n" +
 			"Units are written to $XDG_CONFIG_HOME/systemd/user (default ~/.config/systemd/user). " +
 			"To keep the timer running while you are logged out, run 'loginctl enable-linger'.",
 	}
@@ -114,7 +117,6 @@ type serviceInstallFlags struct {
 	randomizedDelay time.Duration
 	sourceHarness   string
 	sourcePath      string
-	noRedact        bool
 	dryRun          bool
 }
 
@@ -124,8 +126,7 @@ func buildServiceInstallCommand(deps serviceDeps) *cobra.Command {
 		Use:   "install",
 		Short: "Write and enable the peasant-harvest systemd user timer",
 		Long: "Write peasant-harvest.service and peasant-harvest.timer, reload the user manager, and enable the timer.\n" +
-			"Each run is 'peasant harvest', then 'peasant redact --all', which redacts the new and changed peasant-sync copies at the configured level " +
-			"(the database index keeps transcript content as recorded, as after a manual harvest). --no-redact runs harvest only.\n" +
+			"Each run is 'peasant harvest'. Sessions are saved as they were recorded; Peasant redacts them when you publish or export.\n" +
 			"The data, config, and state directories (and --config when given) are resolved now and written into the unit, " +
 			"so the timer harvests into the same store this command sees. Re-running install replaces the units.",
 		Args: cobra.NoArgs,
@@ -139,7 +140,7 @@ func buildServiceInstallCommand(deps serviceDeps) *cobra.Command {
 	cmd.Flags().DurationVar(&flags.randomizedDelay, "randomized-delay", defaultServiceRandomizedDelay, "Random delay added to each run (0 disables)")
 	cmd.Flags().StringVar(&flags.sourceHarness, "source-harness", "", "Pass --source-harness to harvest: each run harvests only this harness, from its configured or default path unless --source-path is given")
 	cmd.Flags().StringVar(&flags.sourcePath, "source-path", "", "Pass --source-path to harvest, replacing the configured path of --source-harness (requires --source-harness)")
-	cmd.Flags().BoolVar(&flags.noRedact, "no-redact", false, "Do not run 'peasant redact --all' after each harvest")
+	cmd.Flags().Bool("no-redact", false, "Does nothing: the service only harvests. Kept so that older commands still work")
 	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "Print the unit files and systemctl commands without changing anything")
 	return cmd
 }
@@ -210,19 +211,29 @@ type serviceEnv struct {
 	Value string `yaml:"value"`
 }
 
-// serviceInvocation is what the service runs, in order: the harvest command
-// line (binary first), then the redact command line, with one environment.
-//
-// Harvest stores transcripts as recorded (see ingest.WithRedactor: no
-// production ingest redacts content). The second step is the existing
-// `peasant redact --all`, which redacts the peasant-sync copies in place at
-// the configured level with the peasant-labs/redact rules and skips the
-// sessions already current. It runs as ExecStopPost=, so it runs after a
-// failed harvest too. A redact == nil invocation renders harvest only.
+// serviceInvocation is what the service runs: the harvest command line (binary
+// first) and its environment. Nothing runs after harvest: transcripts stay as
+// recorded on this computer, and redaction applies to what leaves it.
 type serviceInvocation struct {
 	harvest []string
-	redact  []string
 	env     []serviceEnv
+}
+
+// runByInstalledService reports whether this redact is the ExecStopPost= line
+// of a unit an older `peasant service install` wrote. That version ran redact
+// after every harvest, and an update replaces the binary but not the unit. The
+// line has --all and the three directory flags; systemd sets SERVICE_RESULT
+// for it and for no command a person types.
+func runByInstalledService(cmd *cobra.Command, all bool) bool {
+	if !all || os.Getenv(defaults.EnvSystemdServiceResult.String()) == "" {
+		return false
+	}
+	for _, name := range []string{"data-dir", "config-dir", "state-dir"} {
+		if f := commandFlag(cmd, name); f == nil || !f.Changed {
+			return false
+		}
+	}
+	return true
 }
 
 // renderServiceUnits renders the unit pair for the invocation and schedule.
@@ -231,27 +242,13 @@ func renderServiceUnits(invocation serviceInvocation, schedule serviceSchedule) 
 	var svc strings.Builder
 	svc.WriteString(serviceUnitMarker + "\n")
 	svc.WriteString("[Unit]\n")
-	svc.WriteString("Description=Peasant: harvest AI coding agent transcripts, then redact the local copies\n\n")
+	svc.WriteString("Description=Peasant: harvest AI coding agent transcripts\n\n")
 	svc.WriteString("[Service]\n")
 	svc.WriteString("Type=oneshot\n")
 	for _, env := range invocation.env {
 		svc.WriteString("Environment=" + systemdQuote(env.Name+"="+env.Value, false) + "\n")
 	}
 	svc.WriteString("ExecStart=" + systemdExecLine(invocation.harvest) + "\n")
-	if invocation.redact != nil {
-		// ExecStopPost= runs after ExecStart= whether it succeeded or not,
-		// so one failing session (harvest exits 1) cannot keep the copies
-		// harvest did write unredacted. The unit fails when either step
-		// fails; systemd keeps the first failure, so when both fail only
-		// the journal shows redact's.
-		svc.WriteString("ExecStopPost=" + systemdExecLine(invocation.redact) + "\n")
-		// TimeoutStopSec= bounds only the stop-post phase, that is redact
-		// (a oneshot's ExecStart= has no default limit). 90s by default, too
-		// short for a first redact over a large store. A run killed at the
-		// limit leaves whole files (redact writes by rename) and the next
-		// run continues where it stopped.
-		svc.WriteString("TimeoutStopSec=30min\n")
-	}
 	svc.WriteString("Nice=10\n")
 	svc.WriteString("IOSchedulingClass=idle\n")
 
@@ -365,16 +362,11 @@ func serviceHarvestInvocation(cmd *cobra.Command, deps serviceDeps, flags servic
 		}
 		harvest = append(harvest, "--source-path", string(resolved))
 	}
-	invocation := serviceInvocation{harvest: harvest}
-	if !flags.noRedact {
-		invocation.redact = append(append([]string{exe, "redact"}, global...), "--all")
-	}
-	invocation.env = []serviceEnv{
+	return serviceInvocation{harvest: harvest, env: []serviceEnv{
 		{Name: defaults.EnvXDGDataHome.String(), Value: homes.data},
 		{Name: defaults.EnvXDGConfigHome.String(), Value: homes.config},
 		{Name: defaults.EnvXDGStateHome.String(), Value: homes.state},
-	}
-	return invocation, nil
+	}}, nil
 }
 
 type serviceHomes struct{ data, config, state string }
@@ -415,8 +407,8 @@ func serviceExecutable(deps serviceDeps) (string, error) {
 	return onPath, nil
 }
 
-// serviceGlobalArgs resolves the binary and the root directory flags every
-// step of the unit passes.
+// serviceGlobalArgs resolves the binary and the root directory flags the unit
+// passes.
 func serviceGlobalArgs(cmd *cobra.Command, deps serviceDeps) (string, []string, serviceHomes, error) {
 	fail := func(what string, err error) (string, []string, serviceHomes, error) {
 		return "", nil, serviceHomes{}, fmt.Errorf("resolve %s: %w", what, err)
@@ -453,7 +445,7 @@ func serviceGlobalArgs(cmd *cobra.Command, deps serviceDeps) (string, []string, 
 // rejects there however they are quoted (", \, ') or does not unescape ($).
 func validateUnitWords(invocation serviceInvocation) error {
 	isControl := func(r rune) bool { return r < 0x20 || r == 0x7f }
-	words := append(append([]string{}, invocation.harvest...), invocation.redact...)
+	words := append([]string{}, invocation.harvest...)
 	for _, env := range invocation.env {
 		words = append(words, env.Value)
 	}
