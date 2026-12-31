@@ -139,12 +139,13 @@ func (c RedactionChoices) Set(key redactchoice.Key) redactchoice.Set {
 			}
 		case ChoiceAllImages:
 			set.AllImages = redacts
-		default:
-			if redacts {
-				set.LeaveOut = append(set.LeaveOut, string(choice.Kind))
-			} else {
-				set.Include = append(set.Include, string(choice.Kind))
-			}
+		}
+	}
+	for _, choice := range c.Files {
+		if choice.Decision == DecisionRedact {
+			set.LeaveOut = append(set.LeaveOut, string(choice.Kind))
+		} else {
+			set.Include = append(set.Include, string(choice.Kind))
 		}
 	}
 	return set
@@ -304,10 +305,11 @@ func (s *Store) writeSeenOnConn(conn *sqlite.Conn, id ingest.SessionID, redacted
 // keepRedactionsOfPrunedOnConn keeps what the person redacted in a transcript of
 // which a session goes. What is redacted in one of its sessions counts in all,
 // and without the pruned one it is not known any more that they belong
-// together. So each of them gets the redactions as its own.
+// together. So each of them gets the redactions as its own, and what counts about
+// the files the agent loaded.
 func keepRedactionsOfPrunedOnConn(conn *sqlite.Conn, pruned []string) error {
 	redacted := map[string]bool{}
-	if err := sqlitex.Execute(conn, `SELECT DISTINCT session_id FROM session_redaction_choices WHERE decision = 'redact' AND length(name) > 0`, &sqlitex.ExecOptions{
+	if err := sqlitex.Execute(conn, `SELECT DISTINCT session_id FROM session_redaction_choices WHERE decision = 'redact' AND length(name) > 0 OR `+sqlAboutFiles, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error { redacted[stmt.ColumnText(0)] = true; return nil },
 	}); err != nil {
 		return fmt.Errorf("read what is redacted in the sessions: %w", err)
@@ -348,7 +350,13 @@ SELECT ?2, c.kind, c.name, '', 'redact', c.forms, x'', c.chosen_at_ms FROM sessi
 			}
 		}
 	}
-	return nil
+	var together []string
+	for id := range parents {
+		if transcripts[top(id)] {
+			together = append(together, id)
+		}
+	}
+	return keepFileChoicesOnConn(conn, together)
 }
 
 // EntryField is a string of an entry that a finding can be in.

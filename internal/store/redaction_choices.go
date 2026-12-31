@@ -73,6 +73,9 @@ type RedactionChoices struct {
 	// Elsewhere is what they redacted in another session of the same transcript:
 	// the main session or one of its subagent sessions.
 	Elsewhere []RedactionChoice
+	// Files is what counts about the files the agent loaded, wherever in the
+	// transcript the person said it.
+	Files []RedactionChoice
 }
 
 // name is the key of a choice within its session and kind.
@@ -231,6 +234,13 @@ func redactionChoicesOnConn(conn *sqlite.Conn, id ingest.SessionID) (choices Red
 	}
 	if err != nil {
 		return RedactionChoices{}, fmt.Errorf("store: read the redaction choices of session %s: %w", id, err)
+	}
+	files, err := fileChoicesOnConn(conn, id)
+	if err != nil {
+		return RedactionChoices{}, err
+	}
+	for _, choice := range files {
+		choices.Files = append(choices.Files, choice.RedactionChoice)
 	}
 	return choices, nil
 }

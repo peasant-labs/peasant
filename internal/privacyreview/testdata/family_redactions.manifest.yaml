@@ -9,3 +9,8 @@ requiredNames:
   - a_whole_message
   - a_missing_redaction_holds_its_session_only
   - a_redaction_outlives_the_session_it_was_made_in
+  - files_left_out_in_the_main_session
+  - files_included_in_the_main_session
+  - files_left_out_in_a_subagent_after_all
+  - files_included_in_one_subagent_after_all
+  - a_choice_about_files_outlives_the_session_it_was_made_in
