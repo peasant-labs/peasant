@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/base64"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,10 +27,21 @@ type imageMetadataCase struct {
 	Harness schema.Harness `yaml:"harness"`
 	Field   string         `yaml:"field"`
 	Text    string         `yaml:"text"`
+	// Before is what a tool prints in front of each line of the image. Without
+	// it the image is one line.
+	Before string `yaml:"before"`
 }
 
 func (c imageMetadataCase) with(picture []byte) string {
-	return strings.NewReplacer("IMAGE", base64.StdEncoding.EncodeToString(picture), "MEDIA", testimage.JPEG.MediaType()).Replace(c.Text)
+	encoded := base64.StdEncoding.EncodeToString(picture)
+	if c.Before != "" {
+		var lines strings.Builder
+		for line := range slices.Chunk([]byte(encoded), 76) {
+			lines.WriteString(c.Before + string(line) + "\n")
+		}
+		encoded = lines.String()
+	}
+	return strings.NewReplacer("IMAGE", encoded, "MEDIA", testimage.JPEG.MediaType()).Replace(c.Text)
 }
 
 // publishText publishes one session whose entry holds text and returns the
@@ -123,6 +135,9 @@ func TestPipeline_PublishedImagesHaveNoMetadata(t *testing.T) {
 			// travels beside them.
 			if sent["MetadataJSON"] == 0 || sent["TranscriptBody"] == 0 && c.Field != "extra" {
 				t.Errorf("the picture itself was not published: %v", sent)
+			}
+			if c.Before != "" {
+				return // the picture without metadata stays in its lines
 			}
 			for name, part := range c.publish(t, c.with(plain)) {
 				if got := strings.Count(part, base64.StdEncoding.EncodeToString(plain)); got != sent[name] {

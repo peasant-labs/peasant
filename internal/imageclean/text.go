@@ -215,7 +215,7 @@ func readRun(text []byte, start int) base64Run {
 			return run
 		}
 		if first {
-			prefix = text[lineStart(text, start):start]
+			prefix = text[lineStart(text, start, run.end):start]
 		}
 		next := nextLine(text, run.end, prefix)
 		if next == run.end {
@@ -450,9 +450,11 @@ func nextString(text []byte, at int) int {
 	return at
 }
 
-// lineStart returns where the line that at is in starts, or the string, when
-// something directly behind a quote is asked for. It looks back a short way only.
-func lineStart(text []byte, at int) int {
+// lineStart returns where the line that at is in starts. end is where its base64
+// ends, and how the line ends there tells how it starts: behind a line break, or
+// behind the opening quote of a string that has its line breaks as escapes. It
+// looks back a short way only.
+func lineStart(text []byte, at, end int) int {
 	marked := at
 	if at > 0 && isMark(text[at-1]) {
 		marked--
@@ -460,15 +462,43 @@ func lineStart(text []byte, at int) int {
 	if marked == 0 || text[marked-1] == '"' {
 		return marked
 	}
+	depth := countBackslashes(text[end:])
+	inString := depth > 0
+	if end+depth < len(text) && text[end+depth] == '"' {
+		inString = true
+		depth++
+	}
 	for i := at; i > max(0, at-prefixWindow); i-- {
-		if text[i-1] == '\n' || text[i-1] == 'n' && i > 1 && text[i-2] == '\\' {
+		switch text[i-1] {
+		case '\n':
 			return i
+		case 'n':
+			if i > 1 && text[i-2] == '\\' {
+				return i
+			}
+		case '"':
+			// A quote inside the string has more backslashes than its own.
+			before := i - 1
+			for before > 0 && text[before-1] == '\\' {
+				before--
+			}
+			if inString && i-1-before < depth {
+				return i
+			}
 		}
 	}
 	if at <= prefixWindow {
 		return 0
 	}
 	return at
+}
+
+func countBackslashes(text []byte) int {
+	count := 0
+	for count < len(text) && text[count] == '\\' {
+		count++
+	}
+	return count
 }
 
 func isMark(c byte) bool { return c == '+' || c == '-' }

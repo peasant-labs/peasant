@@ -131,6 +131,15 @@ func wrapLinesAt(text string, width int, number bool) string {
 	return out.String()
 }
 
+// foundLines writes an image as grep prints it, with the file and the line.
+func foundLines(encoded string) string {
+	var out strings.Builder
+	for i, line := range strings.Split(strings.TrimSpace(wrapLines(encoded, false)), "\n") {
+		fmt.Fprintf(&out, "photo.b64:%d:%s\n", i+1, line)
+	}
+	return out.String()
+}
+
 func prefixLines(text, prefix string) string {
 	lines := strings.TrimSpace(wrapLines(text, false))
 	return prefix + strings.ReplaceAll(lines, "\n", "\n"+prefix) + "\n"
@@ -214,11 +223,18 @@ func (c imageCase) write(t testing.TB, data []byte) string {
 	case "patch_strings":
 		return jsonText(t, strings.Split(strings.TrimSpace(prefixLines(encoded, "+")), "\n"))
 	case "found_lines":
-		var out strings.Builder
-		for i, line := range strings.Split(strings.TrimSpace(wrapLines(encoded, false)), "\n") {
-			fmt.Fprintf(&out, "photo.b64:%d:%s\n", i+1, line)
-		}
-		return out.String()
+		return "found:\n" + foundLines(encoded)
+	case "found_lines_first":
+		// The whole result of a tool, in a document that is itself wrapped.
+		return "{\n  \"type\": \"tool_result\",\n  \"output\": " + jsonText(t, foundLines(encoded)) + "\n}"
+	case "found_lines_first_in_json":
+		return jsonText(t, map[string]string{"output": jsonText(t, map[string]string{"stdout": foundLines(encoded)})})
+	case "found_strings":
+		return jsonText(t, strings.Split(strings.TrimSpace(foundLines(encoded)), "\n"))
+	case "quoted_lines_first":
+		return jsonText(t, map[string]string{"output": prefixLines(encoded, "> ")})
+	case "address_in_added_lines":
+		return jsonText(t, "@@ -0,0 +1,9 @@\n+  \"url\": \"data:"+c.Format.MediaType()+";base64,"+strings.TrimSpace(strings.ReplaceAll(wrapLines(encoded, false), "\n", "\n+"))+"\n")
 	case "folded":
 		// The first line has the address in front, and all lines are as long.
 		address := "data:" + c.Format.MediaType() + ";base64,"

@@ -3,6 +3,7 @@ package export
 import (
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,13 +27,24 @@ func TestExportedImagesHaveNoMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload := &schema.SessionDetailPayload{Turns: []schema.TurnDetail{{Role: schema.RoleAssistant, Content: "data:image/jpeg;base64," + photo}}}
+	// The way grep prints a file with an image, from the first character on.
+	var found strings.Builder
+	for line := range slices.Chunk([]byte(photo), 76) {
+		found.WriteString("photo.b64:1:" + string(line) + "\n")
+	}
+	payload := &schema.SessionDetailPayload{Turns: []schema.TurnDetail{{
+		Role: schema.RoleAssistant, Content: "data:image/jpeg;base64," + photo,
+		ToolCalls: []schema.ToolCallDetail{{ID: "call-1", Name: "Bash", Result: found.String()}},
+	}}}
 	out, err := redactPayload(payload, redactor)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out.Turns[0].Content != "data:image/jpeg;base64,"+plain {
 		t.Error("the exported turn does not hold the picture without its place")
+	}
+	if got := out.Turns[0].ToolCalls[0].Result; got != "photo.b64:1:"+plain+"\n" {
+		t.Errorf("the exported tool result does not hold the picture without its place: %.200s", got)
 	}
 	if !strings.Contains(payload.Turns[0].Content, photo) {
 		t.Error("the payload the caller holds changed")

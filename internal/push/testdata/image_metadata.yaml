@@ -2,6 +2,7 @@
 # base64 of the picture, MEDIA for its media type. Every case is published
 # with a photo that has a place, a camera and an author in it, and with the
 # same picture without them.
+# before: what the tool prints in front of each line of the image
 # field: where the text is stored on the entry
 requiredNames:
   - claude_code_tool_result
@@ -15,6 +16,8 @@ requiredNames:
   - tool_input
   - message_text
   - extra_document
+  - found_lines_start_the_result
+  - quoted_lines_start_the_result
 cases:
   - {name: claude_code_tool_result, harness: claude-code, field: toolOutput, text: '[{"type":"text","text":"ok"},{"type":"image","source":{"type":"base64","data":"IMAGE","media_type":"MEDIA"}}]'}
   - {name: claude_code_stored_file, harness: claude-code, field: toolOutput, text: '{"type":"image","file":{"base64":"IMAGE","type":"MEDIA","originalSize":1}}'}
@@ -27,3 +30,5 @@ cases:
   - {name: tool_input, harness: claude-code, field: toolInput, text: '{"file_path":"a.html","content":"<img src=\"data:MEDIA;base64,IMAGE\">"}'}
   - {name: message_text, harness: claude-code, field: contentPreview, text: 'see data:MEDIA;base64,IMAGE here'}
   - {name: extra_document, harness: claude-code, field: extra, text: '{"note":{"image":"data:MEDIA;base64,IMAGE"}}'}
+  - {name: found_lines_start_the_result, harness: claude-code, field: toolOutput, before: "photo.b64:1:", text: 'IMAGE'}
+  - {name: quoted_lines_start_the_result, harness: codex, field: toolOutput, before: "> ", text: 'IMAGE'}

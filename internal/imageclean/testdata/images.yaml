@@ -67,6 +67,11 @@ requiredNames:
   - folded_address
   - full_last_line
   - clipped
+  - found_lines_first
+  - found_lines_first_in_json
+  - found_strings
+  - quoted_lines_first
+  - address_in_added_lines
 cases:
   - {name: jpeg_with_everything, format: jpeg, details: [place, camera, author, comment, profile, thumbnail, trailing, xmp], want: cleaned}
   - {name: jpeg_with_nothing, format: jpeg, want: same}
@@ -128,3 +133,8 @@ cases:
   - {name: folded_address, format: jpeg, details: [place, author], written: folded, want: cleaned}
   - {name: full_last_line, format: jpeg, details: [place, author], written: full_last_line, want: cleaned}
   - {name: clipped, format: png, details: [author], written: clipped, want: rest_left_out}
+  - {name: found_lines_first, format: jpeg, details: [place, author], written: found_lines_first, want: cleaned}
+  - {name: found_lines_first_in_json, format: jpeg, details: [place, author], written: found_lines_first_in_json, want: cleaned}
+  - {name: found_strings, format: jpeg, details: [place, author], written: found_strings, want: cleaned}
+  - {name: quoted_lines_first, format: jpeg, details: [place, author], written: quoted_lines_first, want: cleaned}
+  - {name: address_in_added_lines, format: jpeg, details: [place, author], written: address_in_added_lines, want: cleaned}
