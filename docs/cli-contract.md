@@ -178,7 +178,9 @@ names `--yes` in the document's `refusal` field.
 A push by hand, without `--yes`, does not publish a session that holds a
 possible password you have not decided about. The other sessions are published,
 and the command exits 1. `peasant sessions review --details` lists what was
-found. Automatic publishing never holds a session for this.
+found. With `--yes` the session is published, and the command says afterwards
+which session held one. `--yes` is for scripts: an agent must not use it to skip
+the decision. Automatic publishing never holds a session for this.
 
 `village share` has no consent exception and follows the same order, with one
 difference: its refusal exits 3, like the other `village share` stops, and under
