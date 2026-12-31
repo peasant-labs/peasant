@@ -30,11 +30,13 @@ cases:
   # relationship is authoritative: sessions.parent_id becomes the durable
   # started_by target when that target is stored, else NULL, and the same
   # UPDATE resets origin_version to 0 so the next resolve pass re-judges the
-  # repaired row. A generation that carries no relationships preserves both
-  # parent_id and origin_version. Each case seeds the child row (harness,
-  # parent cache, origin verdict and version) and the stored parent row
-  # (stored_parent.id) before one activation; "stored" names that parent and
-  # "missing" names parent.id, which is never stored.
+  # repaired row. A named target, stored or not, also makes the origin agent; any
+  # other evidence leaves the origin as it was. A generation that carries no
+  # relationships preserves parent_id, the origin and origin_version. Each
+  # case seeds the child row (harness, parent cache, origin verdict and
+  # version) and the stored parent row (stored_parent.id) before one
+  # activation; "stored" names that parent and "missing" names parent.id,
+  # which is never stored.
   - name: no-relationships-preserves-populated-cache
     # Mutation: writing parent_id = NULL (or origin_version = 0) when the
     # generation carries no relationships clears a healed cache and its
@@ -61,7 +63,7 @@ cases:
       relationships:
         - {kind: started_by, target_state: target_known, target: stored, evidence: existing_adapter}
       seed: {parent_cache: none, origin: unknown, origin_version: 2}
-      expect: {parent_cache: stored, origin: unknown, origin_version: 0}
+      expect: {parent_cache: stored, origin: agent, origin_version: 0}
   - name: started-by-known-retained-stored-sets-cache
     # Mutation: narrowing the durable target to target_known only leaves the
     # retained target's cache NULL; the case then reads no parent. Losing only
@@ -71,7 +73,7 @@ cases:
       relationships:
         - {kind: started_by, target_state: target_known_retained, target: stored, evidence: retained_last_good}
       seed: {parent_cache: none, origin: unknown, origin_version: 2}
-      expect: {parent_cache: stored, origin: unknown, origin_version: 0, evidence_target: stored}
+      expect: {parent_cache: stored, origin: agent, origin_version: 0, evidence_target: stored}
   - name: started-by-known-missing-clears-populated-cache
     # Mutation: writing the durable target without the stored-row check
     # breaks the FK, and preserving the cache keeps a parent the evidence
@@ -82,7 +84,7 @@ cases:
       relationships:
         - {kind: started_by, target_state: target_known, target: missing, evidence: existing_adapter}
       seed: {parent_cache: stored, origin: unknown, origin_version: 2}
-      expect: {parent_cache: none, origin: unknown, origin_version: 0, evidence_target: missing}
+      expect: {parent_cache: none, origin: agent, origin_version: 0, evidence_target: missing}
   - name: started-by-explicit-none-clears-populated-cache
     # Mutation: treating explicit_none as no evidence preserves the cache;
     # the case then reads the stale parent.
@@ -127,7 +129,7 @@ cases:
       relationships:
         - {kind: started_by, target_state: target_known, target: stored, evidence: native_typed}
       seed: {parent_cache: none, origin: unknown, origin_version: 2}
-      expect: {parent_cache: stored, origin: unknown, origin_version: 0}
+      expect: {parent_cache: stored, origin: agent, origin_version: 0}
   - name: authoritative-activation-requeues-origin
     # Mutation: dropping origin_version = 0 from the authoritative UPDATE
     # leaves the settled verdict at version 2 even though the write repaired

@@ -718,7 +718,7 @@ rules:
     internal/store/migration_v76_test.go: 12
     internal/store/mixed_index_format_support_test.go: 2
     internal/store/native_recovery_test.go: 8
-    internal/store/parent_reconcile_authority_test.go: 2
+    internal/store/parent_reconcile_authority_test.go: 1
     internal/store/parent_state_test.go: 1
     internal/store/pending_annotations_test.go: 3
     internal/store/publication_metadata_test.go: 2

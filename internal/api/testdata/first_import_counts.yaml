@@ -1,0 +1,55 @@
+# Sessions a harness recorded, imported one step at a time. Each step adds files,
+# imports, and says how many sessions the lists then show. After the last step one
+# more import, with nothing added, must leave every origin and count as it was.
+# parent names another session of the case. Judged agent, a session is a
+# subagent, and the project list and the sessions list leave it out.
+requiredNames:
+  - a subagent with a known parent
+  - a review thread with a known parent
+  - a review thread with no parent
+  - a subagent whose parent arrives later
+  - a review thread whose parent arrives later
+  - an OpenCode subagent with a known parent
+cases:
+  - name: a subagent with a known parent
+    harness: codex
+    steps:
+      - add: [{name: main}, {name: child, parent: main}]
+        agents: [child]
+        count: 1
+  - name: a review thread with a known parent
+    harness: codex
+    steps:
+      - add: [{name: main}, {name: child, parent: main, shape: review-thread}]
+        agents: [child]
+        count: 1
+  - name: a review thread with no parent
+    harness: codex
+    steps:
+      - add: [{name: main}, {name: child, shape: review-thread}]
+        agents: []
+        count: 2
+  - name: a subagent whose parent arrives later
+    harness: codex
+    steps:
+      - add: [{name: other}, {name: child, parent: main}]
+        agents: [child]
+        count: 1
+      - add: [{name: main}]
+        agents: [child]
+        count: 2
+  - name: a review thread whose parent arrives later
+    harness: codex
+    steps:
+      - add: [{name: other}, {name: child, parent: main, shape: review-thread}]
+        agents: [child]
+        count: 1
+      - add: [{name: main}]
+        agents: [child]
+        count: 2
+  - name: an OpenCode subagent with a known parent
+    harness: opencode
+    steps:
+      - add: [{name: main}, {name: child, parent: main}]
+        agents: [child]
+        count: 1

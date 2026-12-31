@@ -248,7 +248,9 @@ func pointSessionOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generatio
 	//     parent link may be repaired after insert (this authoritative
 	//     activation write, the reconcile heal, the bounded invalidation), and
 	//     every repair re-queues the row so the next resolve pass re-judges it
-	//     against its current parent.
+	//     against its current parent. A named target also sets
+	//     parentLinkedOrigin, whether or not that parent is stored, because the
+	//     resolve pass reads the same evidence.
 	//   - The generation carries no relationships at all: the write has no
 	//     parent evidence, so parent_id and origin_version are both omitted and
 	//     keep their stored values. A generation that predates relationship
@@ -292,8 +294,12 @@ func pointSessionOnConn(conn *sqlite.Conn, sessionID schema.SessionID, generatio
 	pointSQL := `UPDATE sessions SET active_generation_id = ?, root_session_id = ?, session_purpose = ?, input_submission_count = ?, adapter_version = ?, start_ms = ?, end_ms = ?, model_harness = ?, ` + clearLatestAttemptPointer + incompleteClear + ` WHERE session_id = ?`
 	pointArgs := []any{generation.ID, root, purpose, inputCount, adapter, generation.Metadata.Timestamp.Start, generation.Metadata.Timestamp.End, string(generation.Metadata.ModelHarness), string(sessionID)}
 	if authoritative {
-		pointSQL = `UPDATE sessions SET active_generation_id = ?, root_session_id = ?, session_purpose = ?, input_submission_count = ?, adapter_version = ?, start_ms = ?, end_ms = ?, model_harness = ?, parent_id = ?, origin_version = 0, ` + clearLatestAttemptPointer + incompleteClear + ` WHERE session_id = ?`
-		pointArgs = []any{generation.ID, root, purpose, inputCount, adapter, generation.Metadata.Timestamp.Start, generation.Metadata.Timestamp.End, string(generation.Metadata.ModelHarness), parent, string(sessionID)}
+		pointSQL = `UPDATE sessions SET active_generation_id = ?, root_session_id = ?, session_purpose = ?, input_submission_count = ?, adapter_version = ?, start_ms = ?, end_ms = ?, model_harness = ?, parent_id = ?, session_origin = COALESCE(?, session_origin), origin_version = 0, ` + clearLatestAttemptPointer + incompleteClear + ` WHERE session_id = ?`
+		var origin any
+		if logicalParent != nil {
+			origin = parentLinkedOrigin.String()
+		}
+		pointArgs = []any{generation.ID, root, purpose, inputCount, adapter, generation.Metadata.Timestamp.Start, generation.Metadata.Timestamp.End, string(generation.Metadata.ModelHarness), parent, origin, string(sessionID)}
 	}
 	if err := sqlitex.ExecuteTransient(conn, pointSQL, &sqlitex.ExecOptions{Args: pointArgs}); err != nil {
 		return fmt.Errorf("store: point session %s at generation %s: %w; no generation was activated", sessionID, generation.ID, err)

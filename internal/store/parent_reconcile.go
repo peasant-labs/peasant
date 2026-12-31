@@ -75,9 +75,10 @@ func parentCacheLookupSQL(template string, harnessCount int) string {
 // missing, unselected or otherwise unavailable: the child keeps its managed
 // logical ParentUUID while the sessions.parent_id availability cache stays
 // NULL. When a later harvest makes that logical parent available, the cache is
-// healed here in one transaction. Only the cache moves: the child's content,
-// location, origin, selection and managed metadata are untouched, and an
-// update that would close a parent-cache cycle is refused.
+// healed here in one transaction. Only the cache and the origin that follows
+// from having a parent move: the child's content, location, selection and
+// managed metadata are untouched, and an update that would close a parent-cache
+// cycle is refused.
 //
 // The reverse lookup is target-scoped: the caller names the parents this
 // harvest made available, and the query returns only the stored children whose

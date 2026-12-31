@@ -93,8 +93,8 @@ function mapHelperGroups(groups: HelperGroupSummary[] | null | undefined): Share
 }
 
 /**
- * A program started the session, and it has a parent. A review thread names no
- * origin and a scripted run has no parent: the lists count both as sessions.
+ * A program started the session, and it has a parent. A scripted run and a
+ * review thread that names no parent have none: the lists count both as sessions.
  */
 function isSubagent({ sessionOrigin, parentSessionId, parentUnresolved }: BackendSessionSummary): boolean {
   return sessionOrigin === SchemaSessionOrigin.Agent && (parentSessionId != null || parentUnresolved === true);
