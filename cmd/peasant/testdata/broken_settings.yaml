@@ -39,8 +39,8 @@ commands:
   - { name: push-from-the-git-hook, asHook: true, wantExit: 3, says: Nothing was published. }
   - { name: push, args: [push, --non-interactive], wantExit: 3, says: Nothing was published. }
   - { name: harvest, args: [harvest, --dry-run], wantExit: 1, says: Nothing was harvested. }
-  - { name: auto, args: [village, auto, --dir, "{repo}"], wantExit: 1, says: Automatic publishing was not turned on. }
-  - { name: hooks-install, args: [village, hooks, install, --event, post-commit, --dir, "{repo}"], wantExit: 1, says: Automatic publishing was not turned on. }
+  - { name: auto, args: [village, auto, --dir, "{repo}"], wantExit: 1, says: Nothing was changed. }
+  - { name: hooks-install, args: [village, hooks, install, --event, post-commit, --dir, "{repo}"], wantExit: 1, says: Nothing was changed. }
   - { name: hooks-status, args: [village, hooks, status, --dir, "{repo}"], alwaysRuns: true }
   - { name: hooks-uninstall, args: [village, hooks, uninstall, --event, post-commit, --dir, "{repo}"], alwaysRuns: true }
   - { name: redact, args: [redact, --session, "{session}"], wantExit: 1, says: Nothing was redacted. }
@@ -50,6 +50,9 @@ requiredNames:
   - duplicate-id
   - not-yaml
   - wrong-kind-of-value
+  - misspelled-setting
+  - second-document
+  - pattern-without-a-pattern
   - unreadable-file
   - no-settings-file
 cases:
@@ -98,6 +101,35 @@ cases:
         custom_patterns: bluefinch
     want:
       - "There's a mistake in your settings file:\na setting has the wrong kind of value on line 3"
+      - "\n\nFix it in {config}, then try again."
+  - name: misspelled-setting
+    document: |
+      version: 1
+      redaction:
+        custom_pattern:
+          - {id: code-name, category: project, pattern: bluefinch}
+    want:
+      - "There's a mistake in your settings file:\nredaction: line 3 has a setting Peasant doesn't know"
+      - "\n\nFix it in {config}, then try again."
+  - name: second-document
+    document: |
+      version: 1
+      ---
+      redaction:
+        custom_patterns:
+          - {id: code-name, category: project, pattern: bluefinch}
+    want:
+      - "There's a mistake in your settings file:\nthe file has more than one YAML document, and only the first would be used"
+      - "\n\nFix it in {config}, then try again."
+  - name: pattern-without-a-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: ticket, category: project, pattern: "ticket-[0-9]+"}
+          - {id: bluefinch, category: project}
+    want:
+      - "There's a mistake in your settings file:\nredaction.custom_patterns: pattern 2 has no pattern"
       - "\n\nFix it in {config}, then try again."
   - name: unreadable-file
     folder: true

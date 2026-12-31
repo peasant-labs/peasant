@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -11,13 +12,32 @@ import (
 
 // settingsError reports settings a command could not use. outcome is one of
 // the config sentences, or empty where none is true. path is empty when no file was
-// read.
+// read. An error about an old config.toml names that file instead.
 func settingsError(outcome, path string, err error) error {
+	var old *oldSettingsError
+	if errors.As(err, &old) {
+		if outcome == "" {
+			return old
+		}
+		return fmt.Errorf("%s %w", outcome, old)
+	}
+	var other *config.FileError
+	if errors.As(err, &other) {
+		path = other.Path
+	}
 	mistake := &config.Mistake{Outcome: outcome, Err: err}
 	if path != "" {
 		mistake.File = discovery.DisplayFolder(path)
 	}
 	return mistake
+}
+
+// oldSettingsError stops a command that only reads when the settings are still in
+// a config.toml, which it would have to convert first. It is no mistake.
+type oldSettingsError struct{ path string }
+
+func (e *oldSettingsError) Error() string {
+	return fmt.Sprintf("Your settings are still in an old file, %s, and this command can't convert it. Run `peasant config` once, then try again.", discovery.DisplayFolder(e.path))
 }
 
 // noSettingsNotice tells a person that a run uses the defaults because there is

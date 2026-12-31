@@ -14,6 +14,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/githooks"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/internal/tui/ftue"
 	"github.com/peasant-labs/schema"
 )
 
@@ -69,6 +70,7 @@ func TestRedactionStopsOnBrokenSettings(t *testing.T) {
 			for _, c := range fixture.Commands {
 				t.Run(c.Name, func(t *testing.T) { w.check(t, tc, c, fixture.OwnWords) })
 			}
+			w.checkKickstart(t, tc)
 			if published := len(w.village.Publishes()) > 0; published != (len(tc.Want) == 0) {
 				t.Errorf("published = %t, want %t", published, len(tc.Want) == 0)
 			}
@@ -141,6 +143,30 @@ func newBrokenSettingsWorld(t *testing.T, tc brokenSettingsCase, ownWords string
 		t.Fatal(err)
 	}
 	return w
+}
+
+// checkKickstart publishes from setup, whose saved settings broke after it wrote
+// them.
+func (w brokenSettingsWorld) checkKickstart(t *testing.T, tc brokenSettingsCase) {
+	t.Helper()
+	if len(tc.Want) == 0 {
+		return
+	}
+	root := newTestRoot()
+	if err := root.ParseFlags([]string{"--data-dir", w.dir, "--config-dir", w.dir, "--state-dir", w.dir}); err != nil {
+		t.Fatal(err)
+	}
+	answers := ftue.WizardAnswers{FinalConsent: true, Destination: ftue.DestinationVillage, ProviderSelections: []ftue.ProviderSelection{{Harness: defaults.HarnessClaudeCode.String()}}, SelectedSessions: []ftue.SessionListing{{Harness: defaults.HarnessClaudeCode.String(), SessionID: brokenSettingsSession}}}
+	publish := buildKickstartJourneyOperations(root, w.config, nil, nil, true, nil, kickstartJourneyDeps{})[ftue.StagePublication]
+	effects, _, err := publish(t.Context(), ftue.JourneyRequest{Answers: answers})
+	if err == nil || len(effects) != 0 {
+		t.Fatalf("setup published: %+v", effects)
+	}
+	for _, want := range tc.Want {
+		if want = strings.ReplaceAll(want, "{config}", w.config); !strings.Contains(err.Error(), want) {
+			t.Errorf("the setup error does not say %q:\n%v", want, err)
+		}
+	}
 }
 
 func (w brokenSettingsWorld) check(t *testing.T, tc brokenSettingsCase, c brokenSettingsCommand, ownWords string) {

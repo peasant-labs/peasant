@@ -183,7 +183,7 @@ func runWebForeground(ctx context.Context, cmd *cobra.Command, opts webServeOpti
 	// runtime path override after the browsing loader validates other settings.
 	cfg, err := config.LoadForBrowsing(cfgPath, &ingest.OSFileSystem{}, &ingest.ExecGitResolver{})
 	if err != nil {
-		return fmt.Errorf("web startup: load config %q: %w; the server stopped before opening stored history; fix the reported configuration field and retry", cfgPath, err)
+		return settingsError("", cfgPath, err)
 	}
 	applyDataDirOverride(cmd, cfg)
 	visibility := sessionvisibility.New(cfg.Selection)

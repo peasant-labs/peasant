@@ -1,6 +1,8 @@
 requiredNames:
   - a-value-this-version-refuses
   - no-file-was-read
+  - a-mistake-in-an-old-file
+  - an-old-file-a-reading-command-cannot-convert
   - not-set-up
   - a-path-the-person-chose
   - set-up
@@ -13,6 +15,17 @@ cases:
   - name: no-file-was-read
     err: broken
     want_err: "There's a mistake in your settings file:\nbroken"
+  - name: a-mistake-in-an-old-file
+    path: config.yaml
+    old_file: config.toml
+    outcome: Nothing was harvested.
+    err: 'config: the file is not valid TOML, near line 2'
+    want_err: "Nothing was harvested. There's a mistake in your settings file:\nthe file is not valid TOML, near line 2\n\nFix it in ~/config.toml, then try again."
+  - name: an-old-file-a-reading-command-cannot-convert
+    path: config.yaml
+    old_file: config.toml
+    outcome: Nothing was exported.
+    want_err: "Nothing was exported. Your settings are still in an old file, ~/config.toml, and this command can't convert it. Run `peasant config` once, then try again."
   - name: not-set-up
     path: config.yaml
     notice: "peasant isn't set up yet, so it uses the defaults. run `peasant kickstart`."
