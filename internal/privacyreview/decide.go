@@ -59,7 +59,7 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 			return Review{}, ErrNoItem
 		}
 		state := review.Sessions[at]
-		facts, err := s.copyFacts(ctx, ingest.SessionID(state.ID), state.review, rules, before)
+		facts, err := s.copyFacts(ctx, ingest.SessionID(state.ID), state.review, rules, before, state.keep)
 		if err != nil {
 			return Review{}, err
 		}
@@ -175,6 +175,10 @@ func (f *copyFacts) choicesForItem(item Item, decision *store.Decision) (chosen,
 		c, b := one(choice, decision)
 		chosen, takenBack = append(chosen, c...), append(takenBack, b...)
 	}
+	if kind, ok := fileChoiceOf(item.Group); ok {
+		add(store.RedactionChoice{Kind: kind}, decision)
+		return chosen, takenBack, nil
+	}
 	switch {
 	case item.Image != nil:
 		add(store.RedactionChoice{Kind: store.ChoiceImage, Image: item.Image.ID}, decision)
@@ -247,7 +251,11 @@ func (s *Service) Suggest(ctx context.Context, sessionID string, agent string, s
 	if err != nil {
 		return 0, err
 	}
-	facts, err := s.copyFacts(ctx, id, review, rules, policyDigest)
+	state, err := s.state(ctx, id, rules, policyDigest)
+	if err != nil {
+		return 0, err
+	}
+	facts, err := s.copyFacts(ctx, id, review, rules, policyDigest, state.keep)
 	if err != nil {
 		return 0, err
 	}
@@ -319,7 +327,7 @@ func (s *Service) Result(ctx context.Context, id string) (Result, error) {
 }
 
 func (s *Service) build(ctx context.Context, id string, rules Rules) (*push.Publication, string, error) {
-	reviewed, err := push.LoadReviewedCopy(ctx, s.db, id, true)
+	reviewed, err := push.LoadReviewedCopyWithFiles(ctx, s.db, id, true, rules.Files)
 	if err != nil {
 		return nil, "", err
 	}

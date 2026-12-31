@@ -58,6 +58,7 @@ type reviewStep struct {
 	Grow    []message `yaml:"grow"`
 	Change  []message `yaml:"change"`
 	Setting string    `yaml:"setting"`
+	Files   string    `yaml:"files"`
 	Look    bool      `yaml:"look"`
 	Result  bool      `yaml:"result"`
 }
@@ -129,7 +130,7 @@ func newWorld(t *testing.T, messages []message) *world {
 	w.service, err = privacyreview.New(w.db, privacyreview.Options{
 		Rules: func() (privacyreview.Rules, error) {
 			patterns, err := config.CustomPatternsToUserPatterns(w.config(t).Redaction.CustomPatterns)
-			return privacyreview.Rules{Policy: store.CurrentRedactionPolicy(redact.Standard, patterns, redact.XDGPaths{})}, err
+			return privacyreview.Rules{Policy: store.CurrentRedactionPolicy(redact.Standard, patterns, redact.XDGPaths{}), Files: push.NewLoadedFilePolicy(w.config(t))}, err
 		},
 		SaveAlways: func(ctx context.Context, text string) error {
 			_, err := config.AddExactText(ctx, w.settings, text, time.Now().Add(time.Second))
@@ -241,6 +242,10 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		w.sweep(t)
 	case step.Setting != "":
 		if _, err := config.AddExactText(t.Context(), w.settings, step.Setting, time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	case step.Files != "":
+		if err := os.WriteFile(w.settings, []byte("push:\n  instructionFiles: "+step.Files+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	case step.Look:

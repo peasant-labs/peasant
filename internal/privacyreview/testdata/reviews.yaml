@@ -12,6 +12,7 @@
 #   grow     messages that come later, and a harvest reads them
 #   change   the text of one message, as when the session is read again
 #   setting  a setting that changes the rules
+#   files    the setting about instruction files: include or leave-out
 #   look     the person starts a new review
 #   result   the person is shown what would be sent
 # After the steps, want says what holds:
@@ -176,3 +177,37 @@ cases:
     messages: [{ role: user, text: "fix the parser" }]
     steps: []
     want: { approve: look_again }
+
+  - name: instruction_files_are_left_out
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps: [{ result: true }]
+    want: { approve: ok, open: { instructions: 1 }, sent: ["instructions left out (CLAUDE.md)", "write to"], notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: included_instruction_files_are_checked
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - decide: { item: instructions, choose: leave_in }
+      - result: true
+    want: { approve: undecided, open: { possible_passwords: 1 }, sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_choice_beside_left_out_files
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - decide: { item: redacted, part: help@, choose: leave_in }
+      - decide: { all: instructions, choose: redact }
+      - result: true
+    want: { approve: ok, sent: [help@example.org], notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_choice_about_files_after_the_result
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - result: true
+      - decide: { all: instructions, choose: redact }
+    want: { approve: look_again }
+
+  - name: a_setting_about_files_after_the_result
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - result: true
+      - files: leave-out
+    want: { approve: look_again, open: { instructions: 1 } }

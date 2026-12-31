@@ -21,3 +21,8 @@ requiredNames:
   - a_changed_message
   - a_new_look_after_a_setting
   - nothing_was_shown
+  - instruction_files_are_left_out
+  - included_instruction_files_are_checked
+  - a_choice_beside_left_out_files
+  - a_choice_about_files_after_the_result
+  - a_setting_about_files_after_the_result

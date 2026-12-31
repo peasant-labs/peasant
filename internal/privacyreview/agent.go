@@ -277,7 +277,7 @@ func (s *Service) entryOfTurn(ctx context.Context, state SessionState, turn int)
 	if err != nil {
 		return 0, false, err
 	}
-	facts, err := s.copyFacts(ctx, state.review.SessionID, state.review, rules, policyDigest)
+	facts, err := s.copyFacts(ctx, state.review.SessionID, state.review, rules, policyDigest, state.keep)
 	if err != nil {
 		return 0, false, err
 	}

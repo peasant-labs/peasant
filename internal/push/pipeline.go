@@ -113,6 +113,10 @@ type Pipeline struct {
 	// reviewedOutputs is nil for a run that sends the sessions as they are now.
 	reviewedCopies  ReviewedInputReader
 	reviewedOutputs map[string]string
+	// files decides about the instruction and memory files harnesses loaded.
+	files LoadedFilePolicy
+	// fileChoices is nil for a run that saves no choice.
+	fileChoices FileChoiceSaver
 }
 
 // Publisher is the authoritative Village publication surface required by the
@@ -197,6 +201,9 @@ func NewPipeline(
 		redactor:  redactor,
 		stderr:    stderr,
 		titles:    titles,
+	}
+	if cfg != nil {
+		pipeline.files = NewLoadedFilePolicy(cfg)
 	}
 	for _, option := range options {
 		option(pipeline)
@@ -411,6 +418,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 		})
 	}
 	_ = g.Wait()
+	result.LoadedFileChoicesError = p.saveFileChoices(ctx, result)
 
 	if abortErr != nil {
 		rec.Error(perf.StagePushRun, fmt.Errorf("push stopped after repeated connection failures; check network access before retrying"), nil)
@@ -1110,6 +1118,8 @@ func (p *Pipeline) pushSession(
 			Error:     err,
 		}
 	}
+	files := p.files.Result(SavedFileChoices(input.Choices), input.LoadedFiles)
+	defer func() { sr.LoadedFiles = files }()
 	var (
 		projectHash     schema.ProjectHash
 		previous        *store.PublicationRecord
@@ -1207,6 +1217,10 @@ func (p *Pipeline) pushSession(
 		}
 		if held && !p.changesVisibility() {
 			status = PushStatusSkipped
+		}
+		if !held && previous != nil && p.stillPublishedWithFiles(ctx, sess, files, license, emit) {
+			files.StillPublished = true
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusSkipped}
 		}
 		if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
 			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
@@ -1307,6 +1321,10 @@ func (p *Pipeline) pushSession(
 	// part of the operation, so a held operation already carries it.
 	held := !p.runCfg.Force && sess.PushedAt != nil && previous != nil && alreadyHeld(previous.Receipt, operation, expectedFingerprint)
 	if held && !p.changesVisibility() {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusSkipped}
+	}
+	if !held && previous != nil && p.stillPublishedWithFiles(ctx, sess, files, license, emit) {
+		files.StillPublished = true
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusSkipped}
 	}
 	// An update is asked about here, where the run knows it is one and has

@@ -21,6 +21,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/loadedfiles"
 	"github.com/peasant-labs/peasant/internal/privacycheck"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/redactchoice"
@@ -135,6 +136,7 @@ type SessionState struct {
 
 	review  store.SessionReview
 	choices string
+	keep    loadedfiles.Keep
 }
 
 // Review is what a person looks at.
@@ -206,6 +208,21 @@ type Store interface {
 type Rules struct {
 	Policy store.RedactionPolicy
 	Fields config.PushFieldVisibility
+	// Files holds the settings about the instruction and memory files an agent
+	// loaded. The choices of a person about them are saved with the others.
+	Files push.LoadedFilePolicy
+}
+
+// digest names the settings a review was made with. The settings about loaded
+// files are beside the redaction policy and not in it: they decide what is
+// published, and not what the rules find, so the stored findings stay.
+func (r Rules) digest() (string, error) {
+	policy, err := r.Policy.Digest()
+	if err != nil {
+		return "", err
+	}
+	files := r.Files.Setting
+	return findings.DigestOf("peasant/review-policy/v1", policy, files.Instructions.String(), files.Memory.String()).String(), nil
 }
 
 func (r Rules) redactor() (redact.Redactor, error) {
@@ -341,7 +358,7 @@ func (s *Service) rules() (Rules, string, error) {
 	if err != nil {
 		return Rules{}, "", err
 	}
-	digest, err := rules.Policy.Digest()
+	digest, err := rules.digest()
 	return rules, digest, err
 }
 
@@ -350,15 +367,20 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	if err != nil {
 		return SessionState{}, err
 	}
-	facts, err := s.copyFacts(ctx, id, review, rules, policyDigest)
-	if err != nil {
-		return SessionState{}, err
-	}
 	changes, err := s.db.ReviewChanges(ctx, id)
 	if err != nil {
 		return SessionState{}, err
 	}
 	choices, err := s.db.RedactionChoices(ctx, id, review.GenerationID)
+	if err != nil {
+		return SessionState{}, err
+	}
+	files, err := push.FileChoicesAmong(choices)
+	if err != nil {
+		return SessionState{}, err
+	}
+	keep := rules.Files.Keep(files)
+	facts, err := s.copyFacts(ctx, id, review, rules, policyDigest, keep)
 	if err != nil {
 		return SessionState{}, err
 	}
@@ -385,7 +407,7 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	state := SessionState{
 		ID: string(id), Title: facts.title, AttachedImages: facts.attached, NewMessages: changes.NewMessages,
 		Changed: changes.Changed || review.PolicyDigest != policyDigest,
-		review:  review, choices: set.Digest(store.NoRedactionChoices),
+		review:  review, choices: set.Digest(store.NoRedactionChoices), keep: keep,
 	}
 	always := alwaysTexts(rules.Policy)
 	state.Items = facts.itemsWith(string(id), set, suggestions, always)
@@ -412,31 +434,36 @@ type factsKey struct {
 	generation string
 	policy     string
 	fields     string
+	keep       loadedfiles.Keep
 }
 
 // copyFacts is what one saved copy holds under one redaction policy, before any
-// choice.
+// choice but the one about loaded files: what is left out is not in the review.
 type copyFacts struct {
-	title     string
-	attached  int
+	title    string
+	attached int
+	// entries are the recorded ones, in which a saved choice names its place.
+	// shown are the same entries without the loaded files that are left out.
 	entries   []schema.SessionEntry
+	shown     []schema.SessionEntry
+	files     loadedfiles.Found
 	positions map[int]push.TranscriptPosition
 	items     []Item
 }
 
-func (s *Service) copyFacts(ctx context.Context, id ingest.SessionID, review store.SessionReview, rules Rules, policyDigest string) (*copyFacts, error) {
+func (s *Service) copyFacts(ctx context.Context, id ingest.SessionID, review store.SessionReview, rules Rules, policyDigest string, keep loadedfiles.Keep) (*copyFacts, error) {
 	fields, err := json.Marshal(rules.Fields.Resolve())
 	if err != nil {
 		return nil, err
 	}
-	key := factsKey{id, review.GenerationID, policyDigest, string(fields)}
+	key := factsKey{id, review.GenerationID, policyDigest, string(fields), keep}
 	s.mu.Lock()
 	known := s.facts[key]
 	s.mu.Unlock()
 	if known != nil {
 		return known, nil
 	}
-	facts, err := s.readCopy(ctx, id, rules, policyDigest)
+	facts, err := s.readCopy(ctx, id, rules, keep)
 	if err != nil {
 		return nil, err
 	}
@@ -453,8 +480,8 @@ func (s *Service) copyFacts(ctx context.Context, id ingest.SessionID, review sto
 	return facts, nil
 }
 
-func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules, policyDigest string) (*copyFacts, error) {
-	reviewed, err := push.LoadReviewedCopy(ctx, s.db, string(id), false)
+func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules, keep loadedfiles.Keep) (*copyFacts, error) {
+	reviewed, err := push.LoadReviewedCopyWithFiles(ctx, s.db, string(id), false, push.LoadedFilePolicy{Now: push.FileChoicesFor(keep)})
 	if err != nil {
 		return nil, err
 	}
@@ -465,8 +492,15 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 	if err != nil {
 		return nil, err
 	}
-	facts := &copyFacts{entries: slices.Clone(reviewed.Input.Entries), positions: reviewed.Positions}
-	redacted, err := s.redactedItems(ctx, id, facts, reviewed.Review.GenerationID, rules, policyDigest, engine)
+	facts := &copyFacts{
+		entries: slices.Clone(reviewed.Recorded), shown: slices.Clone(reviewed.Input.Entries),
+		files: reviewed.Input.LoadedFiles, positions: reviewed.Positions,
+	}
+	findingsPolicy, err := rules.Policy.Digest()
+	if err != nil {
+		return nil, err
+	}
+	redacted, err := s.redactedItems(ctx, id, facts, reviewed.Review.GenerationID, rules, findingsPolicy, engine)
 	if err != nil {
 		return nil, err
 	}
@@ -481,6 +515,7 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 		return nil, err
 	}
 	facts.title, facts.attached = session.Title, session.AttachedImages
+	facts.addFiles(string(id))
 	facts.addImages(string(id), session)
 	facts.addFindings(string(id), session)
 	facts.items = append(facts.items, redacted...)
@@ -506,6 +541,30 @@ func itemID(session string, group Group, parts ...string) string {
 		fmt.Fprintf(sum, "%d:%s", len(part), part)
 	}
 	return hex.EncodeToString(sum.Sum(nil)[:16])
+}
+
+// addFiles adds an item for each kind of file the agent loaded, whether it is
+// published or not. It names the files and holds none of their text.
+func (f *copyFacts) addFiles(session string) {
+	for _, kind := range []struct {
+		group Group
+		files loadedfiles.Kind
+	}{{GroupInstructions, loadedfiles.Instructions}, {GroupMemory, loadedfiles.Memory}} {
+		if names := f.files.Only(kind.files).List(); names != "" {
+			f.items = append(f.items, Item{ID: itemID(session, kind.group, "files"), SessionID: session, Group: kind.group, Kind: string(kind.group), Preview: names})
+		}
+	}
+}
+
+// fileChoiceOf is the kind of choice an item about loaded files takes.
+func fileChoiceOf(group Group) (store.ChoiceKind, bool) {
+	switch group {
+	case GroupInstructions:
+		return store.ChoiceInstructions, true
+	case GroupMemory:
+		return store.ChoiceMemory, true
+	}
+	return "", false
 }
 
 func (f *copyFacts) addImages(session string, check privacycheck.Session) {
@@ -581,6 +640,10 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 	for _, entry := range facts.entries {
 		byIndex[entry.EntryIndex] = entry
 	}
+	shown := make(map[int]schema.SessionEntry, len(facts.shown))
+	for _, entry := range facts.shown {
+		shown[entry.EntryIndex] = entry
+	}
 	type value struct{ rule, text string }
 	index := map[value]int{}
 	var items []Item
@@ -593,6 +656,9 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 					return nil, fmt.Errorf("list what the rules redact in session %s: a stored finding is outside its text; run `peasant harvest index --force` to read the session again", id)
 				}
 				text := source[finding.Offset : finding.Offset+finding.Length]
+				if !strings.Contains(field.Of(shown[record.EntryIndex]), text) {
+					continue // it was in a loaded file that is left out
+				}
 				key := value{finding.Rule, text}
 				n, known := index[key]
 				if !known {
@@ -638,7 +704,7 @@ func (f *copyFacts) itemsWith(session string, set redactchoice.Set, suggestions 
 		text, ok := masked[index]
 		if !ok {
 			if !slices.Contains(set.Turns, index) {
-				text = redactchoice.Mask(entryTexts(f.entries, index), set.Redact)
+				text = redactchoice.Mask(entryTexts(f.shown, index), set.Redact)
 			}
 			masked[index] = text
 		}
@@ -651,7 +717,7 @@ func (f *copyFacts) itemsWith(session string, set redactchoice.Set, suggestions 
 		shown := func(text string, in func(int) string) bool {
 			return slices.ContainsFunc(places, func(p Place) bool { return redactchoice.Holds(in(p.EntryIndex), text) })
 		}
-		recorded := func(index int) string { return entryTexts(f.entries, index) }
+		recorded := func(index int) string { return entryTexts(f.shown, index) }
 		switch {
 		case every(func(text string) bool {
 			if always[text] || slices.Contains(set.Redact, text) {
@@ -677,7 +743,14 @@ func (f *copyFacts) itemsWith(session string, set redactchoice.Set, suggestions 
 	shown := map[string]bool{}
 	items := make([]Item, 0, len(f.items)+len(suggestions))
 	for _, item := range f.items {
-		if item.Image != nil {
+		if kind, ok := fileChoiceOf(item.Group); ok {
+			switch {
+			case slices.Contains(set.LeaveOut, string(kind)):
+				item.Decision = redacted
+			case slices.Contains(set.Include, string(kind)):
+				item.Decision = leftIn
+			}
+		} else if item.Image != nil {
 			item.Decision = imageState(item.Image.ID)
 		} else if item.turn {
 			item.Decision = turnState(item.Places)
@@ -703,7 +776,7 @@ func (f *copyFacts) itemsWith(session string, set redactchoice.Set, suggestions 
 			shown[suggestion.Text] = true
 		case store.SuggestTurn:
 			item.turn, item.Places = true, []Place{f.place(suggestion.EntryIndex)}
-			item.Text = entryText(f.entries, suggestion.EntryIndex)
+			item.Text = entryText(f.shown, suggestion.EntryIndex)
 			item.Decision = turnState(item.Places)
 		case store.SuggestImage:
 			item.Image = &Image{ID: suggestion.Image}
@@ -727,7 +800,7 @@ func (f *copyFacts) itemsWith(session string, set redactchoice.Set, suggestions 
 	for _, turn := range set.Turns {
 		items = append(items, Item{
 			ID: itemID(session, GroupAdded, "turn", fmt.Sprint(turn)), SessionID: session, Group: GroupAdded, Kind: string(store.ChoiceTurn),
-			Text: entryText(f.entries, turn), turn: true, Places: []Place{f.place(turn)}, Decision: redacted, Replacement: redactchoice.TextPlaceholder,
+			Text: entryText(f.shown, turn), turn: true, Places: []Place{f.place(turn)}, Decision: redacted, Replacement: redactchoice.TextPlaceholder,
 		})
 	}
 	slices.SortStableFunc(items, func(a, b Item) int {
@@ -768,7 +841,7 @@ func entryTexts(entries []schema.SessionEntry, index int) string {
 
 func (f *copyFacts) placesOf(text string) []Place {
 	var places []Place
-	for _, entry := range f.entries {
+	for _, entry := range f.shown {
 		if slices.ContainsFunc(store.AllEntryFields, func(field store.EntryField) bool {
 			return redactchoice.Holds(field.Of(entry), text)
 		}) {

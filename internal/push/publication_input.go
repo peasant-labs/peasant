@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/loadedfiles"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/transcript"
 	"github.com/peasant-labs/schema"
@@ -19,6 +21,10 @@ import (
 // snapshot; this layer hydrates that same generation before releasing its lock.
 // A legacy input returns a nil detail. A managed error never falls back to a
 // different source. No blob reads are needed after this function returns.
+//
+// It leaves out the instruction and memory files the harness loaded, unless the
+// person chose to include them in this session. LoadPublicationInputWithFiles
+// also takes the settings and the choices of a run.
 func LoadPublicationInput(ctx context.Context, reader ingest.PublicationInputReader, rawID string) (input ingest.PublicationInputBundle, detail *schema.SessionDetailPayload, err error) {
 	return LoadPublicationInputSelected(ctx, reader, rawID, ingest.SessionReadSelection{})
 }
@@ -32,17 +38,27 @@ func LoadPublicationInput(ctx context.Context, reader ingest.PublicationInputRea
 // caller-supplied identifier can select a full read, and every other
 // publication check still applies.
 func LoadPublicationInputSelected(ctx context.Context, reader ingest.PublicationInputReader, rawID string, selection ingest.SessionReadSelection) (input ingest.PublicationInputBundle, detail *schema.SessionDetailPayload, err error) {
+	return LoadPublicationInputWithFiles(ctx, reader, rawID, selection, LoadedFilePolicy{})
+}
+
+// LoadPublicationInputWithFiles is the read every review and upload of a session
+// as it is now goes through. The policy and the choices saved for the session
+// decide about the instruction and memory files the harness loaded. The files are
+// in input.LoadedFiles, whether they stay or not.
+func LoadPublicationInputWithFiles(ctx context.Context, reader ingest.PublicationInputReader, rawID string, selection ingest.SessionReadSelection, files LoadedFilePolicy) (input ingest.PublicationInputBundle, detail *schema.SessionDetailPayload, err error) {
 	id, err := ingest.NewSessionID(rawID)
 	if err != nil {
 		return input, nil, fmt.Errorf("load committed publication input: %w", err)
 	}
+	var leaver *fileLeaver
 	err = reader.WithCommittedPublicationInputSelected(ctx, id, selection, func(captured ingest.PublicationInputBundle) error {
 		input = captured
+		leaver = newFileLeaver(files, captured)
 		if captured.Readiness != ingest.PublicationReady || captured.Generation == nil {
 			return nil
 		}
 		var hydrateErr error
-		detail, hydrateErr = transcript.SnapshotToDetailValidated(ctx, *captured.Generation, reader)
+		detail, hydrateErr = transcript.SnapshotToDetailValidated(ctx, *captured.Generation, reader, leaver.leaveOut)
 		return hydrateErr
 	})
 	if err != nil {
@@ -57,7 +73,71 @@ func LoadPublicationInputSelected(ctx context.Context, reader ingest.Publication
 	if err := leaveOutUnreadParts(&input, detail); err != nil {
 		return ingest.PublicationInputBundle{}, nil, fmt.Errorf("load publication input from peasant.db before publication: %w; nothing uploaded; run peasant ingest and retry", err)
 	}
+	leaver.finish(&input)
 	return input, detail, nil
+}
+
+// fileLeaver leaves the loaded files out of both parts of one publication.
+type fileLeaver struct {
+	keep  loadedfiles.Keep
+	marks map[int]entryMark
+	found loadedfiles.Found
+}
+
+func newFileLeaver(files LoadedFilePolicy, captured ingest.PublicationInputBundle) *fileLeaver {
+	return &fileLeaver{keep: files.Keep(SavedFileChoices(captured.Choices)), marks: generationMarks(captured.Generation)}
+}
+
+func (l *fileLeaver) leaveOut(entries []schema.SessionEntry) []schema.SessionEntry {
+	left, found := loadedfiles.LeaveOut(entries, l.keep)
+	l.found.Merge(found)
+	return left
+}
+
+func (l *fileLeaver) finish(input *ingest.PublicationInputBundle) {
+	input.Entries = leaveOutOfEntries(input.Entries, l.marks, l.leaveOut)
+	input.LoadedFiles = l.found
+}
+
+// entryMark is what the generation records of an entry and the metadata part does
+// not: who wrote it, and its reference.
+type entryMark struct {
+	author *schema.ContentProvenance
+	ref    schema.SourceEntryRef
+}
+
+func generationMarks(generation *indexformat.ReadSnapshot) map[int]entryMark {
+	if generation == nil {
+		return nil
+	}
+	marks := map[int]entryMark{}
+	partitions := [][]schema.SessionEntry{generation.Main.Entries}
+	for _, earlier := range generation.Earlier {
+		partitions = append(partitions, earlier.Content.Entries)
+	}
+	for _, entries := range partitions {
+		for _, entry := range entries {
+			marks[entry.EntryIndex] = entryMark{author: entry.Provenance, ref: entry.SourceEntryRef}
+		}
+	}
+	return marks
+}
+
+// leaveOutOfEntries applies the rule for loaded files to the entries of the
+// metadata part. They lack the marks of the generation, and the rule must see
+// what it saw for the transcript part, or the two parts could disagree.
+func leaveOutOfEntries(entries []schema.SessionEntry, marks map[int]entryMark, leaveOut transcript.EntryRewrite) []schema.SessionEntry {
+	marked := slices.Clone(entries)
+	for i := range marked {
+		if mark := marks[marked[i].EntryIndex]; marked[i].Provenance == nil && marked[i].SourceEntryRef == "" {
+			marked[i].Provenance, marked[i].SourceEntryRef = mark.author, mark.ref
+		}
+	}
+	marked = leaveOut(marked)
+	for i := range marked {
+		marked[i].Provenance, marked[i].SourceEntryRef = entries[i].Provenance, entries[i].SourceEntryRef
+	}
+	return marked
 }
 
 // ReviewedInputReader reads the copy of a session a person reviewed.
@@ -71,6 +151,9 @@ type ReviewedCopy struct {
 	Review store.SessionReview
 	Input  ingest.PublicationInputBundle
 	Detail *schema.SessionDetailPayload
+	// Recorded are the entries of Input before the loaded files were left out. A
+	// stored finding names a place in them.
+	Recorded []schema.SessionEntry
 	// Positions says where an entry is in the transcript, by its index. An
 	// entry the transcript does not show has none.
 	Positions map[int]TranscriptPosition
@@ -90,15 +173,26 @@ type TranscriptPosition struct {
 // LoadReviewedCopy is LoadPublicationInput for the copy under review. Messages
 // that came later are not in it. withChoices applies what the person chose, as
 // a publish does.
+//
+// It decides about loaded files as LoadPublicationInput does.
+// LoadReviewedCopyWithFiles also takes the settings.
 func LoadReviewedCopy(ctx context.Context, reader ReviewedInputReader, rawID string, withChoices bool) (*ReviewedCopy, error) {
+	return LoadReviewedCopyWithFiles(ctx, reader, rawID, withChoices, LoadedFilePolicy{})
+}
+
+// LoadReviewedCopyWithFiles is LoadPublicationInputWithFiles for the copy under
+// review.
+func LoadReviewedCopyWithFiles(ctx context.Context, reader ReviewedInputReader, rawID string, withChoices bool, files LoadedFilePolicy) (*ReviewedCopy, error) {
 	id, err := ingest.NewSessionID(rawID)
 	if err != nil {
 		return nil, fmt.Errorf("load the reviewed copy of a session: %w", err)
 	}
 	copied := &ReviewedCopy{}
+	var leaver *fileLeaver
 	err = reader.WithReviewedPublicationInput(ctx, id, withChoices, func(review store.SessionReview, input ingest.PublicationInputBundle) (err error) {
 		copied.Review, copied.Input = review, input
-		if copied.Detail, err = transcript.SnapshotToDetailValidated(ctx, *input.Generation, reader); err != nil {
+		leaver = newFileLeaver(files, input)
+		if copied.Detail, err = transcript.SnapshotToDetailValidated(ctx, *input.Generation, reader, leaver.leaveOut); err != nil {
 			return err
 		}
 		copied.Positions = transcriptPositions(input.Generation.Main.Entries, copied.Detail.Turns)
@@ -111,6 +205,8 @@ func LoadReviewedCopy(ctx context.Context, reader ReviewedInputReader, rawID str
 	if err := leaveOutUnreadParts(&copied.Input, copied.Detail); err != nil {
 		return nil, err
 	}
+	copied.Recorded = copied.Input.Entries
+	leaver.finish(&copied.Input)
 	return copied, nil
 }
 
