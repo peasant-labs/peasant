@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -36,10 +37,12 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 		Marker        string   `yaml:"marker"`
 		Private       string   `yaml:"private"`
 		Cases         []struct {
-			Name    string `yaml:"name"`
-			Managed bool   `yaml:"managed"`
-			Line    string `yaml:"line"`
-			Partial bool   `yaml:"partial"`
+			Name     string `yaml:"name"`
+			Managed  bool   `yaml:"managed"`
+			Line     string `yaml:"line"`
+			Delivery string `yaml:"delivery"`
+			Shown    int    `yaml:"shown"`
+			Partial  bool   `yaml:"partial"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(claudeBookkeepingYAML, &fixture); err != nil {
@@ -52,11 +55,15 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 			if !strings.Contains(c.Line, fixture.Marker) {
 				t.Fatalf("the line lacks the marker %q", fixture.Marker)
 			}
+			lines := []string{fixture.Opening, c.Line, fixture.Closing}
+			if c.Delivery != "" {
+				lines = slices.Insert(lines, 2, c.Delivery)
+			}
 			root := t.TempDir()
 			source, output := filepath.Join(root, "source"), filepath.Join(root, "output")
 			for path, lines := range map[string][]string{
 				filepath.Join(source, "-workspace", parentID+".jsonl"):                       fixture.Parent,
-				filepath.Join(source, "-workspace", parentID, "subagents", agentID+".jsonl"): {fixture.Opening, c.Line, fixture.Closing},
+				filepath.Join(source, "-workspace", parentID, "subagents", agentID+".jsonl"): lines,
 			} {
 				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 					t.Fatal(err)
@@ -108,8 +115,8 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 				t.Fatal(err)
 			}
 			requireLeftOut(t, "the session as it is shown on this computer", shown, []string{fixture.Private})
-			if c.Partial != bytes.Contains(shown, []byte(fixture.Marker)) {
-				t.Errorf("the session as it is shown on this computer holds %q: %t, want %t", fixture.Marker, !c.Partial, c.Partial)
+			if want := c.Partial || c.Shown > 0; want != bytes.Contains(shown, []byte(fixture.Marker)) {
+				t.Errorf("the session as it is shown on this computer holds %q: %t, want %t", fixture.Marker, !want, want)
 			}
 
 			engine, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
@@ -143,8 +150,8 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 			if (detail.Diagnostics != nil && detail.Diagnostics.Partial) != c.Partial {
 				t.Errorf("the published transcript says %+v, want partial=%t", detail.Diagnostics, c.Partial)
 			}
-			if len(detail.Turns) != 2 {
-				t.Errorf("the published transcript has %d turns, want the 2 of the conversation: %+v", len(detail.Turns), detail.Turns)
+			if len(detail.Turns) != len(lines)-1 {
+				t.Errorf("the published transcript has %d turns, want the %d of the conversation: %+v", len(detail.Turns), len(lines)-1, detail.Turns)
 			}
 			request, err := json.Marshal(publisher.AuthoritativeCalls[0])
 			if err != nil {
@@ -152,7 +159,14 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 			}
 			// The bookkeeping lines alone have this time.
 			at := time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)
-			leftOut := []string{fixture.Marker, fixture.Private, at.Format(time.DateOnly), strconv.FormatInt(at.UnixMilli(), 10)}
+			leftOut := []string{fixture.Private, at.Format(time.DateOnly), strconv.FormatInt(at.UnixMilli(), 10)}
+			sent := 0
+			if c.Delivery != "" {
+				sent = 1
+			}
+			requireCopies(t, "the uploaded transcript", body, fixture.Marker, c.Shown)
+			requireCopies(t, "the uploaded metadata", publisher.Calls[0].MetadataJSON, fixture.Marker, sent)
+			requireCopies(t, "the publish request", request, fixture.Marker, sent)
 			requireLeftOut(t, "the uploaded transcript", body, leftOut)
 			requireLeftOut(t, "the uploaded metadata", publisher.Calls[0].MetadataJSON, leftOut)
 			requireLeftOut(t, "the publish request", request, leftOut)
@@ -160,6 +174,13 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 				t.Errorf("the published metadata warns about the line: %+v", warnings)
 			}
 		})
+	}
+}
+
+func requireCopies(t *testing.T, where string, text []byte, value string, want int) {
+	t.Helper()
+	if copies := bytes.Count(text, []byte(value)); copies != want {
+		t.Errorf("%s holds %q %d times, want %d", where, value, copies, want)
 	}
 }
 

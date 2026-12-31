@@ -210,6 +210,7 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 	// levelState tracks the ultracode session mode in source order so each
 	// assistant entry carries the level that governed it.
 	var levelState claudeThinkingLevelState
+	var queue claudeQueue
 
 	type replyRecordIdentity struct {
 		uuid   string
@@ -250,6 +251,12 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 					return nil, err
 				}
 				carrier.RawByteLength = &sourceBytes
+				if records[0].Kind == claudeQueueRecordKind {
+					var queued claudeIndexLine
+					if err := json.Unmarshal(raw, &queued); err == nil && len(queued.Message.Content) == 0 {
+						queue.queue(len(entries), queued.Content)
+					}
+				}
 				entries = append(entries, carrier)
 				entryIndex++
 				continue
@@ -321,6 +328,11 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 				seenReplyRecords[key] = struct{}{}
 			}
 			messageIDs[entry.EntryIndex] = id
+		}
+		if line.Type == claudeQueueRecordKind && len(line.Message.Content) == 0 {
+			queue.queue(len(entries), line.Content)
+		} else {
+			queue.deliver(line, entry)
 		}
 		entries = append(entries, entry)
 		parentIndex := entryIndex
@@ -396,6 +408,8 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 			entries = append(entries, childEntries...)
 		}
 	}
+
+	queue.settle(sessionID, entries, idx.fullContent)
 
 	// An omission-only scan can consume physical records without yielding an
 	// iteration above. Still honor cancellation before emitting its placeholders.
