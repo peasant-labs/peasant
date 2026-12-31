@@ -296,6 +296,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 		Active       []string `yaml:"active"`
 		Retired      []string `yaml:"retired"`
 		Lost         []string `yaml:"lost"`
+		Said         *int     `yaml:"said"`
 		Patterns     []string `yaml:"patterns"`
 		Only         []string `yaml:"only"`
 		OldVersion   bool     `yaml:"oldVersion"`
@@ -404,8 +405,12 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 					if (err != nil) != (s.FailAfter > 0 || s.Refuse) {
 						t.Fatalf("step %d: %v", number+1, err)
 					}
-					if summary != nil && len(summary.Lost) != len(s.Lost) {
-						t.Errorf("step %d reports %+v as lost", number+1, summary.Lost)
+					said := len(s.Lost)
+					if s.Said != nil {
+						said = *s.Said
+					}
+					if summary != nil && len(summary.Lost) != said {
+						t.Errorf("step %d reports %+v as lost, want %d", number+1, summary.Lost, said)
 					}
 					assertCopiesBeforeSearches(t, stateDir)
 					if kept, _ := filepath.Glob(filepath.Join(stateDir, "*.damaged-*")); s.Damage != "" && len(kept) == 0 {

@@ -346,8 +346,8 @@ func TestAnnotationsThatWereNotPublishedAreReported(t *testing.T) {
 	}
 }
 
-// TestAnnotationThatLostItsMessageIsReported publishes a session after the
-// message of one annotation changed.
+// TestAnnotationThatLostItsMessageIsReported publishes a session twice after
+// the message of one annotation changed. Only the first run says it.
 func TestAnnotationThatLostItsMessageIsReported(t *testing.T) {
 	t.Parallel()
 	fixture := loadAnnotationDoorsFixture(t)
@@ -369,7 +369,8 @@ func TestAnnotationThatLostItsMessageIsReported(t *testing.T) {
 				t.Fatal(err)
 			}
 			seedEntryCarrying(t, doors.dir, audienceSessionID, "a session about owls")
-			for _, flags := range [][]string{{"--dry-run"}, nil} {
+			// The dry runs come first: they say it, and do not count as saying it.
+			for number, flags := range [][]string{{"--dry-run"}, {"--dry-run", "--json"}, nil, nil} {
 				if door != audienceDoorCLI && flags != nil {
 					continue
 				}
@@ -378,26 +379,25 @@ func TestAnnotationThatLostItsMessageIsReported(t *testing.T) {
 					root, output := buildRootCommand(), &bytes.Buffer{}
 					root.SetOut(output)
 					root.SetErr(output)
-					root.SetArgs([]string{"--config", doors.cfgPath, "--config-dir", doors.dir, "--data-dir", doors.dir, "--state-dir", doors.dir, "village", "push", "--non-interactive", "--dry-run"})
-					if err := root.Execute(); err != nil || !strings.Contains(output.String(), "1 annotation was not published") {
+					root.SetArgs(append([]string{"--config", doors.cfgPath, "--config-dir", doors.dir, "--data-dir", doors.dir, "--state-dir", doors.dir, "village", "push", "--non-interactive"}, flags...))
+					says := "1 annotation was not published"
+					if slices.Contains(flags, "--json") {
+						says = `"lost": [`
+					}
+					if err := root.Execute(); err != nil || !strings.Contains(output.String(), says) {
 						t.Errorf("the dry run says, err %v:\n%s", err, output)
 					}
 					continue
 				}
 				failed, said := doors.run(t, audienceRun{Door: door, Flags: flags})
 				says := strings.ReplaceAll(fixture.Lost.Says, "SESSION", audienceSessionID)
-				if want := map[bool]int{false: 1, true: 0}[door == audienceDoorWeb]; failed || strings.Count(said, says) != want {
+				if want := map[bool]int{true: 1}[door != audienceDoorWeb && number == 2]; failed || strings.Count(said, says) != want {
 					t.Errorf("failed = %v, %d times the line expected in\n%s", failed, want, said)
 				}
 			}
 			held, _ := village.snapshot()
 			if want := slices.Sorted(slices.Values(fixture.Published)); !slices.Equal(held, want) {
 				t.Errorf("the site holds %q, want %q", held, want)
-			}
-			if door == audienceDoorCLI {
-				if _, said := doors.run(t, audienceRun{Door: door, Flags: []string{"--json"}}); !strings.Contains(said, `"lost": [`) {
-					t.Errorf("--json does not name it:\n%s", said)
-				}
 			}
 		})
 	}

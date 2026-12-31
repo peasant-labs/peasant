@@ -24,7 +24,8 @@ const sentAnnotationsFile = "sent-annotations.jsonl"
 
 // SentAnnotations remembers, for each annotation whose text redaction changed,
 // the content hashes of the forms this computer sent, and whether the older
-// copies of it on other turns were looked for.
+// copies of it on other turns were looked for. It also remembers which
+// annotations a push has named because their message is gone.
 //
 // Village knows an annotation only by the hash of what it received. The hash of
 // the stored text can always be computed again, but the hash of a redacted form
@@ -54,13 +55,14 @@ func NewSentAnnotations(stateDir defaults.StateDirPath, creds *auth.Credentials)
 	}
 }
 
-// sentAnnotation is one line of the record: a form that was sent, or a search
-// that was completed.
+// sentAnnotation is one line of the record: a form that was sent, a search that
+// was completed, or an annotation that a push named as lost.
 type sentAnnotation struct {
 	AnnotationID string `json:"annotationId"`
 	ContentHash  string `json:"contentHash,omitempty"`
 	// SearchedFor is the account whose copies on other turns were looked for.
 	SearchedFor string `json:"searchedFor,omitempty"`
+	SaidLost    bool   `json:"saidLost,omitempty"`
 }
 
 // sentRecord is the record as one push reads it.
@@ -68,7 +70,8 @@ type sentRecord struct {
 	hashes   map[string][]string
 	searched map[string]bool
 	// known are hashes of annotations a push leaves as they are on Village.
-	known map[string]bool
+	known    map[string]bool
+	saidLost map[string]bool
 }
 
 // The record is kept twice. A hash in it cannot be computed again, so without
@@ -98,7 +101,7 @@ func (s SentAnnotations) load() (sentRecord, error) {
 		whole = whole || file.exists && !file.damaged
 		damaged = damaged || file.damaged
 	}
-	record := sentRecord{hashes: map[string][]string{}, searched: map[string]bool{}, known: map[string]bool{}}
+	record := sentRecord{hashes: map[string][]string{}, searched: map[string]bool{}, known: map[string]bool{}, saidLost: map[string]bool{}}
 	entries := known[:0:0]
 	seen := map[sentAnnotation]bool{}
 	for _, entry := range known {
@@ -112,6 +115,9 @@ func (s SentAnnotations) load() (sentRecord, error) {
 		}
 		if entry.SearchedFor == s.account {
 			record.searched[entry.AnnotationID] = true
+		}
+		if entry.SaidLost {
+			record.saidLost[entry.AnnotationID] = true
 		}
 	}
 	for i, path := range s.files() {
@@ -131,6 +137,36 @@ func (s SentAnnotations) load() (sentRecord, error) {
 		}
 	}
 	return record, nil
+}
+
+// saidLost returns the annotations that a push has named as lost. It is for a
+// dry run: unlike load, it repairs nothing.
+func (s SentAnnotations) saidLost() (map[string]bool, error) {
+	said := map[string]bool{}
+	for _, path := range s.files() {
+		file, err := readSentFile(path)
+		if err != nil {
+			return nil, sentFileError(path, err)
+		}
+		for _, entry := range file.entries {
+			if entry.SaidLost {
+				said[entry.AnnotationID] = true
+			}
+		}
+	}
+	return said, nil
+}
+
+// sayLost records that a push named these annotations. The push has succeeded
+// by then, so a failure here only means that the next one names them again.
+func (s SentAnnotations) sayLost(lost []LostAnnotation) {
+	var said []sentAnnotation
+	for _, annotation := range lost {
+		said = append(said, sentAnnotation{AnnotationID: annotation.ID, SaidLost: true})
+	}
+	if err := s.add(said); err != nil {
+		slog.Debug("remember the annotations named as lost", "error", err)
+	}
 }
 
 // add records annotations before they are sent.
@@ -207,7 +243,7 @@ func readSentFile(path string) (sentFile, error) {
 			file.damaged = file.damaged || !cutShort
 			continue
 		}
-		if entry.AnnotationID == "" || entry.ContentHash == "" && entry.SearchedFor == "" || entry.ContentHash != "" && !isContentHash(entry.ContentHash) {
+		if entry.AnnotationID == "" || entry.ContentHash == "" && entry.SearchedFor == "" && !entry.SaidLost || entry.ContentHash != "" && !isContentHash(entry.ContentHash) {
 			file.damaged = true
 			continue
 		}
