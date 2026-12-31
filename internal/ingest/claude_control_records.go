@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -119,7 +120,7 @@ func isClaudeBookkeepingRecord(recordType string) bool {
 // line: its kind alone. Its other fields share names with conversation fields
 // but not their types or their meaning. It reports false for any other line, and
 // for a bookkeeping line that carries conversation content, which is retained
-// as unread evidence.
+// as unread evidence (claudeUnreadPayload).
 func claudeBookkeepingEnvelope(recordType string, fields map[string]json.RawMessage) ([]byte, bool) {
 	if !isClaudeBookkeepingRecord(recordType) || fields["content"] != nil {
 		return nil, false
@@ -129,6 +130,105 @@ func claudeBookkeepingEnvelope(recordType string, fields map[string]json.RawMess
 	}
 	envelope, err := json.Marshal(map[string]string{"type": recordType})
 	return envelope, err == nil
+}
+
+// namesClaudeBookkeeping reports whether a bookkeeping kind occurs in the bytes
+// as a JSON string, so the ones without any are never decoded.
+func namesClaudeBookkeeping(raw []byte) bool {
+	return slices.ContainsFunc(claudeBookkeepingRecordKinds(), func(kind string) bool {
+		return bytes.Contains(raw, []byte(`"`+kind+`"`))
+	})
+}
+
+// isClaudeBookkeepingLine reports whether a source line is a bookkeeping line.
+func isClaudeBookkeepingLine(raw []byte) bool {
+	if !namesClaudeBookkeeping(raw) {
+		return false
+	}
+	var line struct {
+		Type claudeRecordType `json:"type"`
+	}
+	return json.Unmarshal(raw, &line) == nil && isClaudeBookkeepingRecord(line.Type.String())
+}
+
+// withoutClaudeBookkeeping returns a transcript without its bookkeeping lines. A
+// request line repeats messages of the conversation, commands among them, so a
+// scan of the raw transcript would read one command twice, or one of another
+// session as this one's.
+func withoutClaudeBookkeeping(transcript []byte) []byte {
+	if !namesClaudeBookkeeping(transcript) {
+		return transcript
+	}
+	kept := make([]byte, 0, len(transcript))
+	for line := range bytes.Lines(transcript) {
+		if !isClaudeBookkeepingLine(line) {
+			kept = append(kept, line...)
+		}
+	}
+	return kept
+}
+
+// claudePrivateKeys name the account a session ran with. What is kept of an
+// unread line or of a control record can be exported and published, so it never
+// holds them.
+func claudePrivateKeys() []string {
+	return []string{"account", "credential", "accountUuid", "organizationUuid", "ownerAccountUuid", "ownerOrganizationUuid"}
+}
+
+// claudeUnreadPayload is what is kept of a line this build does not read: of a
+// bookkeeping line its kind and its conversation content, of any other line
+// everything but the account. The saved transcript still holds the whole line.
+func claudeUnreadPayload(recordType string, raw []byte) ([]byte, error) {
+	if isClaudeBookkeepingRecord(recordType) {
+		var line claudeUnreadContent
+		if err := json.Unmarshal(raw, &line); err != nil {
+			return nil, err
+		}
+		var message claudeUnreadMessage
+		if len(line.Message) > 0 && json.Unmarshal(line.Message, &message) == nil {
+			line.Message, _ = json.Marshal(message)
+		}
+		raw, _ = json.Marshal(line)
+	}
+	named := func(key string) bool { return bytes.Contains(raw, []byte(`"`+key+`"`)) }
+	if !slices.ContainsFunc(claudePrivateKeys(), named) {
+		return raw, nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var line any
+	if err := decoder.Decode(&line); err != nil {
+		return nil, err
+	}
+	deleteKeysAtEveryDepth(line, claudePrivateKeys())
+	return json.Marshal(line)
+}
+
+// claudeUnreadContent is the part of a bookkeeping line that can hold
+// conversation, and claudeUnreadMessage the part of its message.
+type claudeUnreadContent struct {
+	Type    string          `json:"type"`
+	Content json.RawMessage `json:"content,omitempty"`
+	Message json.RawMessage `json:"message,omitempty"`
+}
+
+type claudeUnreadMessage struct {
+	Role    json.RawMessage `json:"role,omitempty"`
+	Content json.RawMessage `json:"content,omitempty"`
+}
+
+func deleteKeysAtEveryDepth(value any, keys []string) {
+	switch value := value.(type) {
+	case map[string]any:
+		maps.DeleteFunc(value, func(key string, _ any) bool { return slices.Contains(keys, key) })
+		for _, nested := range value {
+			deleteKeysAtEveryDepth(nested, keys)
+		}
+	case []any:
+		for _, nested := range value {
+			deleteKeysAtEveryDepth(nested, keys)
+		}
+	}
 }
 
 // claudeRecordNeedsSidechainMarker reports whether a record that names its agent
@@ -221,11 +321,11 @@ func claudeControlRecordFields(raw []byte, line claudeIndexLine) (partType *stri
 }
 
 // stripClaudeControlEnvelope returns the payload without its transcript
-// envelope fields. The map is new; the caller's payload is not altered.
+// envelope fields and the account. The map is new; the caller's payload is not altered.
 func stripClaudeControlEnvelope(payload map[string]json.RawMessage) map[string]json.RawMessage {
 	stripped := make(map[string]json.RawMessage, len(payload))
 	for key, value := range payload {
-		if claudeControlRecordEnvelopeKeys[key] {
+		if claudeControlRecordEnvelopeKeys[key] || slices.Contains(claudePrivateKeys(), key) {
 			continue
 		}
 		stripped[key] = value

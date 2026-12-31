@@ -34,6 +34,7 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 		Opening       string   `yaml:"opening"`
 		Closing       string   `yaml:"closing"`
 		Marker        string   `yaml:"marker"`
+		Private       string   `yaml:"private"`
 		Cases         []struct {
 			Name    string `yaml:"name"`
 			Managed bool   `yaml:"managed"`
@@ -98,16 +99,17 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 				t.Error("the saved transcript lost the line")
 			}
 
-			if !c.Partial {
-				local, err := export.ExportSession(t.Context(), db, nil, agentID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				shown, err := json.Marshal(local)
-				if err != nil {
-					t.Fatal(err)
-				}
-				requireLeftOut(t, "the session as it is shown on this computer", shown, []string{fixture.Marker})
+			local, err := export.ExportSession(t.Context(), db, nil, agentID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			shown, err := json.Marshal(local)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireLeftOut(t, "the session as it is shown on this computer", shown, []string{fixture.Private})
+			if c.Partial != bytes.Contains(shown, []byte(fixture.Marker)) {
+				t.Errorf("the session as it is shown on this computer holds %q: %t, want %t", fixture.Marker, !c.Partial, c.Partial)
 			}
 
 			engine, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
@@ -150,7 +152,7 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 			}
 			// The bookkeeping lines alone have this time.
 			at := time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)
-			leftOut := []string{fixture.Marker, at.Format(time.DateOnly), strconv.FormatInt(at.UnixMilli(), 10)}
+			leftOut := []string{fixture.Marker, fixture.Private, at.Format(time.DateOnly), strconv.FormatInt(at.UnixMilli(), 10)}
 			requireLeftOut(t, "the uploaded transcript", body, leftOut)
 			requireLeftOut(t, "the uploaded metadata", publisher.Calls[0].MetadataJSON, leftOut)
 			requireLeftOut(t, "the publish request", request, leftOut)

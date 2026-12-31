@@ -110,6 +110,12 @@ func prepareUnknownJSONL(harness Harness, raw []byte, line int, traversal *unkno
 		unknown = kind != "" && !isKnownAntigravityCLIRecordKind(kind)
 	}
 	if unknown {
+		if harness == HarnessClaudeCode {
+			var err error
+			if raw, err = claudeUnreadPayload(kind, raw); err != nil {
+				return nil, nil, false, err
+			}
+		}
 		record, err := NewRetainedUnknown(harness, namespace, kind, UnknownSourcePosition{Line: line, Public: public}, raw)
 		return nil, []RetainedUnknown{record}, true, err
 	}

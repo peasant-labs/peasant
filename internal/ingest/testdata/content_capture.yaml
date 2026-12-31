@@ -607,7 +607,7 @@ cases:
   - name: claude-control-bridge-session
     harness: claude-code
     control: true
-    source: '{"type":"bridge-session","bridgeSessionId":"bridge-1","uuid":"bs-1"}'
+    source: '{"type":"bridge-session","bridgeSessionId":"bridge-1","ownerAccountUuid":"synthetic-account","ownerOrganizationUuid":"synthetic-organization","uuid":"bs-1"}'
     want_part_type: bridge-session
     want_role: system
     want_preview: "bridge-session: bridge-1"

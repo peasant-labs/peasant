@@ -759,7 +759,8 @@ func (a *ClaudeAdapter) mineClaudeRootTranscript(path ResolvedPath, info os.File
 
 	for scanner.Scan() {
 		raw := scanner.Bytes()
-		if lineNumber < claudeHintLineLimit && !hints.complete() {
+		bookkeeping := isClaudeBookkeepingLine(raw)
+		if !bookkeeping && lineNumber < claudeHintLineLimit && !hints.complete() {
 			applyClaudeHints(&hints, raw)
 		}
 		lineNumber++
@@ -777,6 +778,10 @@ func (a *ClaudeAdapter) mineClaudeRootTranscript(path ResolvedPath, info os.File
 		}
 		addClaudeIdentityRecord(value, &evidence, spawnCalls)
 		validRecords++
+		if bookkeeping {
+			// Its names and folders are the request's, not the session's.
+			continue
+		}
 		if recordType, present := value["type"]; present {
 			text, isText := recordType.(string)
 			switch {
