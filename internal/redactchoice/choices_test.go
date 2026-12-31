@@ -1,0 +1,170 @@
+package redactchoice_test
+
+import (
+	_ "embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/peasant-labs/peasant/internal/redactchoice"
+	"github.com/peasant-labs/peasant/internal/sessionreview"
+	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/redact"
+)
+
+//go:embed testdata/choices.yaml
+var choicesYAML []byte
+
+//go:embed testdata/choices.manifest.yaml
+var choicesManifestYAML []byte
+
+type choiceCase struct {
+	Name         string   `yaml:"name"`
+	Redact       []string `yaml:"redact"`
+	LeaveIn      []string `yaml:"leaveIn"`
+	RedactImages []string `yaml:"redactImages"`
+	KeepImages   []string `yaml:"keepImages"`
+	AllImages    bool     `yaml:"allImages"`
+	Document     string   `yaml:"document"`
+	Want         string   `yaml:"want"`
+	Broken       string   `yaml:"broken"`
+}
+
+func loadChoiceCases(t *testing.T) []choiceCase {
+	t.Helper()
+	var fixture struct {
+		Cases []choiceCase `yaml:"cases"`
+	}
+	if err := testutil.DecodeFixtureYAML(choicesYAML, &fixture); err != nil {
+		t.Fatalf("decode choices.yaml: %v", err)
+	}
+	manifest, err := testutil.DecodeRequiredNamesManifest(choicesManifestYAML, "redaction choices")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(fixture.Cases))
+	for i, c := range fixture.Cases {
+		names[i] = c.Name
+	}
+	if err := testutil.ValidateRequiredNames(manifest, names, "redaction choices"); err != nil {
+		t.Fatal(err)
+	}
+	return fixture.Cases
+}
+
+func imageIDs(t *testing.T, data []string) []redactchoice.ImageID {
+	t.Helper()
+	var ids []redactchoice.ImageID
+	for _, image := range data {
+		image = testutil.FillImages(image)
+		if _, err := base64.StdEncoding.DecodeString(image); err != nil {
+			t.Fatalf("the fixture image is not base64: %v", err)
+		}
+		_, found := sessionreview.TakeImages("data:image/png;base64," + image)
+		if len(found) != 1 {
+			t.Fatalf("the fixture image was read as %d images", len(found))
+		}
+		ids = append(ids, redactchoice.ImageID(found[0].Digest))
+	}
+	return ids
+}
+
+func (c choiceCase) set(t *testing.T) redactchoice.Set {
+	t.Helper()
+	return redactchoice.Set{
+		Redact: c.Redact, LeaveIn: c.LeaveIn, AllImages: c.AllImages,
+		Images: imageIDs(t, c.RedactImages), KeepImages: imageIDs(t, c.KeepImages),
+	}
+}
+
+func decode(t *testing.T, document string) any {
+	t.Helper()
+	var value any
+	if err := json.Unmarshal([]byte(testutil.FillImages(document)), &value); err != nil {
+		t.Fatalf("the fixture document is not JSON: %v", err)
+	}
+	return value
+}
+
+func newEngine(t *testing.T) redact.Redactor {
+	t.Helper()
+	engine, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return engine
+}
+
+func TestChoices(t *testing.T) {
+	t.Parallel()
+	for _, tc := range loadChoiceCases(t) {
+		t.Run(tc.Name, func(t *testing.T) {
+			t.Parallel()
+			redactor, err := redactchoice.NewRedactor(newEngine(t), tc.set(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, want := redactor.RedactJSON(decode(t, tc.Document)), decode(t, tc.Want)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("got  %v\nwant %v", got, want)
+			}
+			// A publish redacts the same text more than once.
+			if again := redactor.RedactJSON(got); !reflect.DeepEqual(again, want) {
+				t.Errorf("a second pass gives %v", again)
+			}
+			if err := redactor.Verify([]byte(testutil.FillImages(tc.Want))); err != nil {
+				t.Errorf("the redacted document is refused: %v", err)
+			}
+			if tc.Broken == "" {
+				return
+			}
+			if err := redactor.Verify([]byte(testutil.FillImages(tc.Broken))); !errors.Is(err, redactchoice.ErrNotApplied) {
+				t.Errorf("a document that holds a redacted item gives %v, want ErrNotApplied", err)
+			}
+		})
+	}
+}
+
+// TestSetDigest proves that every part of a set changes its digest, and that the
+// order of the choices does not.
+func TestSetDigest(t *testing.T) {
+	t.Parallel()
+	const none = "none"
+	if got := (redactchoice.Set{}).Digest(none); got != none {
+		t.Errorf("no choice has the digest %q", got)
+	}
+	image := redactchoice.ImageID{1}
+	sets := []redactchoice.Set{
+		{}, {Redact: []string{"a"}}, {LeaveIn: []string{"a"}}, {Redact: []string{"a", "b"}}, {Redact: []string{"ab"}},
+		{Images: []redactchoice.ImageID{image}}, {KeepImages: []redactchoice.ImageID{image}}, {AllImages: true},
+		{Turns: []int{1}}, {Turns: []int{2}}, {Include: []string{"memory"}}, {LeaveOut: []string{"memory"}}, {LeaveOut: []string{"instructions"}},
+	}
+	var digests []string
+	for _, set := range sets {
+		digests = append(digests, set.Digest(none))
+	}
+	slices.Sort(digests)
+	if len(slices.Compact(digests)) != len(sets) {
+		t.Error("two different sets of choices share a digest")
+	}
+	forward, backward := redactchoice.Set{Redact: []string{"a", "b"}}, redactchoice.Set{Redact: []string{"b", "a"}}
+	if forward.Digest(none) != backward.Digest(none) {
+		t.Error("the order of the choices changes the digest")
+	}
+}
+
+// TestNoRulesNoRedactor proves that the choices are refused, and not skipped,
+// for a redactor they cannot be applied to.
+func TestNoRulesNoRedactor(t *testing.T) {
+	t.Parallel()
+	closed := struct{ redactchoice.Rules }{newEngine(t)}
+	if _, err := redactchoice.NewRedactor(closed, redactchoice.Set{Redact: []string{"a"}}); err == nil {
+		t.Error("a redactor without its rules was accepted")
+	}
+	if _, err := redactchoice.NewRedactor(newEngine(t), redactchoice.Set{Redact: []string{" "}}); err == nil {
+		t.Error("a blank text was accepted")
+	}
+}

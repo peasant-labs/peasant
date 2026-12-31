@@ -56,14 +56,22 @@ var imageMagic = []struct{ prefix, mediaType string }{
 // Random data matches credential rules by chance, so the detectors read the
 // marked text, and an image is counted as an image instead.
 func TakeImages(text string) (string, []EncodedImage) {
+	var images []EncodedImage
+	marked := ReplaceImages(text, func(image EncodedImage) (string, bool) {
+		images = append(images, image)
+		return imageMark, true
+	})
+	return marked, images
+}
+
+// ReplaceImages returns text with the data of each image TakeImages finds
+// replaced by what replace returns for it, when that is true.
+func ReplaceImages(text string, replace func(EncodedImage) (string, bool)) string {
 	if len(text) < minDeclaredImageRun {
-		return text, nil
+		return text
 	}
-	var (
-		out    strings.Builder
-		images []EncodedImage
-		copied int
-	)
+	var out strings.Builder
+	copied := 0
 	for start := 0; start < len(text); {
 		if !base64Byte[text[start]] {
 			start++
@@ -81,21 +89,25 @@ func TakeImages(text string) (string, []EncodedImage) {
 			continue
 		}
 		image.MediaType = mediaType
-		images = append(images, image)
+		mark, ok := replace(image)
+		if !ok {
+			start = dataEnd
+			continue
+		}
 		kept := text[copied:start]
 		if text[start] == '/' {
 			// The backslash of an escaped slash goes with the slash.
 			kept = strings.TrimSuffix(kept, `\`)
 		}
 		out.WriteString(kept)
-		out.WriteString(imageMark)
+		out.WriteString(mark)
 		copied, start = dataEnd, dataEnd
 	}
-	if images == nil {
-		return text, nil
+	if copied == 0 {
+		return text
 	}
 	out.WriteString(text[copied:])
-	return out.String(), images
+	return out.String()
 }
 
 // imageDataKeys is the closed list of member names whose value is the data of

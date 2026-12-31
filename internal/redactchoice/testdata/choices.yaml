@@ -1,0 +1,78 @@
+# What a person's choices do to a document that is published. document is the
+# JSON the redactor gets, and want is what it returns at the standard level with
+# the choices applied. Every value is made up. {{png N}} stands for the base64
+# form of N made-up bytes, and redactImages and keepImages list such a value.
+#
+# broken is a document that Verify must refuse, because it still holds something
+# that was redacted.
+cases:
+  - name: no_choice_changes_nothing
+    document: '{"role":"user","text":"mail first@example.org"}'
+    want: '{"role":"user","text":"mail <EMAIL>"}'
+
+  - name: a_text_is_redacted_everywhere
+    redact: ["project sparrow"]
+    document: '{"text":"about project sparrow","items":["project sparrow","project sparrowhawk"]}'
+    want: '{"text":"about [redacted]","items":["[redacted]","[redacted]hawk"]}'
+    broken: '{"text":"about project sparrow"}'
+
+  - name: the_rules_still_run_beside_a_text
+    redact: ["Rosa Example"]
+    document: '{"text":"Rosa Example is rosa@example.org, not other@example.org"}'
+    want: '{"text":"[redacted] is <EMAIL>, not <EMAIL>"}'
+
+  - name: a_text_that_holds_a_match_takes_all_of_it
+    redact: ["write to rosa@example.org today"]
+    document: '{"text":"please write to rosa@example.org today or not"}'
+    want: '{"text":"please [redacted] or not"}'
+
+  - name: a_text_that_cuts_a_match_leaves_no_part_of_it
+    redact: ["write to rosa"]
+    document: '{"text":"please write to rosa@example.org now"}'
+    want: '{"text":"please [redacted] now"}'
+
+  - name: a_text_inside_a_match_keeps_the_marker_of_the_rule
+    redact: ["rosa"]
+    document: '{"text":"mail rosa@example.org"}'
+    want: '{"text":"mail <EMAIL>"}'
+
+  - name: a_text_with_a_line_break_inside_a_tool_input
+    redact: ["first line\nsecond \"line\""]
+    document: '{"toolInput":"{\"body\":\"first line\\nsecond \\\"line\\\"\"}"}'
+    want: '{"toolInput":"{\"body\":\"[redacted]\"}"}'
+    broken: '{"toolInput":"{\"body\":\"first line\\nsecond \\\"line\\\"\"}"}'
+
+  - name: a_match_the_person_wants_back_in
+    leaveIn: ["help@example.org"]
+    document: '{"text":"help@example.org or other@example.org","list":["help@example.org"]}'
+    want: '{"text":"help@example.org or <EMAIL>","list":["help@example.org"]}'
+
+  - name: a_redacted_text_wins_over_one_left_in
+    redact: ["help@example.org"]
+    leaveIn: ["help@example.org"]
+    document: '{"text":"mail help@example.org"}'
+    want: '{"text":"mail [redacted]"}'
+    broken: '{"text":"mail help@example.org"}'
+
+  - name: a_value_under_a_secret_name_stays_redacted
+    redact: ["blue"]
+    document: '{"password":"xK9blueQ7vLm2pRt","text":"blue"}'
+    want: '{"password":"<SECRET>","text":"[redacted]"}'
+
+  - name: a_word_of_the_contract_is_not_a_text
+    redact: ["user", "text"]
+    document: '{"role":"user","type":"text","text":"the user wrote text"}'
+    want: '{"role":"user","type":"text","text":"the [redacted] wrote [redacted]"}'
+
+  - name: one_image
+    redactImages: ["{{png 600}}"]
+    document: '{"toolOutput":"[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"{{png 600}}\"}}]","text":"data:image/png;base64,{{png 900}}"}'
+    want: '{"toolOutput":"[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"[image redacted]\"}}]","text":"data:image/png;base64,{{png 900}}"}'
+    broken: '{"text":"data:image/png;base64,{{png 600}}"}'
+
+  - name: every_image_but_one
+    allImages: true
+    keepImages: ["{{png 900}}"]
+    document: '{"a":"data:image/png;base64,{{png 600}}","b":"data:image/png;base64,{{png 900}}"}'
+    want: '{"a":"data:image/png;base64,[image redacted]","b":"data:image/png;base64,{{png 900}}"}'
+    broken: '{"a":"data:image/png;base64,{{png 1200}}"}'

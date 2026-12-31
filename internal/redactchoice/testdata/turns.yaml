@@ -1,0 +1,56 @@
+# Whole messages that a person redacted. entries is a session, chosen lists the
+# positions they redacted, and want is what is left. An entry has role, text,
+# input, output, extra and parent, the position of the message it belongs to.
+# earlier is an earlier part of the same session, and wantEarlier what is left
+# of it. titles maps a title to whether it was made from a redacted message.
+cases:
+  - name: a_message_goes_whole
+    chosen: [0]
+    entries:
+      - { role: user, text: "my neighbour told me something", extra: '{"note":"something","model_id":"fake-model"}' }
+      - { role: assistant, text: "noted" }
+    want:
+      - { role: user, text: "[redacted]", extra: '{"model_id":"fake-model"}' }
+      - { role: assistant, text: "noted" }
+
+  - name: what_belongs_to_a_message_goes_too
+    chosen: [0]
+    entries:
+      - { role: assistant, text: "I will look" }
+      - { role: assistant, input: '{"command":"cat diary.txt"}', extra: '{"note":"diary"}', parent: 0 }
+      - { role: tool, output: "dear diary", parent: 1 }
+      - { role: user, text: "thanks" }
+    want:
+      - { role: assistant, text: "[redacted]" }
+      - { role: assistant, input: "[redacted]", parent: 0 }
+      - { role: tool, output: "[redacted]", parent: 1 }
+      - { role: user, text: "thanks" }
+
+  - name: a_copy_in_an_earlier_part_goes_too
+    chosen: [0]
+    entries:
+      - { role: user, text: "my neighbour told me something" }
+      - { role: user, text: "my neighbour told me something" }
+    want:
+      - { role: user, text: "[redacted]" }
+      - { role: user, text: "my neighbour told me something" }
+    earlier:
+      - { role: user, text: "my neighbour told me something" }
+      - { role: assistant, text: "my neighbour told me something" }
+      - { role: user, text: "my neighbour told me something else" }
+    wantEarlier:
+      - { role: user, text: "[redacted]" }
+      - { role: assistant, text: "my neighbour told me something" }
+      - { role: user, text: "my neighbour told me something else" }
+
+  - name: a_title_made_from_a_message
+    chosen: [0]
+    entries:
+      - { role: user, text: "My neighbour  told me\nsomething about the garden" }
+    want:
+      - { role: user, text: "[redacted]" }
+    titles:
+      "My neighbour told me something…": true
+      "my neighbour told me...": true
+      "Fix the parser": false
+      "": false
