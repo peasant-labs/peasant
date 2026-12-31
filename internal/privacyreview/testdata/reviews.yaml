@@ -291,3 +291,12 @@ cases:
       - decide: { item: redacted, part: help@, choose: leave_in }
       - result: true
     want: { approve: ok, sent: [help@example.org], states: { help@example.org: leave_in, rosa@example.org: open } }
+
+  - name: a_printed_file_is_redacted
+    messages:
+      - { role: user, text: "read the settings" }
+      - { role: assistant, text: "here", tool: Read, call: c1, input: '{"file_path":"/srv/app/.env"}', output: "PORT_LABEL=FAKE-canary" }
+    steps:
+      - decide: { item: possible_passwords, choose: redact }
+      - result: true
+    want: { approve: ok, sent: ["read the settings"], notSent: ["FAKE-canary"] }
