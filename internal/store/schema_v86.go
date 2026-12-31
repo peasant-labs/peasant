@@ -30,11 +30,15 @@ const redactedProjectionSchemaVersion = 86
 //
 // session_redaction_choices holds what a person chose to redact or to leave in.
 // A text is there by its names only: digests under a key made from the salt of
-// this installation, one for each way the text is written. The text can be a
-// possible password, and a choice stays when the session is pruned, so that it
-// counts again when the session is read again. The table therefore has no
-// foreign key. A row to redact goes only when the person leaves that very text
-// or image in, which is recorded in its place. seen names the places where a
+// this installation, one for each way the text reads. The salt is in this
+// database, so the names keep a text from being read here by accident, and not
+// from someone who has the file and tries every short text. That person has the
+// transcript too, until the session is pruned. A choice stays then, so that it
+// counts again when the session is read again, but not the digest of a text that
+// is short enough to be guessed: only that there was a redaction, and the
+// session waits for the person. The table has no foreign key for that reason. A
+// row to redact goes only when the person leaves that very text or image in,
+// which is recorded in its place. seen names the places where a
 // redacted text was last seen, each by a digest of what is around it. While one
 // of them is gone, nothing of the session is published.
 //
