@@ -39,7 +39,7 @@ you are re-deriving [NETWORK.md](NETWORK.md) from this file.
    ```
 3. Entries read from the store (`p.store.ListEntries`) and **redacted immediately**
    (`push.RedactEntries`, `pipeline.go` step 3b) through
-   `redact.RedactJSONDocBytes` — the same function `peasant redact` uses. It runs
+   `redact.RedactJSONDocBytes`. `peasant redact` finds with this same step. It runs
    over the *marshalled* entries, so every string value is redacted and a text
    field added to the wire entry later is covered without changing this step.
    Redaction happens at the point the entries are READ rather than at each point
@@ -214,7 +214,7 @@ before updating Peasant's module and npm package pins.
 | Layer | What | Where | Level |
 |-------|------|-------|-------|
 | Ingest-time | **None.** No supported level redacts while ingest writes | `cmd_harvest.go` (`checkIngestRedactionLevel`) | n/a — the only level that did is refused |
-| Post-hoc | Explicit `peasant redact` command, rewrites the stored transcript and metadata files | `cmd_redact.go` | User-configured, refused above Standard |
+| On request | **None.** `peasant redact` stores a list of what the rules match and changes no stored text | `cmd_redact.go` | User-configured, refused above Standard |
 | Push safety-net | Re-redact the metadata STRUCT before upload, over a hand-enumerated field list | `pipeline.go` (`RedactMetadata`) | Configured level, floored at Standard |
 | Push outward redaction | Redact all three outward seams as whole documents: the entries where they are read, the assembled metadata request, the transcript content part | `pipeline.go` step 3b, `mapper.go`, `content.go` (`redactJSONDocument`) | Configured level, floored at Standard |
 | Field visibility | Omit fields entirely | `mapper.go` (field-visibility control) | Config-driven |
@@ -230,12 +230,13 @@ everything each part actually carries.
 
 Two consequences worth knowing before you rely on any of this:
 
-- `peasant redact` rewrites the stored transcript and metadata **files** and
-  records the change in the database, which marks the session for re-indexing on
-  the next `peasant harvest`. It does not re-index `session_entries` in the same
-  command, so the database keeps serving the previous content until that harvest
-  runs; push publishes from those entries, so run a harvest before a push if the
-  redacted content must be the content that is sent.
+- `peasant redact` changes neither the stored files nor the stored entries. It
+  runs the rules over the entries a publish would send and stores what they
+  matched: positions, rules and replacements, never the matched text
+  (`session_redaction_findings`, `session_redacted_projections`). The session
+  title, the folders and the git details are not in that list. Nothing depends on
+  the command: push and export run the rules themselves and do not read the list
+  yet.
 - Maximum is the only level that anonymizes code identifiers, and the parser it
   needs is linked in only when Peasant is built with cgo. Rather than let one
   configuration behave differently depending on how the binary was compiled, this

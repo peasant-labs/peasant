@@ -109,10 +109,10 @@ cases:
     seed: redact
     args: [redact, --sessions-from, "-", --dry-run, --json]
     stdin: |
-      aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+      aaaaaaaa-0000-4000-8000-000000000001
     wantStdoutJSON: true
     wantDocSessions:
-      - aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+      - aaaaaaaa-0000-4000-8000-000000000001
     wantSyncUnchanged: true
     wantStdoutOmits: ["Continue?", "[y/N]"]
 
@@ -210,10 +210,10 @@ cases:
     kind: run
     seed: redact
     args: [redact, --sessions-from, "-", --dry-run, --json]
-    stdin: '{"sessions": [{"sessionId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "status": "clean"}, {"sessionId": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "status": "error"}]}'
+    stdin: '{"sessions": [{"sessionId": "aaaaaaaa-0000-4000-8000-000000000001", "status": "clean"}, {"sessionId": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "status": "error"}]}'
     wantStdoutJSON: true
     wantDocSessions:
-      - aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
+      - aaaaaaaa-0000-4000-8000-000000000001
     wantWarnings:
       - code: session_refused
         sessionID: bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb

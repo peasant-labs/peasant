@@ -6,9 +6,6 @@ forbidden_imports:
 forbidden_trees:
   - pkg/redact
 scanner_calls:
-  - file: cmd/peasant/cmd_redact.go
-    function: redactJSONLBytes
-    expected_calls: 1
   - file: internal/ingest/pipeline.go
     function: processNativeSessionWithMeta
     expected_calls: 1

@@ -1,0 +1,39 @@
+# service_installed_units.yaml: service units that an older `peasant service
+# install` left on a computer. An update replaces the binary and not the unit,
+# so the current binary runs these lines as they are. {{EXE}} is the binary and
+# {{DIR}} the data, config and state directory.
+#
+# Schema:
+#   cases[].name          case name; every name in required_names must exist
+#   cases[].unit          the [Service] lines the older version wrote
+#   cases[].breaks_config true: the settings file is damaged before redact runs
+required_names:
+  - the unit written since the first service release
+  - a unit written with a config file
+  - a damaged settings file
+cases:
+  - name: the unit written since the first service release
+    unit: &unit |
+      [Service]
+      Type=oneshot
+      Environment="XDG_DATA_HOME={{DIR}}"
+      Environment="XDG_CONFIG_HOME={{DIR}}"
+      Environment="XDG_STATE_HOME={{DIR}}"
+      ExecStart="{{EXE}}" "harvest" "--data-dir" "{{DIR}}" "--config-dir" "{{DIR}}" "--state-dir" "{{DIR}}"
+      ExecStopPost="{{EXE}}" "redact" "--data-dir" "{{DIR}}" "--config-dir" "{{DIR}}" "--state-dir" "{{DIR}}" "--all"
+      TimeoutStopSec=30min
+      Nice=10
+      IOSchedulingClass=idle
+  - name: a unit written with a config file
+    unit: |
+      [Service]
+      Type=oneshot
+      Environment="XDG_DATA_HOME={{DIR}}"
+      Environment="XDG_CONFIG_HOME={{DIR}}"
+      Environment="XDG_STATE_HOME={{DIR}}"
+      ExecStart="{{EXE}}" "harvest" "--data-dir" "{{DIR}}" "--config-dir" "{{DIR}}" "--state-dir" "{{DIR}}" "--config" "{{DIR}}/peasant/config.yaml"
+      ExecStopPost="{{EXE}}" "redact" "--data-dir" "{{DIR}}" "--config-dir" "{{DIR}}" "--state-dir" "{{DIR}}" "--config" "{{DIR}}/peasant/config.yaml" "--all"
+      TimeoutStopSec=30min
+  - name: a damaged settings file
+    unit: *unit
+    breaks_config: true

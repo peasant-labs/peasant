@@ -9,7 +9,7 @@ consent:
     claudeSessionsPresent: false
     wantContains:
       - 'selection: all discovered sessions'
-      - 'publication privacy: standard redaction; local imports remain original unless you run `peasant redact`'
+      - 'publication privacy: standard redaction; local imports remain original'
       - 'later publish license: none; all rights remain and reuse requires permission'
       - 'a later push will publish without a license when it first publishes a session, unless an auto-publish rule shares it with collectives'
       - 'privacy notice with the publishing terms: https://village.peasantlabs.org/privacy'
@@ -31,7 +31,7 @@ consent:
     wantContains:
       - 'selection: 1 session you chose'
       - 'auto-ingest future branches in fully-selected projects: on'
-      - 'publication privacy: standard redaction; local imports remain original unless you run `peasant redact`'
+      - 'publication privacy: standard redaction; local imports remain original'
       - 'later publish license: CC-BY-SA-4.0'
       - 'a later push will publish under CC BY-SA 4.0 when it first publishes a session, unless an auto-publish rule shares it with collectives'
       - 'privacy notice with the publishing terms: https://village.peasantlabs.org/privacy'
@@ -51,7 +51,7 @@ consent:
     wantContains:
       - 'selection: 1 session you chose'
       - 'auto-ingest future branches in fully-selected projects: off'
-      - 'publication privacy: standard redaction; local imports remain original unless you run `peasant redact`'
+      - 'publication privacy: standard redaction; local imports remain original'
       - 'later publish license: CC-BY-4.0'
       - 'a later push will publish under CC BY 4.0 when it first publishes a session, unless an auto-publish rule shares it with collectives'
       - 'privacy notice with the publishing terms: https://village.peasantlabs.org/privacy'

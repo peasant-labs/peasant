@@ -106,7 +106,7 @@ var rootHelpCommands = []helpGroup{
 		{"annotate", "add notes to your sessions"},
 		{"export", "export sessions and notes"},
 		{"prune", "remove sessions from this computer"},
-		{"redact", "hide secrets in saved sessions"},
+		{"redact", "find what to redact in saved sessions"},
 		{"metrics", "session metrics"},
 	}},
 	{"peasant online", []helpRow{

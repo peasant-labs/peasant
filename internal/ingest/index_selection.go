@@ -285,8 +285,8 @@ func (p *Pipeline) indexTargetNeedsWork(ctx context.Context, target reindexTarge
 	// mirror), so process interruption selects it even before mirror commit.
 	// Hand edits or older unmarked damage on a settled row leave no database
 	// signal and are not found by this scan: that damage
-	// is reported as damaged on the next pair read (harvest index --all, the
-	// content stage, or peasant redact), through the pair hash check.
+	// is reported as damaged on the next pair read (harvest index --all or the
+	// content stage), through the pair hash check.
 	reader, ok := p.metricsStore.(SessionIndexStateReader)
 	if !ok {
 		return true

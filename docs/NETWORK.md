@@ -98,7 +98,7 @@ The full session transcript, built from the indexed entries. Contains the comple
 
 ### Transcript content is redacted, by pattern
 
-Peasant redacts conversation content, tool arguments, and tool results on the way out, at your configured level, using the same rules and the same code path as `peasant redact`. One redaction pipeline, two entrypoints.
+Peasant redacts conversation content, tool arguments, and tool results on the way out, at your configured level, using the same rules with which `peasant redact` finds what there is to redact.
 
 Redaction is **pattern matching**. It finds the shapes it recognizes — API keys, email addresses, home-directory paths — and replaces each match with a canonical placeholder such as `<ANTHROPIC_KEY>` or `<EMAIL>`. It cannot promise it found every one.
 
@@ -109,7 +109,7 @@ Redaction is **pattern matching**. It finds the shapes it recognizes — API key
 - **Identifying paths are redacted where a pattern matches them**, in content as well as in the metadata fields listed above. A home directory becomes `/Users/<USER>/...` — the username goes and the rest of the path stays.
 - **The village scans the transcript it receives for secrets** and rejects a publish carrying them. That check does not depend on Peasant's rules, so it catches some of what Peasant's patterns would miss — but it reads the transcript part only, not the metadata published beside it, so treat it as a backstop for part of a publish rather than a second net under all of it.
 
-If a session contains something you do not want published, exclude it at the wizard, or narrow what is eligible with the selection settings, rather than relying on redaction to remove it — pattern matching is a net, not a guarantee. `peasant redact` rewrites your stored transcripts in place at a chosen level if you want the local copy cleaned too; it is a separate, explicit action.
+If a session contains something you do not want published, exclude it at the wizard, or narrow what is eligible with the selection settings, rather than relying on redaction to remove it — pattern matching is a net, not a guarantee. `peasant redact` says how many details the rules find in a session. It changes nothing in the sessions on your computer.
 
 > **Changed in this version.** Content used to be published exactly as recorded, and the levels below Maximum used to replace every fenced code block with a `<CODE_BLOCK>` placeholder — which removed the artifact without scanning what was inside it. Both are fixed: content is redacted, and code survives with matched tokens replaced.
 

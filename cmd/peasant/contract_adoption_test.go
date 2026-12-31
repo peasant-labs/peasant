@@ -135,7 +135,7 @@ func runContractAdoptionCase(t *testing.T, tc contractAdoptionCase) {
 			seedUploadableSession(t, dir, id)
 		}
 	case "redact":
-		seedRedactTestSession(t, dir)
+		harvestTurns(t, dir, []string{"mail alice@example.test"})
 	default:
 		t.Fatalf("unknown seed %q", tc.Seed)
 	}

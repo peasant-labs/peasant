@@ -32,7 +32,7 @@ peasant [flags]
 * [peasant open](peasant_open.md)	 - Open the current session's transcript in the web dashboard
 * [peasant prune](peasant_prune.md)	 - Remove sessions from local store and database
 * [peasant reclaim](peasant_reclaim.md)	 - Reclaim superseded managed generations (rows and blob directories)
-* [peasant redact](peasant_redact.md)	 - Redact local transcripts
+* [peasant redact](peasant_redact.md)	 - Find what to redact in saved sessions
 * [peasant service](peasant_service.md)	 - Run harvest on a schedule with a systemd user timer (Linux)
 * [peasant sessions](peasant_sessions.md)	 - Manage sessions
 * [peasant upgrade](peasant_upgrade.md)	 - Upgrade Peasant

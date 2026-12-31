@@ -1,0 +1,21 @@
+# redaction_details.yaml: how many different details FindingsRecorder counts.
+# Each text is one entry. The policy is that of redaction_findings.yaml.
+requiredNames: [nothing, a repeat in one entry, a repeat in another entry, a match inside a longer match, an entry findings cannot express]
+cases:
+  - name: nothing
+    texts: [paint the fence]
+    want: 0
+  - name: a repeat in one entry
+    texts: ["alice@example.test and alice@example.test"]
+    want: 1
+  - name: a repeat in another entry
+    texts: ["alice@example.test", "bob@example.test, alice@example.test"]
+    want: 2
+  - name: a match inside a longer match
+    # A rule matches the header, and another one the key in it.
+    texts: ["Authorization: Bearer ghp_0123456789abcdef0123456789abcdef0123"]
+    want: 1
+  - name: an entry findings cannot express
+    extra: '{"note":"caf\u00e9 alice@example.test"}'
+    uncovered: true
+    want: 1

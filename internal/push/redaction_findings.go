@@ -175,11 +175,25 @@ func (r *FindingsRecorder) recordEntry(source, redacted schema.SessionEntry) fin
 	record := findings.Record{EntryIndex: source.EntryIndex, Source: entryDigest(source), Output: entryDigest(redacted)}
 	uncovered := record
 	uncovered.Uncovered = true
-	_, isPi, err := ingest.DecodePiEntryExtra(source)
-	if err != nil {
+	var err error
+	if record.Fields, err = r.entryFindings(source); err != nil {
 		return uncovered
 	}
-	rewriteEntry(source, func(name, value string) string {
+	rebuilt, err := applyToEntry(source, record)
+	if err != nil || !reflect.DeepEqual(rebuilt, redacted) {
+		return uncovered
+	}
+	return record
+}
+
+// entryFindings returns what the rules match in each string of a prepared
+// entry. With an error it returns what it found before.
+func (r *FindingsRecorder) entryFindings(entry schema.SessionEntry) (fields []findings.Field, err error) {
+	_, isPi, err := ingest.DecodePiEntryExtra(entry)
+	if err != nil {
+		return nil, err
+	}
+	rewriteEntry(entry, func(name, value string) string {
 		var list []findings.Finding
 		var fieldErr error
 		if name == entryExtraField {
@@ -189,18 +203,44 @@ func (r *FindingsRecorder) recordEntry(source, redacted schema.SessionEntry) fin
 		}
 		err = errors.Join(err, fieldErr)
 		if len(list) > 0 {
-			record.Fields = append(record.Fields, findings.Field{Name: name, Findings: list})
+			fields = append(fields, findings.Field{Name: name, Findings: list})
 		}
 		return value
 	})
+	return fields, err
+}
+
+// CountDetails returns how many different details a redaction replaces in the
+// entries it was made from. A detail that is there many times counts once. The
+// rules read again only an entry that findings cannot express.
+func (r *FindingsRecorder) CountDetails(entries []schema.SessionEntry, records []findings.Record) (int, error) {
+	prepared, err := prepareEntries(entries)
 	if err != nil {
-		return uncovered
+		return 0, err
 	}
-	rebuilt, err := applyToEntry(source, record)
-	if err != nil || !reflect.DeepEqual(rebuilt, redacted) {
-		return uncovered
+	if len(prepared) != len(records) {
+		return 0, fmt.Errorf("count the details to redact: %d entries have %d records; redact the entries again", len(prepared), len(records))
 	}
-	return record
+	type detail struct {
+		category redact.Category
+		text     string
+	}
+	details := map[detail]struct{}{}
+	for i, entry := range prepared {
+		record := records[i]
+		if record.Uncovered {
+			// The rules replaced something here, or the entry would be covered.
+			// What they matched is still known when only its spelling was not.
+			record.Fields, _ = r.entryFindings(entry)
+		}
+		rewriteEntry(entry, func(name, value string) string {
+			for _, f := range findings.Applied(record.FindingsOf(name)) {
+				details[detail{f.Category, value[f.Offset : f.Offset+f.Length]}] = struct{}{}
+			}
+			return value
+		})
+	}
+	return len(details), nil
 }
 
 // applyToEntry applies the findings of a record to a prepared entry.

@@ -3,18 +3,22 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/peasant-labs/peasant/internal/clicontract"
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/redact"
-	"github.com/peasant-labs/schema"
 	"github.com/spf13/cobra"
 )
 
@@ -27,14 +31,15 @@ func (s RedactStatusEnum) String() string { return string(s) }
 // RedactStatus namespaces redact outcome identifiers for dot-notation usage.
 // Example: RedactStatus.Redacted, RedactStatus.NotIngested
 var RedactStatus = struct {
-	// Redacted means the session transcript was successfully redacted.
+	// Redacted means the rules read the session and the list of what to redact
+	// in it was stored, or would be with --dry-run.
 	Redacted RedactStatusEnum
-	// Skipped means the session was already redacted at the current level.
+	// Skipped means the stored list is up to date.
 	Skipped RedactStatusEnum
-	// NotIngested means the session exists in the database but has no
-	// local files — the user needs to run 'peasant ingest' first.
+	// NotIngested means the database does not hold the session in full, so the
+	// user needs to run 'peasant harvest' first.
 	NotIngested RedactStatusEnum
-	// Error means the redaction attempt failed.
+	// Error means the attempt failed.
 	Error RedactStatusEnum
 }{
 	Redacted:    "redacted",
@@ -48,6 +53,31 @@ type redactSessionResult struct {
 	SessionID string           `json:"session_id"`
 	Status    RedactStatusEnum `json:"status"`
 	Reason    string           `json:"reason,omitempty"`
+	// Details counts the different details to redact in the session.
+	Details int `json:"details"`
+	// GenerationID and PolicyDigest name the saved version of the session and
+	// the redaction settings the list belongs to.
+	GenerationID string `json:"generation_id,omitempty"`
+	PolicyDigest string `json:"policy_digest,omitempty"`
+	// ProjectionStored reports whether this run stored the list.
+	ProjectionStored bool `json:"projection_stored"`
+
+	title string
+}
+
+// redactDocument is the --json output of peasant redact.
+type redactDocument struct {
+	DryRun      bool `json:"dry_run"`
+	Redacted    int  `json:"redacted"`
+	Skipped     int  `json:"skipped"`
+	NotIngested int  `json:"not_ingested"`
+	Errors      int  `json:"errors"`
+	Details     int  `json:"details"`
+	// FilesChanged is always false. An earlier version rewrote the saved files,
+	// and a script that relied on that can see here that it no longer happens.
+	FilesChanged bool                  `json:"files_changed"`
+	Sessions     []redactSessionResult `json:"sessions"`
+	Warnings     []clicontract.Warning `json:"warnings,omitempty"`
 }
 
 // BuildRedactCommand constructs the `peasant redact` command.
@@ -62,10 +92,17 @@ func BuildRedactCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "redact",
-		Short: "Redact local transcripts",
-		Long: "Apply redaction to locally stored transcripts. Sessions already redacted at the current level are skipped unless content has changed (stale).\n\n" +
+		Short: "Find what to redact in saved sessions",
+		Long: "Find the keys, passwords, emails and other details to redact in saved sessions, and store a list of where they are. " +
+			"The sessions on this computer are not changed.\n\n" +
+			"You never have to run this. Peasant redacts what you publish or export in any case.\n\n" +
 			customPatternsHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Before the settings, the database and the files are opened.
+			if runByInstalledService(cmd, all) {
+				fmt.Fprintln(cmd.OutOrStdout(), serviceRedactRetired)
+				return nil
+			}
 			// --sessions-from replaces --session and --all; the resolver
 			// refuses a combination and an empty list, so a list never widens.
 			fromList, fromSet, fromErr := clicontract.ResolveSessionsFrom(cmd)
@@ -92,12 +129,21 @@ func BuildRedactCommand() *cobra.Command {
 			}
 			redactor, redactLevel := built.Redactor, built.Level
 
-			// Open the store to look up session locations.
-			db, cleanup, err := openDB(cmd)
+			policy := store.CurrentRedactionPolicy(redactLevel, built.Patterns, built.XDG)
+			recorder, err := push.NewFindingsRecorder(policy)
+			if err != nil {
+				return fmt.Errorf("create redactor: %w", err)
+			}
+
+			contentRoot, err := redactSyncDir(cmd, built.Config)
 			if err != nil {
 				return err
 			}
-			defer cleanup()
+			db, err := openRunStore(cmd, false, contentRoot, ingest.WriteConfig{}, storeUpgradeProgressAuto)
+			if err != nil {
+				return fmt.Errorf("open analytics store: %w", err)
+			}
+			defer db.Close()
 
 			ctx := cmd.Context()
 
@@ -125,99 +171,62 @@ func BuildRedactCommand() *cobra.Command {
 				}
 			}
 
-			if len(targetIDs) == 0 {
-				if jsonOutput {
-					return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{
-						"redacted": 0,
-						"skipped":  0,
-						"errors":   0,
-						"sessions": []any{},
-					})
-				}
-				fmt.Fprintln(cmd.OutOrStdout(), "no sessions found")
-				return nil
-			}
-
-			// Resolve output sync directory.
-			syncDir, err := redactSyncDir(cmd, built.Config)
-			if err != nil {
-				return err
-			}
-
-			// Process each session.
-			var results []redactSessionResult
-			var redactedCount, skippedCount, noFilesCount, errorCount int
-
+			document := redactDocument{DryRun: dryRun, Sessions: []redactSessionResult{}}
+			run := redactRun{db: db, recorder: recorder, policy: policy, redactor: redactor, dryRun: dryRun}
 			for _, sid := range targetIDs {
-				result := processRedactSession(ctx, db, redactor, syncDir, sid, redactLevel, dryRun)
-				results = append(results, result)
+				result := run.session(ctx, sid)
+				document.Sessions = append(document.Sessions, result)
+				document.Details += result.Details
 				switch result.Status {
 				case RedactStatus.Redacted:
-					redactedCount++
+					document.Redacted++
 				case RedactStatus.Skipped:
-					skippedCount++
+					document.Skipped++
 				case RedactStatus.NotIngested:
-					noFilesCount++
+					document.NotIngested++
 				case RedactStatus.Error:
-					errorCount++
+					document.Errors++
+				}
+				if !jsonOutput {
+					result.print(cmd.OutOrStdout(), cmd.ErrOrStderr())
 				}
 			}
-
-			// Output results.
-			if jsonOutput {
-				document := map[string]any{
-					"dry_run":      dryRun,
-					"redacted":     redactedCount,
-					"skipped":      skippedCount,
-					"not_ingested": noFilesCount,
-					"errors":       errorCount,
-					"sessions":     results,
-				}
+			switch {
+			case jsonOutput:
 				// Present only for a review document's dropped sessions, so
 				// every other run prints the document it always printed.
 				if inputWarnings.Count() > 0 {
-					document["warnings"] = inputWarnings.Meta("", "").Warnings
+					document.Warnings = inputWarnings.Meta("", "").Warnings
 				}
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(document)
-			}
-
-			if dryRun {
-				fmt.Fprintf(cmd.OutOrStdout(), "dry run: %d would be redacted, %d already current, %d not ingested, %d errors\n",
-					redactedCount, skippedCount, noFilesCount, errorCount)
-			} else {
-				fmt.Fprintf(cmd.OutOrStdout(), "redacted %d session(s), skipped %d (current), %d not ingested, %d error(s)\n",
-					redactedCount, skippedCount, noFilesCount, errorCount)
-			}
-			if noFilesCount > 0 {
-				fmt.Fprintf(cmd.OutOrStderr(), "  %d session(s) not yet ingested — run 'peasant ingest' to create local copies first\n", noFilesCount)
-			}
-			for _, r := range results {
-				if r.Status == RedactStatus.Error {
-					fmt.Fprintf(cmd.OutOrStderr(), "  error: %s: %s\n", r.SessionID, r.Reason)
+				if err := json.NewEncoder(cmd.OutOrStdout()).Encode(document); err != nil {
+					return err
 				}
+			case len(targetIDs) == 0:
+				fmt.Fprintln(cmd.OutOrStdout(), "no sessions found")
+			case all || len(targetIDs) > 1:
+				read := document.Redacted + document.Skipped
+				fmt.Fprintf(cmd.OutOrStdout(), "found %s to redact in %s\n",
+					counted(document.Details, "detail", "details"), counted(read, "session", "sessions"))
 			}
-			// A failed redact must exit non-zero: no success stamp certifies a
-			// step that did not complete. The per-session diagnostics above name
-			// what failed and how to repair it (a mirror failure after the
-			// rename prints the two-command remedy); SilenceUsage keeps cobra
-			// from appending its usage block over those actionable lines.
-			if errorCount > 0 {
+			// A failed session must exit non-zero. The lines above name what
+			// failed; SilenceUsage keeps cobra from printing its usage after them.
+			if document.Errors > 0 {
 				cmd.SilenceUsage = true
-				return fmt.Errorf("%d session(s) failed to redact", errorCount)
+				return fmt.Errorf("%d session(s) failed to redact", document.Errors)
 			}
 			return nil
 		},
 	}
 
-	cmd.Flags().StringSliceVar(&sessionIDs, "session", nil, "Session IDs to redact (repeatable)")
-	cmd.Flags().BoolVar(&all, "all", false, "Redact all sessions")
+	cmd.Flags().StringSliceVar(&sessionIDs, "session", nil, "Session to read (repeatable)")
+	cmd.Flags().BoolVar(&all, "all", false, "Read all saved sessions")
 	clicontract.RegisterSessionsFrom(cmd)
 	// The help text is derived from the offered set rather than written out, so a
 	// level removed from the menu cannot keep being advertised here. This flag was
 	// the single loudest place minimal and maximum were offered to users.
 	cmd.Flags().StringVar(&level, "level", "",
 		fmt.Sprintf("Override redaction level (%s)", config.RedactionLevelMenu()))
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be redacted without modifying files")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Count the details and store nothing")
 	cmd.Flags().BoolVar(&jsonOutput, defaults.JSONFlagName, false, "Output results as JSON")
 
 	return cmd
@@ -231,11 +240,11 @@ func resolveOutputSyncDir(cmd *cobra.Command) string {
 	return filepath.Join(string(defaults.ResolveDataDirPathWith(dataDirOverride(cmd))), "peasant-sync")
 }
 
-// redactSyncDir is the peasant-sync directory redact reads and rewrites: the
-// configured output.basePath when the config sets one, because that is where
-// harvest wrote the copies; otherwise the peasant-sync under the data dir
-// (resolveOutputSyncDir). A basePath equal to the environment default is not
-// a choice the user made, so it keeps following --data-dir like openDB.
+// redactSyncDir is the directory the saved sessions are in: the configured
+// output.basePath when the config sets one, because that is where harvest wrote
+// them; otherwise the peasant-sync under the data dir (resolveOutputSyncDir). A
+// basePath equal to the environment default is not a choice the user made, so
+// it keeps following --data-dir like openDB.
 func redactSyncDir(cmd *cobra.Command, cfg *config.Config) (string, error) {
 	basePath := cfg.Output.BasePath
 	if basePath == "" || basePath == defaults.ResolveOutputBasePath().String() {
@@ -248,167 +257,118 @@ func redactSyncDir(cmd *cobra.Command, cfg *config.Config) (string, error) {
 	return string(resolved), nil
 }
 
-// processRedactSession handles redaction for a single session.
-func processRedactSession(
-	ctx context.Context,
-	db *store.Store,
-	redactor redact.Redactor,
-	syncDir string,
-	sid ingest.SessionID,
-	targetLevel redact.RedactionLevel,
-	dryRun bool,
-) redactSessionResult {
-	// Look up session location (host_slug) from the store.
-	hostSlug, _, err := db.LookupSessionLocation(ctx, sid)
-	if err != nil {
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: fmt.Sprintf("lookup: %v", err)}
-	}
-	if hostSlug == "" {
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: "session not found in database"}
-	}
+// redactRun is what one run of the command reads each session with.
+type redactRun struct {
+	db       *store.Store
+	recorder *push.FindingsRecorder
+	policy   store.RedactionPolicy
+	redactor redact.Redactor
+	dryRun   bool
+}
 
-	// Construct file paths.
-	sessionDir := filepath.Join(syncDir, hostSlug, string(sid))
-	metadataPath := filepath.Join(sessionDir, string(sid)+defaults.MetadataSuffix)
-
-	// Read metadata. Distinguish between "file not found" (no local files) and actual errors.
-	metaBytes, err := os.ReadFile(metadataPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return redactSessionResult{SessionID: string(sid), Status: RedactStatus.NotIngested, Reason: "not yet ingested: run 'peasant harvest' first"}
+// session finds what to redact in one session and stores the list. It writes
+// nothing else: the saved text and the saved files stay as they are.
+func (r redactRun) session(ctx context.Context, sid ingest.SessionID) redactSessionResult {
+	result, err := r.attempt(ctx, sid)
+	// The session was harvested again in between, or the stored list is damaged.
+	// Neither is a reason to stop: the list can always be made again.
+	switch {
+	case errors.Is(err, store.ErrGenerationNotActive):
+		result, err = r.attempt(ctx, sid)
+	case !r.dryRun && staleFindings(err):
+		if err = r.db.InvalidateRedactedProjection(ctx, sid); err == nil {
+			result, err = r.attempt(ctx, sid)
 		}
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: fmt.Sprintf("read metadata: %v", err)}
 	}
-
-	var meta schema.UnifiedMetadata
-	if err := json.Unmarshal(metaBytes, &meta); err != nil {
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: fmt.Sprintf("parse metadata: %v", err)}
+	result.SessionID = string(sid)
+	switch {
+	case errors.Is(err, store.ErrSessionNotFound):
+		result.Status, result.Reason = RedactStatus.Error, "session not found in database"
+	case err != nil:
+		result.Status, result.Reason = RedactStatus.Error, err.Error()
 	}
+	return result
+}
 
-	// Find transcript file (JSONL or JSON).
-	transcriptPath, sourceFormat, err := findTranscriptFile(sessionDir, string(sid))
-	if err != nil {
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: err.Error()}
-	}
+// staleFindings reports whether the stored list cannot be used and has to be
+// made again.
+func staleFindings(err error) bool {
+	return errors.Is(err, store.ErrProjectionCorrupt) || errors.Is(err, store.ErrProjectionImmutable) || errors.Is(err, push.ErrFindingsMismatch)
+}
 
-	// Read transcript.
-	transcriptBytes, err := os.ReadFile(transcriptPath)
-	if err != nil {
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: fmt.Sprintf("read transcript: %v", err)}
-	}
-
-	// Compute current content hash.
-	currentHash := schema.ComputeTranscriptHash(transcriptBytes)
-
-	// Check redaction status.
-	if meta.Redaction.IsCurrent(currentHash) && meta.Redaction.Level == targetLevel.String() {
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Skipped, Reason: "already current at same level"}
-	}
-
-	if dryRun {
-		reason := "raw"
-		if meta.Redaction.IsStale(currentHash) {
-			reason = "stale"
-		} else if meta.Redaction.Applied && meta.Redaction.Level != targetLevel.String() {
-			reason = "different level"
+func (r redactRun) attempt(ctx context.Context, sid ingest.SessionID) (redactSessionResult, error) {
+	var input ingest.PublicationInputBundle
+	var generationID string
+	// The entries a publication redacts, and the generation they are from, in
+	// one read.
+	if err := r.db.WithCommittedPublicationInput(ctx, sid, func(read ingest.PublicationInputBundle) error {
+		input = read
+		if read.Generation != nil {
+			generationID = read.Generation.GenerationID
 		}
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Redacted, Reason: fmt.Sprintf("would redact (%s)", reason)}
+		return nil
+	}); err != nil {
+		return redactSessionResult{}, err
 	}
+	if input.Readiness != ingest.PublicationReady || generationID == "" {
+		return redactSessionResult{Status: RedactStatus.NotIngested, Reason: "not saved in full yet: run `peasant harvest` first"}, nil
+	}
+	digest, err := r.policy.Digest()
+	if err != nil {
+		return redactSessionResult{}, err
+	}
+	stored, err := r.db.RedactionFindings(ctx, sid, digest)
+	if err != nil {
+		return redactSessionResult{}, err
+	}
+	redacted, err := r.recorder.RedactEntries(input.Entries, stored)
+	if err != nil {
+		return redactSessionResult{}, err
+	}
+	result := redactSessionResult{
+		GenerationID: generationID, PolicyDigest: digest,
+		title: push.PublicationTitle(push.PublicationSource{Input: input, Redactor: r.redactor}),
+	}
+	if result.Details, err = r.recorder.CountDetails(input.Entries, redacted.Records); err != nil {
+		return redactSessionResult{}, err
+	}
+	projection, found, err := r.db.RedactedProjection(ctx, sid, generationID, digest, store.NoRedactionChoices)
+	if err != nil {
+		return redactSessionResult{}, err
+	}
+	if found && projection.OutputDigest == redacted.Output.String() {
+		result.Status, result.Reason = RedactStatus.Skipped, "already up to date"
+		return result, nil
+	}
+	result.Status = RedactStatus.Redacted
+	if r.dryRun {
+		return result, nil
+	}
+	if err := r.db.StoreRedactedProjection(ctx, store.RedactedProjection{
+		SessionID: sid, GenerationID: generationID, RedactionPolicyDigest: digest, ChoicesDigest: store.NoRedactionChoices,
+		RedactionLevel: r.policy.Level, RuleSetVersion: r.policy.RuleSetVersion, EngineIdentity: r.policy.EngineIdentity,
+		OutputDigest: redacted.Output.String(), CreatedAtMs: time.Now().UnixMilli(),
+	}, redacted.Records); err != nil {
+		return redactSessionResult{}, err
+	}
+	result.ProjectionStored = true
+	return result, nil
+}
 
-	// Apply redaction to transcript.
-	var redactedTranscript []byte
-	switch sourceFormat {
-	case schema.SourceFormatJSONL:
-		redactedTranscript, err = redactJSONLBytes(redactor, transcriptBytes)
-		if err != nil {
-			return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: fmt.Sprintf("redact JSONL: %v", err)}
-		}
-	case schema.SourceFormatJSON:
-		redactedTranscript = redactJSONDocBytes(redactor, transcriptBytes)
+// print writes the one line of a session.
+func (r redactSessionResult) print(out, errOut io.Writer) {
+	name := "session " + r.SessionID
+	if title := strings.Join(strings.Fields(ansi.Strip(r.title)), " "); title != "" {
+		name = `session "` + title + `"`
+	}
+	switch r.Status {
+	case RedactStatus.NotIngested:
+		fmt.Fprintf(errOut, "%s is not saved in full yet. run `peasant harvest` first.\n", name)
+	case RedactStatus.Error:
+		fmt.Fprintf(errOut, "  error: %s: %s\n", r.SessionID, r.Reason)
 	default:
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: fmt.Sprintf("unknown source format: %s", sourceFormat)}
+		fmt.Fprintf(out, "found %s to redact in %s\n", counted(r.Details, "detail", "details"), name)
 	}
-
-	// Redact metadata.
-	redactedMeta := redactor.RedactMetadata(&meta)
-
-	// Compute new content hash from redacted transcript.
-	newContentHash := schema.ComputeTranscriptHash(redactedTranscript)
-
-	// Update RedactionInfo.
-	nowMs := time.Now().UnixMilli()
-	redactedMeta.Redaction = schema.RedactionInfo{
-		Applied:             true,
-		Level:               targetLevel.String(),
-		RuleSetVersion:      redact.Version(),
-		RedactedAtMs:        &nowMs,
-		ContentHashAtRedact: newContentHash,
-	}
-	redactedMeta.ContentHash = newContentHash
-	redactedMeta.MetadataHash = schema.ComputeMetadataHash(redactedMeta)
-
-	// Write transcript and metadata through temp+rename: an interrupted run
-	// (a stopped timer, a logout) leaves the previous file whole, never a
-	// truncated one.
-	if err := writeFileAtomic(transcriptPath, redactedTranscript, defaults.PrivateFilePerm); err != nil {
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: fmt.Sprintf("write transcript: %v", err)}
-	}
-
-	// Write metadata.
-	newMetaBytes, err := json.MarshalIndent(redactedMeta, "", "  ")
-	if err != nil {
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: fmt.Sprintf("marshal metadata: %v", err)}
-	}
-	if err := writeFileAtomic(metadataPath, newMetaBytes, defaults.PrivateFilePerm); err != nil {
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: fmt.Sprintf("write metadata: %v", err)}
-	}
-
-	// Record the redacted pair through the write path. The mirror updates the
-	// stored artifact hash and clears the index input proof, so the repair
-	// predicate re-indexes the redacted content on the next harvest. There is
-	// no in-command reindex: a failed mirror leaves the files redacted and the
-	// database serving the previous content, and names the command that repairs
-	// it, so no success stamp certifies a step that did not complete.
-	artifact, err := ingest.NewManagedArtifact(newMetaBytes, redactedTranscript)
-	if err != nil {
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: fmt.Sprintf("build redacted artifact: %v", err)}
-	}
-	results := db.MirrorArtifacts(ctx, []ingest.ArtifactMirrorRequest{{Artifact: artifact}})
-	if len(results) != 1 || results[0].Err != nil || !results[0].Mirrored {
-		reason := "files redacted; the database still serves the previous content for " + string(sid) + "; run `peasant harvest --force --session " + string(sid) + "` (which redacts again at the configured level), then `peasant redact` again if a different level is wanted"
-		if len(results) == 1 && results[0].Err != nil {
-			reason = fmt.Sprintf("%s: %v", reason, results[0].Err)
-		}
-		return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Error, Reason: reason}
-	}
-
-	return redactSessionResult{SessionID: string(sid), Status: RedactStatus.Redacted, Reason: "The stored transcript of session " + string(sid) + " is updated on the next `peasant harvest`."}
-}
-
-// findTranscriptFile locates the transcript file for a session and returns
-// its path and format. Filename pattern: {sessionId}--transcript.{jsonl|json}
-func findTranscriptFile(sessionDir, sessionID string) (string, schema.SourceFormat, error) {
-	jsonlPath := filepath.Join(sessionDir, fmt.Sprintf("%s%s%s", sessionID, defaults.TranscriptPrefix, schema.SourceFormatJSONL))
-	if _, err := os.Stat(jsonlPath); err == nil {
-		return jsonlPath, schema.SourceFormatJSONL, nil
-	}
-
-	jsonPath := filepath.Join(sessionDir, fmt.Sprintf("%s%s%s", sessionID, defaults.TranscriptPrefix, schema.SourceFormatJSON))
-	if _, err := os.Stat(jsonPath); err == nil {
-		return jsonPath, schema.SourceFormatJSON, nil
-	}
-
-	return "", "", fmt.Errorf("transcript not found in %s", sessionDir)
-}
-
-// redactJSONLBytes delegates to redact.RedactJSONLBytes (shared utility).
-func redactJSONLBytes(r redact.Redactor, data []byte) ([]byte, error) {
-	return redact.RedactJSONLBytes(r, data, redact.WithRedactScannerBufSize(defaults.ScannerInitBuf, defaults.RedactScannerMaxLineBytes))
-}
-
-// redactJSONDocBytes delegates to redact.RedactJSONDocBytes (shared utility).
-func redactJSONDocBytes(r redact.Redactor, data []byte) []byte {
-	return redact.RedactJSONDocBytes(r, data)
 }
 
 // builtRedactor is the redactor a command runs with, and the configuration and
@@ -417,6 +377,9 @@ type builtRedactor struct {
 	Redactor redact.Redactor
 	Level    redact.RedactionLevel
 	Config   *config.Config
+	// Patterns and XDG are what the redactor was built with besides the level.
+	Patterns []redact.UserPattern
+	XDG      redact.XDGPaths
 }
 
 // buildRedactor is the one construction of the configured redactor: the level
@@ -468,11 +431,12 @@ func buildRedactor(cmd *cobra.Command, level string, refusal redactionRefusalTex
 	}
 
 	// Create redactor.
-	redactor, err := redact.NewRedactor(redactionPolicy.Effective, userPatterns, resolveXDGPaths(cmd))
+	xdg := resolveXDGPaths(cmd)
+	redactor, err := redact.NewRedactor(redactionPolicy.Effective, userPatterns, xdg)
 	if err != nil {
 		return builtRedactor{}, fmt.Errorf("create redactor: %w", err)
 	}
-	return builtRedactor{Redactor: redactor, Level: redactionPolicy.Effective, Config: cfg}, nil
+	return builtRedactor{Redactor: redactor, Level: redactionPolicy.Effective, Config: cfg, Patterns: userPatterns, XDG: xdg}, nil
 }
 
 // redactionRefusalText names, in a level refusal, the command that refused and
@@ -489,8 +453,8 @@ type redactionRefusalText struct {
 // redactOperationRefusal is the refusal text of `peasant redact`.
 var redactOperationRefusal = redactionRefusalText{
 	Operation: "peasant redact",
-	Step:      "before any stored transcript was read or rewritten",
-	Impact:    "No transcript was changed.",
+	Step:      "before any saved session was read",
+	Impact:    config.NothingRedacted,
 	Nothing:   config.NothingRedacted,
 }
 
