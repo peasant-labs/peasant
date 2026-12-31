@@ -9,7 +9,7 @@
 # of its own. `damage` spoils every line with a hash in one file of the record or
 # in `both`, and leaves the other lines. `only` selects annotations by id. The annotation named
 # `session_scope` has the type metadata.session_scope. `total` and `retracted`
-# are what the push counts. `lost` takes the turn away from the retired ones.
+# are what the push counts. `turnless` takes the turn away from the retired ones.
 #
 # The start of a name says who made the annotation. `own_…` ones are session
 # outcomes by Peasant's own rule, `imported_…` ones are session outcomes by a rule
@@ -42,6 +42,10 @@ requiredNames:
   - damaged_record_before_a_pattern_change
   - damaged_copy_before_a_pattern_change
   - both_damaged_with_a_raw_copy_on_another_turn
+  - lost_one_does_not_stop_the_others
+  - lost_one_leaves_no_raw_copy
+  - lost_one_keeps_its_published_copy
+  - lost_one_keeps_no_older_form
   - session_scope_is_retracted_and_never_sent
   - session_scope_on_a_site_that_dropped_it
   - session_scope_without_a_manifest
@@ -70,6 +74,22 @@ annotations:
 # Those with the type of a session outcome.
 outcomes: {own_old: true, own_new: true, person_old: true, imported_old: true}
 cases:
+  # `lost` are annotations of people whose message is gone. They are not sent.
+  - name: lost_one_does_not_stop_the_others
+    steps:
+      - {active: [plain], lost: [mail_old], site: [all tests pass]}
+  - name: lost_one_leaves_no_raw_copy
+    steps:
+      - {active: [scope, plain], oldVersion: true, turn: 3, site: [worked in /Users/dana/code/demo, all tests pass]}
+      - {active: [plain], lost: [scope], turn: 3, site: [all tests pass]}
+  - name: lost_one_keeps_its_published_copy
+    steps:
+      - {active: [scope, plain], turn: 3, site: [worked in /Users/<USER>/code/demo, all tests pass]}
+      - {active: [bird], lost: [scope, plain], turn: 3, site: [worked in /Users/<USER>/code/demo, all tests pass, the bluefinch release]}
+  - name: lost_one_keeps_no_older_form
+    steps:
+      - {active: [bird], patterns: [bluefinch], turn: 3, site: [the <OWN> release]}
+      - {lost: [bird], patterns: [release], turn: 3, site: []}
   - name: damaged_record_before_a_pattern_change
     steps:
       - {active: [bird], patterns: [bluefinch], site: [the <OWN> release]}
@@ -230,7 +250,7 @@ cases:
   - name: rule_based_published_one_stays_after_it_lost_its_turn
     steps:
       - {active: [own_old, person_old], turn: 3, oldVersion: true, site: [resolved, failed]}
-      - {retired: [own_old, person_old], turn: 3, lost: true, retracted: 1, site: [resolved]}
+      - {retired: [own_old, person_old], turn: 3, turnless: true, retracted: 1, site: [resolved]}
   - name: rule_based_published_one_is_still_redacted
     steps:
       - {active: [own_old, own_new], oldVersion: true, site: [resolved, partial]}

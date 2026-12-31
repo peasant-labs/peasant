@@ -58,7 +58,7 @@ cases:
       - { index: 3, content: same text }
     want_state: unresolved
     want_no_target: true
-    want_push_error: true
+    want_lost: true
   - name: unresolved-human-no-match
     annotator: human-web
     type_id: quality.frustration_signal
@@ -73,7 +73,7 @@ cases:
       - { index: 2, content: charlie }
     want_state: unresolved
     want_no_target: true
-    want_push_error: true
+    want_lost: true
   - name: unresolved-human-missing-target
     annotator: human-web
     type_id: quality.frustration_signal
@@ -87,7 +87,7 @@ cases:
       - { index: 2, content: charlie }
     want_state: unresolved
     want_no_target: true
-    want_push_error: true
+    want_lost: true
   - name: superseded-classifier-ambiguous
     annotator: frustration-classifier
     type_id: quality.frustration_signal

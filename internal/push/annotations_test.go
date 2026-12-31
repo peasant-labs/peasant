@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -28,7 +29,7 @@ type stubAnnotationStore struct {
 	err           error
 	superseded    []ingest.AnnotationPushRow // returned by ListSupersededAnnotations
 	supersededErr error
-	unresolved    []ingest.AnnotationTargetAnchorRow
+	lost          []ingest.AnnotationPushRow
 }
 
 // Compile-time guard: stubAnnotationStore must satisfy ingest.AnnotationQueryStore.
@@ -43,12 +44,12 @@ func (s *stubAnnotationStore) ReadAnnotationPushSnapshot(_ context.Context, sele
 			snapshot.Annotations = append(snapshot.Annotations, row)
 		}
 	}
-	for _, row := range s.unresolved {
-		if selection.IncludesUnresolvedAnchor(row) {
-			snapshot.Unresolved = append(snapshot.Unresolved, row)
+	for _, row := range s.lost {
+		if selection.IncludesLost(row) {
+			snapshot.Lost = append(snapshot.Lost, row)
 		}
 	}
-	if len(snapshot.Unresolved) > 0 || !includeRetractions {
+	if !includeRetractions {
 		return snapshot, nil
 	}
 	if s.supersededErr != nil {
@@ -71,7 +72,7 @@ func (s *stubAnnotationStore) ListSupersededAnnotations(_ context.Context) ([]in
 }
 
 func (s *stubAnnotationStore) ListUnresolvedAnnotationTargetAnchors(_ context.Context, _ string) ([]ingest.AnnotationTargetAnchorRow, error) {
-	return s.unresolved, nil
+	return nil, nil
 }
 
 // newSessionAnnotationRow returns a session-level AnnotationPushRow for testing.
@@ -301,28 +302,18 @@ func TestPushAnnotationsSelected_FiltersBySession(t *testing.T) {
 	}
 }
 
-func TestPushAnnotationsSelected_UnresolvedTargetRespectsSessionSelection(t *testing.T) {
+// TestPushAnnotationsSelected_LostRespectsSessionSelection names an annotation
+// whose message is gone only to a push that covers its session.
+func TestPushAnnotationsSelected_LostRespectsSessionSelection(t *testing.T) {
 	t.Parallel()
-	store := &stubAnnotationStore{
-		rows: []ingest.AnnotationPushRow{
-			newSessionAnnotationRow("session-B", "outcome", "ok"),
-		},
-		unresolved: []ingest.AnnotationTargetAnchorRow{{
-			AnnotationID:  "unresolved-A",
-			SessionID:     "session-A",
-			AnnotatorName: "human-web",
-			TypeID:        "quality.frustration_signal",
-		}},
-	}
-
-	if _, err := push.PushAnnotationsSelected(context.Background(), nil, store, annotationRedaction(t), push.AnnotationSelection{SessionIDs: map[string]bool{"session-B": true}}, true, 1); err != nil {
-		t.Fatalf("unresolved target outside selected session blocked push: %v", err)
-	}
-	if _, err := push.PushAnnotationsSelected(context.Background(), nil, store, annotationRedaction(t), push.AnnotationSelection{SessionIDs: map[string]bool{"session-A": true}}, true, 1); err == nil {
-		t.Fatal("unresolved target inside selected session did not block push")
-	}
-	if _, err := push.PushAnnotationsSelected(context.Background(), nil, store, annotationRedaction(t), push.AnnotationSelection{}, true, 1); err == nil {
-		t.Fatal("unresolved target did not block unscoped push")
+	lost := newSessionAnnotationRow("session-A", "quality.turn_flag", "highlight")
+	lost.ID = "lost-A"
+	store := &stubAnnotationStore{rows: []ingest.AnnotationPushRow{newSessionAnnotationRow("session-B", "outcome", "ok")}, lost: []ingest.AnnotationPushRow{lost}}
+	for session, want := range map[string][]push.LostAnnotation{"session-A": {{ID: "lost-A", SessionID: "session-A"}}, "session-B": nil} {
+		summary, err := push.PushAnnotationsSelected(t.Context(), nil, store, annotationRedaction(t), push.AnnotationSelection{SessionIDs: map[string]bool{session: true}}, true, 1)
+		if err != nil || !reflect.DeepEqual(summary.Lost, want) {
+			t.Errorf("%s: %+v, err %v; want lost %+v", session, summary, err, want)
+		}
 	}
 }
 

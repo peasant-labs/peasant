@@ -6,6 +6,12 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.50.1] - 2026-12-31
+
+- keep the original text that only the database holds (#1640)
+- only harvest, and leave saved sessions as they were recorded (#1631)
+- keep unchanged sessions published as they are when they are read again (#1630)
+
 ## [0.50.0] - 2026-12-31
 
 - stop redact and review when the settings cannot be read (#1622)

@@ -60,6 +60,16 @@ type AnnotationPushSummary struct {
 	// on every commit, forever — while the rest of the corpus is perfectly
 	// publishable. Each carries the recovery for its own case.
 	Unpublishable []UnpublishableAnnotation
+	// Lost lists the annotations of people that were not sent because their
+	// message is no longer in the transcript.
+	Lost []LostAnnotation
+}
+
+// LostAnnotation names an annotation whose message is no longer in the
+// transcript of its session.
+type LostAnnotation struct {
+	ID        string
+	SessionID string
 }
 
 // UnpublishableAnnotation is one stored annotation that cannot be rendered onto
@@ -237,8 +247,8 @@ func (r *annotationReader) IncludesAnnotation(row ingest.AnnotationPushRow) bool
 	return r.labelMatches(row, stored, sent.ContentHash)
 }
 
-func (r *annotationReader) IncludesUnresolvedAnchor(row ingest.AnnotationTargetAnchorRow) bool {
-	return r.unresolvedAnchorMatches(row)
+func (r *annotationReader) IncludesLost(row ingest.AnnotationPushRow) bool {
+	return r.IncludesAnnotation(row)
 }
 
 func (r *annotationReader) IncludesRetraction(row ingest.AnnotationPushRow) bool {
@@ -295,22 +305,6 @@ func (s AnnotationSelection) storedLabelMatches(row ingest.AnnotationPushRow) bo
 		return true
 	}
 	if row.ID != "" && s.IDs[row.ID] {
-		return true
-	}
-	return row.ContentHash != nil && s.ContentHashes[*row.ContentHash]
-}
-
-func (s AnnotationSelection) unresolvedAnchorMatches(row ingest.AnnotationTargetAnchorRow) bool {
-	if s.SessionIDs != nil && !s.SessionIDs[row.SessionID] {
-		return false
-	}
-	if s.attributionRequired() && s.SessionIDs == nil {
-		return false
-	}
-	if s.IsEmpty() {
-		return true
-	}
-	if row.AnnotationID != "" && s.IDs[row.AnnotationID] {
 		return true
 	}
 	return row.ContentHash != nil && s.ContentHashes[*row.ContentHash]
@@ -456,17 +450,7 @@ func PushAnnotationsSelected(
 	if reader.err != nil {
 		return nil, reader.err
 	}
-	rows, unresolved := snapshot.Annotations, snapshot.Unresolved
-	inScopeUnresolved := unresolved[:0]
-	for _, row := range unresolved {
-		if selection.unresolvedAnchorMatches(row) {
-			inScopeUnresolved = append(inScopeUnresolved, row)
-		}
-	}
-	if len(inScopeUnresolved) > 0 {
-		return nil, unresolvedAnnotationTargetError(inScopeUnresolved)
-	}
-
+	rows := snapshot.Annotations
 	items := make([]schema.AnnotationPushItem, 0, len(rows))
 	published := make([]publishedAnnotation, 0, len(rows))
 	var unpublishable []UnpublishableAnnotation
@@ -517,6 +501,17 @@ func PushAnnotationsSelected(
 	}
 
 	summary := &AnnotationPushSummary{Total: len(items), Unpublishable: unpublishable}
+	lost := retiredAnnotations(snapshot.Lost)
+	for _, annotation := range lost {
+		summary.Lost = append(summary.Lost, LostAnnotation{ID: annotation.row.ID, SessionID: annotationRowSession(annotation.row)})
+		if annotation.item == nil {
+			continue
+		}
+		// Not sent, and a published copy of its current form stays.
+		if _, err := reader.redact(annotation.row, *annotation.item); err != nil {
+			return nil, err
+		}
+	}
 
 	if dryRun {
 		// Dry-run: no HTTP calls. Report what would be uploaded (pre-skip-gate,
@@ -543,7 +538,7 @@ func PushAnnotationsSelected(
 		eligibleSuperseded = append(eligibleSuperseded, row)
 	}
 	superseded = eligibleSuperseded
-	if len(items) == 0 && len(superseded) == 0 && len(withheld) == 0 && len(shelved) == 0 {
+	if len(items) == 0 && len(superseded) == 0 && len(withheld) == 0 && len(shelved) == 0 && len(snapshot.Lost) == 0 {
 		return summary, nil
 	}
 
@@ -566,16 +561,25 @@ func PushAnnotationsSelected(
 	// Before anything is sent, remember the forms a later push cannot compute
 	// again, so it can still find and replace them.
 	retired := retiredAnnotations(superseded)
+	// The older forms of a lost one, such as the unredacted one, leave like
+	// those of a retired one.
+	for _, annotation := range lost {
+		if annotation.item != nil {
+			retired = append(retired, annotation)
+		}
+	}
 	added := recordSent(published, record, manifest)
 	if manifestOK {
 		found, err := findOlderCopies(ctx, published, retired, record, manifest, reader)
 		if err != nil {
 			return nil, err
 		}
+		// A finished search is not repeated, so what it found is written first:
+		// a write that stops in between must not lose a copy for good.
+		added = append(added, found.copies...)
 		for _, id := range found.searched {
 			added = append(added, sentAnnotation{AnnotationID: id, SearchedFor: redaction.Sent.account})
 		}
-		added = append(added, found.copies...)
 	}
 	if err := redaction.Sent.add(added); err != nil {
 		return nil, err
@@ -648,11 +652,6 @@ func PushAnnotationsSelected(
 		}
 	}
 	return sendAnnotationBatches(ctx, client, summary, toSend, replaces, retract.hashes, sessions, concurrency)
-}
-
-func unresolvedAnnotationTargetError(rows []ingest.AnnotationTargetAnchorRow) error {
-	first := rows[0]
-	return fmt.Errorf("annotation push refused: %d unresolved annotation target(s) need repair before publication; what: annotation %s on session %s has no safely resolved transcript entry target; why: re-index repair could not prove the old target maps to one unique current entry; where: annotation_target_anchors unresolved state before the peasant online annotation push; when: before building the annotation upload payload; user impact: Peasant did not publish annotations because doing so could mislead readers by attaching user labels to the wrong transcript entry; how to fix: inspect the session with 'peasant annotate list %s', recreate or remove the affected annotation, then re-run the same push", len(rows), first.AnnotationID, first.SessionID, first.SessionID)
 }
 
 // resolveManifestSet fetches the village annotation manifest and returns its hash

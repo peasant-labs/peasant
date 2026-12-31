@@ -1024,6 +1024,10 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 // reportUnpublishedAnnotations puts annotations that were not published in the
 // answer and in the log. Only the log has the annotation and the cause.
 func reportUnpublishedAnnotations(published *push.SharePublishResult, annotations *push.AnnotationPushSummary, err error) {
+	if err == nil && len(annotations.Lost) > 0 {
+		// The contract has no field to say this on a session that was published.
+		slog.Warn("publish: annotations were not published because their message is gone", "annotations", annotations.Lost)
+	}
 	if err == nil {
 		if len(annotations.FailedSessions) > 0 {
 			err = fmt.Errorf("peasant online refused %d annotation(s)", annotations.Errors)

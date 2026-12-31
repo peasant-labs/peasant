@@ -112,6 +112,10 @@ the local row is active, superseded, retired or without a target. It only replac
 manifest lists in a form redaction changes. An annotation of the same type by a
 person, an agent or another tool's rule is not automatic.
 
+A person's annotation whose message is no longer in the transcript is not sent either. The
+summary names it in `Lost`, and the others are sent. A published copy of its current form
+stays, and its older forms, such as the unredacted one, are retracted.
+
 **Content hash.** `contentHash` is computed over the redacted form, because Village stores and
 lists annotations by the hash it is sent and never computes one. Each push retracts, in the
 same request that sends the new form:

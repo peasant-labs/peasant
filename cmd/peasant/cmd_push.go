@@ -987,7 +987,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					}
 				}
 				if annErr != nil {
-					annErr = explainAnnotationFailure(annErr, result, logPath)
+					annErr = explainAnnotationFailure(annErr, result, logPath, dryRun)
 				}
 
 				// Close the profile run span over the measured stages. A failed
@@ -1123,7 +1123,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					// report: candidates considered, retractions propagated (a
 					// pure-retraction run has Total 0), a whole-push skip reason, or an
 					// error. Retraction propagation must be observable.
-					if annSummary != nil && (annSummary.Total > 0 || annSummary.Retracted > 0 || annSummary.SkipReason != "" || len(annSummary.Unpublishable) > 0 || annErr != nil) {
+					if annSummary != nil && (annSummary.Total > 0 || annSummary.Retracted > 0 || annSummary.SkipReason != "" || len(annSummary.Unpublishable) > 0 || len(annSummary.Lost) > 0 || annErr != nil) {
 						printAnnotationSummary(cmd.OutOrStdout(), annSummary, annErr, dryRun)
 					}
 				}
@@ -1926,6 +1926,14 @@ type jsonAnnotResult struct {
 	Cause         string              `json:"cause,omitempty"`
 	SkipReason    string              `json:"skip_reason,omitempty"`
 	Unpublishable []jsonUnpublishable `json:"unpublishable,omitempty"`
+	// Lost lists the annotations that were not sent because their message is no
+	// longer in the transcript.
+	Lost []jsonLostAnnotation `json:"lost,omitempty"`
+}
+
+type jsonLostAnnotation struct {
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
 }
 
 // jsonUnpublishable is one stored annotation that cannot be put on the wire, in
@@ -2059,6 +2067,9 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 			Errors:     annSummary.Errors,
 			SkipReason: annSummary.SkipReason,
 		}
+		for _, ann := range annSummary.Lost {
+			out.Annotations.Lost = append(out.Annotations.Lost, jsonLostAnnotation{ID: ann.ID, SessionID: ann.SessionID})
+		}
 		for _, ann := range annSummary.Unpublishable {
 			out.Annotations.Unpublishable = append(out.Annotations.Unpublishable, jsonUnpublishable{
 				ID:            ann.ID,
@@ -2122,12 +2133,24 @@ func printAnnotationSummary(w io.Writer, summary *push.AnnotationPushSummary, er
 // the full per-annotation report belongs to the run a user asked for, not to
 // every commit.
 func printQuietUnpublishableNotice(w io.Writer, summary *push.AnnotationPushSummary, manual string) {
+	printLostAnnotations(w, summary)
 	if summary == nil || len(summary.Unpublishable) == 0 {
 		return
 	}
 	fmt.Fprintf(w,
 		"notice: %d annotation(s) cannot be published in their stored state and were left behind. Run '%s' to see which ones and how to clear them.\n",
 		len(summary.Unpublishable), manual)
+}
+
+// printLostAnnotations tells a person which annotations were left behind because
+// their message is gone.
+func printLostAnnotations(w io.Writer, summary *push.AnnotationPushSummary) {
+	if summary == nil {
+		return
+	}
+	if notice := push.LostAnnotationsNotice(summary.Lost); notice != "" {
+		fmt.Fprintf(w, "\n%s\n", notice)
+	}
 }
 
 // printUnpublishableAnnotations reports the stored annotations that were left
@@ -2137,6 +2160,7 @@ func printQuietUnpublishableNotice(w io.Writer, summary *push.AnnotationPushSumm
 // permanent: the same rows are left behind on every push until they are repaired
 // or deleted, and a bare count gives a user no way to find them.
 func printUnpublishableAnnotations(w io.Writer, summary *push.AnnotationPushSummary) {
+	printLostAnnotations(w, summary)
 	if summary == nil || len(summary.Unpublishable) == 0 {
 		return
 	}
@@ -2193,9 +2217,9 @@ type annotationFailure struct {
 func (e *annotationFailure) Error() string        { return e.says }
 func (e *annotationFailure) Is(target error) bool { return errors.Is(e.cause, target) }
 
-func explainAnnotationFailure(err error, result *push.PushResult, logPath string) error {
+func explainAnnotationFailure(err error, result *push.PushResult, logPath string, dryRun bool) error {
 	published := 0
-	if failed, ok := errors.AsType[*push.AnnotationPushError](err); ok {
+	if failed, ok := errors.AsType[*push.AnnotationPushError](err); ok && !dryRun {
 		published = result.PublishedOf(failed.Sessions)
 	}
 	return &annotationFailure{says: push.AnnotationFailure(err, published, logPath), cause: err}
