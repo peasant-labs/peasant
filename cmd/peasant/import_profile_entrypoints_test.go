@@ -58,6 +58,26 @@ func storedProfileStages(t *testing.T, dataDir string) map[ingest.Stage]bool {
 	return stages
 }
 
+// storedAnnotations counts the annotations an import left in the store.
+func storedAnnotations(t *testing.T, dataDir string) int {
+	t.Helper()
+	conn, err := sqlite.OpenConn(string(defaults.ResolveDBFilePathWith(dataDir)), sqlite.OpenReadOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	count := -1
+	if err := sqlitex.ExecuteTransient(conn, `SELECT count(*) FROM annotations`, &sqlitex.ExecOptions{
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			count = stmt.ColumnInt(0)
+			return nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
 func TestImportEntryPointsStoreAProfile(t *testing.T) {
 	var fixture struct {
 		RequiredNames        []string                      `yaml:"requiredNames"`
@@ -116,6 +136,9 @@ func TestImportEntryPointsStoreAProfile(t *testing.T) {
 				}
 			default:
 				t.Fatalf("import_profile_entrypoints.yaml: case %q names entry %q; add it to the runner", row.Name, row.Entry)
+			}
+			if count := storedAnnotations(t, root); count != 0 {
+				t.Fatalf("the %s entry point wrote %d automatic annotations while they are off", row.Entry, count)
 			}
 			stages := storedProfileStages(t, root)
 			for _, required := range []ingest.Stage{ingest.StageDiscover, ingest.StageExtract, ingest.StageReport} {
