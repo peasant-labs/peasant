@@ -134,27 +134,30 @@ func (r SharePublishResult) Annotations() AnnotationSelection {
 // AnnotationsFailed reports in the answer that the annotations of sessions were
 // not published. The contract has no step for annotations, so each of these
 // sessions becomes an error whose steps still say what succeeded.
-func (r *SharePublishResult) AnnotationsFailed(sessions map[string]bool, reason string) {
+func (r *SharePublishResult) AnnotationsFailed(sessions map[string]bool, err error) {
 	for i := range r.Response.Sessions {
 		session := &r.Response.Sessions[i]
 		if !sessions[session.SessionID] {
 			continue
 		}
+		published := 0
 		switch session.Status {
 		case schema.SyncPushSessionNew:
 			r.Response.New--
+			published = 1
 		case schema.SyncPushSessionUpdated:
 			r.Response.Updated--
+			published = 1
 		case schema.SyncPushSessionSkipped:
 			r.Response.Skipped--
 		case schema.SyncPushSessionError:
-			session.Error += "; " + reason
+			session.Error += "; " + AnnotationFailure(err, 0, "")
 			continue
 		default: // held: nothing of it was sent
 			continue
 		}
 		r.Response.Errors++
-		session.Status, session.Error = schema.SyncPushSessionError, "the transcript is online, but its "+reason
+		session.Status, session.Error = schema.SyncPushSessionError, AnnotationFailure(err, published, "")
 	}
 }
 

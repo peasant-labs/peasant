@@ -537,7 +537,7 @@ func PushAnnotationsSelected(
 
 	record, err := redaction.Sent.load()
 	if err != nil {
-		return nil, redaction.Sent.unreadable(err)
+		return nil, err
 	}
 
 	// Server-authoritative skip-gate: fetch the manifest once. On any
@@ -559,7 +559,7 @@ func PushAnnotationsSelected(
 		added = append(added, found.copies...)
 	}
 	if err := redaction.Sent.add(added); err != nil {
-		return nil, redaction.Sent.unwritable(err)
+		return nil, err
 	}
 
 	// Skip annotations the server already holds; the remainder is pushed.
@@ -633,7 +633,7 @@ func PushAnnotationsSelected(
 
 func unresolvedAnnotationTargetError(rows []ingest.AnnotationTargetAnchorRow) error {
 	first := rows[0]
-	return fmt.Errorf("annotation push refused: %d unresolved annotation target(s) need repair before publication; what: annotation %s on session %s has no safely resolved transcript entry target; why: re-index repair could not prove the old target maps to one unique current entry; where: annotation_target_anchors unresolved state before the peasant online annotation push; when: before building the annotation upload payload; user impact: Peasant did not publish annotations because doing so could mislead readers by attaching user labels to the wrong transcript entry; how to fix: inspect the session with 'peasant annotate list %s', recreate or remove the affected annotation from annotator %q, then re-run the same push", len(rows), first.AnnotationID, first.SessionID, first.SessionID, first.AnnotatorName)
+	return fmt.Errorf("annotation push refused: %d unresolved annotation target(s) need repair before publication; what: annotation %s on session %s has no safely resolved transcript entry target; why: re-index repair could not prove the old target maps to one unique current entry; where: annotation_target_anchors unresolved state before the peasant online annotation push; when: before building the annotation upload payload; user impact: Peasant did not publish annotations because doing so could mislead readers by attaching user labels to the wrong transcript entry; how to fix: inspect the session with 'peasant annotate list %s', recreate or remove the affected annotation, then re-run the same push", len(rows), first.AnnotationID, first.SessionID, first.SessionID)
 }
 
 // resolveManifestSet fetches the village annotation manifest and returns its hash

@@ -283,10 +283,14 @@ happens after you change your patterns.
 
 To find these copies again, Peasant keeps `sent-annotations.jsonl` in its state
 directory (`~/.local/state/peasant/` by default). It holds the ids and hashes of
-annotations, not their text. Without this file, a redacted annotation published
-earlier stays on village beside the new one after you add or change a pattern.
-It hides what your patterns hid when it was published, and not what the new one
-hides.
+annotations, not their text. `sent-annotations-copy.jsonl` beside it is a second
+copy. If one file is damaged, Peasant keeps it under another name, starts a new
+one from the other, and notes that in `logs/sent-annotations.log`.
+
+If both files are lost or damaged, a redacted annotation published earlier can
+stay on village beside the new one after you add or change a pattern. It hides
+what your patterns hid when it was published, and not what the new one hides. An
+unredacted copy is still found and removed.
 
 When you use Peasant on two computers, a push can't tell which of them published
 an annotation. It removes the redacted form of an annotation by a person or an

@@ -59,6 +59,7 @@ type annotationSite struct {
 	mu           sync.Mutex // guards what an upload writes
 	held         map[string]schema.AnnotationPushItem
 	manifestDown bool
+	refuse       bool
 	failAfter    int // refuse uploads after this many; 0 accepts all
 	uploads      int
 	lastBody     string
@@ -91,7 +92,7 @@ func newAnnotationSite(t *testing.T) *annotationSite {
 		site.mu.Lock()
 		defer site.mu.Unlock()
 		site.uploads++
-		if site.failAfter > 0 && site.uploads > site.failAfter {
+		if site.refuse || site.failAfter > 0 && site.uploads > site.failAfter {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -139,6 +140,15 @@ func requireAnnotationCases(t *testing.T, what string, required, names []string)
 	}
 }
 
+// failureReason is why the annotations of a fixture row stayed here.
+type failureReason string
+
+const (
+	failurePattern    failureReason = "pattern"
+	failurePermission failureReason = "permission"
+	failureOther      failureReason = "other"
+)
+
 type annotationRedactionFixture struct {
 	RequiredNames []string `yaml:"requiredNames"`
 	Cases         []struct {
@@ -154,11 +164,18 @@ type annotationRedactionFixture struct {
 		NoRedactor     bool   `yaml:"noRedactor"`
 		BrokenRedactor bool   `yaml:"brokenRedactor"`
 		NoRecord       bool   `yaml:"noRecord"`
-		BrokenRecord   bool   `yaml:"brokenRecord"`
 		DryRun         bool   `yaml:"dryRun"`
 		Says           string `yaml:"says"`
 		Names          bool   `yaml:"names"`
 	} `yaml:"refusals"`
+	RequiredFailures []string `yaml:"requiredFailures"`
+	Failures         []struct {
+		Name      string        `yaml:"name"`
+		Reason    failureReason `yaml:"reason"`
+		Published int           `yaml:"published"`
+		Log       bool          `yaml:"log"`
+		Says      string        `yaml:"says"`
+	} `yaml:"failures"`
 	Selections []struct {
 		Text     string `yaml:"text"`
 		Selected int    `yaml:"selected"`
@@ -180,6 +197,11 @@ func loadAnnotationRedactionFixture(t *testing.T) annotationRedactionFixture {
 	}
 	requireAnnotationCases(t, "annotation redaction", fixture.RequiredNames, names)
 	requireAnnotationCases(t, "annotation redaction refusals", fixture.RequiredRefusals, refusals)
+	names = nil
+	for _, c := range fixture.Failures {
+		names = append(names, c.Name)
+	}
+	requireAnnotationCases(t, "annotation failures", fixture.RequiredFailures, names)
 	return fixture
 }
 
@@ -266,6 +288,8 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 		OldVersion   bool     `yaml:"oldVersion"`
 		ManifestDown bool     `yaml:"manifestDown"`
 		Forget       bool     `yaml:"forget"`
+		Damage       string   `yaml:"damage"`
+		Refuse       bool     `yaml:"refuse"`
 		Computer     string   `yaml:"computer"`
 		NoUpload     bool     `yaml:"noUpload"`
 		Turn         *int     `yaml:"turn"`
@@ -334,6 +358,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 				stateDir := filepath.Join(computers, "computer-"+s.Computer)
 				rows := &stubAnnotationStore{rows: rowsNamed(t, s.Active, c.Copies, s.Turn), superseded: rowsNamed(t, s.Retired, c.Copies, s.Turn)}
 				site.manifestDown, site.failAfter, site.uploads = s.ManifestDown, s.FailAfter, 0
+				site.refuse = s.Refuse
 				if s.OldVersion {
 					pushAsStored(t, client, rows.rows)
 				} else {
@@ -342,13 +367,17 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
+					damageRecord(t, stateDir, s.Damage)
 					selection := push.AnnotationSelection{IDs: map[string]bool{}}
 					for _, id := range s.Only {
 						selection.IDs[id+"-0"] = true
 					}
 					summary, err := push.PushAnnotationsSelected(t.Context(), client, rows, annotationRedactionIn(t, stateDir, s.Patterns...), selection, false, 1)
-					if (err != nil) != (s.FailAfter > 0) {
+					if (err != nil) != (s.FailAfter > 0 || s.Refuse) {
 						t.Fatalf("step %d: %v", number+1, err)
+					}
+					if kept, _ := filepath.Glob(filepath.Join(stateDir, "*.damaged-*")); s.Damage != "" && len(kept) == 0 {
+						t.Errorf("step %d kept no damaged file", number+1)
 					}
 					if s.Total != nil && summary.Total != *s.Total || s.Retracted != nil && summary.Retracted != *s.Retracted || summary.Errors != 0 {
 						t.Errorf("step %d counted %+v", number+1, *summary)
@@ -438,10 +467,6 @@ func (reshapingRedactor) RedactJSON(any) any { return []any{} }
 func TestPushAnnotations_SendsNothingWithoutRedaction(t *testing.T) {
 	t.Parallel()
 	const private = "ask dana@example.com"
-	unusable := t.TempDir()
-	if err := os.Mkdir(filepath.Join(unusable, "sent-annotations.jsonl"), 0o700); err != nil {
-		t.Fatal(err)
-	}
 	for _, c := range loadAnnotationRedactionFixture(t).Refusals {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
@@ -453,17 +478,14 @@ func TestPushAnnotations_SendsNothingWithoutRedaction(t *testing.T) {
 				redaction.Redactor = reshapingRedactor{}
 			case c.NoRecord:
 				redaction.Sent = push.SentAnnotations{}
-			case c.BrokenRecord:
-				redaction.Sent = push.NewSentAnnotations(defaults.StateDirPath(unusable), nil)
 			}
 			requests := 0
 			server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests++ }))
 			defer server.Close()
 			rows := &stubAnnotationStore{rows: []ingest.AnnotationPushRow{newSessionAnnotationRow(testutil.TestSessionUUID, "quality.free_text", private)}}
 			_, err := push.PushAnnotationsSelected(t.Context(), village.NewVillageClient(server.URL, testAPIKey, nil), rows, redaction, push.AnnotationSelection{}, c.DryRun, 1)
-			says := strings.Replace(c.Says, "RECORD", filepath.Join(unusable, "sent-annotations.jsonl"), 1)
-			if err == nil || !strings.HasSuffix(err.Error(), says) {
-				t.Errorf("err = %v\nwant   %s", err, says)
+			if err == nil || !strings.Contains(err.Error(), c.Says) {
+				t.Errorf("err = %v\nwant   %s", err, c.Says)
 			}
 			stopped, ok := errors.AsType[*push.AnnotationsNotPublished](err)
 			if ok != strings.HasPrefix(c.Says, "annotations") {
@@ -476,6 +498,80 @@ func TestPushAnnotations_SendsNothingWithoutRedaction(t *testing.T) {
 				t.Errorf("%d requests reached the site", requests)
 			}
 		})
+	}
+}
+
+// TestAnnotationFailure pins the words for people, whatever was published.
+func TestAnnotationFailure(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	row := newSessionAnnotationRow(testutil.TestSessionUUID, "quality.free_text", "ask dana@example.com")
+	closed := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(closed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(closed, "sent-annotations.jsonl")
+	if err := os.WriteFile(record, nil, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	defer server.Close()
+	for _, c := range loadAnnotationRedactionFixture(t).Failures {
+		if c.Reason == failurePermission && os.Geteuid() == 0 {
+			continue // root may open every file
+		}
+		redaction := annotationRedaction(t)
+		redaction.ConfigFile = filepath.Join(home, ".config", "peasant", "config.yaml")
+		switch c.Reason {
+		case failurePattern:
+			redaction.Redactor = reshapingRedactor{}
+		case failurePermission:
+			redaction.Sent = push.NewSentAnnotations(defaults.StateDirPath(closed), nil)
+		case failureOther: // the site refuses the request
+		default:
+			t.Fatalf("%s: unknown reason %q", c.Name, c.Reason)
+		}
+		_, err := push.PushAnnotationsSelected(t.Context(), village.NewVillageClient(server.URL, testAPIKey, nil), &stubAnnotationStore{rows: []ingest.AnnotationPushRow{row}}, redaction, push.AnnotationSelection{}, false, 1)
+		if err == nil {
+			t.Fatalf("%s: the push did not fail", c.Name)
+		}
+		logFile := ""
+		if c.Log {
+			logFile = filepath.Join(home, ".local", "state", "peasant", "logs", "made-up.log")
+		}
+		if got, want := push.AnnotationFailure(err, c.Published, logFile), strings.Replace(c.Says, "RECORD", record, 1); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", c.Name, got, want)
+		}
+	}
+}
+
+// damageRecord spoils every line that holds a hash in the named file of the
+// record, and keeps the length of the file.
+func damageRecord(t *testing.T, stateDir, which string) {
+	t.Helper()
+	files := map[string][]string{"record": {"sent-annotations.jsonl"}, "copy": {"sent-annotations-copy.jsonl"}, "both": {"sent-annotations.jsonl", "sent-annotations-copy.jsonl"}}[which]
+	if which != "" && files == nil {
+		t.Fatalf("the fixture damages %q", which)
+	}
+	for _, name := range files {
+		path := filepath.Join(stateDir, name)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(string(raw), "\n")
+		spoiled := false
+		for i, line := range lines {
+			if strings.Contains(line, "contentHash") {
+				lines[i], spoiled = strings.Repeat("\x00", len(line)), true
+			}
+		}
+		if !spoiled {
+			t.Fatalf("%s has no line to damage", name)
+		}
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

@@ -142,24 +142,26 @@ requiredRefusals:
   - broken_redactor
   - broken_redactor_dry_run
   - no_record
-  - unusable_record
 refusals:
   # The first three are mistakes in the program, so no person's words for them.
   - {name: no_redactor, noRedactor: true, says: the caller gave no redactor or no record}
   - {name: no_redactor_dry_run, noRedactor: true, dryRun: true, says: the caller gave no redactor or no record}
   - {name: no_record, noRecord: true, says: the caller gave no redactor or no record}
-  - name: broken_redactor
-    brokenRedactor: true
-    says: "annotations weren't published: one of your redaction patterns doesn't work on them. Fix it in /made-up/config.yaml, then try again."
-    names: true
-  - name: broken_redactor_dry_run
-    brokenRedactor: true
-    dryRun: true
-    says: "annotations weren't published: one of your redaction patterns doesn't work on them. Fix it in /made-up/config.yaml, then try again."
-    names: true
-  - name: unusable_record
-    brokenRecord: true
-    says: "annotations weren't published: Peasant can't read RECORD. Move that file away, then try again."
+  - {name: broken_redactor, brokenRedactor: true, says: annotations were not published, names: true}
+  - {name: broken_redactor_dry_run, brokenRedactor: true, dryRun: true, says: annotations were not published, names: true}
+# What a person reads. `reason` is why the annotations stayed: a pattern, a file
+# that may not be opened, or anything else. `published` is how many of their
+# transcripts this publish sent, and `log` whether it wrote a log.
+requiredFailures: [pattern, pattern_nothing_published, permission, permission_several, other, other_with_a_log, other_several, other_nothing_published]
+failures:
+  - {name: pattern, reason: pattern, published: 1, says: "the transcript was published, but not its annotations. one of your redaction patterns doesn't work on them. fix it in `~/.config/peasant/config.yaml`, then publish again."}
+  - {name: pattern_nothing_published, reason: pattern, published: 0, says: "the annotations weren't published. one of your redaction patterns doesn't work on them. fix it in `~/.config/peasant/config.yaml`, then publish again."}
+  - {name: permission, reason: permission, published: 1, says: "the transcript was published, but not its annotations. peasant isn't allowed to open `RECORD`. check that file's permissions, then publish again."}
+  - {name: permission_several, reason: permission, published: 3, says: "the transcripts were published, but not their annotations. peasant isn't allowed to open `RECORD`. check that file's permissions, then publish again."}
+  - {name: other, reason: other, published: 1, says: "the transcript was published, but not its annotations. publish again to retry.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues"}
+  - {name: other_with_a_log, reason: other, published: 1, log: true, says: "the transcript was published, but not its annotations. publish again to retry.\nif this keeps happening, see `~/.local/state/peasant/logs/made-up.log`, or report it at github.com/peasant-labs/peasant/issues"}
+  - {name: other_several, reason: other, published: 2, says: "the transcripts were published, but not their annotations. publish again to retry.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues"}
+  - {name: other_nothing_published, reason: other, published: 0, says: "the annotations weren't published. publish again to retry.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues"}
 # An annotation that says "ask dana@example.com", selected by the hash it has
 # with this text.
 selections:

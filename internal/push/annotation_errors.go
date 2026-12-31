@@ -1,7 +1,9 @@
 package push
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,9 +11,10 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 )
 
-// AnnotationsNotPublished stops a push before it sends any annotation. Its
-// text says what a person can do. The annotation and the cause are for the log
-// and for machine-readable output: the cause is about the rules, not the text.
+// AnnotationsNotPublished stops a push before it sends any annotation, for a
+// reason a person can remove. Its text is for the log and for machine-readable
+// output: the cause is about the rules or a file, not about the annotation's
+// text. AnnotationFailure has the words for people.
 type AnnotationsNotPublished struct {
 	// AnnotationID is empty when no single annotation is the reason.
 	AnnotationID string
@@ -20,7 +23,7 @@ type AnnotationsNotPublished struct {
 }
 
 func (e *AnnotationsNotPublished) Error() string {
-	return "annotations weren't published: " + e.advice
+	return "annotations were not published: " + e.Cause.Error()
 }
 
 func (e *AnnotationsNotPublished) Unwrap() error { return e.Cause }
@@ -33,28 +36,65 @@ func annotationNotRedacted(row ingest.AnnotationPushRow, configFile string, err 
 	}
 	return &AnnotationsNotPublished{
 		AnnotationID: row.ID, Cause: err,
-		advice: fmt.Sprintf("one of your redaction patterns doesn't work on them. Fix it in %s, then try again.", homePath(configFile)),
+		advice: fmt.Sprintf("one of your redaction patterns doesn't work on them. fix it in `%s`, then publish again.", HomePath(configFile)),
 	}
 }
 
-// unreadable is the refusal of a push that cannot read the record.
-func (s SentAnnotations) unreadable(err error) error {
-	return &AnnotationsNotPublished{Cause: err, advice: fmt.Sprintf("Peasant can't read %s. Move that file away, then try again.", homePath(s.path))}
+// sentFileError is the refusal of a push that cannot read or write a file of
+// the record. Only a missing permission is for the person to change.
+func sentFileError(path string, err error) error {
+	err = fmt.Errorf("use the record of sent annotations: %w", err)
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	return &AnnotationsNotPublished{
+		Cause:  err,
+		advice: fmt.Sprintf("peasant isn't allowed to open `%s`. check that file's permissions, then publish again.", HomePath(path)),
+	}
 }
 
-// unwritable is the refusal of a push that cannot add to the record.
-func (s SentAnnotations) unwritable(err error) error {
-	return &AnnotationsNotPublished{Cause: err, advice: fmt.Sprintf("Peasant can't write %s. Make sure you can change that file, then try again.", homePath(s.path))}
+// AnnotationFailure is what a person reads when a publish left annotations
+// behind. published is how many of their transcripts this publish sent, because
+// one that was already online or failed itself was not published now. logFile is
+// the log this publish wrote, or empty.
+func AnnotationFailure(err error, published int, logFile string) string {
+	says := "the annotations weren't published. "
+	switch {
+	case published == 1:
+		says = "the transcript was published, but not its annotations. "
+	case published > 1:
+		says = "the transcripts were published, but not their annotations. "
+	}
+	if stopped, ok := errors.AsType[*AnnotationsNotPublished](err); ok {
+		return says + stopped.advice
+	}
+	says += "publish again to retry.\nif this keeps happening, "
+	if logFile != "" {
+		says += "see `" + HomePath(logFile) + "`, or "
+	}
+	return says + "report it at github.com/peasant-labs/peasant/issues"
 }
 
-// homePath shortens the home folder in a path that people read.
-func homePath(path string) string {
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if rest, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok {
-			return "~" + string(filepath.Separator) + rest
+// PublishedOf counts the sessions in ids that result sent.
+func (r *PushResult) PublishedOf(ids map[string]bool) int {
+	count := 0
+	if r != nil {
+		for _, session := range r.Sessions {
+			if ids[session.SessionID] && (session.Status == PushStatusNew || session.Status == PushStatusUpdated) {
+				count++
+			}
 		}
 	}
-	return path
+	return count
+}
+
+// HomePath shortens the home folder in a text that people read or pass on.
+func HomePath(text string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || len(home) < 2 {
+		return text
+	}
+	return strings.ReplaceAll(text, home+string(filepath.Separator), "~"+string(filepath.Separator))
 }
 
 // AnnotationPushError is a failed push with the sessions whose annotations it

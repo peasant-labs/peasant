@@ -464,7 +464,7 @@ All paths respect their corresponding `XDG_*` environment variable if set.
 |---|---|---|
 | `XDG_CONFIG_HOME` | `~/.config/peasant/` | `config.yaml` |
 | `XDG_DATA_HOME` | `~/.local/share/peasant/` | `peasant.db` (analytics SQLite), `peasant-sync/` (ingested transcripts + metadata) |
-| `XDG_STATE_HOME` | `~/.local/state/peasant/` | `web:{port}.pid` (server PID file), `sent-annotations.jsonl` (ids and hashes of redacted annotations you published) |
+| `XDG_STATE_HOME` | `~/.local/state/peasant/` | `web:{port}.pid` (server PID file), `sent-annotations.jsonl` and `sent-annotations-copy.jsonl` (ids and hashes of redacted annotations you published) |
 
 ### Ingested output
 

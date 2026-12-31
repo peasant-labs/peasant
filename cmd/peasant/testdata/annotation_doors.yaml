@@ -2,7 +2,7 @@
 # person has. `raw` is what an older version left on the site: the text as it
 # is stored. After one ordinary push the site holds `published` and nothing
 # else: the session scope is gone, and the other one is redacted. The settings hold the pattern `(?i)bluefinch|approve`.
-requiredNames: [cli, hook, web, repeat]
+requiredNames: [cli, hook, web, damaged_record, repeat]
 stored:
   - {type: metadata.session_scope, annotator: scope-classifier, value: /Users/dana/code/bluefinch, reason: 'common directory prefix "/Users/dana/code/bluefinch" across 3 file paths'}
   - {type: quality.session_approval, annotator: human-web, value: approve, reason: 'dana@example.com said /Users/dana/code/bluefinch is done'}
@@ -13,21 +13,41 @@ cases:
   - {name: cli, doors: [cli]}
   - {name: hook, doors: [hook]}
   - {name: web, doors: [web]}
+  # A record that is no file at all. It is set aside, and nobody is told.
+  - {name: damaged_record, doors: [cli, web], damagedRecord: true}
   # The second push through another door finds the first one's work done.
   - {name: repeat, doors: [cli, web, hook]}
-# The transcript is published and its annotations are not. `says` is part of what
-# the door answers, with RECORD as the path of the record of sent annotations.
-requiredFailures: [unusable_record, site_refuses_the_request, site_fails_each_annotation]
+# The transcript is published and its annotations are not. `says` is all that
+# the door says about it, and `saysAgain` what it says when the same publish runs
+# once more and finds the transcript unchanged. RECORD is the file of sent
+# annotations and LOG the push error log. `cause` is only in that log.
+requiredFailures: [record_not_readable, record_not_writable, site_refuses_the_request_command, site_refuses_the_request_web, site_fails_each_annotation]
 failures:
-  - name: unusable_record
+  - name: record_not_readable
     doors: [cli, hook, web]
-    unusableRecord: true
-    says: "annotations weren't published: Peasant can't read RECORD. Move that file away, then try again."
-  - name: site_refuses_the_request
+    recordMode: 0
+    says: "the transcript was published, but not its annotations. peasant isn't allowed to open `RECORD`. check that file's permissions, then publish again."
+    saysAgain: "the annotations weren't published. peasant isn't allowed to open `RECORD`. check that file's permissions, then publish again."
+    cause: permission denied
+  - name: record_not_writable
+    doors: [cli, hook, web]
+    recordMode: 0o400
+    says: "the transcript was published, but not its annotations. peasant isn't allowed to open `RECORD`. check that file's permissions, then publish again."
+    saysAgain: "the annotations weren't published. peasant isn't allowed to open `RECORD`. check that file's permissions, then publish again."
+    cause: permission denied
+  - name: site_refuses_the_request_command
+    doors: [cli, hook]
+    siteRefuses: true
+    says: "the transcript was published, but not its annotations. publish again to retry.\nif this keeps happening, see `LOG`, or report it at github.com/peasant-labs/peasant/issues"
+    saysAgain: "the annotations weren't published. publish again to retry.\nif this keeps happening, see `LOG`, or report it at github.com/peasant-labs/peasant/issues"
+    cause: annotation
+  - name: site_refuses_the_request_web
     doors: [web]
     siteRefuses: true
-    says: "the transcript is online, but its annotations weren't published. Publish again to retry."
+    says: "the transcript was published, but not its annotations. publish again to retry.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues"
+    saysAgain: "the annotations weren't published. publish again to retry.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues"
   - name: site_fails_each_annotation
     doors: [web]
     siteFailsEach: true
-    says: "the transcript is online, but its annotations weren't published. Publish again to retry."
+    says: "the transcript was published, but not its annotations. publish again to retry.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues"
+    saysAgain: "the annotations weren't published. publish again to retry.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues"

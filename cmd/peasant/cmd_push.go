@@ -976,6 +976,20 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					}
 				}
 
+				// The error log is written before anything is printed, because the
+				// words for annotations that were left behind name it.
+				logPath := ""
+				if !dryRun && result != nil && (runCounts(result, plan).Errors > 0 || annErr != nil) {
+					var logErr error
+					if logPath, logErr = writePushErrorLog(result, runCounts(result, plan), annSummary, annErr, creds.VillageURL, stateDirOverride(cmd)); logErr != nil {
+						fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not write push error log: %v\n", logErr)
+						logPath = ""
+					}
+				}
+				if annErr != nil {
+					annErr = explainAnnotationFailure(annErr, result, logPath)
+				}
+
 				// Close the profile run span over the measured stages. A failed
 				// stage marks the run failed; an empty run that reached no error
 				// is still an honestly measured ok run.
@@ -1058,9 +1072,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// one, and gives the next command; a separate note here restated the
 				// same fact a third time.
 				if result.EmptyReason != "" {
-					if annErr != nil && !dryRun {
-						reportPushErrorLog(cmd, result, plan, annSummary, annErr, creds.VillageURL)
-					}
+					announcePushErrorLog(cmd.ErrOrStderr(), logPath, annErr)
 					if jsonOutput {
 						return printPushJSONWithPlan(cmd.OutOrStdout(), result, annSummary, annErr, plan)
 					}
@@ -1116,12 +1128,10 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					}
 				}
 
-				// On any upload failure, dump per-session error detail to a log file
-				// (the summary only shows a count) and point the user at it. The path
-				// is announced on STDERR so it never pollutes --json/stdout.
-				if !dryRun && (runCounts(result, plan).Errors > 0 || annErr != nil) {
-					reportPushErrorLog(cmd, result, plan, annSummary, annErr, creds.VillageURL)
-				}
+				// The summary only shows a count, so point the user at the log with
+				// the detail. The path is announced on STDERR so it never pollutes
+				// --json/stdout.
+				announcePushErrorLog(cmd.ErrOrStderr(), logPath, annErr)
 
 				// Share failures are printed here, so the budget explanation below
 				// cannot hide them.
@@ -1136,6 +1146,9 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				var sessionsFailed error
 				if !dryRun && run.reachedVillage() {
 					sessionsFailed = failedSessionsError(result, plan)
+				}
+				if transcErr != nil && annErr != nil {
+					fmt.Fprintln(cmd.ErrOrStderr(), annErr)
 				}
 				return errors.Join(firstPushStageError(transcErr, annErr), shareFailure, sessionsFailed)
 			}(ctx)
@@ -2063,8 +2076,11 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 			out.Annotations = &jsonAnnotResult{}
 		}
 		out.Annotations.Error = annErr.Error()
-		if stopped, ok := errors.AsType[*push.AnnotationsNotPublished](annErr); ok {
-			out.Annotations.AnnotationID, out.Annotations.Cause = stopped.AnnotationID, stopped.Cause.Error()
+		if failure, ok := errors.AsType[*annotationFailure](annErr); ok {
+			out.Annotations.Cause = village.ForLog(failure.cause)
+			if stopped, ok := errors.AsType[*push.AnnotationsNotPublished](failure.cause); ok {
+				out.Annotations.AnnotationID = stopped.AnnotationID
+			}
 		}
 	}
 	enc := json.NewEncoder(w)
@@ -2074,9 +2090,7 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 
 // printAnnotationSummary outputs the annotation push summary with user-facing context.
 func printAnnotationSummary(w io.Writer, summary *push.AnnotationPushSummary, err error, dryRun bool) {
-	if err != nil {
-		fmt.Fprintf(w, "\nAnnotations: push failed — %s\n", village.ForPeople(err))
-		fmt.Fprintf(w, "  Your transcript push was not affected. Publishable annotations will be retried on next push.\n")
+	if err != nil { // the command ends with the error, which says it once
 		printUnpublishableAnnotations(w, summary)
 		return
 	}
@@ -2168,14 +2182,32 @@ func (l outputLevel) String() string {
 	}
 }
 
-// reportPushErrorLog writes the error log and names it on stderr.
-func reportPushErrorLog(cmd *cobra.Command, result *push.PushResult, plan *jsonPushPlan, annSummary *push.AnnotationPushSummary, annErr error, villageURL string) {
-	path, err := writePushErrorLog(result, runCounts(result, plan), annSummary, annErr, villageURL, stateDirOverride(cmd))
-	if err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not write push error log: %v\n", err)
+// annotationFailure is an annotation error in the words a person reads. It does
+// not unwrap to the error behind it: that one can hold a refusal, whose own
+// sentence would then be shown instead.
+type annotationFailure struct {
+	says  string
+	cause error
+}
+
+func (e *annotationFailure) Error() string        { return e.says }
+func (e *annotationFailure) Is(target error) bool { return errors.Is(e.cause, target) }
+
+func explainAnnotationFailure(err error, result *push.PushResult, logPath string) error {
+	published := 0
+	if failed, ok := errors.AsType[*push.AnnotationPushError](err); ok {
+		published = result.PublishedOf(failed.Sessions)
+	}
+	return &annotationFailure{says: push.AnnotationFailure(err, published, logPath), cause: err}
+}
+
+// announcePushErrorLog names the error log, unless the words for the annotation
+// error name it already.
+func announcePushErrorLog(w io.Writer, logPath string, annErr error) {
+	if logPath == "" || annErr != nil && strings.Contains(annErr.Error(), push.HomePath(logPath)) {
 		return
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "error details written to %s\n", path)
+	fmt.Fprintf(w, "error details written to %s\n", logPath)
 }
 
 // writePushErrorLog dumps per-session upload failures (status codes + peasant
@@ -2224,12 +2256,12 @@ func writePushErrorLog(result *push.PushResult, counts pushCounts, annSummary *p
 	}
 	if annErr != nil {
 		fmt.Fprintf(&b, "\nannotations error: %s\n", village.ForLog(annErr))
-		if stopped, ok := errors.AsType[*push.AnnotationsNotPublished](annErr); ok {
-			fmt.Fprintf(&b, "annotation: %s\ncause: %v\n", stopped.AnnotationID, stopped.Cause)
+		if stopped, ok := errors.AsType[*push.AnnotationsNotPublished](annErr); ok && stopped.AnnotationID != "" {
+			fmt.Fprintf(&b, "annotation: %s\n", stopped.AnnotationID)
 		}
 	}
 
-	if err := os.WriteFile(path, []byte(b.String()), defaults.PrivateFilePerm); err != nil {
+	if err := os.WriteFile(path, []byte(push.HomePath(b.String())), defaults.PrivateFilePerm); err != nil {
 		return "", fmt.Errorf("write log file %s: %w", path, err)
 	}
 	return path, nil
