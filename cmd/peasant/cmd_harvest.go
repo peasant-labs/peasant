@@ -637,7 +637,11 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 				return fmt.Errorf("heal the flagged search index: %w", err)
 			}
 		}
-		storedSessions = loadKnownSessionsFrom(ctx, db)
+		known := loadKnownSessionsFrom(ctx, db)
+		storedSessions = known
+		if project != nil {
+			project.known = known
+		}
 		if !flags.dryRun {
 			// Only the counts of the report need it, so a failure keeps the
 			// run's own counts.
@@ -706,7 +710,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	}
 
 	if project != nil {
-		project.known, project.staleness = storedSessions, staleness
+		project.harness = flags.sourceHarness
 		pipelineCfg.CoverSessions = project.cover
 	}
 
@@ -834,8 +838,8 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 	short := !options.flags.verbose && !options.flags.jsonOutput
 	facts := harvestReportFacts{mode: options.mode, dryRun: options.flags.dryRun, includeActive: options.flags.includeActive, args: harvestProjectArgs(options.flags)}
 	if options.project != nil {
-		facts.nothingFound = options.project.nothingFound()
-		if !short && len(result.Sessions) == 0 {
+		facts.nothingFound = options.project.nothingFound(cmd.Context())
+		if !short && facts.nothingFound != "" {
 			fmt.Fprintln(cmd.ErrOrStderr(), facts.nothingFound)
 		}
 	}

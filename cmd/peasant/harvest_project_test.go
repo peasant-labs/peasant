@@ -30,9 +30,13 @@ var harvestProjectYAML []byte
 type harvestProjectFixture struct {
 	RequiredNames    []string `yaml:"requiredNames"`
 	RequiredSessions []string `yaml:"requiredSessions"`
+	RequiredStored   []string `yaml:"requiredStoredNames"`
 	Repositories     []struct {
 		Folder string `yaml:"folder"`
 		Remote string `yaml:"remote"`
+		// Tracks is the remote the checked-out branch follows instead of origin.
+		Tracks string `yaml:"tracks"`
+		Bare   bool   `yaml:"bare"`
 	} `yaml:"repositories"`
 	Worktrees []struct {
 		Folder string `yaml:"folder"`
@@ -45,9 +49,10 @@ type harvestProjectFixture struct {
 	} `yaml:"links"`
 	Files []string `yaml:"files"`
 	// Recordings are the lines of a session file, by how it was recorded.
-	Recordings map[harvestProjectRecording]string `yaml:"recordings"`
-	Sessions   []harvestProjectSession            `yaml:"sessions"`
-	Cases      []harvestProjectCase               `yaml:"cases"`
+	Recordings  map[harvestProjectRecording]string `yaml:"recordings"`
+	Sessions    []harvestProjectSession            `yaml:"sessions"`
+	StoredCases []harvestProjectStoredCase         `yaml:"storedCases"`
+	Cases       []harvestProjectCase               `yaml:"cases"`
 }
 
 type harvestProjectRecording string
@@ -72,6 +77,15 @@ type harvestProjectCase struct {
 	Refuses     string   `yaml:"refuses"`
 }
 
+type harvestProjectStoredCase struct {
+	Name        string   `yaml:"name"`
+	Removes     []string `yaml:"removes"`
+	SourcesGone bool     `yaml:"sourcesGone"`
+	Project     string   `yaml:"project"`
+	Reports     []string `yaml:"reports"`
+	Prints      string   `yaml:"prints"`
+}
+
 func loadHarvestProjectFixture(t *testing.T) harvestProjectFixture {
 	t.Helper()
 	var fixture harvestProjectFixture
@@ -83,6 +97,13 @@ func loadHarvestProjectFixture(t *testing.T) harvestProjectFixture {
 		present[session.Name] = true
 	}
 	if err := testutil.RequireFixtureNames("harvest project fixture", "session", fixture.RequiredSessions, present); err != nil {
+		t.Fatal(err)
+	}
+	stored := make(map[string]bool, len(fixture.StoredCases))
+	for _, c := range fixture.StoredCases {
+		stored[c.Name] = true
+	}
+	if err := testutil.RequireFixtureNames("harvest project fixture", "stored case", fixture.RequiredStored, stored); err != nil {
 		t.Fatal(err)
 	}
 	return fixture
@@ -128,19 +149,34 @@ func newHarvestProjectHome(t *testing.T, fixture harvestProjectFixture) harvestP
 			t.Fatal(err)
 		}
 	}
-	git := func(folder string, args ...string) {
+	git := func(folder string, args ...string) string {
 		cmd := exec.Command("git", append([]string{"-c", "user.name=Example", "-c", "user.email=person@example.test", "-C", folder}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
+		out, err := cmd.CombinedOutput()
+		if err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
+		return strings.TrimSpace(string(out))
 	}
 	for _, repository := range fixture.Repositories {
 		mkdir(at(repository.Folder))
+		if repository.Bare {
+			git(at(repository.Folder), "init", "--quiet", "--bare")
+			// A worktree needs a commit, and a bare repository has no index to make one from.
+			tree := git(at(repository.Folder), "hash-object", "-t", "tree", "-w", "--stdin")
+			git(at(repository.Folder), "update-ref", "HEAD", git(at(repository.Folder), "commit-tree", "-m", "start", tree))
+			continue
+		}
 		git(at(repository.Folder), "init", "--quiet")
 		if repository.Remote != "" {
 			git(at(repository.Folder), "remote", "add", "origin", repository.Remote)
 		}
 		git(at(repository.Folder), "commit", "--quiet", "--allow-empty", "-m", "start")
+		if repository.Tracks != "" {
+			branch := git(at(repository.Folder), "branch", "--show-current")
+			git(at(repository.Folder), "remote", "add", "fork", repository.Tracks)
+			git(at(repository.Folder), "update-ref", "refs/remotes/fork/"+branch, "HEAD")
+			git(at(repository.Folder), "branch", "--quiet", "--set-upstream-to=fork/"+branch)
+		}
 	}
 	for _, worktree := range fixture.Worktrees {
 		mkdir(filepath.Dir(at(worktree.Folder)))
@@ -325,6 +361,65 @@ func TestHarvestProject(t *testing.T) {
 	}
 }
 
+// TestHarvestProjectReadsTheStore covers a project whose folders are gone, where
+// only the store still knows which project a session belongs to.
+func TestHarvestProjectReadsTheStore(t *testing.T) {
+	fixture := loadHarvestProjectFixture(t)
+	for _, c := range fixture.StoredCases {
+		t.Run(c.Name, func(t *testing.T) {
+			computer := newHarvestProjectHome(t, fixture).install(t, fixture, "")
+			if stdout, stderr, err := computer.harvest(); err != nil {
+				t.Fatalf("harvest everything: %v\n%s%s", err, stdout, stderr)
+			}
+			for _, folder := range c.Removes {
+				if err := os.RemoveAll(filepath.Join(computer.home, filepath.FromSlash(folder))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			later := time.Now().Add(time.Hour)
+			for _, path := range computer.sources {
+				change := func() error { return os.Chtimes(path, later, later) }
+				if c.SourcesGone {
+					change = func() error { return os.Remove(path) }
+				}
+				if err := change(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			project := strings.ReplaceAll(c.Project, "{home}", computer.home)
+			stdout, stderr, err := computer.harvest("--project", project, "--json")
+			if err != nil {
+				t.Fatalf("harvest the project: %v\n%s%s", err, stdout, stderr)
+			}
+			if got, want := reportedSessions(t, stdout), fixture.ids(t, c.Reports); !slices.Equal(got, want) {
+				t.Errorf("reported sessions\n got %v\nwant %v", got, want)
+			}
+			if stderr != c.Prints {
+				t.Errorf("printed %q, want %q", stderr, c.Prints)
+			}
+		})
+	}
+}
+
+// reportedSessions are the ids in the --json result of a harvest, in order.
+func reportedSessions(t *testing.T, stdout string) []string {
+	t.Helper()
+	var result struct {
+		Sessions []struct {
+			SessionID string `json:"sessionId"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatalf("decode the result: %v\n%s", err, stdout)
+	}
+	ids := make([]string, 0, len(result.Sessions))
+	for _, session := range result.Sessions {
+		ids = append(ids, session.SessionID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 // TestHarvestProjectLeavesOtherProjectsAlone stores every project, makes every
 // stored index one revision old, and takes away the other projects' files. A
 // harvest of one project then refreshes that project and changes, reports and
@@ -352,20 +447,12 @@ func TestHarvestProjectLeavesOtherProjectsAlone(t *testing.T) {
 		t.Fatalf("harvest the project: %v\n%s%s", err, stdout, stderr)
 	}
 	var result struct {
-		Sessions []struct {
-			SessionID string `json:"sessionId"`
-		} `json:"sessions"`
 		Diagnostics []ingest.DiagnosticEntry `json:"diagnostics"`
 	}
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 		t.Fatalf("decode the result: %v\n%s", err, stdout)
 	}
-	reported := make([]string, 0, len(result.Sessions))
-	for _, session := range result.Sessions {
-		reported = append(reported, session.SessionID)
-	}
-	slices.Sort(reported)
-	if !slices.Equal(reported, project) {
+	if reported := reportedSessions(t, stdout); !slices.Equal(reported, project) {
 		t.Errorf("reported sessions\n got %v\nwant %v", reported, project)
 	}
 	if len(result.Diagnostics) != 0 || stderr != "" {

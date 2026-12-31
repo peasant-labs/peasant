@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/peasant-labs/peasant/internal/autopublish"
 	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/clicontract"
+	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -30,30 +30,43 @@ func (f *folderFlag) Set(value string) error { *f = folderFlag(value); return ni
 func (f *folderFlag) String() string         { return string(*f) }
 func (f *folderFlag) Type() string           { return "<folder>" }
 
+// harvestProjectGit is what the flag asks Git.
+type harvestProjectGit interface {
+	autopublish.RepositoryGit
+	ingest.RepositoryIdentityResolver
+}
+
 // harvestProject is the project `peasant harvest --project` names by a folder.
 //
 // It follows the two identities the rest of Peasant uses. A repository with a
 // remote is one project wherever it is cloned, because the stored project hash,
 // which `peasant prune --project` deletes by, is made from the normalized
 // remote. A folder is read as the auto-publish rules read it: a linked worktree
-// belongs to its main repository, a repository inside another one is its own
-// project, and a folder that is gone or outside git belongs to the folders
-// above it.
+// belongs to its main repository, and a repository inside another one is its own
+// project. A folder that is gone belongs to the nearest repository that still
+// holds it.
 type harvestProject struct {
 	folder string
 	// roots are the physical folders of the project: its repository root and,
 	// for a linked worktree, the main one. Outside git it is the folder itself.
 	roots []string
-	// remote is the normalized remote, or "" for a project identified by path.
-	remote string
+	// remotes are the normalized remotes of the project. A checkout on a branch
+	// that tracks a fork has two. A project identified by path has none.
+	remotes []string
+	// worktrees groups the worktrees of a bare repository, which have no main
+	// one to share. It is "" for any other project.
+	worktrees ingest.RepositoryCohortKey
+	// harness is the one harness the run looks at, or "" for every one.
+	harness string
 
-	git autopublish.RepositoryGit
-	// known is the store's own record of a session whose source has not changed.
-	known     ingest.KnownSessionIndex
-	staleness time.Duration
+	git harvestProjectGit
+	// known is what the store recorded for each session.
+	known discovery.StoreKnownSessions
 	// Sessions share folders and repositories, and each answer is a git process.
 	repositories map[string]autopublish.Repository
-	remotes      map[string][]string
+	owned        map[string]bool
+	// found is whether a discovered session belongs to the project.
+	found bool
 }
 
 // checkHarvestProjectFlags refuses the flags --project cannot be combined with.
@@ -71,12 +84,12 @@ func checkHarvestProjectFlags(cmd *cobra.Command, flags *harvestFlags) error {
 	return nil
 }
 
-func newHarvestProject(ctx context.Context, git autopublish.RepositoryGit, raw string) (*harvestProject, error) {
+func newHarvestProject(ctx context.Context, git harvestProjectGit, raw string) (*harvestProject, error) {
 	folder, err := harvestProjectFolder(raw)
 	if err != nil {
 		return nil, err
 	}
-	project := &harvestProject{folder: folder, git: git, repositories: map[string]autopublish.Repository{}, remotes: map[string][]string{}}
+	project := &harvestProject{folder: folder, git: git, repositories: map[string]autopublish.Repository{}, owned: map[string]bool{}}
 	repo, err := autopublish.Resolve(ctx, git, folder, true)
 	if err != nil {
 		// Gone, or not in a repository: the folder is all there is to go by.
@@ -84,7 +97,8 @@ func newHarvestProject(ctx context.Context, git autopublish.RepositoryGit, raw s
 		return project, nil
 	}
 	project.roots = repositoryRoots(repo)
-	project.remote = projectRemote(repo.Remote)
+	project.remotes = projectRemotes(repo)
+	project.worktrees = project.bareWorktrees(ctx, repo)
 	return project, nil
 }
 
@@ -130,6 +144,7 @@ func (p *harvestProject) cover(ctx context.Context, sessions []ingest.Discovered
 			covered[session.SessionID] = true
 		}
 	}
+	p.found = len(covered) > 0
 	return covered, nil
 }
 
@@ -150,35 +165,74 @@ func startingSession(session ingest.DiscoveredSession, byID map[ingest.SessionID
 // holds reports whether the session was recorded in the project.
 func (p *harvestProject) holds(ctx context.Context, session ingest.DiscoveredSession) bool {
 	folder, remote := ingest.SessionProjectDirectory(session), session.RecordedRemote
-	if p.known != nil {
-		if stored, ok := p.known.Reusable(session, p.staleness); ok {
-			if folder == "" {
-				folder = stored.WorkingDirectory()
-			}
-			if remote == "" {
-				remote = stored.GitRemote
-			}
-		}
+	// What the store recorded holds after the session file changed too: a session
+	// keeps the project it was recorded in.
+	stored := p.known[session.SessionID.String()]
+	if folder == "" {
+		folder = stored.WorkingDirectory()
+	}
+	if remote == "" {
+		remote = stored.GitRemote
+	}
+	if folder == "" {
+		return p.names(remote)
 	}
 	repo := p.repository(ctx, folder)
+	if repo.Gone == "" {
+		return p.owns(ctx, repo)
+	}
+	return p.names(remote) || p.heldFolder(ctx, physicalFolder(repo.Gone))
+}
+
+// heldFolder reports whether a folder that is gone, or is in no repository, was
+// in the project. The nearest folder that is still there answers when its
+// repository is the project's or lies inside the project. A repository further
+// up says nothing about a project below it.
+func (p *harvestProject) heldFolder(ctx context.Context, folder string) bool {
+	nearest := p.repository(ctx, nearestFolder(folder))
+	if nearest.Root != "" {
+		if p.owns(ctx, nearest) {
+			return true
+		}
+		root := physicalFolder(nearest.Root)
+		if slices.ContainsFunc(p.roots, func(own string) bool { return pathInsideRoot(own, root) }) {
+			return false
+		}
+	}
+	return slices.ContainsFunc(p.roots, func(own string) bool { return pathInsideRoot(own, folder) })
+}
+
+// owns reports whether a repository is the project's: the same one, a worktree
+// of it, or another clone of its remote.
+func (p *harvestProject) owns(ctx context.Context, repo autopublish.Repository) bool {
+	owned, asked := p.owned[repo.Root]
+	if !asked {
+		owned = p.sameRepository(ctx, repo)
+		p.owned[repo.Root] = owned
+	}
+	return owned
+}
+
+func (p *harvestProject) sameRepository(ctx context.Context, repo autopublish.Repository) bool {
 	for _, root := range repositoryRoots(repo) {
 		if slices.ContainsFunc(p.roots, func(own string) bool { return sameFolder(own, root) }) {
 			return true
 		}
 	}
-	if repo.Gone != "" {
-		gone := physicalFolder(repo.Gone)
-		if slices.ContainsFunc(p.roots, func(own string) bool { return pathInsideRoot(own, gone) }) {
-			return true
-		}
+	if p.worktrees != "" && p.bareWorktrees(ctx, repo) == p.worktrees {
+		return true
 	}
-	if p.remote == "" {
+	if len(p.remotes) == 0 {
 		return false
 	}
-	if repo.Root == "" {
-		return projectRemote(remote) == p.remote
-	}
-	return slices.Contains(p.repositoryRemotes(ctx, repo.Root), p.remote)
+	full, err := autopublish.Resolve(ctx, p.git, repo.Root, true)
+	return err == nil && slices.ContainsFunc(projectRemotes(full), func(remote string) bool { return slices.Contains(p.remotes, remote) })
+}
+
+// names reports whether a remote is one of the project's.
+func (p *harvestProject) names(remote string) bool {
+	normalized := projectRemote(remote)
+	return normalized != "" && slices.Contains(p.remotes, normalized)
 }
 
 func (p *harvestProject) repository(ctx context.Context, folder string) autopublish.Repository {
@@ -190,21 +244,55 @@ func (p *harvestProject) repository(ctx context.Context, folder string) autopubl
 	return repo
 }
 
-// repositoryRemotes are the normalized remotes of the repository at root.
-func (p *harvestProject) repositoryRemotes(ctx context.Context, root string) []string {
-	remotes, found := p.remotes[root]
-	if !found {
-		if repo, err := autopublish.Resolve(ctx, p.git, root, true); err == nil {
-			remotes = []string{projectRemote(repo.Remote), projectRemote(repo.Origin)}
-		}
-		p.remotes[root] = remotes
+// bareWorktrees is the key the worktrees of one bare repository share, or "" for
+// a repository that is no such worktree.
+func (p *harvestProject) bareWorktrees(ctx context.Context, repo autopublish.Repository) ingest.RepositoryCohortKey {
+	info, err := os.Lstat(filepath.Join(repo.Root, ".git"))
+	if err != nil || info.IsDir() || repo.MainRoot != "" {
+		return ""
 	}
-	return remotes
+	identity, err := p.git.ResolveRepositoryIdentity(ctx, ingest.ClonePath(physicalFolder(repo.Root)))
+	if err != nil {
+		return ""
+	}
+	return identity.CohortKey
 }
 
-// nothingFound says that the project has no session on this computer.
-func (p *harvestProject) nothingFound() string {
-	return fmt.Sprintf("No sessions found for %s.", homeRelative(p.folder))
+// nothingFound says that the run found no session of the project, or "" when it
+// found one. It names the harness of a run that looked at one, and a folder that
+// is not there when no session, stored ones included, belongs to it.
+func (p *harvestProject) nothingFound(ctx context.Context) string {
+	if p.found {
+		return ""
+	}
+	name := homeRelative(p.folder)
+	if _, err := os.Stat(p.folder); errors.Is(err, fs.ErrNotExist) && !p.stored(ctx) {
+		return fmt.Sprintf("%s doesn't exist.", name)
+	}
+	if p.harness != "" {
+		return fmt.Sprintf("No %s sessions found for %s.", p.harness, name)
+	}
+	return fmt.Sprintf("No sessions found for %s.", name)
+}
+
+// stored reports whether a session in the store belongs to the project.
+func (p *harvestProject) stored(ctx context.Context) bool {
+	for id := range p.known {
+		if p.holds(ctx, ingest.DiscoveredSession{SessionID: ingest.SessionID(id)}) {
+			return true
+		}
+	}
+	return false
+}
+
+func projectRemotes(repo autopublish.Repository) []string {
+	var remotes []string
+	for _, remote := range []string{repo.Remote, repo.Origin} {
+		if normalized := projectRemote(remote); normalized != "" {
+			remotes = append(remotes, normalized)
+		}
+	}
+	return remotes
 }
 
 // projectRemote is the form of a remote the project hash is made from, or ""
@@ -236,17 +324,27 @@ func sameFolder(a, b string) bool {
 // stay one folder.
 func physicalFolder(folder string) string {
 	folder = filepath.Clean(folder)
-	for existing := folder; ; existing = filepath.Dir(existing) {
-		if physical, err := filepath.EvalSymlinks(existing); err == nil {
-			rest, err := filepath.Rel(existing, folder)
-			if err != nil {
-				return folder
-			}
-			return filepath.Join(physical, rest)
+	existing := nearestFolder(folder)
+	physical, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		return folder
+	}
+	rest, err := filepath.Rel(existing, folder)
+	if err != nil {
+		return folder
+	}
+	return filepath.Join(physical, rest)
+}
+
+// nearestFolder is the folder itself, or the closest one above it that is there.
+func nearestFolder(folder string) string {
+	for {
+		info, err := os.Stat(folder)
+		if above := filepath.Dir(folder); (err != nil || !info.IsDir()) && above != folder {
+			folder = above
+			continue
 		}
-		if existing == filepath.Dir(existing) {
-			return folder
-		}
+		return folder
 	}
 }
 
@@ -275,6 +373,12 @@ func harvestProjectArgs(flags *harvestFlags) string {
 	args := " --" + harvestProjectFlag + " " + shellWord(flags.project)
 	if flags.sourceHarness != "" {
 		args += " --harness " + shellWord(flags.sourceHarness)
+	}
+	if flags.sourcePath != "" {
+		args += " --source-path " + shellWord(flags.sourcePath)
+	}
+	if flags.since != "" {
+		args += " --since " + shellWord(flags.since)
 	}
 	return args
 }
