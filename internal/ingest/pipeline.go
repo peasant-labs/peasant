@@ -3425,6 +3425,27 @@ func pipelineCancellation(ctx context.Context, err error) error {
 	return nil
 }
 
+// readAgainWithoutChange reports whether a session whose saved transcript stays
+// differs from its stored metadata in nothing but when it was read. Its stored
+// ingest time then stays too: a publish compares it, so a new one would upload
+// an unchanged session again. A file written after that time keeps the new one,
+// because the time also says which writes were already looked at.
+func readAgainWithoutChange(session DiscoveredSession, stored, read *UnifiedMetadata) bool {
+	if stored == nil || stored.Timestamp.Ingested == nil || *stored.Timestamp.Ingested <= 0 || session.ModTime.After(time.UnixMilli(*stored.Timestamp.Ingested)) {
+		return false
+	}
+	withoutTimes := func(meta *UnifiedMetadata) string {
+		compared := *meta
+		compared.Timestamp.Ingested, compared.AdapterVersion = nil, nil
+		return schema.ComputeMetadataHash(&compared)
+	}
+	return stored.ContentHash == read.ContentHash &&
+		stored.Redaction.Applied == read.Redaction.Applied &&
+		stored.Redaction.Level == read.Redaction.Level &&
+		stored.Redaction.RuleSetVersion == read.Redaction.RuleSetVersion &&
+		withoutTimes(stored) == withoutTimes(read)
+}
+
 // identityMatchesLocation compares the complete adapter-derived project
 // identity. An empty remote still carries a meaningful path-derived identity.
 func identityMatchesLocation(meta *UnifiedMetadata, loc SessionLocation) bool {
@@ -4533,6 +4554,15 @@ func (p *Pipeline) processNativeSessionWithMeta(ctx context.Context, entry DiffE
 			existingMeta.Redaction.RedactedAtMs != nil {
 			v := *existingMeta.Redaction.RedactedAtMs
 			meta.Redaction.RedactedAtMs = &v
+		}
+	} else if kept.transcript {
+		stored := existingMeta
+		if stored == nil {
+			stored = p.storedMetadataForDecision(ctx, session)
+		}
+		if readAgainWithoutChange(session, stored, meta) {
+			meta.Timestamp.Ingested = stored.Timestamp.Ingested
+			meta.Redaction.RedactedAtMs = stored.Redaction.RedactedAtMs
 		}
 	}
 
