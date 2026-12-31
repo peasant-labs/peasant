@@ -774,6 +774,13 @@ cases:
       - result: true
     want: { approve: ok, sent: ["it is [redacted]"], notSent: [hunter2FAKE99], redactedIn: { hunter2FAKE99: [0] } }
 
+  - name: a_password_of_a_subagent_is_not_saved_in_the_settings
+    messages: [{ role: user, text: "it is hunter2FAKE99" }]
+    subagent: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+    steps:
+      - decide: { text: "it is hunter2FAKE99", choose: redact, always: true, refused: true }
+    want: { approve: look_again, always: [] }
+
   - name: a_recognised_password_is_left_in_everywhere
     messages: [{ role: user, text: "it is hunter2FAKE99" }]
     subagent: [{ role: user, text: "log in to https://rosa:hunter2FAKE99@example.org/x as hunter2FAKE99" }]
@@ -797,6 +804,26 @@ cases:
       - result: true
     want: { approve: ok, notSent: [hunter2FAKE99] }
 
+  - name: a_password_left_in_in_a_subagent_is_redacted_again
+    messages: [{ role: user, text: "it is hunter2FAKE99" }]
+    subagent: [{ role: user, text: "curl -u admin:hunter2FAKE99 https://api.example.org" }]
+    steps:
+      - decide: { item: redacted, part: admin, choose: leave_in, subagent: true }
+      - decide: { item: redacted, part: hunter2FAKE99, choose: take_back }
+      - result: true
+    want: { approve: ok, sent: ["it is [redacted]"], notSent: [hunter2FAKE99] }
+
+  - name: a_password_makes_no_session_wait_after_two_prunes
+    messages: [{ role: user, text: "it is hunter2FAKE99" }]
+    subagent: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+    steps:
+      - pruneSubagent: true
+      - changeSubagent: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+      - pruneSubagent: true
+      - changeSubagent: [{ role: user, text: "I used hunter2FAKE99" }]
+      - look: true
+    want: { approve: look_again, waits: [] }
+
   - name: a_passage_with_a_password_is_left_in_where_it_stands
     messages: [{ role: user, text: "set DB_PASSWORD=hunter2FAKE99 now" }, { role: assistant, text: "I used hunter2FAKE99" }]
     steps:
@@ -819,7 +846,7 @@ cases:
       - alone: true
       - look: true
       - result: true
-    want: { approve: ok, sent: ["it is [redacted]"], notSent: [hunter2FAKE99], states: { hunter2FAKE99: redact } }
+    want: { approve: ok, sent: ["it is [redacted]"], notSent: [hunter2FAKE99], redactedIn: { hunter2FAKE99: [0] } }
 
   - name: a_password_makes_no_session_wait_after_a_prune
     messages: [{ role: user, text: "it is hunter2FAKE99" }]

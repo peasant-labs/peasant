@@ -1,16 +1,16 @@
 package redactchoice
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/peasant-labs/redact"
+	regexp "github.com/wasilibs/go-re2"
 
 	"github.com/peasant-labs/peasant/internal/findings"
+	"github.com/peasant-labs/redact"
 )
 
 // Secret is a password, key or token that one of Peasant's own rules found

@@ -8,6 +8,7 @@ requiredResidual:
   - store-upgrade-disk-index-inventory
   - store-upgrade-disk-future-parent-size
   - store-home-identity-parent-cache
+  - store-transcript-candidates
   - store-parent-cache-reader
   - store-logical-parent-renderer
   - store-push-sessions-parent

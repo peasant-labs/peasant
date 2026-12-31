@@ -105,6 +105,26 @@ func transcriptOnConn(conn *sqlite.Conn, id ingest.SessionID) ([]ingest.SessionI
 	return sessions, nil
 }
 
+// noLongerLeftInOnConn takes back that a secret was left in, in every session of
+// the transcript, as leaving it in counted in all of them.
+func noLongerLeftInOnConn(conn *sqlite.Conn, id ingest.SessionID, names []findings.Digest) error {
+	if len(names) == 0 {
+		return nil
+	}
+	sessions, err := transcriptOnConn(conn, id)
+	if err != nil {
+		return err
+	}
+	for _, session := range sessions {
+		for _, name := range names {
+			if err := writeChoiceOnConn(conn, session, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND kind = 'text' AND name = ?2 AND decision = 'leave_in'`, name[:]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // addSecretsOnConn adds to the choices what Peasant's own rules recognised as a
 // secret anywhere in the transcript, and what the person left in there.
 func (s *Store) addSecretsOnConn(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID, choices *RedactionChoices) error {
@@ -208,10 +228,32 @@ func (s *Store) secretsIn(entries []schema.SessionEntry) ([]redactchoice.Secret,
 	return secrets, nil
 }
 
+// keptSecret stands in place of where a redaction was seen when it is no choice of
+// the person, but a secret that a rule recognised in a session that was pruned.
+var keptSecret = redactchoice.Anchor{2}
+
+func (c RedactionChoice) isKeptSecret() bool {
+	return c.Decision == DecisionRedact && slices.Equal(c.Seen, []redactchoice.Anchor{keptSecret})
+}
+
+// takeKeptSecrets moves the secrets that a prune kept from the choices of the
+// person to where they belong.
+func (c *RedactionChoices) takeKeptSecrets() {
+	for _, list := range []*[]RedactionChoice{&c.Own, &c.Elsewhere} {
+		*list = slices.DeleteFunc(*list, func(choice RedactionChoice) bool {
+			if !choice.isKeptSecret() {
+				return false
+			}
+			c.Secrets = append(c.Secrets, redactchoice.Secret{Text: choice.Text})
+			return true
+		})
+	}
+}
+
 // keepSecretsOfPrunedOnConn keeps a secret redacted in the sessions that stay
-// when the only session in which a rule recognised it goes. It becomes a
-// redaction of each session that holds it. A session that does not hold it gets
-// nothing, as a name of it would say more than that session does.
+// when the only session in which a rule recognised it goes. Each session that
+// holds it gets the names of it. One that does not hold it gets nothing, as the
+// names would say more than that session does.
 func (s *Store) keepSecretsOfPrunedOnConn(ctx context.Context, conn *sqlite.Conn, pruned []string) error {
 	done := map[ingest.SessionID]bool{}
 	for _, id := range pruned {
@@ -238,6 +280,11 @@ func (s *Store) keepSecretsOfPrunedOnConn(ctx context.Context, conn *sqlite.Conn
 			if err := s.keepSecretsInOnConn(ctx, conn, session, known); err != nil {
 				return err
 			}
+		}
+	}
+	for _, id := range pruned {
+		if err := writeChoiceOnConn(conn, ingest.SessionID(id), `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND decision = 'redact' AND seen = ?2`, encodeAnchors([]redactchoice.Anchor{keptSecret})); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -269,7 +316,8 @@ func (s *Store) keepSecretsInOnConn(ctx context.Context, conn *sqlite.Conn, id i
 		if len(choice.Seen) == 0 {
 			continue
 		}
-		if err := putRedactionOnConn(conn, id, choice, choice.ChosenAtMs); err != nil {
+		choice.Seen = []redactchoice.Anchor{keptSecret}
+		if err := putChoiceOnConn(conn, id, choice, choice.ChosenAtMs); err != nil {
 			return err
 		}
 	}

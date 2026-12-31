@@ -91,7 +91,7 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 				item := state.Items[slices.IndexFunc(state.Items, func(item Item) bool { return item.ID == answer.ItemID })]
 				texts = item.texts
 			}
-			if slices.ContainsFunc(texts, state.facts.holdsPassword) {
+			if slices.ContainsFunc(texts, state.holdsPassword) {
 				return Review{}, ErrPasswordAlways
 			}
 			if len(texts) == 0 || texts[0] == "" || s.opts.SaveAlways == nil {
@@ -104,6 +104,7 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 		}
 		decided[session].Chosen = append(decided[session].Chosen, chosen...)
 		decided[session].Withdrawn = append(decided[session].Withdrawn, withdrawn...)
+		decided[session].Secrets = append(decided[session].Secrets, state.secretsOf(withdrawn)...)
 	}
 	redactInAll(review.Sessions, decided)
 	for _, state := range review.Sessions {
@@ -232,7 +233,16 @@ func (s *Service) noteElsewhere(ctx context.Context, review Review) error {
 }
 
 // holdsPassword reports whether a text is or holds a possible password of the
-// session.
+// session, or one that a rule recognised somewhere in the transcript.
+func (s SessionState) holdsPassword(text string) bool {
+	for _, secret := range slices.Concat(s.set.Secrets, s.set.LeftSecrets) {
+		if s.set.Key.First(secret, []string{text}) != "" {
+			return true
+		}
+	}
+	return s.facts.holdsPassword(text)
+}
+
 func (f *copyFacts) holdsPassword(text string) bool {
 	return slices.ContainsFunc(f.items, func(item Item) bool {
 		password := item.Group == GroupPasswords || item.Kind == string(privacycheck.HiddenKeys)
@@ -380,6 +390,20 @@ func (s SessionState) choicesAbout(answer Answer) ([]store.RedactionChoice, erro
 		return choices, nil
 	}
 	return nil, ErrNoItem
+}
+
+// secretsOf returns the names under which the secrets that some choices are about
+// can have been left in.
+func (s SessionState) secretsOf(choices []store.RedactionChoice) (names []findings.Digest) {
+	for _, secret := range s.choices.Secrets {
+		about := func(choice store.RedactionChoice) bool {
+			return choice.Kind == store.ChoiceText && (choice.Text.Name == secret.Name || slices.Contains(secret.In, choice.Text.Name))
+		}
+		if slices.ContainsFunc(choices, about) {
+			names = append(append(names, secret.Name), secret.In...)
+		}
+	}
+	return names
 }
 
 // onlySigns reports whether a text has no letter and no digit.

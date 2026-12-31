@@ -155,6 +155,9 @@ type SessionChoices struct {
 	// that it is asked again, and forgotten redactions of which the person says
 	// that they have made them again.
 	Withdrawn []RedactionChoice
+	// Secrets names what is no longer left in anywhere in the transcript, so that
+	// a password is redacted again.
+	Secrets []findings.Digest
 }
 
 // SaveRedactionChoices writes what a person decided, all or none. A choice to
@@ -184,6 +187,9 @@ func (s *Store) SaveRedactionChoices(ctx context.Context, decided []SessionChoic
 	// What is left in ends first, so an answer to redact the same text in another
 	// session of the same request stays.
 	for _, one := range decided {
+		if err := noLongerLeftInOnConn(conn, one.SessionID, one.Secrets); err != nil {
+			return err
+		}
 		for _, choice := range one.Withdrawn {
 			if choice.Text.IsForgotten() {
 				if err := endForgottenOnConn(conn, one.SessionID, choice, atMs); err != nil {
@@ -372,6 +378,7 @@ func redactionChoicesOnConn(conn *sqlite.Conn, id ingest.SessionID) (choices Red
 	if err != nil {
 		return RedactionChoices{}, fmt.Errorf("store: read the redaction choices of session %s: %w", id, err)
 	}
+	choices.takeKeptSecrets()
 	return choices, nil
 }
 
