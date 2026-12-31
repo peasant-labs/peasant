@@ -1,0 +1,55 @@
+# `peasant annotate list` on one made-up session. `messages` are the entries of
+# the session when `annotations` are added, each on the session or on the message
+# with that number. `later` are the entries after the session was read again.
+# `shows` is the MESSAGE column of each annotation, by its value, and `json` the
+# message of it in the --json document.
+requiredNames: [on_the_session, on_a_message, on_a_moved_message, on_a_lost_message, on_a_lost_message_an_older_version_lost, on_several_messages, long_and_strange_text, private_note, none]
+cases:
+  - name: on_the_session
+    messages: [count the birds]
+    annotations: [{value: approve}]
+    shows: {approve: whole session}
+    json: {approve: null}
+  - name: on_a_message
+    messages: [count the birds, there are four birds]
+    annotations: [{value: highlight, message: 1}, {value: approve}]
+    shows: {highlight: "1: there are four birds", approve: whole session}
+    json: {highlight: {index: 1, endIndex: 2, text: there are four birds, gone: false}, approve: null}
+  - name: on_a_moved_message
+    messages: [count the birds, there are four birds]
+    annotations: [{value: highlight, message: 1}]
+    later: [count the birds, now, there are four birds]
+    shows: {highlight: "2: there are four birds"}
+    json: {highlight: {index: 2, endIndex: 3, text: there are four birds, gone: false}}
+  - name: on_a_lost_message
+    messages: [count the birds, there are four birds]
+    annotations: [{value: highlight, message: 1}]
+    later: [count the birds, paint the fence]
+    shows: {highlight: "gone, was 1: there are four birds"}
+    json: {highlight: {index: 1, endIndex: 2, text: there are four birds, gone: true}}
+  # Versions before this one did not keep the words of a lost message.
+  - name: on_a_lost_message_an_older_version_lost
+    messages: [count the birds, there are four birds]
+    annotations: [{value: highlight, message: 1}]
+    later: [count the birds, paint the fence]
+    forgetWords: true
+    shows: {highlight: "gone, was 1"}
+    json: {highlight: {index: 1, endIndex: 2, text: "", gone: true}}
+  - name: on_several_messages
+    messages: [count the birds, there are four birds, thanks]
+    annotations: [{value: highlight, message: 0, last: 2}]
+    shows: {highlight: "0 to 2: count the birds"}
+    json: {highlight: {index: 0, endIndex: 3, text: count the birds, gone: false}}
+  - name: long_and_strange_text
+    messages: ["paint\n\tthe \e[31mfence\e[0m green and then the gate and then the shed and then the bench"]
+    annotations: [{value: highlight, message: 0}]
+    shows: {highlight: "0: paint the [31mfence [0m green and then the gate and then the…"}
+    json: {highlight: {index: 0, endIndex: 1, text: "paint\n\tthe \e[31mfence\e[0m green and then the gate and then the shed and then the bench", gone: false}}
+  - name: private_note
+    messages: [count the birds, there are four birds]
+    annotations: [{type: user.custom_label, value: "ask robin\nabout the nest", message: 1}]
+    later: [count the birds, paint the fence]
+    shows: {"ask robin about the nest": "gone, was 1: there are four birds"}
+    json: {"ask robin\nabout the nest": {index: 1, endIndex: 2, text: there are four birds, gone: true}}
+  - name: none
+    messages: [count the birds]

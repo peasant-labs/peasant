@@ -10,6 +10,7 @@ peasant annotate list <session-id> [flags]
 
 ```
   -h, --help   help for list
+      --json   Output as one JSON document
 ```
 
 ### Options inherited from parent commands

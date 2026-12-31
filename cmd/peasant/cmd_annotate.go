@@ -3,10 +3,16 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/peasant-labs/peasant/internal/annotations"
+	"github.com/peasant-labs/peasant/internal/clicontract"
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/schema"
 	"github.com/spf13/cobra"
@@ -32,6 +38,7 @@ func BuildAnnotateCommand() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE:  runAnnotateList,
 	}
+	listCmd.Flags().Bool(defaults.JSONFlagName, false, "Output as one JSON document")
 
 	createCmd := &cobra.Command{
 		Use:   "create <session-id> <type-id> <value>",
@@ -132,10 +139,70 @@ func runAnnotatePrune(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// runAnnotateList queries and displays all non-superseded annotations for a session.
+// listedAnnotation is one annotation of a session in `annotate list --json`.
+type listedAnnotation struct {
+	ID         string               `json:"id"`
+	TypeID     string               `json:"typeId"`
+	Value      string               `json:"value"`
+	Reason     *string              `json:"reason"`
+	Confidence *float64             `json:"confidence"`
+	Annotator  string               `json:"annotator"`
+	Kind       schema.AnnotatorKind `json:"kind"`
+	CreatedAt  string               `json:"createdAt"`
+	// Message is null for an annotation on the whole session.
+	Message *annotatedMessage `json:"message"`
+}
+
+// annotatedMessage is where an annotation is, or was when Gone is set: the
+// entries [Index, EndIndex) and the stored text of the first one.
+type annotatedMessage struct {
+	Index    int    `json:"index"`
+	EndIndex int    `json:"endIndex"`
+	Text     string `json:"text"`
+	Gone     bool   `json:"gone"`
+}
+
+type annotateListOutput struct {
+	clicontract.Meta
+	SessionID       string             `json:"sessionId"`
+	AnnotationCount int                `json:"annotationCount"`
+	Annotations     []listedAnnotation `json:"annotations"`
+}
+
+// annotatedMessageMaxRunes is how much of a message the table shows.
+const annotatedMessageMaxRunes = 60
+
+// String is the message as the table shows it.
+func (m *annotatedMessage) String() string {
+	if m == nil {
+		return "whole session"
+	}
+	at := strconv.Itoa(m.Index)
+	if m.EndIndex-m.Index > 1 {
+		at = fmt.Sprintf("%d to %d", m.Index, m.EndIndex-1)
+	}
+	if m.Gone {
+		at = "gone, was " + at
+	}
+	words := oneLine(m.Text)
+	if utf8.RuneCountInString(words) > annotatedMessageMaxRunes {
+		words = store.TruncateToRunes(words, annotatedMessageMaxRunes) + "…"
+	}
+	if words == "" {
+		return at
+	}
+	return at + ": " + words
+}
+
+// runAnnotateList lists the non-superseded annotations on a session and on its
+// messages, newest first. One whose message is gone is listed too.
 func runAnnotateList(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	sessionID := args[0]
+	asJSON, err := cmd.Flags().GetBool(defaults.JSONFlagName)
+	if err != nil {
+		return err
+	}
 
 	db, cleanup, err := openDB(cmd)
 	if err != nil {
@@ -147,14 +214,51 @@ func runAnnotateList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("list annotations: %w", err)
 	}
+	onMessages, err := db.ListMessageAnnotations(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("list annotations: %w", err)
+	}
+	annotations := make([]listedAnnotation, 0, len(rows)+len(onMessages))
+	for _, row := range rows {
+		annotations = append(annotations, listAnnotation(row, nil))
+	}
+	for _, on := range onMessages {
+		annotations = append(annotations, listAnnotation(on.AnnotationRow, &annotatedMessage{Index: on.Index, EndIndex: on.EndIndex, Text: on.Words, Gone: on.Gone}))
+	}
+	slices.SortStableFunc(annotations, func(a, b listedAnnotation) int { return strings.Compare(b.CreatedAt, a.CreatedAt) })
 
-	if len(rows) == 0 {
+	if asJSON {
+		out := annotateListOutput{Meta: clicontract.NewMeta(), SessionID: sessionID, AnnotationCount: len(annotations), Annotations: annotations}
+		if len(annotations) == 0 {
+			out.EmptyCode, out.EmptyReason = clicontract.EmptyNoMatchingEntries, "no annotations found"
+		}
+		return clicontract.WriteJSON(cmd.OutOrStdout(), out)
+	}
+	if len(annotations) == 0 {
 		fmt.Fprintln(cmd.OutOrStdout(), "no annotations found")
 		return nil
 	}
-
-	printAnnotationTable(cmd, rows)
+	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "TYPE_ID\tVALUE\tANNOTATOR\tKIND\tCREATED\tMESSAGE")
+	for _, a := range annotations {
+		confidence := ""
+		if a.Confidence != nil {
+			confidence = fmt.Sprintf(" (%.2f)", *a.Confidence)
+		}
+		fmt.Fprintf(w, "%s\t%s%s\t%s\t%s\t%s\t%s\n", a.TypeID, oneLine(a.Value), confidence, oneLine(a.Annotator), a.Kind, a.CreatedAt, a.Message)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "\n%d annotation(s)\n", len(annotations))
 	return nil
+}
+
+func listAnnotation(row store.AnnotationRow, on *annotatedMessage) listedAnnotation {
+	return listedAnnotation{
+		ID: row.ID, TypeID: row.TypeID, Value: row.Value, Reason: row.Reason, Confidence: row.Confidence,
+		Annotator: row.AnnotatorName, Kind: row.AnnotatorKind, CreatedAt: time.UnixMilli(row.CreatedAt).UTC().Format(time.RFC3339), Message: on,
+	}
 }
 
 // runAnnotateCreate validates and creates a human annotation targeting a session.
