@@ -21,3 +21,16 @@ requiredNames:
   - a_changed_message
   - a_new_look_after_a_setting
   - nothing_was_shown
+  - a_redacted_message_that_changes_is_asked_again
+  - a_new_look_does_not_answer_for_the_person
+  - a_changed_message_is_redacted_again
+  - a_changed_message_is_left_in
+  - a_redacted_password_in_a_message_that_changes
+  - a_redacted_password_comes_again_in_a_later_message
+  - a_passage_with_a_password
+  - a_password_is_not_saved_for_every_transcript
+  - a_later_pattern_wins_over_a_text_left_in
+  - a_text_left_in_says_so
+  - an_approval_of_an_earlier_result
+  - a_redacted_text_that_changes_is_asked_again
+  - a_redacted_text_that_stays_in_another_message

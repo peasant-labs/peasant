@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -22,9 +23,13 @@ var choicesYAML []byte
 var choicesManifestYAML []byte
 
 type choiceCase struct {
-	Name         string   `yaml:"name"`
-	Redact       []string `yaml:"redact"`
-	LeaveIn      []string `yaml:"leaveIn"`
+	Name    string   `yaml:"name"`
+	Redact  []string `yaml:"redact"`
+	LeaveIn []struct {
+		Text string `yaml:"text"`
+		Rule string `yaml:"rule"`
+	} `yaml:"leaveIn"`
+	Patterns     []string `yaml:"patterns"`
 	RedactImages []string `yaml:"redactImages"`
 	KeepImages   []string `yaml:"keepImages"`
 	AllImages    bool     `yaml:"allImages"`
@@ -74,8 +79,12 @@ func imageIDs(t *testing.T, data []string) []redactchoice.ImageID {
 
 func (c choiceCase) set(t *testing.T) redactchoice.Set {
 	t.Helper()
+	var left []redactchoice.LeftIn
+	for _, one := range c.LeaveIn {
+		left = append(left, redactchoice.LeftIn{Text: one.Text, Rule: one.Rule})
+	}
 	return redactchoice.Set{
-		Redact: c.Redact, LeaveIn: c.LeaveIn, AllImages: c.AllImages,
+		Redact: c.Redact, LeaveIn: left, AllImages: c.AllImages,
 		Images: imageIDs(t, c.RedactImages), KeepImages: imageIDs(t, c.KeepImages),
 	}
 }
@@ -89,9 +98,14 @@ func decode(t *testing.T, document string) any {
 	return value
 }
 
-func newEngine(t *testing.T) redact.Redactor {
+// newEngine returns the rules, with patterns the person wrote.
+func newEngine(t *testing.T, patterns ...string) redact.Redactor {
 	t.Helper()
-	engine, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
+	var own []redact.UserPattern
+	for i, pattern := range patterns {
+		own = append(own, redact.UserPattern{ID: fmt.Sprintf("own-%d", i+1), Category: redact.CategoryPII, Pattern: pattern, Replacement: "[own]"})
+	}
+	engine, err := redact.NewRedactor(redact.Standard, own, redact.XDGPaths{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +117,7 @@ func TestChoices(t *testing.T) {
 	for _, tc := range loadChoiceCases(t) {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			redactor, err := redactchoice.NewRedactor(newEngine(t), tc.set(t))
+			redactor, err := redactchoice.NewRedactor(newEngine(t, tc.Patterns...), tc.set(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,7 +152,7 @@ func TestSetDigest(t *testing.T) {
 	}
 	image := redactchoice.ImageID{1}
 	sets := []redactchoice.Set{
-		{}, {Redact: []string{"a"}}, {LeaveIn: []string{"a"}}, {Redact: []string{"a", "b"}}, {Redact: []string{"ab"}},
+		{}, {Redact: []string{"a"}}, {LeaveIn: []redactchoice.LeftIn{{Text: "a"}}}, {LeaveIn: []redactchoice.LeftIn{{Text: "a", Rule: "email"}}}, {Redact: []string{"a", "b"}}, {Redact: []string{"ab"}},
 		{Images: []redactchoice.ImageID{image}}, {KeepImages: []redactchoice.ImageID{image}}, {AllImages: true},
 		{Turns: []int{1}}, {Turns: []int{2}}, {KeepTurns: []int{1}}, {Include: []string{"memory"}}, {LeaveOut: []string{"memory"}}, {LeaveOut: []string{"instructions"}},
 	}

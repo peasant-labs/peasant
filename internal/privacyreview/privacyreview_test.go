@@ -49,6 +49,8 @@ type reviewStep struct {
 		All    store.ChoiceKind    `yaml:"all"`
 		Choose string              `yaml:"choose"`
 		Always bool                `yaml:"always"`
+		// Refused says that the answer is refused and changes nothing.
+		Refused bool `yaml:"refused"`
 	} `yaml:"decide"`
 	Suggest *struct {
 		Text   string `yaml:"text"`
@@ -70,19 +72,28 @@ const (
 	approveOK        approval = "ok"
 	approveLookAgain approval = "look_again"
 	approveUndecided approval = "undecided"
+	// approveChanged is a redacted message that reads differently now.
+	approveChanged approval = "changed_message"
 )
 
 type reviewCase struct {
 	Name     string       `yaml:"name"`
 	Messages []message    `yaml:"messages"`
 	Steps    []reviewStep `yaml:"steps"`
-	Want     struct {
+	// FirstApproval publishes with the first approval instead of the last one.
+	FirstApproval bool `yaml:"firstApproval"`
+	Want          struct {
 		Open        map[privacyreview.Group]int `yaml:"open"`
 		Sent        []string                    `yaml:"sent"`
 		NotSent     []string                    `yaml:"notSent"`
 		Approve     approval                    `yaml:"approve"`
 		NewMessages int                         `yaml:"newMessages"`
 		Always      []string                    `yaml:"always"`
+		// States is what the review says about a text: redact, leave_in or open.
+		States map[string]string `yaml:"states"`
+		// Everywhere lists the items that the review says are redacted in every
+		// transcript.
+		Everywhere []string `yaml:"everywhere"`
 	} `yaml:"want"`
 }
 
@@ -220,8 +231,8 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 			choice := store.Decision(d.Choose)
 			answer.Decision = &choice
 		}
-		if _, err := w.service.Decide(t.Context(), reviewedSession, []privacyreview.Answer{answer}); err != nil {
-			t.Fatal(err)
+		if _, err := w.service.Decide(t.Context(), reviewedSession, []privacyreview.Answer{answer}); (err != nil) != d.Refused {
+			t.Fatalf("the answer %+v gives %v", d, err)
 		}
 	case step.Suggest != nil:
 		suggestion := store.RedactionSuggestion{Kind: store.SuggestText, Text: step.Suggest.Text, Reason: step.Suggest.Reason}
@@ -257,6 +268,24 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 	return ""
 }
 
+// requireNoPassword fails when the fake password is in a saved choice or in the
+// settings.
+func (w *world) requireNoPassword(t *testing.T) {
+	t.Helper()
+	const password = "FAKEcanaryNOTaTOKEN"
+	choices, err := w.db.RedactionChoices(t.Context(), reviewedSession, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := os.ReadFile(w.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", choices)+string(settings), password) {
+		t.Error("the text of a possible password was saved")
+	}
+}
+
 func (w *world) sweep(t *testing.T) {
 	t.Helper()
 	if _, err := w.db.SweepSession(t.Context(), reviewedSession); err != nil {
@@ -289,7 +318,7 @@ func TestReview(t *testing.T) {
 			}
 			given := ""
 			for _, step := range tc.Steps {
-				if approval := w.run(t, step); approval != "" {
+				if approval := w.run(t, step); approval != "" && (given == "" || !tc.FirstApproval) {
 					given = approval
 				}
 			}
@@ -313,6 +342,32 @@ func TestReview(t *testing.T) {
 				got = approveLookAgain
 			case errors.Is(err, privacyreview.ErrUndecided):
 				got = approveUndecided
+			case errors.Is(err, store.ErrChoiceWithoutEntry):
+				got = approveChanged
+			}
+			for text, want := range tc.Want.States {
+				got := "missing"
+				for _, item := range review.Sessions[0].Items {
+					if !strings.Contains(item.Text, text) {
+						continue
+					}
+					if got = "open"; item.Decision != nil {
+						got = string(*item.Decision)
+					}
+				}
+				if got != want {
+					t.Errorf("the review says %s about %q, want %s", got, text, want)
+				}
+			}
+			w.requireNoPassword(t)
+			var everywhere []string
+			for _, item := range review.Sessions[0].Items {
+				if item.Always {
+					everywhere = append(everywhere, item.Text)
+				}
+			}
+			if !slices.Equal(everywhere, tc.Want.Everywhere) {
+				t.Errorf("the review says %q are redacted in every transcript, want %q", everywhere, tc.Want.Everywhere)
 			}
 			if got != tc.Want.Approve {
 				t.Errorf("a publish is %s, want %s", got, tc.Want.Approve)

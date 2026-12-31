@@ -14,3 +14,4 @@ requiredNames:
   - nothing_is_reviewed
   - suggestions_are_kept_apart
   - a_deleted_session_takes_everything
+  - a_choice_follows_only_its_text
