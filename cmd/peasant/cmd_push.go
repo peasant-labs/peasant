@@ -352,7 +352,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 
 				cfg, err := loadRunConfig(cmd, cfgPath, dryRun)
 				if err != nil {
-					return settingsError(cfgPath, err)
+					return settingsError(config.NothingPublished, cfgPath, err)
 				}
 
 				// A configured level this version cannot apply refuses the push

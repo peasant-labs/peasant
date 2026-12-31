@@ -192,7 +192,8 @@ failed, 1 at least one could not be reviewed.`,
 var sessionsReviewRefusal = redactionRefusalText{
 	Operation: "peasant sessions review",
 	Step:      "before any stored transcript was read",
-	Impact:    "Nothing was reviewed.",
+	Impact:    config.NothingReviewed,
+	Nothing:   config.NothingReviewed,
 }
 
 // resolveReviewSelection returns the requested sessions, once each, and the

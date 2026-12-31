@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/peasant-labs/peasant/internal/ask"
+	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
 	"github.com/peasant-labs/peasant/internal/tui/kickstart"
@@ -94,15 +95,7 @@ func buildConfigCommand(deps configCommandDeps) *cobra.Command {
 			configPath := resolveConfigPath(cmd)
 			loaded, err := loadConfig(configPath)
 			if err != nil {
-				return fmt.Errorf(
-					"open config editor for %q: %w.\n"+
-						"what: the configuration could not be loaded.\n"+
-						"why: the file is unreadable, malformed, or contains an unsupported value.\n"+
-						"where: peasant config load step.\n"+
-						"when: before opening the interactive settings screen.\n"+
-						"means: no settings were changed and no file was written.\n"+
-						"fix: correct or restore the named config file, then run peasant config again.",
-					configPath, err)
+				return settingsError(config.NothingChanged, configPath, err)
 			}
 
 			draft, err := settings.NewDraft(configPath, loaded)

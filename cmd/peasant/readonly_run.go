@@ -51,7 +51,7 @@ func loadRunConfigFile(path string, dryRun bool, harness *defaults.Harness) (*co
 		}
 		legacy := strings.TrimSuffix(path, filepath.Ext(path)) + ".toml"
 		if _, err := os.Stat(legacy); err == nil {
-			return nil, fmt.Errorf("dry-run cannot migrate legacy configuration %s to %s; no files were changed; migrate the configuration with a normal command before retrying", legacy, path)
+			return nil, &oldSettingsError{}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}

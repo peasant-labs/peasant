@@ -1,0 +1,52 @@
+# Settings files that load as before, with the number of the person's own
+# patterns in each. Every key a release ever wrote under redaction is here.
+requiredNames:
+  - every-setting
+  - level-only
+  - empty-section
+  - marked-start-and-end
+  - merged-section
+  - unknown-setting-elsewhere
+cases:
+  - name: every-setting
+    document: |
+      version: 1
+      redaction:
+        level: minimal
+        custom_patterns: [{id: ticket, category: project, pattern: ticket, replacement: <TICKET>}]
+    level: minimal
+    patterns: 1
+  - name: level-only
+    document: |
+      version: 1
+      redaction: {level: standard}
+    level: standard
+  - name: empty-section
+    document: |
+      version: 1
+      redaction:
+    level: standard
+  - name: marked-start-and-end
+    document: |
+      ---
+      version: 1
+      redaction:
+        custom_patterns: [{id: ticket, category: project, pattern: ticket}]
+      ---
+    level: standard
+    patterns: 1
+  - name: merged-section
+    document: |
+      version: 1
+      shared: &shared
+        custom_patterns: [{id: ticket, category: project, pattern: ticket}]
+      redaction:
+        <<: *shared
+    level: standard
+    patterns: 1
+  - name: unknown-setting-elsewhere
+    document: |
+      version: 1
+      left_over: 1
+      push: {left_over: 1}
+    level: standard

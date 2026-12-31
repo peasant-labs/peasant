@@ -58,7 +58,7 @@ startup_cases:
     startup_error: write
   - name: malformed-yaml-stays-strict
     document: 'selection: ['
-    startup_error: parse YAML
+    startup_error: Peasant can't read the file. There's a typo near line
 
 # Deletion protection by NAME, not by count. A count alone cannot tell which case
 # went missing, so removing the forwarding proof named above and decrementing the

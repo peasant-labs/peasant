@@ -144,7 +144,7 @@ leaves an accurate, acted-upon result for the other.`,
 			if err != nil {
 				return err
 			}
-			if levelErr := checkHookRedactionLevel(cmd); levelErr != nil {
+			if levelErr := checkHookSettings(cmd); levelErr != nil {
 				return levelErr
 			}
 			binding := hookBinding(cmd)
@@ -383,10 +383,9 @@ func renderHookWarnings(w io.Writer, warnings []githooks.Warning) {
 
 // renderInstallEnvironmentNotices reports the things that decide whether an
 // installed hook does what the user expects but that are not properties of the
-// file itself: whether git will be able to find the peasant binary, and what the
-// non-interactive upload will actually do with the settings that decide how much
-// content leaves the machine. All are notices, not failures - the hook is
-// installed either way, and none can be fixed by changing the file.
+// file itself: whether git will be able to find the peasant binary. All are
+// notices, not failures - the hook is installed either way, and none can be fixed
+// by changing the file.
 func renderInstallEnvironmentNotices(cmd *cobra.Command, report githooks.ChangeReport) {
 	// One notice per event that was actually written. Reporting a single event
 	// picked from the whole report names whichever event happens to sort first,
@@ -403,7 +402,6 @@ func renderInstallEnvironmentNotices(cmd *cobra.Command, report githooks.ChangeR
 		return
 	}
 	renderPeasantPathNotice(cmd, installed)
-	renderSettingsNotices(cmd, installed, report.Repository.Root)
 }
 
 // renderInstalledHookReaders says, at the consent moment, what a hook installed
@@ -421,7 +419,7 @@ func renderInstalledHookReaders(cmd *cobra.Command, report githooks.ChangeReport
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "\nThe %s hook sends %s, redacted, with no review.\n", result.Event, sessions)
 	}
-	// renderSettingsNotices reports a config that cannot be read.
+	// An unreadable config refused the install before this.
 	if cfg, err := loadConfig(resolveConfigPath(cmd)); installed && err == nil {
 		fmt.Fprintln(cmd.OutOrStdout(), hookReaders(cfg))
 	}
@@ -530,18 +528,18 @@ func renderRedactionLevelWarning(cmd *cobra.Command, events []githooks.Event) {
 		cfg.Redaction.Level, consequence, config.RecommendedRedactionLevel)
 }
 
-// checkHookRedactionLevel refuses to install a hook that cannot work.
+// checkHookSettings refuses to install a hook that cannot work.
 //
-// The upload a managed hook runs refuses under an unsupported redaction level, and
-// a managed hook fires on every commit - so installing one would hand the user an
-// error on every commit forever, which is the failure this whole surface exists to
-// avoid. Refusing to create it is better than creating one that always fails.
-func checkHookRedactionLevel(cmd *cobra.Command) error {
-	cfg, cfgErr := loadConfig(resolveConfigPath(cmd))
+// The upload a managed hook runs refuses under an unsupported redaction level, or
+// while the settings file cannot be used, and a managed hook fires on every
+// commit - so installing one would hand the user an error on every commit, which
+// is the failure this whole surface exists to avoid. Refusing to create it is
+// better than creating one that always fails. A hook installed earlier stays.
+func checkHookSettings(cmd *cobra.Command) error {
+	path := resolveConfigPath(cmd)
+	cfg, cfgErr := loadConfig(path)
 	if cfgErr != nil {
-		// Unreadable config is a separate, existing failure mode; the notices
-		// already report it, and it is not this check's business to reinterpret.
-		return nil
+		return settingsError(config.AutomaticUnchanged, path, cfgErr)
 	}
 	if config.RedactionLevelSupported(cfg.Redaction.Level) {
 		return nil

@@ -44,7 +44,7 @@ cases:
       ---
       version: 1
     want:
-      readError: more than one YAML document
+      readError: everything after the --- on line 2 would be ignored
   - name: read-refuses-unparseable-file
     scenario: read
     file: |

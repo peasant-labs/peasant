@@ -69,7 +69,8 @@ func TestBrowsingStartupFromSavedConfig(t *testing.T) {
 				root.SetOut(io.Discard)
 				root.SetErr(io.Discard)
 				root.SetArgs(append(args, "web", "start", "--no-browser", "--port", strconv.Itoa(freeTCPPort(t))))
-				if err := root.ExecuteContext(ctx); err == nil || !strings.Contains(err.Error(), tc.StartupError) {
+				err := root.ExecuteContext(ctx)
+				if err == nil || !strings.HasPrefix(err.Error(), "There's a mistake in your settings file:\n") || !strings.Contains(err.Error(), tc.StartupError) {
 					t.Fatalf("web startup error = %v, want %q", err, tc.StartupError)
 				}
 				root = buildRootCommand()

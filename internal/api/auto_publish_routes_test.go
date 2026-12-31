@@ -119,7 +119,7 @@ func newAutoPublishWorld(t *testing.T, options autoPublishWorldOptions) *autoPub
 	}
 	policy := sessionvisibility.New(cfg.Selection)
 	ctx, cancel := context.WithCancel(context.Background())
-	server := NewServer(hs.config(ServerConfig{Port: 0, Store: db, Config: cfg, Provider: NewStoreDataProvider(db, policy)}))
+	server := NewServer(hs.config(ServerConfig{Port: 0, Store: db, Config: cfg, ConfigPath: defaults.ResolveConfigFilePathWith(hs.Config).String(), Provider: NewStoreDataProvider(db, policy)}))
 	if err := server.Listen(ctx); err != nil {
 		cancel()
 		t.Fatal(err)
@@ -482,6 +482,23 @@ func TestAutoPublishInstallRefusesAnUnsupportedRedactionLevel(t *testing.T) {
 	refusal := decodeRefusal(t, status, body, http.StatusBadRequest, autoPublishInvalidCode)
 	if !strings.Contains(refusal.Error, "redaction.level") || prePushHook(t, world.recorded) != nil {
 		t.Fatalf("refusal %q; it names the level and installs nothing", refusal.Error)
+	}
+}
+
+// TestAutoPublishInstallRefusesBrokenSettings pins that no hook is installed
+// while the settings file has a mistake, because the hook reads that file.
+func TestAutoPublishInstallRefusesBrokenSettings(t *testing.T) {
+	t.Parallel()
+	world := newAutoPublishWorld(t, autoPublishWorldOptions{})
+	world.save(t, "work", schema.AutoPublishRuleRequest{Kind: schema.AutoPublishRuleFolder, Match: world.dir + "/*", Events: []schema.AutoPublishEvent{schema.AutoPublishPrePush}, Collectives: []schema.VillageUUID{}})
+	path := defaults.ResolveConfigFilePathWith(world.hs.Config).String()
+	if err := os.WriteFile(path, []byte("version: 1\nredaction:\n  custom_patterns: bluefinch\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status, body := world.request(t, http.MethodPost, installRoute("work"), schema.AutoPublishInstallRequest{Path: world.recorded})
+	refusal := decodeRefusal(t, status, body, http.StatusBadRequest, autoPublishInvalidCode)
+	if !strings.Contains(refusal.Error, "Automatic publishing couldn't be set up. There's a mistake in your settings file: ") || !strings.Contains(refusal.Error, path) || strings.Contains(refusal.Error, "bluefinch") || prePushHook(t, world.recorded) != nil {
+		t.Fatalf("refusal %q; it names the file, quotes nothing, and installs nothing", refusal.Error)
 	}
 }
 

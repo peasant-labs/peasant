@@ -102,7 +102,7 @@ printed, and the command fails.`,
 func runVillageAuto(cmd *cobra.Command, dir string) error {
 	ctx := cmd.Context()
 	started := time.Now()
-	if err := checkHookRedactionLevel(cmd); err != nil {
+	if err := checkHookSettings(cmd); err != nil {
 		return err
 	}
 	creds, err := auth.LoadCredentialsFrom(configDirOverride(cmd))

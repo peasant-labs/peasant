@@ -1,0 +1,66 @@
+# config.yaml edited by hand while the server runs. The server started without
+# any setting of its own. atScan is the file when the scan runs, atPublish when
+# the publish arrives; an empty one leaves the file as it is.
+# scanShows and scanHides are texts the scan lists as hidden details, or does not.
+# sent and notSent are texts in what reached Village, or not. nothingSent is a
+# publish the settings leave the session out of.
+requiredNames:
+  - nothing-changed
+  - pattern-added-before-the-scan
+  - pattern-added-after-the-scan
+  - pattern-removed-after-the-scan
+  - details-turned-off-before-the-scan
+  - details-turned-off-after-the-scan
+  - source-left-out-after-the-scan
+cases:
+  - name: nothing-changed
+    scanHides: [synthetic turn]
+    sent: [synthetic turn, 'https://github.com/acme/tools.git', '"name":"github.com:acme/tools"']
+  - name: pattern-added-before-the-scan
+    atScan: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: own, category: project, pattern: synthetic turn, replacement: <OWN>}]
+    scanShows: [synthetic turn]
+    sent: ['https://github.com/acme/tools.git']
+    notSent: [synthetic turn]
+  - name: pattern-added-after-the-scan
+    atPublish: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: own, category: project, pattern: synthetic turn, replacement: <OWN>}]
+    scanHides: [synthetic turn]
+    notSent: [synthetic turn]
+  - name: pattern-removed-after-the-scan
+    atScan: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: own, category: project, pattern: synthetic turn, replacement: <OWN>}]
+    atPublish: |
+      version: 1
+    scanShows: [synthetic turn]
+    sent: [synthetic turn]
+  - name: details-turned-off-before-the-scan
+    atScan: |
+      version: 1
+      push:
+        fields: {gitRemote: false, projectName: false}
+      redaction:
+        custom_patterns:
+          - {id: own, category: project, pattern: synthetic turn, replacement: <OWN>}
+          - {id: remote, category: project, pattern: acme/tools, replacement: <REMOTE>}
+    scanShows: [synthetic turn]
+    scanHides: [acme/tools]
+    notSent: [acme/tools, <REMOTE>, '"name":"github.com:acme/tools"']
+  - name: details-turned-off-after-the-scan
+    atPublish: |
+      version: 1
+      push:
+        fields: {gitRemote: false, projectName: false}
+    sent: [synthetic turn]
+    notSent: [acme/tools, '"name":"github.com:acme/tools"']
+  - name: source-left-out-after-the-scan
+    atPublish: |
+      version: 1
+      push: {method: by-source, sources: [codex]}
+    nothingSent: true
