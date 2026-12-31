@@ -105,8 +105,8 @@ func TestMigrationV72CompactIdentityFacts(t *testing.T) {
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got := CurrentSchemaVersion(); got != 85 {
-		t.Fatalf("CurrentSchemaVersion() = %d, want 85", got)
+	if got := CurrentSchemaVersion(); got != 86 {
+		t.Fatalf("CurrentSchemaVersion() = %d, want 86", got)
 	}
 	store, err := openUpgraded(dbPath, WithPoolSize(1))
 	if err != nil {

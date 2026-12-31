@@ -295,6 +295,7 @@ func reclaimRowEntries(rows store.ReclaimTableCounts) []reclaimRowEntry {
 		{"session_projection_entries", rows.ProjectionEntries},
 		{"session_projection_generations", rows.Generations},
 		{"session_projection_sections", rows.ProjectionSections},
+		{"session_redacted_projections", rows.RedactedProjections},
 		{"session_relationship_evidence", rows.RelationshipEvidence},
 		{"session_section_native_metadata", rows.NativeMetadata},
 	}
@@ -320,6 +321,7 @@ func reclaimRowsToJSON(rows store.ReclaimTableCounts) map[string]any {
 		"session_projection_entries":      rows.ProjectionEntries,
 		"session_projection_generations":  rows.Generations,
 		"session_projection_sections":     rows.ProjectionSections,
+		"session_redacted_projections":    rows.RedactedProjections,
 		"session_relationship_evidence":   rows.RelationshipEvidence,
 		"session_section_native_metadata": rows.NativeMetadata,
 		"total":                           rows.Total(),

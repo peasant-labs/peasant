@@ -208,3 +208,23 @@ func ParseProjectionForTest(generation indexformat.Generation, blobs map[schema.
 		NativeMetadata []GenerationNativeMetadata
 	}{prepared.bodyDigests, prepared.partitions, prepared.blobDigests(), prepared.aliases, children.TitleRefs, children.Segments, segmentRefs, children.Sections, children.NativeMetadata})
 }
+
+// RedactedProjectionMigrationForTest is the script that adds the tables of
+// stored redactions.
+// This constant is only available in test builds.
+const RedactedProjectionMigrationForTest = migrationV86
+
+// SetSweepRowsForTest sets how many rows one sweep transaction may remove. A
+// store set to one row sweeps in batches.
+// This function is only available in test builds.
+func (s *Store) SetSweepRowsForTest(t testing.TB, rows int) {
+	t.Helper()
+	s.writeConfig.SweepRows = rows
+}
+
+// DigestWithCodeForTest is the policy digest a build with other code versions
+// gives.
+// This function is only available in test builds.
+func (p RedactionPolicy) DigestWithCodeForTest(module, goRE2 string, steps, format int) (string, error) {
+	return p.digest(redactionCode{Module: module, GoRE2: goRE2, Steps: steps, Format: format})
+}

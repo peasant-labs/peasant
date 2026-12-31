@@ -279,6 +279,25 @@ func TestStore_Migrations_ApplyV1(t *testing.T) {
 		}
 	}
 
+	// Verify the tables of stored redactions (V86) have their keys and start
+	// empty.
+	var redactionKeyColumns, redactionRows int
+	err = sqlitex.ExecuteTransient(conn, `SELECT
+(SELECT COUNT(*) FROM pragma_table_info('session_redacted_projections') WHERE (name, pk) IN (VALUES ('session_id', 1)))
++ (SELECT COUNT(*) FROM pragma_table_info('session_redaction_findings') WHERE (name, pk) IN (VALUES ('body_id', 1))),
+(SELECT COUNT(*) FROM session_redacted_projections) + (SELECT COUNT(*) FROM session_redaction_findings);`, &sqlitex.ExecOptions{
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			redactionKeyColumns, redactionRows = stmt.ColumnInt(0), stmt.ColumnInt(1)
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("read the tables of stored redactions: %v", err)
+	}
+	if redactionKeyColumns != 2 || redactionRows != 0 {
+		t.Errorf("the tables of stored redactions have %d of their 2 key columns and %d rows, want 2 and 0", redactionKeyColumns, redactionRows)
+	}
+
 	// Verify user_version was set by the migration framework.
 	var userVersion int
 	err = sqlitex.ExecuteTransient(conn, `PRAGMA user_version;`, &sqlitex.ExecOptions{

@@ -165,6 +165,7 @@ var upgradeStepCatalog = map[int]upgradeCatalogEntry{
 	83:                     {stampEffect: StampEffectNone, title: "add the local owner and the append-only claim log", cost: UpgradeCostQuick},
 	84:                     {stampEffect: StampEffectNone, title: "record incomplete active generation settle state", cost: UpgradeCostQuick},
 	85:                     {stampEffect: StampEffectNone, title: "record the repository a session commit belongs to", cost: UpgradeCostQuick},
+	86:                     {stampEffect: StampEffectNone, title: "add the stored redaction findings of a session", cost: UpgradeCostQuick},
 }
 
 // upgradeRecountCatalogEntry describes one recount a migration can leave
