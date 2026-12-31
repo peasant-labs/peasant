@@ -75,6 +75,9 @@ The ingest command reports a ten-stage progress pipeline:
 3. **FILTER** - skip sessions excluded by flags or selection criteria.
 4. **EXTRACT+WRITE** - read, stage, and store the transcript plus debug data.
    The transcript is stored as recorded. Harvest does not redact it.
+   A saved copy that `peasant redact` rewrote is not read over the recorded text in the
+   database, unless the database has only the start of a message. The harness's own file
+   is always read.
 5. **DB INSERT** - upsert session state into SQLite, including the current Git
    commit projection and durable association ledger when commit detection found
    observed commits.

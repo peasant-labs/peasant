@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/indexformat"
@@ -95,6 +96,14 @@ func (p *Pipeline) captureIndexInput(ctx context.Context, im indexedMeta, indexe
 	if err := p.checkIndexProducer(state); err != nil {
 		return nil, err
 	}
+	recorded, keep, err := p.keepsOriginalOf(ctx, state, &artifact.Metadata)
+	if err != nil {
+		return nil, err
+	}
+	if keep {
+		p.reportUnreadTurns(ctx, im, indexer, artifact, recorded, metadataPath)
+		return nil, errOnlyOriginal
+	}
 	session := im.session
 	session.SourcePath = ResolvedPath(im.outputTranscriptPath)
 	input, err := CaptureIndexInput(ctx, indexer, session, artifact)
@@ -105,6 +114,44 @@ func (p *Pipeline) captureIndexInput(ctx context.Context, im indexedMeta, indexe
 	input.metadataData = im.metadataData
 	input.managedGenerationRefresh = im.managedGenerationRefresh
 	return input, nil
+}
+
+// keepsOriginalOf decides whether a rewritten saved copy stays unread, so that
+// the text in the database is kept. A database that has only the start of a
+// message is not kept: the copy is the only place with the rest of it.
+func (p *Pipeline) keepsOriginalOf(ctx context.Context, state *SessionIndexState, saved *UnifiedMetadata) (RecordedText, bool, error) {
+	if !state.holdsOriginalOf(saved) {
+		return RecordedText{}, false, nil
+	}
+	reader, ok := p.metricsStore.(RecordedTextReader)
+	if !ok {
+		return RecordedText{}, true, nil
+	}
+	recorded, err := reader.ReadRecordedText(ctx, state.SessionID)
+	return recorded, err == nil && !recorded.Cut, err
+}
+
+// reportUnreadTurns names a session whose rewritten copy goes on after the text
+// in the database. That is what a harvest leaves that was stopped before it read
+// what it had saved. The metadata can end after the last message, so the copy
+// itself is asked before anything is said.
+func (p *Pipeline) reportUnreadTurns(ctx context.Context, im indexedMeta, indexer TranscriptIndexer, artifact *ManagedArtifact, recorded RecordedText, metadataPath string) {
+	if recorded.EndMs == 0 || artifact.Metadata.Timestamp.End <= recorded.EndMs {
+		return
+	}
+	entries, err := indexer.IndexTranscriptBytes(ctx, indexTargetSession(im), artifact.Transcript)
+	later := func(entry schema.SessionEntry) bool {
+		return entry.TimestampMs != nil && *entry.TimestampMs > recorded.EndMs
+	}
+	if err != nil || !slices.ContainsFunc(entries, later) {
+		return
+	}
+	id := im.session.SessionID
+	p.reportSessionDiagnostic(id, DiagnosticEntry{
+		ErrorType: "content_capture_incomplete", Location: string(id),
+		Message:     fmt.Sprintf("session %s goes on in its saved copy, but peasant doesn't show the later messages. the copy was redacted before they were read, and the original text of the earlier ones is kept", id),
+		Remediation: fmt.Sprintf("read the later messages in peasant-sync/%s", p.managedRelativePath(filepath.Dir(metadataPath))),
+	})
 }
 
 // captureArtifactForIndex pairs the session's committed metadata with the

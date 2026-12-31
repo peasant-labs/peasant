@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 )
 
@@ -44,7 +45,12 @@ func (f *upgradeStopFileSystem) Rename(from, to string) error {
 	return err
 }
 
-type interruptedUpgradeWorld struct{ source, output, database string }
+type interruptedUpgradeWorld struct {
+	source, output, database string
+	// generations says that the text is stored as generations, as `peasant
+	// harvest` stores the sessions of Claude Code.
+	generations bool
+}
 
 func TestHarvestAfterAnInterruptedUpgrade(t *testing.T) {
 	t.Parallel()
@@ -128,6 +134,39 @@ func upgradeRunVersions(run string) map[ingest.Harness]ingest.HarvesterVersions 
 	return versions
 }
 
+// open opens the database of the world.
+func (w interruptedUpgradeWorld) open(t *testing.T) *store.Store {
+	t.Helper()
+	if !w.generations {
+		return openEvidenceStore(t, w.database)
+	}
+	root := w.database + "-artifacts"
+	artifacts, err := store.NewOSGenerationArtifactStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locker, err := store.NewFileSessionLocker(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := openPreparedStore(t, w.database, store.WithIndexFormats(store.V2IndexFormat()), store.WithGenerationArtifacts(artifacts, locker))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+// versions are the versions of a run, for the form the text is stored in.
+func (w interruptedUpgradeWorld) versions(run string) map[ingest.Harness]ingest.HarvesterVersions {
+	versions := upgradeRunVersions(run)
+	if w.generations {
+		target := versions[ingest.HarnessClaudeCode]
+		target.IndexVersion = ingest.GenerationRepairTargets[ingest.HarnessClaudeCode].IndexVersion
+		versions[ingest.HarnessClaudeCode] = target
+	}
+	return versions
+}
+
 func (w interruptedUpgradeWorld) writeSource(t *testing.T, number int) {
 	t.Helper()
 	id := interruptedUpgradeSession(number).String()
@@ -149,8 +188,8 @@ func (w interruptedUpgradeWorld) writeSource(t *testing.T, number int) {
 }
 
 // harvest makes one run. A stopped one leaves what a killed process leaves:
-// saved files the database has no record of.
-func (w interruptedUpgradeWorld) harvest(t *testing.T, run string) {
+// saved files the database has no record of, and returns nothing.
+func (w interruptedUpgradeWorld) harvest(t *testing.T, run string) *ingest.PipelineResult {
 	t.Helper()
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -163,13 +202,13 @@ func (w interruptedUpgradeWorld) harvest(t *testing.T, run string) {
 			t.Fatal(err)
 		}
 	}
-	db := openEvidenceStore(t, w.database)
+	db := w.open(t)
 	pipeline, err := newTestPipeline(files, testutil.NoGitResolver(), ingest.DefaultAdapterRegistry, ingest.PipelineConfig{
 		Sources: map[ingest.Harness]ingest.SourceConfig{
 			ingest.HarnessClaudeCode: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(w.source)}},
 		},
 		OutputDir: ingest.ResolvedPath(w.output), Parallelism: 2, Force: run == "force", Reindex: run == "rebuild-index",
-	}, ingest.WithHarvesterVersions(upgradeRunVersions(run)), ingest.WithStore(db), ingest.WithMetricsStore(db), ingest.WithIndexers(ingest.NewIndexerRegistry(files, ingest.IndexerRegistryOptions{})))
+	}, ingest.WithHarvesterVersions(w.versions(run)), ingest.WithStore(db), ingest.WithMetricsStore(db), ingest.WithIndexers(ingest.NewIndexerRegistry(files, ingest.IndexerRegistryOptions{})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +220,7 @@ func (w interruptedUpgradeWorld) harvest(t *testing.T, run string) {
 		if err != nil || result.Summary.Errors != 0 {
 			t.Fatalf("%s: error=%v result=%+v", run, err, result)
 		}
-		return
+		return result
 	}
 	if ctx.Err() == nil {
 		t.Fatal("the harvest ended before it could be stopped")
@@ -194,6 +233,7 @@ func (w interruptedUpgradeWorld) harvest(t *testing.T, run string) {
 	if err := os.WriteFile(w.database, recorded, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return nil
 }
 
 // savedFiles reads the saved metadata and transcript of every session.

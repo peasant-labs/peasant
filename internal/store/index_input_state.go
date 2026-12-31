@@ -3,12 +3,18 @@ package store
 import (
 	"context"
 	"fmt"
+	"unicode/utf8"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	sqlite "github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
-var _ ingest.SessionIndexStateReader = (*Store)(nil)
+var (
+	_ ingest.SessionIndexStateReader = (*Store)(nil)
+	_ ingest.RecordedTextReader      = (*Store)(nil)
+)
 
 // ReadIndexState captures the actual nullable SQL state. A missing row returns
 // nil, nil; database access failures return an error. It does not read source
@@ -21,6 +27,36 @@ func (s *Store) ReadIndexState(ctx context.Context, sessionID ingest.SessionID) 
 	defer s.pool.Put(conn)
 	defer sqlitex.Save(conn)(&err)
 	return readIndexStateOnConn(conn, sessionID)
+}
+
+// ReadRecordedText says how much of a session's text the database holds. Text
+// that is as long as a preview can be was cut, unless its full text is stored
+// too. A generation always has the full text.
+func (s *Store) ReadRecordedText(ctx context.Context, sessionID ingest.SessionID) (recorded ingest.RecordedText, err error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return recorded, fmt.Errorf("store: read how much text of session %s is recorded: take connection: %w; nothing was replaced; restore database access and retry", sessionID, err)
+	}
+	defer s.pool.Put(conn)
+	err = sqlitex.Execute(conn, `SELECT COALESCE(g.ts_end, (SELECT MAX(e.timestamp_ms) FROM session_entries e WHERE e.session_id = s.session_id), 0),
+g.generation_id IS NULL AND EXISTS (SELECT 1 FROM session_entries e WHERE e.session_id = s.session_id
+  AND length(CAST(e.content_preview AS BLOB)) > ?
+  AND NOT EXISTS (SELECT 1 FROM session_entry_full_content f WHERE f.session_id = e.session_id AND f.entry_index = e.entry_index))
+FROM sessions s
+LEFT JOIN session_generations g ON g.session_id = s.session_id AND g.generation_id = s.active_generation_id
+WHERE s.session_id = ?`, &sqlitex.ExecOptions{
+		// A preview ends before a character that does not fit, so it can be up
+		// to three bytes shorter than the limit.
+		Args: []any{defaults.ContentPreviewLimit - utf8.UTFMax, string(sessionID)},
+		ResultFunc: func(row *sqlite.Stmt) error {
+			recorded = ingest.RecordedText{EndMs: row.ColumnInt64(0), Cut: row.ColumnInt(1) == 1}
+			return nil
+		},
+	})
+	if err != nil {
+		return recorded, fmt.Errorf("store: read how much text of session %s is recorded: %w; nothing was replaced; restore database access and retry", sessionID, err)
+	}
+	return recorded, nil
 }
 
 func validateIndexInputClaim(write ingest.SessionEntryWrite) error {
