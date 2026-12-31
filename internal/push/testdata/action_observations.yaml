@@ -86,9 +86,9 @@ cases:
   - {name: remote-confirmed-local-receipt-failed, closeAfterPublish: true, receipts: 0, publishes: 1, wantError: true, errorContains: 'remote content is not rolled back'}
   - {name: diagnostic-write-failure-is-visible, share: true, failShare: true, closeAfterShare: true, receipts: 1, publishes: 1, shares: 1, wantError: true, errorContains: 'no new diagnostic'}
   - {name: dry-run-no-new-network-or-writes, dryRun: true, receipts: 0, publishes: 0}
-  - {name: addition-mutation-404-keeps-missing-transcript-recovery, share: true, failShareStatus: 404, receipts: 1, publishes: 1, shares: 1, wantError: true, errorContainsAll: ['Village no longer holds', 'publish this session again'], errorOmits: ['no new diagnostic', 'Peasant online kept the transcript', 'withdrawal was confirmed'], expectedDiagnostics: {33333333-3333-4333-8333-333333333333: *failedShare}}
-  - {name: addition-mutation-404-preserves-diagnostic-persistence-failure, share: true, failShareStatus: 404, refusalBody: synthetic-refusal-secret, closeAfterShare: true, receipts: 1, publishes: 1, shares: 1, wantError: true, errorContainsAll: ['Village no longer holds', 'publish this session again', 'no new diagnostic'], errorOmits: ['Peasant online kept the transcript', 'withdrawal was confirmed', 'remote rollback', synthetic-refusal-secret]}
-  - {name: withdrawal-mutation-404-preserves-diagnostic-persistence-failure, remove: true, beforeStatus: approved, failWithdrawal: 404, refusalBody: synthetic-refusal-secret, closeAfterWithdrawal: true, receipts: 1, publishes: 1, unshares: 1, wantError: true, errorContainsAll: ['Village no longer holds', 'publish this session again', 'no new diagnostic'], errorOmits: ['Peasant online kept the transcript', 'withdrawal was confirmed', 'remote rollback', synthetic-refusal-secret]}
+  - {name: addition-mutation-404-keeps-missing-transcript-recovery, share: true, failShareStatus: 404, receipts: 1, publishes: 1, shares: 1, wantError: true, errorContainsAll: ['is no longer online', 'publish this session again'], errorOmits: ['no new diagnostic', 'Peasant online kept the transcript', 'withdrawal was confirmed'], expectedDiagnostics: {33333333-3333-4333-8333-333333333333: *failedShare}}
+  - {name: addition-mutation-404-preserves-diagnostic-persistence-failure, share: true, failShareStatus: 404, refusalBody: synthetic-refusal-secret, closeAfterShare: true, receipts: 1, publishes: 1, shares: 1, wantError: true, errorContainsAll: ['is no longer online', 'publish this session again', 'no new diagnostic'], errorOmits: ['Peasant online kept the transcript', 'withdrawal was confirmed', 'remote rollback', synthetic-refusal-secret]}
+  - {name: withdrawal-mutation-404-preserves-diagnostic-persistence-failure, remove: true, beforeStatus: approved, failWithdrawal: 404, refusalBody: synthetic-refusal-secret, closeAfterWithdrawal: true, receipts: 1, publishes: 1, unshares: 1, wantError: true, errorContainsAll: ['is no longer online', 'publish this session again', 'no new diagnostic'], errorOmits: ['Peasant online kept the transcript', 'withdrawal was confirmed', 'remote rollback', synthetic-refusal-secret]}
   - name: withdrawal-approved-records-new-retracted-attempt
     remove: true
     beforeStatus: approved
@@ -120,7 +120,7 @@ cases:
     withdrawn: true
     wantError: true
     errorContains: 'withdrawal was confirmed'
-    errorOmits: &noFalseRecovery ['no longer holds', '--force', 'taking the transcript back failed']
+    errorOmits: &noFalseRecovery ['no longer online', '--force', 'taking the transcript back failed']
   - name: withdrawal-confirmed-history-timeout-is-not-mutation-timeout
     remove: true
     beforeStatus: approved
@@ -133,10 +133,10 @@ cases:
     wantError: true
     errorContains: 'withdrawal was confirmed'
     errorOmits: *noFalseRecovery
-  - {name: withdrawal-mutation-404-keeps-missing-transcript-recovery, remove: true, beforeStatus: approved, failWithdrawal: 404, receipts: 1, publishes: 1, unshares: 1, wantError: true, errorContains: 'Village no longer holds', expectedDiagnostics: {33333333-3333-4333-8333-333333333333: *failedShare}}
+  - {name: withdrawal-mutation-404-keeps-missing-transcript-recovery, remove: true, beforeStatus: approved, failWithdrawal: 404, receipts: 1, publishes: 1, unshares: 1, wantError: true, errorContains: 'is no longer online', expectedDiagnostics: {33333333-3333-4333-8333-333333333333: *failedShare}}
   - {name: withdrawal-mutation-refusal-records-exact-failed-target, remove: true, beforeStatus: approved, failWithdrawal: 403, receipts: 1, publishes: 1, unshares: 1, wantError: true, expectedDiagnostics: {33333333-3333-4333-8333-333333333333: *failedShare}}
   - {name: withdrawal-response-loss-records-exact-uncertain-target, remove: true, beforeStatus: approved, loseWithdrawalResponse: true, receipts: 1, publishes: 1, unshares: 1, withdrawn: true, wantError: true, expectedDiagnostics: {33333333-3333-4333-8333-333333333333: *uncertainShare}}
-  - {name: withdrawal-mutation-response-timeout-is-uncertain, remove: true, beforeStatus: approved, withdrawalTimeout: true, receipts: 1, publishes: 1, unshares: 1, wantError: true, expectedDiagnostics: {33333333-3333-4333-8333-333333333333: *uncertainShare}, errorOmits: ['withdrawal was confirmed', 'no longer holds', '--force']}
+  - {name: withdrawal-mutation-response-timeout-is-uncertain, remove: true, beforeStatus: approved, withdrawalTimeout: true, receipts: 1, publishes: 1, unshares: 1, wantError: true, expectedDiagnostics: {33333333-3333-4333-8333-333333333333: *uncertainShare}, errorOmits: ['withdrawal was confirmed', 'no longer online', '--force']}
   - {name: withdrawal-confirmed-local-history-store-failure, remove: true, beforeStatus: approved, closeAfterWithdrawal: true, receipts: 1, publishes: 1, unshares: 1, withdrawn: true, wantError: true, errorContains: 'withdrawal was confirmed', errorOmits: *noFalseRecovery}
   - {name: withdrawal-principal-change-discards-history, remove: true, beforeStatus: approved, rotateAfterWithdrawal: true, receipts: 1, publishes: 1, unshares: 1, withdrawn: true, wantError: true, errorContains: 'withdrawal was confirmed', errorOmits: *noFalseRecovery}
   - {name: withdrawal-generation-change-discards-history, remove: true, beforeStatus: approved, rotateAfterWithdrawal: true, rotateSameAccount: true, receipts: 1, publishes: 1, unshares: 1, withdrawn: true, wantError: true, errorContains: 'withdrawal was confirmed', errorOmits: *noFalseRecovery}

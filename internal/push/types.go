@@ -64,9 +64,9 @@ type PipelineConfig struct {
 	FilterSessionIDs []string
 	// NamedSessionIDs are the sessions the person named for this run one by one:
 	// with --session, or on the session's own page in the local web. Only these,
-	// and the subagent sessions under them, are published again after their
-	// transcripts were deleted from Village; the run leaves out every other
-	// session whose transcript is gone. A list, a wizard, a hook, and a rule
+	// and the subagent sessions whose transcripts went together with theirs, are
+	// published again after a deletion on Village; the run leaves out every
+	// other session whose transcript is gone. A list, a wizard, a hook, and a rule
 	// name nothing.
 	NamedSessionIDs []string
 	// PinnedSessionIDs, when non-nil, are the only sessions this run may send,

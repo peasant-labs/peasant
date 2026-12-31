@@ -688,6 +688,17 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					runCfg.PinnedSessionIDs = autoPublish.pinned
 					runCfg.StartedBefore = autoPublish.startedBefore
 					runCfg.UnknownFolder = len(autoPublish.unknownFolder)
+					if len(runCfg.NamedSessionIDs) > 0 && len(autoPublish.collectives) > 0 {
+						lookup := run.sharedClient
+						if lookup == nil {
+							lookup = deps.newVillageClient(creds.VillageURL, creds.APIKey, village.NewPooledHTTPClient(creds.VillageURL, 1))
+						}
+						republished, republishErr := push.RepublishedByName(ctx, db, lookup, creds, runCfg)
+						if republishErr != nil {
+							return fmt.Errorf("village push: %w", republishErr)
+						}
+						autoPublish = autoPublish.leaveOutRepublished(republished)
+					}
 				}
 				if autoPublish.publicHeld == nil {
 					autoPublish.publicHeld = &sync.Map{}

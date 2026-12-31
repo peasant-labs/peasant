@@ -211,7 +211,7 @@ func NewPipeline(
 //     run, but no uploads, publication receipts, push_log writes, or local
 //     publication-cursor updates occur.
 //   - A session whose transcript this account deleted from Village is left out,
-//     unless NamedSessionIDs names it (see readOnlineStates).
+//     unless NamedSessionIDs names it (see onlineCheck).
 //   - With --force: AllPushableSessions is called (all sessions, regardless of pushed_at).
 //   - Uploads, and dry-run scans, are concurrent (bounded by PipelineConfig.Concurrency
 //     or DefaultConcurrency); dry-run results keep the candidate order.
@@ -300,7 +300,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 	// forecast keeps the candidate order whatever order the workers finish in.
 	// The upload high-water counter stays at zero: a scan uploads nothing.
 	if stopBeforeRemoteNegotiation(p.runCfg.DryRun) {
-		online, err := p.readOnlineStates(ctx, sessions)
+		online, err := checkOnline(ctx, p.store, p.transport, p.creds, p.runCfg.NamedSessionIDs, sessions)
 		if err != nil {
 			return result, err
 		}
@@ -314,7 +314,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 				// The offline scan passes an explicitly UNKNOWN support value: it
 				// derives local requirements but performs no negotiation, so it can
 				// neither refuse for an unqueried receiver nor authorize an upload.
-				scanned[i] = p.pushSession(ctx, sess, visibility, license, defaults.PublishSchemaVersion, RemoteCapabilitySupport{}, online[sess.SessionID], perf.ParentSpanFromContext(ctx))
+				scanned[i] = p.pushSession(ctx, sess, visibility, license, defaults.PublishSchemaVersion, RemoteCapabilitySupport{}, online, perf.ParentSpanFromContext(ctx))
 				return nil // errors are collected in the session results
 			})
 		}
@@ -356,7 +356,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 
 	// 6a. Leave out the sessions whose transcripts this account deleted. It comes
 	// after the account check, because the receipts it reads are this account's.
-	online, err := p.readOnlineStates(ctx, sessions)
+	online, err := checkOnline(ctx, p.store, p.transport, p.creds, p.runCfg.NamedSessionIDs, sessions)
 	if err != nil {
 		return result, err
 	}
@@ -407,7 +407,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 			if rec.Enabled() {
 				tracker.Enter()
 			}
-			sr := p.pushFollowedSession(gctx, sess, visibility, license, emit, support, online[sess.SessionID], perf.ParentSpanFromContext(gctx))
+			sr := p.pushFollowedSession(gctx, sess, visibility, license, emit, support, online, perf.ParentSpanFromContext(gctx))
 			if rec.Enabled() {
 				tracker.Exit()
 			}
@@ -1049,12 +1049,12 @@ func (p *Pipeline) pushFollowedSession(
 	license schema.License,
 	emit schema.PushContractVersion,
 	support RemoteCapabilitySupport,
-	online onlineState,
+	check *onlineCheck,
 	parentSpanID string,
 ) (result SessionPushResult) {
 	job := p.jobs.Session(sess.SessionID)
 	if job == nil {
-		return p.pushSession(ctx, sess, visibility, license, emit, support, online, parentSpanID)
+		return p.pushSession(ctx, sess, visibility, license, emit, support, check, parentSpanID)
 	}
 	defer func() {
 		switch result.Status {
@@ -1069,7 +1069,7 @@ func (p *Pipeline) pushFollowedSession(
 	if job.Prepare() != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: errStoppedBeforePublished}
 	}
-	result = p.pushSession(village.ContextWithUploadProgress(ctx, job), sess, visibility, license, emit, support, online, parentSpanID)
+	result = p.pushSession(village.ContextWithUploadProgress(ctx, job), sess, visibility, license, emit, support, check, parentSpanID)
 	if result.Status == PushStatusError && stoppedBeforePublished(job) {
 		result.Error = errStoppedBeforePublished
 	}
@@ -1086,7 +1086,7 @@ func (p *Pipeline) pushSession(
 	license schema.License,
 	emit schema.PushContractVersion,
 	support RemoteCapabilitySupport,
-	online onlineState,
+	check *onlineCheck,
 	parentSpanID string,
 ) (sr SessionPushResult) {
 	// Profile spans for this session. The session span is the parent for every
@@ -1109,6 +1109,7 @@ func (p *Pipeline) pushSession(
 		sessionSpan.End(outcomeForStatus(sr.Status), nil)
 	}()
 
+	online := check.state(sess.SessionID)
 	stage := startProfileStage(rec, sessionSpan.ID(), subjectAttrs, perf.StagePushSessionLoad)
 	defer func() { stage.finish(sr.Error) }()
 	// mayBeOnline is that Village may hold what this call sent.
@@ -1476,6 +1477,19 @@ func (p *Pipeline) pushSession(
 	if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
 	}
+	// The first question covered the whole run and may be long past. This one is
+	// small and comes right before the upload, so what the person deleted since
+	// stays deleted. Village offers no way to refuse an update to a transcript
+	// that is gone, so a deletion during this one upload is found only by its
+	// answer, below.
+	if !held && !online.republish {
+		switch now := check.recheck(ctx, sess.SessionID); {
+		case now.leftOut != "":
+			return leftOutResult(sess, now.leftOut)
+		case now.unknown != nil:
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: &transcriptStateError{cause: now.unknown}}
+		}
+	}
 	var (
 		receipt    schema.AuthoritativePublishResponse
 		statusCode int
@@ -1543,6 +1557,15 @@ func (p *Pipeline) pushSession(
 	// an upload it answered as an update can still be finishing a first
 	// publish an earlier attempt started (unfinishedFirstPublish).
 	firstPublish := receipt.Created
+	republished := online.republish
+	if receipt.Created && publishedBefore {
+		// An update made a new transcript: the old one was deleted during the
+		// upload. Nobody but the person gets to read it, and no rule shares it.
+		republished = true
+		if !p.changesVisibility() {
+			visibility = schema.VisibilityPrivate
+		}
+	}
 	if !firstPublish && !publishedBefore && !p.changesVisibility() && schema.Visibility(receipt.Visibility) == schema.VisibilityPrivate {
 		firstPublish, err = p.unfinishedFirstPublish(ctx, sess.SessionID)
 		if err != nil {
@@ -1616,7 +1639,7 @@ func (p *Pipeline) pushSession(
 		Status:               status,
 		RequiredCapabilities: scan.Required,
 		UnreadParts:          input.UnreadParts,
-		Republished:          online.republish,
+		Republished:          republished,
 	}
 }
 

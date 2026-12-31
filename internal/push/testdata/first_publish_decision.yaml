@@ -1,8 +1,9 @@
 # Whether one upload is a first publish, decided from what this machine holds
 # and what the Village answers. A first publish sends the configured license
 # (unless a receipt says the session was published before, as when the Village
-# re-creates a transcript it no longer holds) and converges the requested
-# visibility with an owner update; an update sends neither.
+# re-creates a transcript it no longer holds, which then stays private) and
+# converges the requested visibility with an owner update; an update sends
+# neither.
 #
 # Every case runs one push of one session with push.visibility: public and
 # push.license: CC-BY-4.0, and no flag. Its inputs:

@@ -32,6 +32,9 @@ type deletedRun struct {
 	Change []string `yaml:"change"`
 	// Delete removes these sessions' transcripts from the site before the run.
 	Delete []string `yaml:"delete"`
+	// DeleteDuring removes a transcript when the upload of the key session
+	// arrives.
+	DeleteDuring map[string]string `yaml:"deleteDuring"`
 
 	WantExit           int               `yaml:"wantExit"`
 	WantPublished      []string          `yaml:"wantPublished"`
@@ -121,6 +124,11 @@ func TestPushCmd_DeletedTranscripts(t *testing.T) {
 				for _, id := range run.Delete {
 					w.village.DeleteTranscript(schema.TranscriptID(id))
 				}
+				w.village.OnPublish(func(id schema.SessionID) {
+					if gone := run.DeleteDuring[string(id)]; gone != "" {
+						w.village.DeleteTranscript(schema.TranscriptID(gone))
+					}
+				})
 				published, questions := len(w.village.Publishes()), w.village.SkipGateCalls()
 				context, out := w.push(t, run.Args, run.Stdin, false)
 				context = "run " + string(rune('0'+i)) + " " + strings.Join(run.Args, " ") + "\n" + context

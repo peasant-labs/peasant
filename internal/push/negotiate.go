@@ -31,9 +31,7 @@ import (
 type Transport interface {
 	Publisher
 	village.SchemaVersionQuerier
-	// HeldTranscripts reports which of this account's transcripts Village still
-	// holds. An error says nothing about any of them.
-	HeldTranscripts(context.Context, []schema.TranscriptID) (map[schema.TranscriptID]bool, error)
+	HeldTranscriptReader
 }
 
 // negotiate preflights the village schema-version endpoint and returns the

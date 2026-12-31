@@ -23,3 +23,10 @@ requiredNames:
   - cannot_tell_named
   - offline
   - another_account_publishes_its_own
+  - named_parent_does_not_bring_back_a_subagent_deleted_alone
+  - deleted_during_a_long_push_stays_deleted
+  - parent_deleted_during_a_long_push
+  - deleted_during_its_own_upload_stays_private
+  - site_error_says_nothing_about_a_parent
+  - a_site_that_knows_nothing_is_doubted
+  - all_of_a_repository_deleted_is_believed

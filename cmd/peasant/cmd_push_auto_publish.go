@@ -69,6 +69,10 @@ type autoPublishPlan struct {
 	// repository the developer chose, and nobody can say these were. A push run
 	// by hand sends them.
 	unknownFolder map[string]bool
+	// republished are the sessions a rule covers that the person named after
+	// deleting their transcripts. No rule decides about them in this push, so
+	// they have no entry in collectives.
+	republished map[string]bool
 	// publicHeld records the sessions updateHold held because their
 	// transcript is public, so a plan names that reason as a value. Nil
 	// records nothing.
@@ -353,11 +357,38 @@ func refuseAudienceFlagsUnderRules(cmd *cobra.Command) error {
 	return nil
 }
 
+// leaveOutRepublished takes the sessions the person publishes again after
+// deleting their transcripts out of the rules' hands: a rule is a choice about
+// the sessions they had not taken back.
+func (p autoPublishPlan) leaveOutRepublished(republished map[string]bool) autoPublishPlan {
+	for id := range republished {
+		if _, bound := p.collectives[id]; !bound {
+			continue
+		}
+		if p.republished == nil {
+			p.republished = map[string]bool{}
+		}
+		p.republished[id] = true
+		delete(p.collectives, id)
+	}
+	if !p.bound() {
+		// No rule publishes in this push any more, so nothing follows from one.
+		p.unbound = 0
+	}
+	return p
+}
+
 // reportAutoPublishPlan prints what the rules decided before the push runs.
 // A held session is reported even under --quiet, as one counted line: it is
 // not published, and the reasons are the fix.
 func reportAutoPublishPlan(w io.Writer, quiet bool, plan autoPublishPlan) {
-	if !quiet && len(plan.rules) > 0 {
+	if !quiet && len(plan.republished) == 1 {
+		fmt.Fprintln(w, "auto-publish: 1 transcript you deleted before is published again as private, and this push shares it with nobody")
+	}
+	if !quiet && len(plan.republished) > 1 {
+		fmt.Fprintf(w, "auto-publish: %d transcripts you deleted before are published again as private, and this push shares them with nobody\n", len(plan.republished))
+	}
+	if !quiet && len(plan.rules) > 0 && len(plan.collectives) > 0 {
 		readers := "they publish private and are shared with their rule's collectives"
 		if !plan.shares() {
 			readers = autoPublishPrivate

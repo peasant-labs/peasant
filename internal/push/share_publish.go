@@ -583,7 +583,7 @@ func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome conte
 // missingTranscriptReason explains a share change Village refused because the
 // transcript this computer's receipt names is gone from Village, for example
 // deleted there. An unchanged session is not uploaded again on its own.
-const missingTranscriptReason = "Village no longer holds the transcript this computer's receipt names, for example because it was deleted on village; publish this session again, then change its collectives"
+const missingTranscriptReason = "The transcript this computer's receipt names is no longer online, for example because you deleted it; publish this session again, then change its collectives"
 
 func missingTranscriptFailureReason(err error) string {
 	var persistence *actionDiagnosticPersistenceError
