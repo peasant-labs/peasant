@@ -43,16 +43,44 @@ cases:
     broken: '{"toolInput":"{\"body\":\"first line\\nsecond \\\"line\\\"\"}"}'
 
   - name: a_match_the_person_wants_back_in
-    leaveIn: ["help@example.org"]
+    leaveIn: [{ text: "help@example.org", rule: email }]
     document: '{"text":"help@example.org or other@example.org","list":["help@example.org"]}'
     want: '{"text":"help@example.org or <EMAIL>","list":["help@example.org"]}'
 
   - name: a_redacted_text_wins_over_one_left_in
     redact: ["help@example.org"]
-    leaveIn: ["help@example.org"]
+    leaveIn: [{ text: "help@example.org", rule: email }]
     document: '{"text":"mail help@example.org"}'
     want: '{"text":"mail [redacted]"}'
     broken: '{"text":"mail help@example.org"}'
+
+  - name: a_pattern_of_the_person_wins_over_a_text_left_in
+    patterns: ["help@example\\.org"]
+    leaveIn: [{ text: "help@example.org", rule: email }]
+    document: '{"text":"mail help@example.org"}'
+    want: '{"text":"mail [own]"}'
+
+  - name: a_pattern_inside_a_text_left_in_wins
+    patterns: ["help"]
+    leaveIn: [{ text: "help@example.org", rule: email }]
+    document: '{"text":"mail help@example.org"}'
+    want: '{"text":"mail [own]@example.org"}'
+
+  - name: a_match_of_the_persons_pattern_is_left_in
+    patterns: ["Project Heron"]
+    leaveIn: [{ text: "Project Heron", rule: own-1 }]
+    document: '{"text":"Project Heron starts"}'
+    want: '{"text":"Project Heron starts"}'
+
+  - name: a_text_left_in_for_another_rule_stays_redacted
+    leaveIn: [{ text: "help@example.org", rule: phone }]
+    document: '{"text":"mail help@example.org"}'
+    want: '{"text":"mail <EMAIL>"}'
+
+  - name: a_text_left_in_with_no_rule
+    leaveIn: [{ text: "help@example.org" }]
+    document: '{"text":"mail help@example.org"}'
+    want: '{"text":"mail help@example.org"}'
 
   - name: a_value_under_a_secret_name_stays_redacted
     redact: ["blue"]

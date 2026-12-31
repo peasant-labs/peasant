@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/findings"
@@ -44,9 +45,9 @@ func ParseImageID(text string) (ImageID, error) {
 type Set struct {
 	// Redact holds texts that are redacted wherever they are in the session.
 	Redact []string
-	// LeaveIn holds texts that a rule matches and that are published as they
-	// are. Redact wins over it.
-	LeaveIn []string
+	// LeaveIn holds what a rule matches and what is published as it is. Redact
+	// wins over it, and so do the patterns the person wrote in the settings.
+	LeaveIn []LeftIn
 	// Images holds the images to redact, and AllImages redacts every image, one
 	// that comes later included.
 	Images    []ImageID
@@ -60,6 +61,33 @@ type Set struct {
 	// session, such as its instruction files, that the person decided about.
 	Include, LeaveOut []string
 }
+
+// LeftIn is a text the person left in, and the rule that found it. Another rule
+// that finds the same text later is another question.
+type LeftIn struct {
+	Text string
+	// Rule is "" for a text that is left in for every rule of Peasant's own.
+	Rule string
+}
+
+// Leaves reports whether the person left in what rule finds as text.
+func (s Set) Leaves(text, rule string) bool {
+	forms := WrittenForms(text)
+	return slices.ContainsFunc(s.LeaveIn, func(left LeftIn) bool {
+		return (left.Rule == rule || left.Rule == "") && slices.Contains(forms, left.Text)
+	})
+}
+
+// OwnPattern reports whether a rule is one the person wrote in the settings.
+func OwnPattern(rule string) bool { return !shippedRules()[rule] }
+
+var shippedRules = sync.OnceValue(func() map[string]bool {
+	ids := make(map[string]bool, len(redact.Rules))
+	for _, rule := range redact.Rules {
+		ids[rule.ID] = true
+	}
+	return ids
+})
 
 // Empty reports whether the set changes nothing.
 func (s Set) Empty() bool {
@@ -79,7 +107,11 @@ func (s Set) Digest(none string) string {
 		values = append(values, items...)
 	}
 	add("redact", s.Redact)
-	add("leave-in", s.LeaveIn)
+	left := make([]string, len(s.LeaveIn))
+	for i, one := range s.LeaveIn {
+		left[i] = fmt.Sprintf("%d:%s%s", len(one.Rule), one.Rule, one.Text)
+	}
+	add("leave-in", left)
 	names := func(images []ImageID) []string {
 		out := make([]string, len(images))
 		for i, image := range images {
@@ -140,7 +172,7 @@ type Redactor struct {
 	engine Engine
 	set    Set
 	forms  []string
-	keep   map[string]bool
+	keep   map[string][]LeftIn
 	images map[ImageID]bool
 	kept   map[ImageID]bool
 }
@@ -155,17 +187,17 @@ func NewRedactor(base Rules, set Set) (*Redactor, error) {
 	if !ok {
 		return nil, errors.New("apply the redaction choices of a session: the redactor gives no access to its rules; nothing was redacted")
 	}
-	r := &Redactor{Rules: base, engine: engine, set: set, keep: map[string]bool{}, images: map[ImageID]bool{}, kept: map[ImageID]bool{}}
+	r := &Redactor{Rules: base, engine: engine, set: set, keep: map[string][]LeftIn{}, images: map[ImageID]bool{}, kept: map[ImageID]bool{}}
 	for _, text := range set.Redact {
 		if strings.TrimSpace(text) == "" {
 			return nil, errors.New("apply the redaction choices of a session: a text to redact is blank; nothing was redacted")
 		}
-		r.forms = append(r.forms, writtenForms(text)...)
+		r.forms = append(r.forms, WrittenForms(text)...)
 	}
 	slices.SortFunc(r.forms, func(a, b string) int { return len(b) - len(a) })
 	r.forms = slices.Compact(r.forms)
-	for _, text := range set.LeaveIn {
-		r.keep[text] = true
+	for _, left := range set.LeaveIn {
+		r.keep[left.Text] = append(r.keep[left.Text], left)
 	}
 	for _, image := range set.Images {
 		r.images[image] = true
@@ -176,10 +208,10 @@ func NewRedactor(base Rules, set Set) (*Redactor, error) {
 	return r, nil
 }
 
-// writtenForms returns text and how it is written inside a JSON string, and
+// WrittenForms returns text and how it is written inside a JSON string, and
 // inside a JSON document that is itself a string. A tool's input and output are
 // often such documents.
-func writtenForms(text string) []string {
+func WrittenForms(text string) []string {
 	forms := []string{text}
 	for range 2 {
 		last := forms[len(forms)-1]
@@ -194,7 +226,7 @@ func writtenForms(text string) []string {
 // Holds reports whether text holds part, as it is or as it is written inside a
 // JSON string.
 func Holds(text, part string) bool {
-	return part != "" && slices.ContainsFunc(writtenForms(part), func(form string) bool { return strings.Contains(text, form) })
+	return part != "" && slices.ContainsFunc(WrittenForms(part), func(form string) bool { return strings.Contains(text, form) })
 }
 
 func jsonForm(text string, escapeHTML bool) string {
@@ -320,6 +352,9 @@ func (r *Redactor) redactsImage(image sessionreview.EncodedImage) bool {
 	return r.images[id] || r.set.AllImages && !r.kept[id]
 }
 
+// Text redacts one text as a publish does.
+func (r *Redactor) Text(text string) string { return r.text(nil, "", text) }
+
 // text redacts one string with the choices applied. object holds the string
 // under key, when it is a member of one.
 func (r *Redactor) text(object map[string]any, key, text string) string {
@@ -327,7 +362,7 @@ func (r *Redactor) text(object map[string]any, key, text string) string {
 		return ImagePlaceholder, r.redactsImage(image)
 	})
 	matches := r.engine.Detect(text)
-	if object != nil && !r.keep[text] {
+	if object != nil && len(r.keep[text]) == 0 {
 		// Some rules read a value together with the name it is under. Such a
 		// value is redacted as a whole, and no choice is taken inside it.
 		beside := make(map[string]any, len(object))
@@ -356,23 +391,24 @@ func (s span) holds(o span) bool   { return s.start <= o.start && o.end <= s.end
 // left in, and with the texts the person redacted.
 func (r *Redactor) apply(text string, matches []redact.Match) string {
 	var left []span
-	if len(r.keep) > 0 {
-		end := 0
-		for _, match := range matches {
-			if match.Offset < end {
-				continue
-			}
-			end = match.Offset + match.Length
-			if at := (span{match.Offset, end}); r.keep[text[at.start:at.end]] {
-				left = append(left, at)
-			}
+	leaves := func(match redact.Match) bool {
+		return slices.ContainsFunc(r.keep[text[match.Offset:match.Offset+match.Length]], func(one LeftIn) bool {
+			return one.Rule == match.Rule || one.Rule == "" && !OwnPattern(match.Rule)
+		})
+	}
+	for _, match := range matches {
+		if leaves(match) {
+			left = append(left, span{match.Offset, match.Offset + match.Length})
 		}
 	}
 	var applied []redact.Match
 	end := 0
 	for _, match := range matches {
 		at := span{match.Offset, match.Offset + match.Length}
-		if at.start < end || slices.ContainsFunc(left, func(l span) bool { return l.holds(at) }) {
+		// What Peasant's own rules find inside a text that was left in stays too.
+		// A pattern of the person is applied, unless it is what they left in.
+		inside := !OwnPattern(match.Rule) && slices.ContainsFunc(left, func(l span) bool { return l.holds(at) })
+		if at.start < end || inside || leaves(match) {
 			continue
 		}
 		end = at.end
@@ -459,7 +495,7 @@ func Mask(text string, redacted []string) string {
 func MaskWith(text string, redacted []string, mark string) string {
 	r := &Redactor{}
 	for _, chosen := range redacted {
-		r.forms = append(r.forms, writtenForms(chosen)...)
+		r.forms = append(r.forms, WrittenForms(chosen)...)
 	}
 	return r.replaceFormsWith(text, mark)
 }
