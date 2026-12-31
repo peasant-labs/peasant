@@ -3,12 +3,14 @@ package store_test
 import (
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -38,7 +40,7 @@ func TestAnnotationComesBackWithItsMessage(t *testing.T) {
 			Gone   [][]string          `yaml:"gone"`
 			Back   [][]string          `yaml:"back"`
 			Parts  map[string][]string `yaml:"parts"`
-			Cut    bool                `yaml:"cut"`
+			Long   string              `yaml:"long"`
 			Lands  []int               `yaml:"lands"`
 		} `yaml:"cases"`
 	}
@@ -57,13 +59,16 @@ func TestAnnotationComesBackWithItsMessage(t *testing.T) {
 			t.Parallel()
 			s := openTestStore(t)
 			seedReindexSession(t, s)
+			reads := 0
 			read := func(messages [][]string) {
 				t.Helper()
 				var entries []schema.SessionEntry
 				for i, message := range messages {
 					words := message[0]
-					if c.Cut {
-						words = strings.Repeat(words+" ", defaults.ContentPreviewLimit)[:defaults.ContentPreviewLimit]
+					if c.Long != "" {
+						reads++
+						words = strings.Repeat(words+" ", defaults.ContentPreviewLimit)[:defaults.ContentPreviewLimit-3]
+						words = cutLikeThePreview(fmt.Sprintf("%s%s end %d", words, c.Long, reads))
 					}
 					entry := reindexContentEntry(i, words)
 					if part := c.Parts[message[0]]; part != nil {
@@ -102,6 +107,16 @@ func TestAnnotationComesBackWithItsMessage(t *testing.T) {
 			}
 		})
 	}
+}
+
+// cutLikeThePreview cuts text where the stored preview ends: at the limit, or
+// before the character that does not fit.
+func cutLikeThePreview(text string) string {
+	end := defaults.ContentPreviewLimit
+	for !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[:end]
 }
 
 // TestAnnotationComesBackInAStoredGeneration does the same where a session is

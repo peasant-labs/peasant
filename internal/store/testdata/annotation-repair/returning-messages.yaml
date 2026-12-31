@@ -4,8 +4,10 @@
 # it, the annotation must still be lost, because no place is certain. `part` is
 # the entry type and the part type of the messages in `parts`, by their words.
 # The words of such an entry come from its kind, so another one has the same.
-# `cut` repeats the words to the length at which a stored text is cut off.
-requiredNames: [with_an_id, with_an_id_somewhere_else, with_an_id_and_the_words_under_another, without_an_id, without_an_id_somewhere_else, without_an_id_and_the_words_twice, on_several, on_several_without_ids, on_several_with_one_still_missing, on_several_no_longer_together, still_gone, replaced_at_the_same_place, another_attachment, attachment_with_its_id, another_image, another_omitted_result, another_control_record, another_message_with_an_image_left_out, another_long_message, text_block_without_an_id, empty_message]
+# `long` makes each message a long one: its words over and over up to three bytes
+# before the stored text is cut off, then `long`, then an end that is different
+# each time the session is read.
+requiredNames: [with_an_id, with_an_id_somewhere_else, with_an_id_and_the_words_under_another, without_an_id, without_an_id_somewhere_else, without_an_id_and_the_words_twice, on_several, on_several_without_ids, on_several_with_one_still_missing, on_several_no_longer_together, still_gone, replaced_at_the_same_place, another_attachment, attachment_with_its_id, another_image, another_omitted_result, another_control_record, another_message_with_an_image_left_out, another_long_message, another_long_message_cut_before_an_emoji, text_block_without_an_id, empty_message]
 cases:
   - name: with_an_id
     before: [[count the birds, a], [there are four, b], [thanks, c]]
@@ -128,7 +130,14 @@ cases:
     back: [[count the birds], ["[image omitted]"]]
   - name: another_long_message
     before: [[count the birds], [there are four]]
-    cut: true
+    long: " and"
+    from: 1
+    to: 2
+    gone: [[count the birds]]
+    back: [[count the birds], [there are four]]
+  - name: another_long_message_cut_before_an_emoji
+    before: [[count the birds], [there are four]]
+    long: "🐦"
     from: 1
     to: 2
     gone: [[count the birds]]
