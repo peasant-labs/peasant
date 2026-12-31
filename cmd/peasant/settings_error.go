@@ -3,35 +3,22 @@ package main
 import (
 	"fmt"
 	"os"
-	"strings"
 
+	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/spf13/cobra"
 )
 
-// unreadableSettingsError says that the settings file stopped a command, and
-// what to do about it. The cause stays reachable, so an exit code or a typed
-// refusal inside it is not lost.
-type unreadableSettingsError struct {
-	path string
-	err  error
-}
-
-// settingsError reports settings a command could not use. path is empty when no
-// file was read.
-func settingsError(path string, err error) error {
-	return &unreadableSettingsError{path: path, err: err}
-}
-
-func (e *unreadableSettingsError) Error() string {
-	text := "your settings can't be used: " + strings.TrimPrefix(e.err.Error(), "config: ")
-	if e.path == "" {
-		return text
+// settingsError reports settings a command could not use. outcome is one of
+// the config sentences, or empty where none is true. path is empty when no file was
+// read.
+func settingsError(outcome, path string, err error) error {
+	mistake := &config.Mistake{Outcome: outcome, Err: err}
+	if path != "" {
+		mistake.File = discovery.DisplayFolder(path)
 	}
-	return fmt.Sprintf("%s\nfix %s, then try again", strings.TrimRight(text, ". "), discovery.DisplayFolder(e.path))
+	return mistake
 }
-
-func (e *unreadableSettingsError) Unwrap() error { return e.err }
 
 // noSettingsNotice tells a person that a run uses the defaults because there is
 // no settings file. It names the path only when the person chose it, because

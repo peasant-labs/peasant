@@ -21,10 +21,12 @@ import (
 var brokenSettingsYAML []byte
 
 type brokenSettingsCommand struct {
-	Name     string   `yaml:"name"`
-	Args     []string `yaml:"args"`
-	AsHook   bool     `yaml:"asHook"`
-	WantExit int      `yaml:"wantExit"`
+	Name       string   `yaml:"name"`
+	Args       []string `yaml:"args"`
+	AsHook     bool     `yaml:"asHook"`
+	AlwaysRuns bool     `yaml:"alwaysRuns"`
+	WantExit   int      `yaml:"wantExit"`
+	Says       string   `yaml:"says"`
 }
 
 type brokenSettingsCase struct {
@@ -37,9 +39,10 @@ type brokenSettingsCase struct {
 
 const brokenSettingsSession = "dddddddd-dddd-4ddd-8ddd-000000000451"
 
-// TestRedactionStopsOnBrokenSettings runs every command that redacts, or that
-// says what redaction leaves, while config.yaml holds a mistake. Each one must
-// stop, write nothing, send nothing, and not print what the file holds.
+// TestRedactionStopsOnBrokenSettings runs every command that redacts, that says
+// what redaction leaves, or that installs a hook that publishes, while
+// config.yaml holds a mistake. Each one must stop, write nothing, send nothing,
+// and not print what the file holds. Reading a hook's state and removing it go on.
 func TestRedactionStopsOnBrokenSettings(t *testing.T) {
 	t.Parallel()
 	var fixture struct {
@@ -144,21 +147,24 @@ func (w brokenSettingsWorld) check(t *testing.T, tc brokenSettingsCase, c broken
 	outDir := filepath.Join(t.TempDir(), "out")
 	args := []string{"--data-dir", w.dir, "--config-dir", w.dir, "--state-dir", w.dir}
 	for _, arg := range c.Args {
-		args = append(args, strings.NewReplacer("{session}", brokenSettingsSession, "{out}", outDir).Replace(arg))
+		args = append(args, strings.NewReplacer("{session}", brokenSettingsSession, "{out}", outDir, "{repo}", w.repo).Replace(arg))
 	}
 	if c.AsHook {
 		args = githooks.RepositoryArgv(w.repo, w.binding())[1:]
 	}
 	root := newTestRoot()
-	root.AddCommand(BuildRedactCommand(), BuildSessionsCommand(), BuildExportCommand(), BuildPushCommand(), BuildVillageCommand())
+	root.AddCommand(BuildRedactCommand(), BuildSessionsCommand(), BuildExportCommand(), BuildPushCommand(), BuildHarvestCommand(), BuildVillageCommand())
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
 	root.SetArgs(args)
-	before := directoryDigest(t, w.dir)
+	before, hooksBefore := directoryDigest(t, w.dir), directoryDigest(t, w.repo)
 	err := root.Execute()
 	output := stdout.String() + stderr.String()
-	if len(tc.Want) == 0 {
+	if strings.Contains(output+fmt.Sprint(err), ownWords) && len(tc.Want) > 0 {
+		t.Errorf("the output holds the words the person wants hidden:\n%s\n%v", output, err)
+	}
+	if len(tc.Want) == 0 || c.AlwaysRuns {
 		if err != nil {
 			t.Fatalf("the command did not run: %v\n%s", err, output)
 		}
@@ -175,17 +181,20 @@ func (w brokenSettingsWorld) check(t *testing.T, tc brokenSettingsCase, c broken
 			t.Errorf("the error does not say %q:\n%v", want, err)
 		}
 	}
+	if !strings.HasPrefix(err.Error(), c.Says+" There's a mistake") {
+		t.Errorf("the error does not start with %q:\n%v", c.Says, err)
+	}
 	if !strings.Contains(stderr.String(), err.Error()) {
 		t.Errorf("the person is not told:\n%s", output)
 	}
 	if stdout.Len() != 0 {
 		t.Errorf("a stopped command wrote a result:\n%s", stdout.String())
 	}
-	if strings.Contains(output+err.Error(), ownWords) {
-		t.Errorf("the output holds the words the person wants hidden:\n%s\n%v", output, err)
-	}
 	if after := directoryDigest(t, w.dir); fmt.Sprint(before) != fmt.Sprint(after) {
 		t.Errorf("a stopped command changed files:\nbefore %v\nafter  %v", before, after)
+	}
+	if after := directoryDigest(t, w.repo); fmt.Sprint(hooksBefore) != fmt.Sprint(after) {
+		t.Errorf("a stopped command changed the repository:\nbefore %v\nafter  %v", hooksBefore, after)
 	}
 	if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
 		t.Errorf("a stopped command created %s", outDir)

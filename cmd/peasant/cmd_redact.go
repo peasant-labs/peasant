@@ -440,7 +440,7 @@ func buildRedactor(cmd *cobra.Command, level string, refusal redactionRefusalTex
 		// mistake or cannot be read. Its custom patterns are unknown, and going on
 		// without them would leave the person's own words in.
 		cmd.SilenceUsage = true
-		return builtRedactor{}, settingsError(cfgPath, err)
+		return builtRedactor{}, settingsError(refusal.Nothing, cfgPath, err)
 	}
 
 	// Resolve redaction level: --level flag overrides config.
@@ -481,6 +481,9 @@ type redactionRefusalText struct {
 	Operation string
 	Step      string
 	Impact    string
+	// Nothing says that a mistake in the settings file stopped the command
+	// before it did anything.
+	Nothing string
 }
 
 // redactOperationRefusal is the refusal text of `peasant redact`.
@@ -488,6 +491,7 @@ var redactOperationRefusal = redactionRefusalText{
 	Operation: "peasant redact",
 	Step:      "before any stored transcript was read or rewritten",
 	Impact:    "No transcript was changed.",
+	Nothing:   config.NothingRedacted,
 }
 
 // redactionLevelRefusal is what `peasant redact` does with a level before it

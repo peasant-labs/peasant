@@ -18,6 +18,7 @@ type settingsMessageCase struct {
 	Name string `yaml:"name"`
 	// Path is under the test's home folder. Empty means no file was read.
 	Path    string `yaml:"path"`
+	Outcome string `yaml:"outcome"`
 	Err     string `yaml:"err"`
 	Exists  bool   `yaml:"exists"`
 	Flag    string `yaml:"flag"`
@@ -43,7 +44,7 @@ func TestSettingsMessages(t *testing.T) {
 			}
 			if tc.Err != "" {
 				cause := errors.New(tc.Err)
-				err := settingsError(path, cause)
+				err := settingsError(tc.Outcome, path, cause)
 				if err.Error() != tc.WantErr || !errors.Is(err, cause) {
 					t.Fatalf("settings error\n got: %q\nwant: %q", err.Error(), tc.WantErr)
 				}

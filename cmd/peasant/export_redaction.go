@@ -29,7 +29,8 @@ func registerUnredacted(cmd *cobra.Command) {
 var exportRefusal = redactionRefusalText{
 	Operation: "peasant export",
 	Step:      "before any session was read",
-	Impact:    "Nothing was exported.",
+	Impact:    config.NothingExported,
+	Nothing:   config.NothingExported,
 }
 
 // exportRedaction is what one export run hides.

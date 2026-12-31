@@ -7,11 +7,12 @@ requiredNames:
 cases:
   - name: a-value-this-version-refuses
     path: config.yaml
+    outcome: Nothing was published.
     err: 'config: unknown redaction level "loud"'
-    want_err: "your settings can't be used: unknown redaction level \"loud\"\nfix ~/config.yaml, then try again"
+    want_err: "Nothing was published. There's a mistake in your settings file:\nunknown redaction level \"loud\"\n\nFix it in ~/config.yaml, then try again."
   - name: no-file-was-read
     err: broken
-    want_err: "your settings can't be used: broken"
+    want_err: "There's a mistake in your settings file:\nbroken"
   - name: not-set-up
     path: config.yaml
     notice: "peasant isn't set up yet, so it uses the defaults. run `peasant kickstart`."

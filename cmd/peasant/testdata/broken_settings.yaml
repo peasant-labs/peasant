@@ -3,9 +3,11 @@
 #
 # ownWords is what the person wants hidden. It is in the session and, in most
 # cases, in config.yaml, so no command may print it.
-# commands: placeholders are {session} and {out}, an output folder that does not
-#   exist. asHook runs the exact command the installed pre-push hook runs.
-#   wantExit is the exit status of a run the settings stopped. redact is last,
+# commands: placeholders are {session}, {repo} and {out}, an output folder that
+#   does not exist. alwaysRuns marks a command that needs no redaction, so the
+#   mistake does not stop it. asHook runs the exact command the installed
+#   pre-push hook runs. wantExit is the exit status of a run the settings
+#   stopped, and says the sentence its error starts with. redact is last,
 #   because it rewrites the session the others read.
 # cases: document is config.yaml. folder puts a folder in its place, which is a
 #   file that cannot be read on every system. absent leaves it out. want is what
@@ -22,16 +24,26 @@ requiredCommands:
   - push-dry-run
   - push
   - push-from-the-git-hook
+  - harvest
+  - auto
+  - hooks-install
+  - hooks-status
+  - hooks-uninstall
 commands:
-  - { name: redact-dry-run, args: [redact, --session, "{session}", --dry-run], wantExit: 1 }
-  - { name: review, args: [sessions, review, --session, "{session}"], wantExit: 1 }
-  - { name: review-json, args: [sessions, review, --session, "{session}", --json], wantExit: 1 }
-  - { name: export-files, args: [export, sessions, --session, "{session}", --output-dir, "{out}"], wantExit: 1 }
-  - { name: export-stdout, args: [export, sessions, --session, "{session}", --stdout], wantExit: 1 }
-  - { name: push-dry-run, args: [push, --dry-run], wantExit: 3 }
-  - { name: push-from-the-git-hook, asHook: true, wantExit: 3 }
-  - { name: push, args: [push, --non-interactive], wantExit: 3 }
-  - { name: redact, args: [redact, --session, "{session}"], wantExit: 1 }
+  - { name: redact-dry-run, args: [redact, --session, "{session}", --dry-run], wantExit: 1, says: Nothing was redacted. }
+  - { name: review, args: [sessions, review, --session, "{session}"], wantExit: 1, says: Nothing was reviewed. }
+  - { name: review-json, args: [sessions, review, --session, "{session}", --json], wantExit: 1, says: Nothing was reviewed. }
+  - { name: export-files, args: [export, sessions, --session, "{session}", --output-dir, "{out}"], wantExit: 1, says: Nothing was exported. }
+  - { name: export-stdout, args: [export, sessions, --session, "{session}", --stdout], wantExit: 1, says: Nothing was exported. }
+  - { name: push-dry-run, args: [push, --dry-run], wantExit: 3, says: Nothing was published. }
+  - { name: push-from-the-git-hook, asHook: true, wantExit: 3, says: Nothing was published. }
+  - { name: push, args: [push, --non-interactive], wantExit: 3, says: Nothing was published. }
+  - { name: harvest, args: [harvest, --dry-run], wantExit: 1, says: Nothing was harvested. }
+  - { name: auto, args: [village, auto, --dir, "{repo}"], wantExit: 1, says: Automatic publishing was not turned on. }
+  - { name: hooks-install, args: [village, hooks, install, --event, post-commit, --dir, "{repo}"], wantExit: 1, says: Automatic publishing was not turned on. }
+  - { name: hooks-status, args: [village, hooks, status, --dir, "{repo}"], alwaysRuns: true }
+  - { name: hooks-uninstall, args: [village, hooks, uninstall, --event, post-commit, --dir, "{repo}"], alwaysRuns: true }
+  - { name: redact, args: [redact, --session, "{session}"], wantExit: 1, says: Nothing was redacted. }
 requiredNames:
   - invalid-pattern
   - unknown-category
@@ -49,8 +61,8 @@ cases:
           - {id: ticket, category: project, pattern: "ticket-[0-9]+", replacement: <TICKET>}
           - {id: bluefinch, category: project, pattern: "(bluefinch", replacement: <CODE_NAME>}
     want:
-      - "your settings can't be used: redaction.custom_patterns: pattern 2 is not a valid regular expression: missing closing )"
-      - "\nfix {config}, then try again"
+      - "There's a mistake in your settings file:\nredaction.custom_patterns: pattern 2 is not a valid regular expression: missing closing )"
+      - "\n\nFix it in {config}, then try again."
   - name: unknown-category
     document: |
       version: 1
@@ -58,8 +70,8 @@ cases:
         custom_patterns:
           - {id: code-name, category: bluefinch, pattern: "bluefinch", replacement: <CODE_NAME>}
     want:
-      - "your settings can't be used: redaction.custom_patterns: pattern 1 has an unknown category (use secrets, pii, paths or project)"
-      - "\nfix {config}, then try again"
+      - "There's a mistake in your settings file:\nredaction.custom_patterns: pattern 1 has an unknown category (use secrets, pii, paths or project)"
+      - "\n\nFix it in {config}, then try again."
   - name: duplicate-id
     document: |
       version: 1
@@ -68,8 +80,8 @@ cases:
           - {id: bluefinch, category: project, pattern: "bluefinch", replacement: <CODE_NAME>}
           - {id: bluefinch, category: project, pattern: "blue-finch", replacement: <CODE_NAME>}
     want:
-      - "your settings can't be used: redaction.custom_patterns: patterns 1 and 2 have the same id"
-      - "\nfix {config}, then try again"
+      - "There's a mistake in your settings file:\nredaction.custom_patterns: patterns 1 and 2 have the same id"
+      - "\n\nFix it in {config}, then try again."
   - name: not-yaml
     document: |
       version: 1
@@ -77,20 +89,20 @@ cases:
         custom_patterns:
           - {id: code-name, category: project, pattern: *bluefinch, replacement: <CODE_NAME>}
     want:
-      - "your settings can't be used: the file is not valid YAML"
-      - "\nfix {config}, then try again"
+      - "There's a mistake in your settings file:\nthe file is not valid YAML"
+      - "\n\nFix it in {config}, then try again."
   - name: wrong-kind-of-value
     document: |
       version: 1
       redaction:
         custom_patterns: bluefinch
     want:
-      - "your settings can't be used: a setting has the wrong kind of value on line 3"
-      - "\nfix {config}, then try again"
+      - "There's a mistake in your settings file:\na setting has the wrong kind of value on line 3"
+      - "\n\nFix it in {config}, then try again."
   - name: unreadable-file
     folder: true
     want:
-      - "your settings can't be used: "
-      - "\nfix {config}, then try again"
+      - "There's a mistake in your settings file:\n"
+      - "\n\nFix it in {config}, then try again."
   - name: no-settings-file
     absent: true
