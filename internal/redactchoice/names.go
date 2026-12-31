@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
 	"slices"
 	"strings"
 
@@ -39,7 +38,7 @@ func (k Key) digest(parts ...string) (digest findings.Digest) {
 // long text reads the text once for each different length up to this one.
 const startLength = 16
 
-// Mark names one way a text is written.
+// Mark names one way a text reads.
 type Mark struct {
 	Length int
 	// Start names the first bytes, which is quick to look for. Digest decides.
@@ -83,14 +82,31 @@ type Text struct {
 	Whole bool
 }
 
+// Forgotten stands for a redaction of which nothing is known any more but that
+// there was one. No text matches it.
+func Forgotten(name findings.Digest) Text { return Text{Name: name, Forms: []Mark{{}}} }
+
+// IsForgotten reports whether the text is one that Forgotten made.
+func (t Text) IsForgotten() bool { return len(t.Forms) == 1 && t.Forms[0].Length == 0 }
+
+// guessable is the length in bytes below which every text of that length, or
+// every likely one, can be tried against a digest in a short time.
+const guessable = 20
+
+// IsGuessable reports whether someone who has the names and their key could find
+// the text by trying. A longer text can still be confirmed by someone who
+// already suspects exactly that text.
+func (t Text) IsGuessable() bool {
+	return slices.ContainsFunc(t.Forms, func(mark Mark) bool { return mark.Length < guessable })
+}
+
 // shortWhole is the length up to which a Whole text only counts on its own.
 const shortWhole = 3
 
 // Text names a text.
 func (k Key) Text(text string, whole bool) Text {
-	plain := Plain(text)
 	named := Text{Name: k.Name(text), Whole: whole}
-	for _, form := range slices.Compact(slices.Sorted(slices.Values(slices.Concat(WrittenForms(plain), WrittenForms(text))))) {
+	for _, form := range Forms(text) {
 		named.Forms = append(named.Forms, k.mark(form))
 	}
 	return named
@@ -99,29 +115,21 @@ func (k Key) Text(text string, whole bool) Text {
 // Name names a text, however it is written.
 func (k Key) Name(text string) findings.Digest { return k.digest("name", Plain(text)) }
 
-// Plain returns what a text says when it was taken out of a JSON string, or out
-// of a JSON document that is itself a string.
-func Plain(text string) string {
-	for range 2 {
-		var plain string
-		if json.Unmarshal([]byte(`"`+text+`"`), &plain) != nil {
-			break
-		}
-		text = plain
-	}
-	return text
-}
-
 // counts reports whether a place where the text was found is one.
 func (t Text) counts(text string, at span) bool {
 	return !t.Whole || at.end-at.start > shortWhole || at.start == 0 && at.end == len(text)
 }
 
-// inMark reports whether a place is in the mark that stands for something
+// inMark reports whether a place is in a mark that stands for something
 // redacted, which is not a text of the session.
 func inMark(text string, at span) bool {
-	from := max(0, at.end-len(TextPlaceholder))
-	return from <= at.start && strings.Contains(text[from:min(len(text), at.start+len(TextPlaceholder))], TextPlaceholder)
+	for _, mark := range []string{TextPlaceholder, ImagePlaceholder} {
+		from := max(0, at.end-len(mark))
+		if from <= at.start && strings.Contains(text[from:min(len(text), at.start+len(mark))], mark) {
+			return true
+		}
+	}
+	return false
 }
 
 // finder looks for texts of which it only has the names.
@@ -137,6 +145,8 @@ type found struct {
 	text int
 	mark Mark
 	at   span
+	// said is what was found, as it reads.
+	said string
 }
 
 func newFinder(key Key, texts []Text) *finder {
@@ -155,9 +165,19 @@ func newFinder(key Key, texts []Text) *finder {
 
 // find returns every place of the texts in text, also one inside another.
 func (f *finder) find(text string) (places []found) {
-	if f == nil {
+	if f == nil || len(f.starts) == 0 {
 		return nil
 	}
+	views := viewsOf(text)
+	for _, view := range views {
+		places = f.findIn(text, view, places)
+	}
+	places = slices.DeleteFunc(places, func(place found) bool { return cuts(views, place.at) })
+	return places
+}
+
+func (f *finder) findIn(recorded string, view view, places []found) []found {
+	text := view.text
 	for length, starts := range f.starts {
 		if length == 0 || len(text) < length {
 			continue
@@ -173,9 +193,12 @@ func (f *finder) find(text string) (places []found) {
 				rolling.pull(text[start-1])
 			}
 			for _, candidate := range starts[rolling.sum()] {
-				at := span{start, start + candidate.mark.Length}
-				if at.end <= len(text) && f.key.digest(text[at.start:at.end]) == candidate.mark.Digest && f.texts[candidate.text].counts(text, at) && !inMark(text, at) {
-					places = append(places, found{text: candidate.text, mark: candidate.mark, at: at})
+				end := start + candidate.mark.Length
+				if end > len(text) || f.key.digest(text[start:end]) != candidate.mark.Digest {
+					continue
+				}
+				if at := view.at(start, end); f.texts[candidate.text].counts(recorded, at) && !inMark(recorded, at) {
+					places = append(places, found{text: candidate.text, mark: candidate.mark, at: at, said: text[start:end]})
 				}
 			}
 		}
@@ -189,6 +212,10 @@ func (f *finder) find(text string) (places []found) {
 // changed message could pass for an identical one that stands elsewhere.
 type Anchor [8]byte
 
+// IsGuessable reports whether so little is around the place that someone who has
+// the anchor and the key could find it by trying.
+func (a Anchor) IsGuessable() bool { return a[0]&1 == 1 }
+
 // aroundAnchor is how much on each side of a text belongs to its place.
 const aroundAnchor = 32
 
@@ -201,8 +228,13 @@ func (k Key) Anchors(texts []Text, session []string) [][]Anchor {
 		for _, place := range finder.find(text) {
 			before := previous + "\x00" + text[max(0, place.at.start-aroundAnchor):place.at.start]
 			after := text[place.at.end:min(len(text), place.at.end+aroundAnchor)]
-			digest := k.digest("place", before[max(0, len(before)-aroundAnchor):], after)
-			anchors[place.text] = append(anchors[place.text], Anchor(digest[:8]))
+			before = before[max(0, len(before)-aroundAnchor):]
+			digest := k.digest("place", before, after)
+			anchor := Anchor(digest[:8])
+			if anchor[0] &^= 1; len(before)+len(after) < guessable {
+				anchor[0] |= 1
+			}
+			anchors[place.text] = append(anchors[place.text], anchor)
 		}
 		previous = text[max(0, len(text)-aroundAnchor):]
 	}
@@ -224,48 +256,13 @@ func AllThere(seen, now []Anchor) bool {
 }
 
 // First returns the first place of a text in the strings of a session, as it
-// reads outside a JSON string, or "".
+// reads there, or "".
 func (k Key) First(text Text, session []string) string {
 	finder := newFinder(k, []Text{text})
 	for _, one := range session {
 		if places := finder.find(one); len(places) > 0 {
-			first := one[places[0].at.start:places[0].at.end]
-			if json.Valid([]byte(one)) {
-				first = Plain(first)
-			}
-			return first
+			return places[0].said
 		}
 	}
 	return ""
-}
-
-// WrittenForms returns text and how it is written inside a JSON string, and
-// inside a JSON document that is itself a string. A tool's input and output are
-// often such documents.
-func WrittenForms(text string) []string {
-	forms := []string{text}
-	for range 2 {
-		last := forms[len(forms)-1]
-		for _, escapeHTML := range []bool{false, true} {
-			forms = append(forms, jsonForm(last, escapeHTML))
-		}
-	}
-	slices.Sort(forms)
-	return slices.Compact(forms)
-}
-
-// Holds reports whether text holds part, as it is or as it is written inside a
-// JSON string.
-func Holds(text, part string) bool {
-	return part != "" && slices.ContainsFunc(WrittenForms(part), func(form string) bool { return strings.Contains(text, form) })
-}
-
-func jsonForm(text string, escapeHTML bool) string {
-	var out strings.Builder
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(escapeHTML)
-	if encoder.Encode(text) != nil {
-		return text
-	}
-	return strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(out.String(), `"`), "\n"), `"`)
 }

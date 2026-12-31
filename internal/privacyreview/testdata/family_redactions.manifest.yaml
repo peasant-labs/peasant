@@ -5,7 +5,7 @@ requiredNames:
   - a_text_the_person_names
   - a_redaction_that_ends
   - left_in_counts_for_one_session
-  - a_text_is_not_left_in_where_another_session_redacts_it
+  - leaving_it_in_ends_a_redaction_in_every_session
   - a_whole_message
   - a_missing_redaction_holds_its_session_only
   - a_redaction_outlives_the_session_it_was_made_in

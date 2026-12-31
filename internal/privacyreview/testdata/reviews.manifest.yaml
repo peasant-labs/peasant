@@ -30,7 +30,7 @@ requiredNames:
   - a_printed_file_is_redacted
   - redacting_images_brings_a_session_under_the_limit
   - a_redacted_message_that_changes_is_missing
-  - a_missing_redaction_cannot_be_left_in
+  - a_missing_redaction_ends_when_it_is_left_in
   - a_redaction_stays_after_the_person_looked
   - a_removed_message_that_returns_is_redacted
   - a_message_inserted_before_a_redacted_one
@@ -52,3 +52,21 @@ requiredNames:
   - a_redacted_password_that_the_rules_changed_comes_again
   - a_password_that_only_the_transcript_shows
   - a_password_that_only_the_transcript_shows_is_redacted
+  - a_redaction_ends_without_its_text
+  - a_short_redaction_is_asked_again_after_a_prune
+  - a_short_redaction_is_made_again_after_a_prune
+  - a_word_of_the_contract_is_redacted
+  - a_letter_that_is_redacted_is_left_in_after_all
+  - a_text_written_with_escapes
+  - a_text_for_every_transcript_written_with_escapes
+  - a_value_redacted_by_its_name_stands_in_another_message
+  - a_value_redacted_by_its_name_is_redacted_everywhere
+  - a_password_in_a_redacted_message_stands_in_another_one
+  - a_redaction_ends_in_every_session
+  - a_change_in_a_subagent_session_waits
+  - a_change_in_a_subagent_session_that_was_not_reviewed_waits
+  - a_code_beside_a_redaction_is_not_kept_after_a_prune
+  - a_missing_redaction_that_stands_elsewhere_stays
+  - a_short_text_for_every_transcript_and_what_a_program_recorded
+  - a_text_beside_a_redacted_message_is_no_question
+  - a_rule_that_matches_into_an_escape

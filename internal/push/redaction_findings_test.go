@@ -16,6 +16,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
@@ -156,7 +157,12 @@ func throughStorage(t *testing.T, records []findings.Record) (map[findings.Diges
 // stored documents.
 func requireParity(t *testing.T, recorder *push.FindingsRecorder, redactor redact.Redactor, entries []schema.SessionEntry) (push.RedactedEntries, []byte) {
 	t.Helper()
-	want, err := push.RedactEntries(redactor, slices.Clone(entries))
+	// This is what a publication redacts through.
+	publication, err := redactchoice.NewRedactor(redactor, redactchoice.Set{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := push.RedactEntries(publication, slices.Clone(entries))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,9 +439,10 @@ func TestFindingsNameEveryStringOfAnEntry(t *testing.T) {
 			}
 		case reflect.String:
 			strings++
-			value.SetString("zebra")
+			// A rule of Peasant's own redacts it in every string.
+			value.SetString("zebra@example.test")
 			if name == "entry.Extra" {
-				value.SetString(`{"a":"zebra"}`)
+				value.SetString(`{"a":"zebra@example.test"}`)
 			}
 		case reflect.Bool, reflect.Int, reflect.Int64:
 		default:

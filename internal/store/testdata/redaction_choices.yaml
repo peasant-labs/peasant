@@ -49,4 +49,5 @@ cases:
   - name: choices_outlive_a_pruned_session
     asserts: >-
       Pruning a session removes its suggestions and its review. The choices stay
-      and count again when the session is read again.
+      and count again when the session is read again. Of a text that can be
+      guessed only stays that it was redacted, and the session waits.

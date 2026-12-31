@@ -2,10 +2,14 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
+	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/sessionreview"
@@ -200,6 +204,39 @@ func (s *Store) MissingRedactions(ctx context.Context, id ingest.SessionID, choi
 	return s.missingOnConn(ctx, conn, id, choices, entries)
 }
 
+// StandingRedactions says of each choice whether its text or image is in one of
+// the sessions of the transcript of id, as they are stored now.
+func (s *Store) StandingRedactions(ctx context.Context, id ingest.SessionID, choices []RedactionChoice) ([]bool, error) {
+	sessions, err := s.TranscriptSessions(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: take connection to look for what is redacted in session %s: %w", id, err)
+	}
+	defer s.pool.Put(conn)
+	standing := make([]bool, len(choices))
+	for _, session := range sessions {
+		input, err := s.committedInput(ctx, conn, session)
+		if err != nil {
+			return nil, err
+		}
+		there := slices.Clone(choices)
+		NoteSeen(s.RedactionKey(), there, input.Entries)
+		for i := range there {
+			standing[i] = standing[i] || len(there[i].Seen) > 0
+		}
+	}
+	return standing, nil
+}
+
+func (s *Store) committedInput(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID) (input ingest.PublicationInputBundle, err error) {
+	end := sqlitex.Save(conn)
+	defer end(&err)
+	return s.committedPublicationInputOnConn(ctx, conn, id, ingest.SessionReadSelection{LastGood: true})
+}
+
 // missingOnConn compares a copy with the places that were noted. The copy can be
 // older than the note, and then it does not have the later messages. So a place
 // is only missing when the session as it is now does not have it either.
@@ -254,8 +291,48 @@ func (s *Store) NoteRedactionPlaces(ctx context.Context, id ingest.SessionID) er
 	return s.writeSeenOnConn(conn, id, redacted)
 }
 
+// TranscriptSessions returns the sessions of the transcript a session belongs
+// to: the one it started from and every subagent session, itself included.
+func (s *Store) TranscriptSessions(ctx context.Context, id ingest.SessionID) (sessions []ingest.SessionID, err error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: take connection to read which sessions belong to session %s: %w", id, err)
+	}
+	defer s.pool.Put(conn)
+	parents, err := sessionParentsOnConn(conn)
+	if err != nil {
+		return nil, fmt.Errorf("store: %w", err)
+	}
+	for _, one := range slices.Sorted(maps.Keys(parents)) {
+		if topSession(parents, one) == topSession(parents, string(id)) {
+			sessions = append(sessions, ingest.SessionID(one))
+		}
+	}
+	return sessions, nil
+}
+
+func sessionParentsOnConn(conn *sqlite.Conn) (map[string]string, error) {
+	parents := map[string]string{}
+	if err := sqlitex.Execute(conn, `SELECT s.session_id, `+LogicalParentSQL("s")+` FROM sessions s`, &sqlitex.ExecOptions{
+		ResultFunc: func(stmt *sqlite.Stmt) error { parents[stmt.ColumnText(0)] = stmt.ColumnText(1); return nil },
+	}); err != nil {
+		return nil, fmt.Errorf("read which sessions belong together: %w", err)
+	}
+	return parents, nil
+}
+
+// topSession returns the session a transcript starts with.
+func topSession(parents map[string]string, id string) string {
+	for seen := map[string]bool{}; parents[id] != "" && !seen[id]; id = parents[id] {
+		seen[id] = true
+	}
+	return id
+}
+
 // redactedNowOnConn returns the choices to redact of a session with the places
-// where they are now, or none when one of the earlier places is gone.
+// where they are now, or none when one of the earlier places is gone. What was
+// redacted in another session of the transcript is among them when this session
+// holds it too.
 func (s *Store) redactedNowOnConn(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID) (redacted []RedactionChoice, err error) {
 	end := sqlitex.Save(conn)
 	defer end(&err)
@@ -268,6 +345,13 @@ func (s *Store) redactedNowOnConn(ctx context.Context, conn *sqlite.Conn, id ing
 			redacted = append(redacted, choice)
 		}
 	}
+	own := len(redacted)
+	for _, choice := range choices.Elsewhere {
+		if !slices.ContainsFunc(redacted, func(known RedactionChoice) bool { return known.Kind == choice.Kind && known.SameThing(choice) }) {
+			choice.Seen = nil
+			redacted = append(redacted, choice)
+		}
+	}
 	if len(redacted) == 0 {
 		return nil, nil
 	}
@@ -276,7 +360,13 @@ func (s *Store) redactedNowOnConn(ctx context.Context, conn *sqlite.Conn, id ing
 		return nil, err
 	}
 	NoteSeen(s.RedactionKey(), redacted, input.Entries)
-	return redacted, nil
+	kept := redacted[:own]
+	for _, choice := range redacted[own:] {
+		if len(choice.Seen) > 0 {
+			kept = append(kept, choice)
+		}
+	}
+	return kept, nil
 }
 
 func (s *Store) writeSeenOnConn(conn *sqlite.Conn, id ingest.SessionID, redacted []RedactionChoice) (txnErr error) {
@@ -286,10 +376,8 @@ func (s *Store) writeSeenOnConn(conn *sqlite.Conn, id ingest.SessionID, redacted
 	}
 	defer endFn(&txnErr)
 	for _, choice := range redacted {
-		if err := sqlitex.Execute(conn, `UPDATE session_redaction_choices SET seen = ?4 WHERE session_id = ?1 AND kind = ?2 AND name = ?3 AND decision = 'redact'`, &sqlitex.ExecOptions{
-			Args: []any{string(id), string(choice.Kind), choice.name(), encodeAnchors(choice.Seen)},
-		}); err != nil {
-			return fmt.Errorf("store: note what is redacted in session %s: %w; nothing was written", id, err)
+		if err := putRedactionOnConn(conn, id, choice, choice.ChosenAtMs); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -299,6 +387,11 @@ func (s *Store) writeSeenOnConn(conn *sqlite.Conn, id ingest.SessionID, redacted
 // which a session goes. What is redacted in one of its sessions counts in all,
 // and without the pruned one it is not known any more that they belong
 // together. So each of them gets the redactions as its own.
+//
+// The text of a pruned session is gone, and a digest must not give it back to
+// someone who tries every short text. So a session that goes keeps no digest of
+// a text that can be guessed, and none is given to another session. They keep
+// that there was a redaction, and wait for the person when they are read again.
 func keepRedactionsOfPrunedOnConn(conn *sqlite.Conn, pruned []string) error {
 	redacted := map[string]bool{}
 	if err := sqlitex.Execute(conn, `SELECT DISTINCT session_id FROM session_redaction_choices WHERE decision = 'redact' AND length(name) > 0`, &sqlitex.ExecOptions{
@@ -306,43 +399,106 @@ func keepRedactionsOfPrunedOnConn(conn *sqlite.Conn, pruned []string) error {
 	}); err != nil {
 		return fmt.Errorf("read what is redacted in the sessions: %w", err)
 	}
-	if len(redacted) == 0 {
-		return nil
-	}
 	parents := map[string]string{}
-	if err := sqlitex.Execute(conn, `SELECT s.session_id, `+LogicalParentSQL("s")+` FROM sessions s`, &sqlitex.ExecOptions{
-		ResultFunc: func(stmt *sqlite.Stmt) error { parents[stmt.ColumnText(0)] = stmt.ColumnText(1); return nil },
-	}); err != nil {
-		return fmt.Errorf("read which sessions belong together: %w", err)
-	}
-	top := func(id string) string {
-		for seen := map[string]bool{}; parents[id] != "" && !seen[id]; id = parents[id] {
-			seen[id] = true
+	if len(redacted) > 0 {
+		var err error
+		if parents, err = sessionParentsOnConn(conn); err != nil {
+			return err
 		}
-		return id
 	}
 	transcripts := map[string]bool{}
 	for _, id := range pruned {
-		transcripts[top(id)] = true
+		transcripts[topSession(parents, id)] = true
 	}
+	own := map[string][]RedactionChoice{}
 	for from := range redacted {
-		transcript := top(from)
-		if !transcripts[transcript] {
-			continue
+		if transcripts[topSession(parents, from)] {
+			choices, err := redactionChoicesOnConn(conn, ingest.SessionID(from))
+			if err != nil {
+				return err
+			}
+			own[from] = choices.Own
 		}
+	}
+	for _, from := range slices.Sorted(maps.Keys(own)) {
 		for id := range parents {
-			if id == from || top(id) != transcript {
+			if id == from || topSession(parents, id) != topSession(parents, from) {
 				continue
 			}
-			// It was never seen in this session, so nothing can be missing.
-			if err := sqlitex.Execute(conn, `INSERT OR IGNORE INTO session_redaction_choices(session_id, kind, name, rule, decision, forms, seen, chosen_at_ms)
-SELECT ?2, c.kind, c.name, '', 'redact', c.forms, x'', c.chosen_at_ms FROM session_redaction_choices c WHERE c.session_id = ?1 AND c.decision = 'redact' AND c.kind IN ('text','message','image')
-   AND NOT EXISTS (SELECT 1 FROM session_redaction_choices o WHERE o.session_id = ?2 AND o.kind = c.kind AND o.name = c.name AND o.decision = 'redact')`, &sqlitex.ExecOptions{Args: []any{from, id}}); err != nil {
-				return fmt.Errorf("keep what is redacted in session %s for session %s: %w", from, id, err)
+			for _, choice := range own[from] {
+				if choice.Decision != DecisionRedact || len(choice.name()) == 0 ||
+					slices.ContainsFunc(own[id], func(known RedactionChoice) bool { return known.Kind == choice.Kind && known.SameThing(choice) }) {
+					continue
+				}
+				// It was never seen in this session, so nothing can be missing.
+				choice.Seen = nil
+				if err := keepRedactionOnConn(conn, id, choice); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for _, id := range pruned {
+		choices, err := redactionChoicesOnConn(conn, ingest.SessionID(id))
+		if err != nil {
+			return err
+		}
+		for _, choice := range choices.Own {
+			if choice.Text.IsForgotten() {
+				continue
+			}
+			if !choice.Text.IsGuessable() {
+				if err := forgetPlacesOnConn(conn, id, choice); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := writeChoiceOnConn(conn, ingest.SessionID(id), `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND kind = ?2 AND name = ?3 AND rule = ?4`, string(choice.Kind), choice.name(), choice.Rule); err != nil {
+				return err
+			}
+			if choice.Decision == DecisionRedact {
+				if err := keepRedactionOnConn(conn, id, choice); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	return nil
+}
+
+// forgetPlacesOnConn replaces the places of a redaction of which so little is
+// around that it could be guessed. The session then waits for the person.
+func forgetPlacesOnConn(conn *sqlite.Conn, id string, choice RedactionChoice) error {
+	if choice.Decision != DecisionRedact || !slices.ContainsFunc(choice.Seen, redactchoice.Anchor.IsGuessable) {
+		return nil
+	}
+	choice.Seen = slices.Clone(choice.Seen)
+	for i := range choice.Seen {
+		if choice.Seen[i].IsGuessable() {
+			if _, err := rand.Read(choice.Seen[i][:]); err != nil {
+				return err
+			}
+			choice.Seen[i][0] &^= 1
+		}
+	}
+	return putRedactionOnConn(conn, ingest.SessionID(id), choice, choice.ChosenAtMs)
+}
+
+// keepRedactionOnConn gives a session a redaction as its own. Of a text that can
+// be guessed, only that there was one is kept.
+func keepRedactionOnConn(conn *sqlite.Conn, id string, choice RedactionChoice) error {
+	if choice.Text.IsGuessable() {
+		var random [sha256.Size + len(redactchoice.Anchor{})]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			return err
+		}
+		// A place nothing is at makes the session wait for the person.
+		choice = RedactionChoice{
+			Kind: ChoiceText, Decision: DecisionRedact, ChosenAtMs: choice.ChosenAtMs,
+			Text: redactchoice.Forgotten(findings.Digest(random[:sha256.Size])), Seen: []redactchoice.Anchor{redactchoice.Anchor(random[sha256.Size:])},
+		}
+	}
+	return putRedactionOnConn(conn, ingest.SessionID(id), choice, choice.ChosenAtMs)
 }
 
 // EntryField is a string of an entry that a finding can be in.
