@@ -16,6 +16,10 @@ const (
 	EnvOpenCodeSessionID   EnvVar = "OPENCODE_SESSION_ID"
 	EnvPiSessionID         EnvVar = "PI_SESSION_ID"
 	EnvGoPrivate           EnvVar = "GOPRIVATE"
+	// EnvSystemdServiceResult is set by systemd, and only for the ExecStop= and
+	// ExecStopPost= commands of a service (systemd.exec(5)). peasant only reads
+	// it.
+	EnvSystemdServiceResult EnvVar = "SERVICE_RESULT"
 
 	// EnvPeasantBin names the seam that supplies a prebuilt peasant binary
 	// (plus optional arguments) in place of building one. Shared by the e2e

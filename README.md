@@ -211,22 +211,10 @@ the selected projects, branches, and sessions. The `--session` flag overrides th
 ### Scheduled harvest (`peasant service`)
 
 On Linux with systemd, `peasant service install` writes a user timer. Each run is
-`peasant harvest` followed by `peasant redact --all`, the same commands you would run by hand.
+`peasant harvest`, the same command you would run by hand.
 
 - Harvest imports new and changed sessions with your kickstart selection.
-- Redact then redacts the transcript copies at your configured redaction level. These are in
-  `peasant-sync`, or in `output.basePath` when your config sets one. Redact skips sessions
-  that are already current. It runs even when harvest fails, for example because one session
-  could not be read.
-- The run is reported as failed when harvest fails, when redact fails, or both. When both
-  fail, `systemctl --user status` shows only harvest's failure (systemd keeps the first one);
-  redact's error and exit status are only in `journalctl --user -u peasant-harvest`.
-- The unit sets `TimeoutStopSec=30min`, which caps the redact step only (harvest has no time
-  limit). A redact stopped at the limit leaves whole files, the run is reported as failed
-  (`Result=timeout`, unless harvest already failed), and the next run continues where it
-  stopped.
-- As after a manual harvest, the local database index keeps transcript content as recorded.
-- `--no-redact` runs harvest only.
+- Your sessions are redacted with your redaction settings when you publish or export them.
 - The timer never publishes to the Village.
 
 ```bash
@@ -240,8 +228,8 @@ peasant service uninstall
 
 - The units are `peasant-harvest.service` (`Type=oneshot`) and `peasant-harvest.timer`. They
   are written to `$XDG_CONFIG_HOME/systemd/user` (default `~/.config/systemd/user`).
-- `install` resolves the data, config, and state directories and writes them into both
-  commands. It also writes `--config` when you pass it, and sets the same directories as
+- `install` resolves the data, config, and state directories and writes them into the
+  command. It also writes `--config` when you pass it, and sets the same directories as
   `XDG_*` in the unit's environment. The timer then uses the database and config that the
   `install` command resolved, whatever environment the user manager has. The copies go to
   `output.basePath` if your config sets it, and otherwise to `peasant-sync` under that data
@@ -256,10 +244,8 @@ peasant service uninstall
 - Re-running `install` replaces the units. `install` and `uninstall` touch only files that
   start with peasant's marker comment. A unit you wrote by hand under the same name is never
   overwritten or removed.
-- systemd starts at most one run of the service at a time. A manual `peasant harvest` or
-  `peasant redact` can still run at the same time as the timer. Redact writes each file by
-  rename, so no file is left half-written. However, a copy that a concurrent harvest writes
-  after redact has passed it stays unredacted until the next run.
+- systemd starts at most one run of the service at a time. You can run `peasant harvest` by hand
+  at the same time as the timer.
 - Interval timers (`--interval`) count from the last run and do not catch up on runs missed
   while the machine was off or asleep. `--on-calendar` timers do.
 - The timer runs only while your user manager runs. For it to run while you are logged out,
