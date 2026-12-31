@@ -2,7 +2,6 @@ package redactchoice
 
 import (
 	"encoding/json"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -57,16 +56,13 @@ func (s Set) Taker() func(text string) string {
 	return (&Redactor{redacted: newFinder(s.Key, s.Redact)}).withoutRedacted
 }
 
-// titleMark is what a rule leaves in a title.
-var titleMark = regexp.MustCompile(`<[a-z_ -]+>|\[[a-z -]+\]`)
-
 // MadeFrom reports whether a title was made from a text: the text holds the
 // parts of the title in their order, apart from case, white space, the dots that
 // shorten it and what a rule has already taken out of it.
 func MadeFrom(title, text string) bool {
 	flat := func(text string) string { return strings.ToLower(strings.Join(strings.Fields(text), " ")) }
 	text, any := flat(text), false
-	for _, part := range titleMark.Split(strings.TrimRight(flat(title), ".…"), -1) {
+	for _, part := range betweenMarks(strings.TrimRight(flat(title), ".…")) {
 		if part = strings.TrimSpace(part); part == "" {
 			continue
 		}
@@ -77,6 +73,30 @@ func MadeFrom(title, text string) bool {
 		text, any = text[at+len(part):], true
 	}
 	return any
+}
+
+// betweenMarks returns the parts of a flat title around what looks like a mark
+// of a rule, such as <email> or [redacted].
+func betweenMarks(title string) (parts []string) {
+	closing := map[byte]string{'<': ">", '[': "]"}
+	from := 0
+	for at := 0; at < len(title); at++ {
+		end, opens := closing[title[at]]
+		if !opens {
+			continue
+		}
+		length := strings.Index(title[at:], end)
+		if length < 0 {
+			continue
+		}
+		if name := title[at+1 : at+length]; name == "" || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz_ -") != "" {
+			continue
+		}
+		parts = append(parts, title[from:at])
+		at += length
+		from = at + 1
+	}
+	return append(parts, title[from:])
 }
 
 // observedModelKey is the one member of an extra document that a redacted entry
