@@ -123,12 +123,19 @@ func claudeTypedPrompts(transcript []byte) map[int][]byte {
 	}
 	typed := make(map[int][]byte)
 	lines := bytes.Split(transcript, []byte("\n"))
+	var ids map[string]int
 	for i, line := range lines {
 		if !bytes.Contains(line, name) {
 			continue
 		}
 		record, command, ok := claudeTypedPromptRecord(line)
-		if ok && !claudePromptHasUserLine(lines, i, command) {
+		if !ok {
+			continue
+		}
+		if ids == nil && command.SourceUUID != "" {
+			ids = claudeLineIDs(lines)
+		}
+		if !claudePromptHasUserLine(lines, ids, i, command) {
 			typed[i+1] = record
 		}
 	}
@@ -179,12 +186,10 @@ func claudeTypedPromptRecord(raw []byte) ([]byte, claudeQueuedCommand, bool) {
 // is written as a user line as well: one with the id the attachment names as its
 // source, or one with the same text and no reply between the two. The same words
 // after a reply were typed again.
-func claudePromptHasUserLine(lines [][]byte, at int, command claudeQueuedCommand) bool {
+func claudePromptHasUserLine(lines [][]byte, ids map[string]int, at int, command claudeQueuedCommand) bool {
 	if id := command.SourceUUID; id != "" {
-		for _, line := range lines {
-			if bytes.Contains(line, []byte(id)) && claudeUserLine(line).UUID == id {
-				return true
-			}
+		if source, found := ids[id]; found && claudeUserLine(lines[source]).UUID == id {
+			return true
 		}
 	}
 	text := claudePromptText(command.Prompt)
@@ -200,6 +205,26 @@ func claudePromptHasUserLine(lines [][]byte, at int, command claudeQueuedCommand
 		}
 	}
 	return false
+}
+
+// claudeLineIDs finds the lines by their ids without decoding them. A text can
+// hold what looks like an id, so the line found has to be checked.
+func claudeLineIDs(lines [][]byte) map[string]int {
+	ids := make(map[string]int)
+	field := []byte(`"uuid":"`)
+	for i, line := range lines {
+		for rest := line; ; {
+			at := bytes.Index(rest, field)
+			if at < 0 {
+				break
+			}
+			rest = rest[at+len(field):]
+			if end := bytes.IndexByte(rest, '"'); end >= 0 {
+				ids[string(rest[:end])] = i
+			}
+		}
+	}
+	return ids
 }
 
 // claudeUserLine decodes a line a person's message can be in, and returns an
