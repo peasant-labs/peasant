@@ -1053,6 +1053,12 @@ func (f *copyFacts) itemsWith(session string, found []Item, set redactchoice.Set
 				item.Places = places
 			}
 		}
+		if item.Decision == nil && !item.turn && len(item.texts) > 1 {
+			// It was found in more than one form. The one to show is one that is sent.
+			if at := slices.IndexFunc(item.texts, func(text string) bool { return len(states.seen([]string{text})) > 0 }); at >= 0 {
+				item.Text = item.texts[at]
+			}
+		}
 		add(item)
 	}
 	// Some rules know a value by its name, such as what stands after "password".
