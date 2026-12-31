@@ -2317,6 +2317,9 @@ func printPushSummary(w io.Writer, result *push.PushResult, counts pushCounts, d
 		if unread > 0 {
 			fmt.Fprintf(w, "Dry run: %s would be left out\n", push.UnreadPartsText(unread))
 		}
+		if wouldPush > 0 {
+			fmt.Fprintln(w, "Check what a session shows before you publish it: peasant sessions review --session <id>")
+		}
 		if required := requiredCapabilitiesAcross(result); len(required) > 0 {
 			fmt.Fprintf(w, "Dry run: receiver support was not checked; this selection requires: %s\n", strings.Join(required, ", "))
 		}
