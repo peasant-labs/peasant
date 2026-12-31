@@ -5,8 +5,10 @@ requiredNames:
   - setting includes
   - kept choice to leave out beats the setting
   - kept choice to include
+  - kept choice to include beats the setting
 cases:
   - {name: nobody chose, holds: false}
   - {name: setting includes, setting: include, holds: true}
   - {name: kept choice to leave out beats the setting, setting: include, saved: leave-out, holds: false}
   - {name: kept choice to include, saved: include, holds: true}
+  - {name: kept choice to include beats the setting, setting: leave-out, saved: include, holds: true}

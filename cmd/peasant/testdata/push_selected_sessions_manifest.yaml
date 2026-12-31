@@ -50,4 +50,10 @@ requiredNames:
   - loaded_files_no_answer_leaves_them_out
   - loaded_files_nobody_to_ask
   - loaded_files_flags_decide
+  - loaded_files_asked_again_after_another_answer
+  - loaded_files_another_answer_and_then_nothing
+  - loaded_files_asked_for_a_published_session
+  - loaded_files_never_asked_with_json_or_yes
+  - loaded_files_choice_beats_the_setting
+  - loaded_agents_file_not_found
   - loaded_files_flag_value_refused

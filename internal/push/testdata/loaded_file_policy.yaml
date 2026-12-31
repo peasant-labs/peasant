@@ -8,7 +8,7 @@ requiredNames:
   - kept choice includes
   - kept choice leaves out
   - kept choice to leave out beats a setting that includes
-  - setting that leaves out beats a kept choice to include
+  - kept choice to include beats a setting that leaves out
   - this run beats a setting that leaves out
   - this run beats a kept choice to include
   - answer includes
@@ -22,7 +22,7 @@ cases:
   - {name: kept choice includes, saved: include, include: true, by: saved_choice}
   - {name: kept choice leaves out, saved: leave-out, include: false, by: saved_choice}
   - {name: kept choice to leave out beats a setting that includes, saved: leave-out, setting: include, include: false, by: saved_choice}
-  - {name: setting that leaves out beats a kept choice to include, saved: include, setting: leave-out, include: false, by: setting}
+  - {name: kept choice to include beats a setting that leaves out, saved: include, setting: leave-out, include: true, by: saved_choice}
   - {name: this run beats a setting that leaves out, now: include, saved: leave-out, setting: leave-out, include: true, by: this_run}
   - {name: this run beats a kept choice to include, now: leave-out, saved: include, setting: include, include: false, by: this_run}
   - {name: answer includes, answer: include, include: true, by: this_run}

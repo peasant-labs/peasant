@@ -74,53 +74,105 @@ func askAboutLoadedFiles(ctx context.Context, in io.Reader, out io.Writer, reade
 		return policy, nil
 	}
 	fmt.Fprintf(out, "Your agent loaded files that you may want to keep private: %s.\n", files.List())
-	question := "Publish them too? [y/N] "
+	question, answers, all := "Publish them too? [y/N] ", "y or n", []string{"y", "yes"}
+	none := []string{"", "n", "no"}
 	if instructions+memory == 1 {
 		question = "Publish it too? [y/N] "
 	}
-	both := instructions > 0 && memory > 0
-	if both {
-		question = "Publish them too? none, instructions, memory or all [none] "
+	if instructions > 0 && memory > 0 {
+		answers = "none, instructions, memory or all"
+		question = "Publish them too? " + answers + " [none] "
+		all, none = []string{"all"}, []string{"", "none"}
 	}
-	answer, err := ask.Line(ctx, in, out, question, "nothing was published")
-	if ask.Interrupted(err) {
-		return policy, err
-	}
-	answer = strings.ToLower(strings.TrimSpace(answer))
-	if err != nil && (!errors.Is(err, io.EOF) || answer == "") {
-		if errors.Is(err, io.EOF) {
+	for {
+		answer, err := ask.Line(ctx, in, out, question, "nothing was published")
+		if ask.Interrupted(err) {
+			return policy, err
+		}
+		answer = strings.ToLower(strings.TrimSpace(answer))
+		ended := errors.Is(err, io.EOF)
+		if err != nil && !ended {
+			return policy, fmt.Errorf("read the answer: %w", err)
+		}
+		kind := loadedfiles.Kind(answer)
+		keep := loadedfiles.Keep{Instructions: kind == loadedfiles.Instructions, Memory: kind == loadedfiles.Memory}
+		switch {
+		case ended && answer == "":
 			return policy, nil
+		case slices.Contains(all, answer):
+			keep = loadedfiles.Keep{Instructions: true, Memory: true}
+		case slices.Contains(none, answer):
+			keep = loadedfiles.Keep{}
+		case instructions > 0 && memory > 0 && keep != (loadedfiles.Keep{}):
+		default:
+			fmt.Fprintf(out, "Please answer %s.\n", answers)
+			if ended {
+				return policy, nil
+			}
+			continue
 		}
-		return policy, fmt.Errorf("read the answer: %w", err)
-	}
-	chosen := func(included bool) config.LoadedFileChoice {
-		if included {
-			return config.LoadedFileInclude
+		chosen := push.FileChoicesFor(keep)
+		if instructions > 0 {
+			policy.Answer.Instructions = chosen.Instructions
 		}
-		return config.LoadedFileLeaveOut
+		if memory > 0 {
+			policy.Answer.Memory = chosen.Memory
+		}
+		return policy, nil
 	}
-	everything := []string{"y", "yes"}
-	if both {
-		everything = []string{"a", "all"}
-	}
-	all := slices.Contains(everything, answer)
-	if instructions > 0 {
-		policy.Answer.Instructions = chosen(all || both && slices.Contains([]string{"i", "instructions"}, answer))
-	}
-	if memory > 0 {
-		policy.Answer.Memory = chosen(all || both && slices.Contains([]string{"m", "memory"}, answer))
-	}
-	return policy, nil
 }
 
 // loadedFilesReport is what a run did with the files over all its sessions.
 type loadedFilesReport struct {
 	leftOut, included loadedfiles.Found
-	byNobody          bool
-	unknown           []string
-	unplaced          bool
-	stillPublished    int
-	sessions          []string
+	// decided holds the same files by what decided about them.
+	decided        map[fileDecision]*loadedfiles.Found
+	unknown        []string
+	unplaced       bool
+	stillPublished int
+	sessions       []string
+}
+
+type fileDecision struct {
+	included bool
+	by       push.FileDecider
+}
+
+// words say what happened to files and, when it was not this run, what decided.
+func (d fileDecision) words(dryRun bool) string {
+	what := "Left out"
+	switch {
+	case d.included && dryRun:
+		what = "Dry run: would be included"
+	case d.included:
+		what = "Included"
+	case dryRun:
+		what = "Dry run: would be left out"
+	}
+	switch {
+	case d.by == push.DecidedBefore:
+		what += " as you chose before"
+	case d.by == push.DecidedBySetting:
+		what += " by your settings"
+	case d.by == push.DecidedByNobody && dryRun:
+		what += " unless you include them"
+	}
+	return what + ": "
+}
+
+// fileDecisions are all of them, in the order they are printed.
+var fileDecisions = func() (all []fileDecision) {
+	for _, included := range []bool{false, true} {
+		for _, by := range []push.FileDecider{push.DecidedNow, push.DecidedByNobody, push.DecidedBefore, push.DecidedBySetting} {
+			all = append(all, fileDecision{included, by})
+		}
+	}
+	return all
+}()
+
+// leftOutByNobody reports whether files were left out because nobody chose.
+func (r loadedFilesReport) leftOutByNobody() bool {
+	return r.decided[fileDecision{by: push.DecidedByNobody}] != nil
 }
 
 func reportLoadedFiles(sessions []push.SessionPushResult) loadedFilesReport {
@@ -141,12 +193,20 @@ func reportLoadedFiles(sessions []push.SessionPushResult) loadedFilesReport {
 
 func (r *loadedFilesReport) add(sessionID string, files push.LoadedFilesResult) {
 	for _, kind := range files.Kinds {
+		found := files.Found.Only(kind.Kind)
 		if kind.Included {
-			r.included.Merge(files.Found.Only(kind.Kind))
+			r.included.Merge(found)
 		} else {
-			r.leftOut.Merge(files.Found.Only(kind.Kind))
-			r.byNobody = r.byNobody || kind.Decided == push.DecidedByNobody
+			r.leftOut.Merge(found)
 		}
+		decision := fileDecision{kind.Included, kind.Decided}
+		if r.decided == nil {
+			r.decided = map[fileDecision]*loadedfiles.Found{}
+		}
+		if r.decided[decision] == nil {
+			r.decided[decision] = &loadedfiles.Found{}
+		}
+		r.decided[decision].Merge(found)
 	}
 	for _, kind := range files.Found.UnknownKinds {
 		if !slices.Contains(r.unknown, kind) {
@@ -192,18 +252,20 @@ func (r loadedFilesReport) empty() bool {
 
 // print says what happened to the files, and how to change it.
 func (r loadedFilesReport) print(w io.Writer, command string, dryRun bool) {
-	leftOut, included := "Left out: ", "Included: "
-	if dryRun {
-		leftOut, included = "Dry run: would be left out: ", "Dry run: would be included: "
-		if r.byNobody {
-			leftOut = "Dry run: would be left out unless you include them: "
+	// Decisions that read the same share a line.
+	var lines []string
+	files := map[string]*loadedfiles.Found{}
+	for _, decision := range fileDecisions {
+		if found := r.decided[decision]; found != nil {
+			words := decision.words(dryRun)
+			if files[words] == nil {
+				lines, files[words] = append(lines, words), &loadedfiles.Found{}
+			}
+			files[words].Merge(*found)
 		}
 	}
-	if files := r.leftOut.List(); files != "" {
-		fmt.Fprintln(w, leftOut+files)
-	}
-	if files := r.included.List(); files != "" {
-		fmt.Fprintln(w, included+files)
+	for _, words := range lines {
+		fmt.Fprintln(w, words+files[words].List())
 	}
 	if !r.empty() {
 		fmt.Fprintln(w, "To change that: "+r.changeCommand(command))

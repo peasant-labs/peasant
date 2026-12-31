@@ -120,9 +120,11 @@ type selectedCase struct {
 	FailShare        string   `yaml:"failShare"`
 	// RefusePublish makes peasant online refuse the upload of these sessions
 	// with 422.
-	RefusePublish    []string      `yaml:"refusePublish"`
-	ConfigVisibility string        `yaml:"configVisibility"`
-	Runs             []selectedRun `yaml:"runs"`
+	RefusePublish    []string `yaml:"refusePublish"`
+	ConfigVisibility string   `yaml:"configVisibility"`
+	// ConfigLines are more lines of the push settings.
+	ConfigLines string        `yaml:"configLines"`
+	Runs        []selectedRun `yaml:"runs"`
 }
 
 func loadSelectedPushCases(t *testing.T) []selectedCase {
@@ -186,7 +188,7 @@ func newSelectedWorld(t *testing.T, tc selectedCase) *selectedWorld {
 	if visibility == "" {
 		visibility = "private"
 	}
-	body := "version: 1\noutput:\n  basePath: " + filepath.Join(w.dir, "peasant-sync") + "\npush:\n  method: all\n  visibility: " + visibility + "\n"
+	body := "version: 1\noutput:\n  basePath: " + filepath.Join(w.dir, "peasant-sync") + "\npush:\n  method: all\n  visibility: " + visibility + "\n" + tc.ConfigLines
 	if len(tc.SelectedOnly) > 0 {
 		body += "selection:\n  mode: selected\n  harnesses:\n    claude-code:\n      sessions: [" + strings.Join(tc.SelectedOnly, ", ") + "]\n"
 	}
@@ -288,6 +290,14 @@ func (w *selectedWorld) seed(t *testing.T, seed selectedSeed, order int64) {
 		testutil.SeedReadyPublication(t, db, entry.Metadata, []schema.SessionEntry{
 			{SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessClaudeCode, EntryType: schema.EntryTypeText, Role: schema.RoleUser, ContentPreview: &text},
 			{SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessClaudeCode, EntryIndex: 1, EntryType: schema.EntryTypeSystem, Role: schema.RoleSystem, PartType: &part, ContentPreview: &attachment, Extra: &extra},
+		})
+	case "loaded_unplaced":
+		// Codex records that it loaded an AGENTS.md, and no message holds it.
+		entry.Metadata.ModelHarness = schema.HarnessCodex
+		text, state, part, extra := "tidy the desk", "world state", "world_state", `{"state":{"agents_md":{"directory":"/home/someone","text":"secret-instruction"}}}`
+		testutil.SeedReadyPublication(t, db, entry.Metadata, []schema.SessionEntry{
+			{SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessCodex, EntryType: schema.EntryTypeText, Role: schema.RoleUser, ContentPreview: &text},
+			{SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessCodex, EntryIndex: 1, EntryType: schema.EntryTypeSystem, Role: schema.RoleSystem, PartType: &part, ContentPreview: &state, Extra: &extra},
 		})
 	case "loaded_unknown":
 		// Claude Code wrote a kind of data this build does not know.

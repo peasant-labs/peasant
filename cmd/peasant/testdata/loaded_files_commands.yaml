@@ -31,7 +31,7 @@ cases:
     args: [export, sessions, --session, "{session}"]
     holds: [tidy the desk]
     misses: [left out]
-    stderr: ["Included: CLAUDE.md, 2 memory files"]
+    stderr: ["Included by your settings: CLAUDE.md, 2 memory files"]
   - name: export with a json document
     args: [export, sessions, --session, "{session}", --json]
     holds: ['"decided_by": "nobody"', '"files": "CLAUDE.md"', '"change": "peasant export sessions --session {session} --memory include"']

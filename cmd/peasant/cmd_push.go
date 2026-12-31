@@ -793,25 +793,6 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					}
 				}
 
-				// The person sees which instruction and memory files their agent
-				// loaded and says whether they go along, before anything is sent.
-				// Where nobody can be asked they are left out, and the output says so.
-				if !dryRun && !jsonOutput && isTTY && !nonInteractive {
-					candidates, queryErr := pushCandidates(ctx, db, force, sourceHarness)
-					if queryErr != nil {
-						return fmt.Errorf("village push: read the sessions to publish: %w; nothing was published", queryErr)
-					}
-					candidates, _ = push.NarrowCandidates(candidates, runCfg)
-					ids := make([]string, len(candidates))
-					for i, candidate := range candidates {
-						ids[i] = candidate.SessionID
-					}
-					var askErr error
-					if filePolicy, askErr = askAboutLoadedFiles(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), db, filePolicy, ids); askErr != nil {
-						return askErr
-					}
-				}
-
 				client := run.sharedClient
 				if client == nil || run.sharedClientBaseURL != creds.VillageURL || run.sharedClientAPIKey != creds.APIKey || resolvedConcurrency > run.sharedClientPoolSize {
 					// No client was built ahead of the clock, or the credentials or
@@ -832,6 +813,17 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				pipeline, err := push.NewPipeline(db, client, creds, cfg, fs, runCfg, pushRedactor, cmd.ErrOrStderr(), push.WithObservations(observations, time.Now), push.WithLoadedFiles(filePolicy, db))
 				if err != nil {
 					return fmt.Errorf("create push pipeline: %w", err)
+				}
+
+				// The person sees which instruction and memory files their agent
+				// loaded and says whether they go along, before anything is sent.
+				// Where nobody can be asked they are left out, and the output says so.
+				if !dryRun && !jsonOutput && isTTY && !nonInteractive {
+					if err := pipeline.AskAboutLoadedFiles(ctx, func(policy push.LoadedFilePolicy, sessionIDs []string) (push.LoadedFilePolicy, error) {
+						return askAboutLoadedFiles(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), db, policy, sessionIDs)
+					}); err != nil {
+						return err
+					}
 				}
 
 				if dryRun {
@@ -1133,7 +1125,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					printPushResultLine(cmd.OutOrStdout(), runCounts(result, plan), dryRun)
 					// Nobody is asked when a hook publishes, so it says what it
 					// left out by itself.
-					if leftOut := files.leftOut.List(); leftOut != "" && files.byNobody && !dryRun {
+					if leftOut := files.leftOut.List(); leftOut != "" && files.leftOutByNobody() && !dryRun {
 						fmt.Fprintf(cmd.OutOrStdout(), "left out: %s\n", leftOut)
 					}
 					// --quiet suppresses the annotation summary, but content

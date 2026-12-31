@@ -164,7 +164,7 @@ Your agent loads some files by itself at the start of a session: instruction fil
 - **A setting** answers it for every transcript: `push.instructionFiles` and `push.memoryFiles` in `config.yaml`, with `include` or `leave-out`, or the same rows under **redaction** in the web settings. Leave a key out to be asked each time.
 - **Where nobody can be asked**, such as in a hook, a script, an export or the web dashboard, the files are left out unless you chose otherwise. The terminal output and the `--json` document say what was left out, and the command that changes it.
 
-A flag wins over everything else. "Always leave out" wins over an answer you gave for one transcript, and that answer wins over "always include".
+A flag wins over everything else. Then comes the choice you made for that transcript, also when you publish it again later. A setting decides only where you made none. The terminal output says when an earlier choice or a setting decided.
 
 Readers see one line in the place of the files, such as `instructions left out (CLAUDE.md)`. In a session of Claude Code the files were in data that the transcript page does not show, but that a published transcript holds. The line has no folder names, and counts files whose names could say something about you.
 
@@ -172,7 +172,13 @@ What you or the agent did stays: a `CLAUDE.md` the agent opened or changed with 
 
 A transcript that you published before Peasant left these files out stays as it is until the session changes, or until you update it yourself: in the web dashboard, or with a choice, such as `peasant village push --session <id> --instructions leave-out --memory leave-out`. That update keeps the number of every turn, so links and notes still point to the same place.
 
-Peasant recognises the files by the form in which the agent stores them, for Claude Code, Codex and OpenCode. It found none in sessions of Cursor and Pi. When Claude Code stores a kind of data that Peasant does not know, that data is left out as well, and the output names it. When Codex says that it loaded an `AGENTS.md` and Peasant cannot find it in the transcript, the output says so.
+Peasant cannot tell these cases apart:
+
+- Older versions of Claude Code wrote the files at the start or the end of a message. If you paste such a block there yourself, with its tags, it is left out like one from Claude Code.
+- There, and in the system prompt that newer versions store, instructions and memory are one text. If you leave out one of them, both go.
+- The result of a tool in Claude Code is the agent's work and stays, also when it holds such a block.
+
+Peasant recognises the files by the form in which the agent stores them, for Claude Code, Codex and OpenCode. It found none in sessions of Cursor and Pi. When Claude Code stores a kind of data that Peasant does not know, or that names no kind, that data is left out as well, and the output names it. When Codex says that it loaded an `AGENTS.md` and Peasant cannot find it in the transcript, the output says so.
 
 ### Take back a published transcript
 

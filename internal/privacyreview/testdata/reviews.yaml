@@ -210,4 +210,30 @@ cases:
     steps:
       - result: true
       - files: leave-out
-    want: { approve: look_again, open: { instructions: 1 } }
+    want: { approve: look_again }
+
+  - name: a_setting_decides_about_files
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - files: include
+      - look: true
+      - result: true
+    want: { approve: undecided, open: { possible_passwords: 1 }, sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_choice_about_files_beats_the_setting
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - files: include
+      - look: true
+      - decide: { all: instructions, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_choice_to_include_files_beats_the_setting
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { item: instructions, choose: leave_in }
+      - result: true
+    want: { approve: undecided, open: { possible_passwords: 1 }, sent: [FAKEcanaryNOTaTOKEN] }

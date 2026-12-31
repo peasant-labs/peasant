@@ -26,3 +26,6 @@ requiredNames:
   - a_choice_beside_left_out_files
   - a_choice_about_files_after_the_result
   - a_setting_about_files_after_the_result
+  - a_setting_decides_about_files
+  - a_choice_about_files_beats_the_setting
+  - a_choice_to_include_files_beats_the_setting

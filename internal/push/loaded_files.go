@@ -3,6 +3,7 @@ package push
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -97,7 +98,7 @@ type LoadedFilePolicy struct {
 	// Now is the choice made for this run by a flag.
 	Now FileChoices
 	// Answer is what the person said about the files nobody had decided about. It
-	// never changes a choice saved for a session, or an "always" setting.
+	// changes neither a choice saved for another session nor what a setting says.
 	Answer FileChoices
 	// ByPerson says that a person publishes these sessions by hand and was shown
 	// them without the files, so an earlier transcript is updated even when only
@@ -110,30 +111,30 @@ func NewLoadedFilePolicy(cfg *config.Config) LoadedFilePolicy {
 	return LoadedFilePolicy{Setting: FileChoices{Instructions: cfg.Push.InstructionFiles, Memory: cfg.Push.MemoryFiles}}
 }
 
-// decide answers for one kind. What the person says now wins. Between the
-// setting and the choice saved for the session, the one that leaves the files
-// out wins.
-func (p LoadedFilePolicy) decide(choices FileChoices, kind loadedfiles.Kind) (bool, FileDecider) {
-	setting, saved, now := p.Setting.of(kind), choices.of(kind), p.Now.of(kind)
-	switch {
-	case now != config.LoadedFileAsk:
-		return now == config.LoadedFileInclude, DecidedNow
-	case setting == config.LoadedFileLeaveOut:
-		return false, DecidedBySetting
-	case saved != config.LoadedFileAsk:
-		return saved == config.LoadedFileInclude, DecidedBefore
-	case setting == config.LoadedFileInclude:
-		return true, DecidedBySetting
-	case p.Answer.of(kind) != config.LoadedFileAsk:
-		return p.Answer.of(kind) == config.LoadedFileInclude, DecidedNow
+// Decide answers for one kind of file in a session with these saved choices, and
+// says what decided. What the person says now wins, then the choice saved for the
+// session. The setting decides only where nobody chose.
+func (p LoadedFilePolicy) Decide(saved FileChoices, kind loadedfiles.Kind) (included bool, by FileDecider) {
+	for _, choice := range []struct {
+		made config.LoadedFileChoice
+		by   FileDecider
+	}{
+		{p.Now.of(kind), DecidedNow},
+		{saved.of(kind), DecidedBefore},
+		{p.Setting.of(kind), DecidedBySetting},
+		{p.Answer.of(kind), DecidedNow},
+	} {
+		if choice.made != config.LoadedFileAsk {
+			return choice.made == config.LoadedFileInclude, choice.by
+		}
 	}
 	return false, DecidedByNobody
 }
 
 // Keep is the decision about a session with these saved choices.
 func (p LoadedFilePolicy) Keep(saved FileChoices) loadedfiles.Keep {
-	instructions, _ := p.decide(saved, loadedfiles.Instructions)
-	memory, _ := p.decide(saved, loadedfiles.Memory)
+	instructions, _ := p.Decide(saved, loadedfiles.Instructions)
+	memory, _ := p.Decide(saved, loadedfiles.Memory)
 	return loadedfiles.Keep{Instructions: instructions, Memory: memory}
 }
 
@@ -168,7 +169,7 @@ func (p LoadedFilePolicy) LeaveOut(ctx context.Context, reader ingest.Publicatio
 func (p LoadedFilePolicy) Undecided(ctx context.Context, reader ingest.PublicationInputReader, sessionIDs []string) (loadedfiles.Found, error) {
 	var undecided loadedfiles.Found
 	open := slices.DeleteFunc(slices.Clone(loadedFileKinds), func(kind loadedfiles.Kind) bool {
-		_, by := p.decide(FileChoices{}, kind)
+		_, by := p.Decide(FileChoices{}, kind)
 		return by != DecidedByNobody
 	})
 	if len(open) == 0 {
@@ -184,7 +185,7 @@ func (p LoadedFilePolicy) Undecided(ctx context.Context, reader ingest.Publicati
 			continue
 		}
 		for _, kind := range open {
-			if _, by := p.decide(SavedFileChoices(input.Choices), kind); by == DecidedByNobody {
+			if _, by := p.Decide(SavedFileChoices(input.Choices), kind); by == DecidedByNobody {
 				undecided.Merge(input.LoadedFiles.Only(kind))
 			}
 		}
@@ -221,7 +222,7 @@ func (p LoadedFilePolicy) Result(saved FileChoices, found loadedfiles.Found) Loa
 	result := LoadedFilesResult{Found: found}
 	leftOut := found.LeftOut(keep)
 	for _, kind := range loadedFileKinds {
-		_, by := p.decide(saved, kind)
+		_, by := p.Decide(saved, kind)
 		all, out := found.Only(kind), leftOut.Only(kind)
 		switch {
 		case out.Count(kind) > 0:
@@ -257,6 +258,27 @@ type FileChoiceSaver interface {
 // what was saved before.
 func WithLoadedFiles(policy LoadedFilePolicy, saver FileChoiceSaver) PipelineOption {
 	return func(p *Pipeline) { p.files, p.fileChoices = policy, saver }
+}
+
+// AskAboutLoadedFiles asks a person about the files in the sessions this run
+// would send, a published one that a person names among them, and applies the
+// policy that comes back. It is called before Run.
+func (p *Pipeline) AskAboutLoadedFiles(ctx context.Context, ask func(policy LoadedFilePolicy, sessionIDs []string) (LoadedFilePolicy, error)) error {
+	candidates, err := p.candidates(ctx)
+	if err != nil {
+		return fmt.Errorf("village push: read the sessions to publish: %w; nothing was published", err)
+	}
+	sessions, _ := p.narrow(ctx, candidates)
+	ids := make([]string, len(sessions))
+	for i, session := range sessions {
+		ids[i] = session.SessionID
+	}
+	policy, err := ask(p.files, ids)
+	if err != nil {
+		return err
+	}
+	p.files = policy
+	return nil
 }
 
 // stillPublishedWithFiles reports whether village holds the session as it is, but

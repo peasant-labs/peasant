@@ -411,6 +411,11 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	}
 	always := alwaysTexts(rules.Policy)
 	state.Items = facts.itemsWith(string(id), set, suggestions, always)
+	for i, item := range state.Items {
+		if kind, ok := loadedKindOf(item.Group); ok {
+			state.Items[i].Decision = fileDecision(rules.Files, files, kind)
+		}
+	}
 	for _, choice := range choices {
 		if choice.Kind == store.ChoiceAllImages {
 			state.AllImages = &choice.Decision
@@ -554,6 +559,30 @@ func (f *copyFacts) addFiles(session string) {
 			f.items = append(f.items, Item{ID: itemID(session, kind.group, "files"), SessionID: session, Group: kind.group, Kind: string(kind.group), Preview: names})
 		}
 	}
+}
+
+// loadedKindOf is the kind of loaded file a group is about.
+func loadedKindOf(group Group) (loadedfiles.Kind, bool) {
+	switch group {
+	case GroupInstructions:
+		return loadedfiles.Instructions, true
+	case GroupMemory:
+		return loadedfiles.Memory, true
+	}
+	return "", false
+}
+
+// fileDecision is what a publish does with the files, by the same rule. It is nil
+// while neither the person nor a setting decided.
+func fileDecision(policy push.LoadedFilePolicy, saved push.FileChoices, kind loadedfiles.Kind) *store.Decision {
+	included, by := policy.Decide(saved, kind)
+	switch {
+	case by == push.DecidedByNobody:
+		return nil
+	case included:
+		return new(store.DecisionLeaveIn)
+	}
+	return new(store.DecisionRedact)
 }
 
 // fileChoiceOf is the kind of choice an item about loaded files takes.
@@ -743,13 +772,8 @@ func (f *copyFacts) itemsWith(session string, set redactchoice.Set, suggestions 
 	shown := map[string]bool{}
 	items := make([]Item, 0, len(f.items)+len(suggestions))
 	for _, item := range f.items {
-		if kind, ok := fileChoiceOf(item.Group); ok {
-			switch {
-			case slices.Contains(set.LeaveOut, string(kind)):
-				item.Decision = redacted
-			case slices.Contains(set.Include, string(kind)):
-				item.Decision = leftIn
-			}
+		if _, ok := loadedKindOf(item.Group); ok {
+			// The settings have a say in these, so state decides them.
 		} else if item.Image != nil {
 			item.Decision = imageState(item.Image.ID)
 		} else if item.turn {
