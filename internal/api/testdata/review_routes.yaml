@@ -75,6 +75,23 @@ cases:
       - { do: choose, body: '{"answers":[{"itemId":"{{added}}","choice":"leave-in"}]}', status: 200, hasNot: ['"kind":"missing"'] }
       - { do: result, status: 200 }
 
+  - name: a_short_redaction_is_made_again_after_a_prune
+    messages: [{ role: user, text: "the code is 471147" }]
+    steps:
+      - { do: start, status: 200 }
+      - { do: choose, body: '{"answers":[{"text":"471147","choice":"redact"}]}', status: 200 }
+      - prune: true
+      - { do: start, status: 200, has: ['"kind":"forgotten"', '"places":[]'], hasNot: ['"choice"'] }
+      - { do: result, status: 409, code: review_look_again }
+      - { do: choose, body: '{"answers":[{"itemId":"{{added}}","choice":"redact"}]}', status: 400, has: ["redact each of them again"] }
+      - { do: choose, body: '{"answers":[{"text":", ","choice":"redact"}]}', status: 400, has: ["needs a letter or a digit"] }
+      - { do: choose, body: '{"answers":[{"text":"471147","choice":"redact"},{"itemId":"{{added}}","choice":null,"done":true}]}', status: 200, hasNot: ['"kind":"forgotten"'] }
+      - { do: result, status: 200 }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 200, has: ['"new":1'] }
+    uploads: 1
+    sent: ["the code is [redacted]"]
+    notSent: ["471147"]
+
   - name: an_image_is_shown_and_redacted
     messages: [{ role: assistant, text: "a screenshot", tool: browser, output: "data:image/png;base64,{{png 900}}" }]
     steps:

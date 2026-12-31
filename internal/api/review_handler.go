@@ -84,7 +84,7 @@ func (h *reviewHandler) handleChoices(w http.ResponseWriter, r *http.Request) {
 	}
 	answers := make([]privacyreview.Answer, len(request.Answers))
 	for i, given := range request.Answers {
-		answer := privacyreview.Answer{SessionID: given.SessionID, ItemID: given.ItemID, Text: given.Text, Turn: given.TurnIndex, Always: given.Always}
+		answer := privacyreview.Answer{SessionID: given.SessionID, ItemID: given.ItemID, Text: given.Text, Turn: given.TurnIndex, Always: given.Always, Done: given.Done}
 		switch given.Group {
 		case schema.PrivacyReviewGroupImages:
 			answer.All = store.ChoiceAllImages
@@ -213,6 +213,7 @@ func refuseReview(w http.ResponseWriter, r *http.Request, err error) {
 func refusesAnswer(err error) bool {
 	return slices.ContainsFunc([]error{
 		privacyreview.ErrPasswordAlways, privacyreview.ErrRedactionStays, privacyreview.ErrCannotPublish,
+		privacyreview.ErrForgotten, privacyreview.ErrNotDone, privacyreview.ErrNoLetter,
 	}, func(refusal error) bool { return errors.Is(err, refusal) })
 }
 

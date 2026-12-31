@@ -11,3 +11,4 @@ requiredNames:
   - a_text_redacted_in_a_subagent_is_redacted_in_the_session
   - leaving_a_text_in_ends_its_redaction_in_a_subagent
   - a_missing_redaction_is_ended
+  - a_short_redaction_is_made_again_after_a_prune

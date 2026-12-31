@@ -186,13 +186,13 @@ cases:
   - name: one_letter_leaves_the_document_whole
     redact: ["n", "4"]
     document: '{"role": "user", "hash": "nnn1", "toolInput": "{\"a\":\"one\\ntwo\",\"b\":[true,41,4]}"}'
-    want: '{"role": "user", "hash": "nnn1", "toolInput": "{\"a\":\"o[redacted]e\\ntwo\",\"b\":[true,\"[redacted]\",\"[redacted]\"]}"}'
+    want: '{"role": "user", "hash": "nnn1", "toolInput": "{\"a\":\"o[redacted]e[redacted]two\",\"b\":[true,\"[redacted]\",\"[redacted]\"]}"}'
 
 
   - name: an_escape_in_a_document_in_a_document
-    redact: ["7", "\\"]
+    redact: ["7", "new"]
     document: '{"role": "user", "toolInput": "{\"body\":\"{\\\"to\\\":\\\"\\\\u0070at 7\\\",\\\"dir\\\":\\\"C:\\\\\\\\new\\\"}\"}"}'
-    want: '{"role": "user", "toolInput": "{\"body\":\"{\\\"to\\\":\\\"\\\\u0070at [redacted]\\\",\\\"dir\\\":\\\"C:[redacted]new\\\"}\"}"}'
+    want: '{"role": "user", "toolInput": "{\"body\":\"{\\\"to\\\":\\\"[redacted]at [redacted]\\\",\\\"dir\\\":\\\"C:\\\\\\\\[redacted]\\\"}\"}"}'
 
   - name: words_of_the_contract_stay
     redact: ["private", "peasant"]

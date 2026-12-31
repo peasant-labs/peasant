@@ -71,6 +71,7 @@ type reviewRouteCase struct {
 		Path    string          `yaml:"path"`
 		Grow    []reviewMessage `yaml:"grow"`
 		Change  []reviewMessage `yaml:"change"` // all messages, read again
+		Prune   bool            `yaml:"prune"`  // the session is pruned and read again
 		Status  int             `yaml:"status"`
 		Code    string          `yaml:"code"`
 		Has     []string        `yaml:"has"`
@@ -247,6 +248,13 @@ func TestReviewRoutes(t *testing.T) {
 				}
 				if len(step.Change) > 0 {
 					w.messages = step.Change
+					w.save(t, reviewSessionID, nil, w.messages)
+					continue
+				}
+				if step.Prune {
+					if _, err := w.db.PruneSessions(t.Context(), []ingest.SessionID{reviewSessionID}); err != nil {
+						t.Fatal(err)
+					}
 					w.save(t, reviewSessionID, nil, w.messages)
 					continue
 				}

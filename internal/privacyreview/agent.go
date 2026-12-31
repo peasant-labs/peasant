@@ -69,12 +69,12 @@ func (s *Service) ForAgent(ctx context.Context, id, agent string) (Reading, erro
 		return Reading{}, err
 	}
 	for _, member := range members {
-		missing, err := s.db.RedactionMissing(ctx, member)
+		reason, err := s.db.RedactionHold(ctx, member)
 		if err != nil {
 			return Reading{}, err
 		}
-		if missing {
-			return Reading{}, store.ErrRedactionMissing
+		if reason != nil {
+			return Reading{}, reason
 		}
 	}
 	review, err := s.Open(ctx, id)
@@ -278,6 +278,9 @@ func (f *copyFacts) suggestionOf(given AgentSuggestion) (store.RedactionSuggesti
 	case given.Text != "":
 		if strings.TrimSpace(given.Text) == "" {
 			return refuse("%w", ErrBlankText)
+		}
+		if onlySigns(given.Text) {
+			return refuse("a text to redact needs a letter or a digit")
 		}
 		if len(f.placesOf(given.Text)) == 0 {
 			return refuse("%w; copy the text exactly", ErrTextNotFound)

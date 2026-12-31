@@ -71,3 +71,9 @@ requiredNames:
   - a_text_beside_a_redacted_message_is_no_question
   - a_rule_that_matches_into_an_escape
   - a_part_of_a_finding_is_redacted
+  - the_end_of_a_review_is_of_the_session_as_it_is_now
+  - signs_only_are_not_redacted
+  - a_name_after_a_sign_that_reads_as_an_escape
+  - a_pruned_subagent_does_not_hold_the_session
+  - a_pruned_subagent_leaves_the_redaction_where_the_text_stands
+  - a_letter_for_every_transcript_beside_a_redacted_one
