@@ -277,8 +277,14 @@ happens after you change your patterns.
 
 To find these copies again, Peasant keeps `sent-annotations.jsonl` in its state
 directory (`~/.local/state/peasant/` by default). It holds the ids and hashes of
-annotations, not their text. If you delete it and then change your patterns, the
-form published before the change can stay on village.
+annotations, not their text. Without this file, a redacted annotation published
+earlier stays on village beside the new one after you add or change a pattern.
+It hides what your patterns hid when it was published, and not what the new one
+hides.
+
+When you use Peasant on two computers, a push can't tell which of them published
+an annotation. It removes the redacted form of an annotation by a person or an
+agent only when this computer published it.
 
 Annotations are batched (500 per request). The first batch is sent
 synchronously; remaining batches use bounded parallelism.

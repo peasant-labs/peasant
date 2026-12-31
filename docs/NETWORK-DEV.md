@@ -112,11 +112,26 @@ same request that sends the new form:
 
 - the hash of the stored text, which versions before the redaction published
 - the forms an earlier set of patterns produced, from `sent-annotations.jsonl` in the state
-  directory (`push/sent_annotations.go`). Lines are written before anything is sent, and only
-  for an annotation whose text redaction changed
+  directory (`push/sent_annotations.go`, mode 0600). Lines are written before anything is sent,
+  and only for an annotation whose text redaction changed
 - the unredacted copy on another turn, when a re-index moved the annotation after it was
-  published. The turn is part of the hash, so the push tries each one against the manifest,
-  once for each annotation
+  published. Active and retired annotations are both searched for. The turn is part of the
+  hash, so the push tries the first 50,000 turns against the manifest
+  (`push/turn_search.go`)
+
+The search runs only while the manifest holds a hash the push can't account for. A completed
+search is recorded for the account and is not repeated. A search without a manifest, or one
+that ran out of time, is not complete, and the next push runs it again. When the push has a
+deadline, as in a Git hook, searches use at most a quarter of the time left, and the first
+5,000 turns of every annotation come first.
+
+**Two computers.** Village doesn't keep which computer sent an annotation, and two annotations
+of a person can redact to the same text on the same turn. So a redacted form by a person or an
+agent is retracted only when the record says this computer sent it. A form that Village already
+held is not recorded. The unredacted form can't be told apart this way, because older versions
+kept no record: a push retracts it when its text, turn and annotator are exactly those of a
+local annotation. If the other computer still has that annotation, its next push publishes it
+again, redacted.
 
 A hash that an active annotation is published under is never retracted, because two
 annotations can have the same redacted form. Without a manifest (`GET
