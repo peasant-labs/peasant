@@ -120,6 +120,8 @@ later ones do not. A dry run names it until then and writes no mark. The dashboa
 it, so its push writes none either. Every re-index looks for the message again. Once it is
 certainly back, the annotation is on it again and the next push publishes it. Certain means the
 same id, or for a message without one the same words, once in the session, at the same place.
+The words of an attachment, an image or a control record do not count, because another one of its
+kind has the same.
 
 **Content hash.** `contentHash` is computed over the redacted form, because Village stores and
 lists annotations by the hash it is sent and never computes one. Each push retracts, in the
