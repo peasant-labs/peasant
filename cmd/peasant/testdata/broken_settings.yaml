@@ -1,0 +1,96 @@
+# Commands that redact, or that say what redaction leaves, run over one stored
+# session while config.yaml holds a mistake. Every text here is invented.
+#
+# ownWords is what the person wants hidden. It is in the session and, in most
+# cases, in config.yaml, so no command may print it.
+# commands: placeholders are {session} and {out}, an output folder that does not
+#   exist. asHook runs the exact command the installed pre-push hook runs.
+#   wantExit is the exit status of a run the settings stopped. redact is last,
+#   because it rewrites the session the others read.
+# cases: document is config.yaml. folder puts a folder in its place, which is a
+#   file that cannot be read on every system. absent leaves it out. want is what
+#   the error must say, and none means the command runs. {config} is the path of
+#   config.yaml.
+ownWords: bluefinch
+requiredCommands:
+  - redact
+  - redact-dry-run
+  - review
+  - review-json
+  - export-files
+  - export-stdout
+  - push-dry-run
+  - push
+  - push-from-the-git-hook
+commands:
+  - { name: redact-dry-run, args: [redact, --session, "{session}", --dry-run], wantExit: 1 }
+  - { name: review, args: [sessions, review, --session, "{session}"], wantExit: 1 }
+  - { name: review-json, args: [sessions, review, --session, "{session}", --json], wantExit: 1 }
+  - { name: export-files, args: [export, sessions, --session, "{session}", --output-dir, "{out}"], wantExit: 1 }
+  - { name: export-stdout, args: [export, sessions, --session, "{session}", --stdout], wantExit: 1 }
+  - { name: push-dry-run, args: [push, --dry-run], wantExit: 3 }
+  - { name: push-from-the-git-hook, asHook: true, wantExit: 3 }
+  - { name: push, args: [push, --non-interactive], wantExit: 3 }
+  - { name: redact, args: [redact, --session, "{session}"], wantExit: 1 }
+requiredNames:
+  - invalid-pattern
+  - unknown-category
+  - duplicate-id
+  - not-yaml
+  - wrong-kind-of-value
+  - unreadable-file
+  - no-settings-file
+cases:
+  - name: invalid-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: ticket, category: project, pattern: "ticket-[0-9]+", replacement: <TICKET>}
+          - {id: bluefinch, category: project, pattern: "(bluefinch", replacement: <CODE_NAME>}
+    want:
+      - "your settings can't be used: redaction.custom_patterns: pattern 2 is not a valid regular expression: missing closing )"
+      - "\nfix {config}, then try again"
+  - name: unknown-category
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: code-name, category: bluefinch, pattern: "bluefinch", replacement: <CODE_NAME>}
+    want:
+      - "your settings can't be used: redaction.custom_patterns: pattern 1 has an unknown category (use secrets, pii, paths or project)"
+      - "\nfix {config}, then try again"
+  - name: duplicate-id
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: bluefinch, category: project, pattern: "bluefinch", replacement: <CODE_NAME>}
+          - {id: bluefinch, category: project, pattern: "blue-finch", replacement: <CODE_NAME>}
+    want:
+      - "your settings can't be used: redaction.custom_patterns: patterns 1 and 2 have the same id"
+      - "\nfix {config}, then try again"
+  - name: not-yaml
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: code-name, category: project, pattern: *bluefinch, replacement: <CODE_NAME>}
+    want:
+      - "your settings can't be used: the file is not valid YAML"
+      - "\nfix {config}, then try again"
+  - name: wrong-kind-of-value
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: bluefinch
+    want:
+      - "your settings can't be used: a setting has the wrong kind of value on line 3"
+      - "\nfix {config}, then try again"
+  - name: unreadable-file
+    folder: true
+    want:
+      - "your settings can't be used: "
+      - "\nfix {config}, then try again"
+  - name: no-settings-file
+    absent: true

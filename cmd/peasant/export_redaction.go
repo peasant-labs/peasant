@@ -40,9 +40,7 @@ type exportRedaction struct {
 	redactor redact.JSONRedactor
 }
 
-// newExportRedaction builds the redaction of one export run. A configuration
-// that cannot be read stops the run, because its custom patterns would
-// otherwise be skipped without a word.
+// newExportRedaction builds the redaction of one export run.
 func newExportRedaction(cmd *cobra.Command) (exportRedaction, error) {
 	unredacted, err := cmd.Flags().GetBool(unredactedFlag)
 	if err != nil {
@@ -51,11 +49,9 @@ func newExportRedaction(cmd *cobra.Command) (exportRedaction, error) {
 	if unredacted {
 		return exportRedaction{cmd: cmd}, nil
 	}
-	cfg, err := loadRunConfig(cmd, resolveConfigPath(cmd), true)
-	if err != nil {
-		return exportRedaction{}, fmt.Errorf("read the redaction settings before exporting: %w; nothing was exported", err)
-	}
-	built, err := buildRedactor(cmd, "", exportRefusal, func(string) (*config.Config, error) { return cfg, nil })
+	built, err := buildRedactor(cmd, "", exportRefusal, func(path string) (*config.Config, error) {
+		return loadRunConfig(cmd, path, true)
+	})
 	if err != nil {
 		return exportRedaction{}, err
 	}
