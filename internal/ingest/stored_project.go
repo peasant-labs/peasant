@@ -3,9 +3,7 @@ package ingest
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"io/fs"
-	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -13,21 +11,21 @@ import (
 )
 
 // keepStoredProject keeps the remote and the project a session was stored under
-// when the folder it ran in is gone. Git can no longer answer for that folder,
-// so an extraction finds no remote and names the project after the path. That
-// says nothing new about the session. A folder that is still there answers for
-// itself, and so does a remote the recording carries. A recording that names
-// another folder than it did before belongs to that one.
+// when git cannot answer for the folder it ran in (folderAnswers). An extraction
+// then finds no remote and names the project after the path, which says nothing
+// new about the session. A folder git can read answers for itself, and so does a
+// remote the recording carries. A session that names another folder than before
+// belongs to that one. When the harness names another project folder, its remote
+// says whether it is the same project.
 func (p *Pipeline) keepStoredProject(ctx context.Context, session DiscoveredSession, metadata *UnifiedMetadata) {
 	if metadata == nil || derefString(metadata.Git.Remote) != "" {
 		return
 	}
-	stat := func(path string) (os.FileInfo, error) { return p.fs.Stat(path) }
 	folder := ExtractionDirectory(session, metadata.CWD, func(path string) bool {
-		info, err := stat(path)
+		info, err := p.fs.Stat(path)
 		return err == nil && info.IsDir()
 	})
-	if folder != "" && !folderGone(stat, folder) {
+	if folderAnswers(ctx, p.fs, p.git, folder) {
 		return
 	}
 	stored := p.storedProjectMetadata(ctx, session)
@@ -41,7 +39,7 @@ func (p *Pipeline) keepStoredProject(ctx context.Context, session DiscoveredSess
 	}
 	if folder == "" {
 		folder = KnownSession{GitWorktree: derefString(stored.Git.Worktree), CanonicalCwd: stored.Project.FilePath}.WorkingDirectory()
-		if !folderGone(stat, folder) {
+		if folder == "" || folderAnswers(ctx, p.fs, p.git, folder) {
 			return
 		}
 	}
@@ -53,6 +51,11 @@ func (p *Pipeline) keepStoredProject(ctx context.Context, session DiscoveredSess
 		return
 	}
 	remote, named := derefString(stored.Git.Remote), derefString(stored.Git.Remote)
+	sameFolder := saved != nil && saved.Project.FilePath == metadata.Project.FilePath
+	newFolder := !sameFolder && folderAnswers(ctx, p.fs, p.git, metadata.Project.FilePath)
+	if newFolder && !folderHasRemote(ctx, p.git, metadata.Project.FilePath, remote) {
+		return
+	}
 	if strings.HasPrefix(stored.HostSlug.String(), defaults.UntrackedPrefix) {
 		// The project is named after a path. It can have a remote all the same,
 		// one that the commits of the session gave it.
@@ -63,10 +66,15 @@ func (p *Pipeline) keepStoredProject(ctx context.Context, session DiscoveredSess
 	}
 	hash, slug := p.projectIdentifiersOf(stored, named)
 	metadata.HostSlug, metadata.Project.Hash = slug, hash
-	metadata.Git.Remote, metadata.Git.Worktree, metadata.Git.Tracking = stored.Git.Remote, stored.Git.Worktree, stored.Git.Tracking
+	metadata.Git.Remote, metadata.Git.Tracking = stored.Git.Remote, stored.Git.Tracking
 	if derefString(metadata.Git.Branch) == "" {
 		metadata.Git.Branch = stored.Git.Branch
 	}
+	if newFolder {
+		// The same repository at the folder the harness names now.
+		return
+	}
+	metadata.Git.Worktree = stored.Git.Worktree
 	if saved != nil && saved.Project.Hash == stored.Project.Hash {
 		metadata.Project.FilePath, metadata.Project.Name = saved.Project.FilePath, saved.Project.Name
 	} else if name := RepoNameFromRemote(remote); name != "" {
@@ -103,12 +111,33 @@ func (p *Pipeline) storedProjectMetadata(ctx context.Context, session Discovered
 	return p.storedMetadataForDecision(ctx, session)
 }
 
-// folderGone reports whether nothing is left at the path of a folder. A folder
-// that cannot be looked at may still be there.
-func folderGone(stat func(string) (os.FileInfo, error), folder string) bool {
+// folderAnswers reports whether git can say which remote a folder has, none
+// included. It cannot for a folder that is gone or cannot be listed, nor for one
+// in a repository whose own files cannot be read, such as a worktree whose main
+// checkout is gone.
+func folderAnswers(ctx context.Context, files FileSystem, git GitResolver, folder string) bool {
 	if folder == "" {
 		return false
 	}
-	_, err := stat(folder)
-	return errors.Is(err, fs.ErrNotExist)
+	if _, err := files.ReadDir(folder); err != nil {
+		return false
+	}
+	for at := folder; ; at = filepath.Dir(at) {
+		if _, err := files.Stat(filepath.Join(at, ".git")); err == nil {
+			_, err = git.Worktree(ctx, folder)
+			return err == nil
+		}
+		if filepath.Dir(at) == at {
+			return true
+		}
+	}
+}
+
+// folderHasRemote reports whether a folder belongs to the repository of a remote.
+// A harness can name the folder of a session's project beside the folder the
+// session ran in, and move a session to another project. The main checkout of a
+// deleted worktree is still the project the session was stored with.
+func folderHasRemote(ctx context.Context, git GitResolver, folder, remote string) bool {
+	found := ResolveGitRemoteURL(ctx, git, folder, "", "")
+	return found != "" && NormalizeRemoteForMatch(found) == NormalizeRemoteForMatch(remote)
 }

@@ -18,10 +18,15 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 )
 
 //go:embed testdata/stored_project.yaml
 var storedProjectYAML []byte
+
+//go:embed testdata/stored_project_moved.yaml
+var storedProjectMovedYAML []byte
 
 // storedProjectSessionsPerFolder is enough for a stopped harvest to leave some
 // sessions of every folder done and some not.
@@ -49,6 +54,8 @@ type storedProjectWorld struct {
 	folders map[string]string
 	// older harvests as the build before this one, and force as --force does.
 	older, force bool
+	// openCode is a folder of OpenCode's own data, harvested too when set.
+	openCode string
 }
 
 // storedProjectSession is the session of a folder with a number, and
@@ -84,6 +91,7 @@ func TestStoredProjectOfAFolderThatIsGone(t *testing.T) {
 			Force   bool     `yaml:"force"`
 			Steps   []string `yaml:"steps"`
 			Moved   []string `yaml:"moved"`
+			Dropped []string `yaml:"dropped"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(storedProjectYAML, &fixture); err != nil {
@@ -114,6 +122,19 @@ func TestStoredProjectOfAFolderThatIsGone(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
+				case "remove-remote":
+					mustGitCmd(t, world.folders["checkout"], "git", "remote", "remove", "origin")
+				case "lock-folder", "unlock-folder":
+					mode := os.FileMode(0)
+					if step == "unlock-folder" {
+						mode = 0o755
+					}
+					if err := os.Chmod(world.folders["checkout"], mode); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = os.Chmod(world.folders["checkout"], 0o755) })
+				case "rename-recorded-folder":
+					world.renameRecordedFolder(t, "worktree")
 				case "change-sources":
 					world.changeSources(t, number)
 				case "new-remote":
@@ -134,6 +155,12 @@ func TestStoredProjectOfAFolderThatIsGone(t *testing.T) {
 				if slices.Contains(c.Moved, storedProjectFolder(id)) {
 					if storedRemote(now) != fixture.Replacement || now.ProjectHash == was.ProjectHash {
 						t.Errorf("%s is stored with remote %q, want the new %q", id, storedRemote(now), fixture.Replacement)
+					}
+					continue
+				}
+				if slices.Contains(c.Dropped, storedProjectFolder(id)) {
+					if storedRemote(now) != "" || now.ProjectHash == was.ProjectHash {
+						t.Errorf("%s is still stored with remote %q and its earlier project", id, storedRemote(now))
 					}
 					continue
 				}
@@ -231,6 +258,23 @@ func (w *storedProjectWorld) changeSources(t *testing.T, round int) {
 	}
 }
 
+// renameRecordedFolder makes the transcripts of a folder name another one that is
+// not there.
+func (w *storedProjectWorld) renameRecordedFolder(t *testing.T, folder string) {
+	t.Helper()
+	for number := range storedProjectSessionsPerFolder {
+		path := filepath.Join(w.source, "-workspace", storedProjectSession(folder, number).String()+".jsonl")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := strings.ReplaceAll(string(data), w.folders[folder], w.folders[folder]+"-elsewhere")
+		if err := os.WriteFile(path, []byte(changed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // loseSavedFiles removes every second saved transcript, as a harvest that was
 // stopped between two files does.
 func (w *storedProjectWorld) loseSavedFiles(t *testing.T) {
@@ -281,10 +325,14 @@ func (w *storedProjectWorld) harvest(t *testing.T, stopped bool) {
 		target.IndexerVersion--
 		versions[ingest.HarnessClaudeCode] = target
 	}
+	sources := map[ingest.Harness]ingest.SourceConfig{
+		ingest.HarnessClaudeCode: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(w.source)}},
+	}
+	if w.openCode != "" {
+		sources[ingest.HarnessOpenCode] = ingest.SourceConfig{Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(w.openCode)}}
+	}
 	pipeline, err := newTestPipeline(files, &ingest.ExecGitResolver{}, ingest.DefaultAdapterRegistry, ingest.PipelineConfig{
-		Sources: map[ingest.Harness]ingest.SourceConfig{
-			ingest.HarnessClaudeCode: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(w.source)}},
-		},
+		Sources:   sources,
 		OutputDir: ingest.ResolvedPath(w.output), Parallelism: 2, Force: w.force,
 	}, ingest.WithHarvesterVersions(versions), ingest.WithStore(db), ingest.WithMetricsStore(db), ingest.WithIndexers(ingest.NewIndexerRegistry(files, ingest.IndexerRegistryOptions{})))
 	if err != nil {
@@ -319,6 +367,112 @@ func (w *storedProjectWorld) locations(t *testing.T) map[ingest.SessionID]ingest
 		t.Fatalf("%d sessions are stored, want %d", len(locations), len(ids))
 	}
 	return locations
+}
+
+// TestStoredProjectOfAMovedOpenCodeProject harvests a session of a deleted
+// worktree. OpenCode's own tables name the folder of its project, and can name
+// another one later.
+func TestStoredProjectOfAMovedOpenCodeProject(t *testing.T) {
+	t.Parallel()
+	var fixture struct {
+		RequiredNames []string `yaml:"requiredNames"`
+		Original      string   `yaml:"original"`
+		Cases         []struct {
+			Name   string `yaml:"name"`
+			Now    string `yaml:"now"`
+			Remote string `yaml:"remote"`
+			Keeps  bool   `yaml:"keeps"`
+		} `yaml:"cases"`
+	}
+	if err := testutil.DecodeNamedFixtureYAML(storedProjectMovedYAML, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	const session = "ses_3cd91f52effeXd3QAJ54jOyzP1"
+	for _, c := range fixture.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			world := newStoredProjectWorld(t, fixture.Original)
+			// The store names a folder by its physical path.
+			root, err := filepath.EvalSymlinks(filepath.Dir(world.output))
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.openCode = filepath.Join(root, "harness-data")
+			if err := os.MkdirAll(world.openCode, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			database := filepath.Join(world.openCode, "opencode.db")
+			checkout := filepath.Join(root, "checkout")
+			buildOpenCodeProjectAttributionDatabase(t, database, session, filepath.Join(root, "worktree"), checkout, "app")
+			world.harvest(t, false)
+			before := world.location(t, session)
+			if storedRemote(before) != fixture.Original {
+				t.Fatalf("the session was first stored with remote %q, want %q", storedRemote(before), fixture.Original)
+			}
+
+			if err := os.RemoveAll(world.folders["worktree"]); err != nil {
+				t.Fatal(err)
+			}
+			now := filepath.Join(root, c.Now)
+			if now != checkout {
+				if err := os.Rename(checkout, now); err != nil {
+					t.Fatal(err)
+				}
+				if c.Remote == "" {
+					mustGitCmd(t, now, "git", "remote", "remove", "origin")
+				} else {
+					mustGitCmd(t, now, "git", "remote", "set-url", "origin", c.Remote)
+				}
+			}
+			conn, err := sqlite.OpenConn(database, sqlite.OpenReadWrite)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = sqlitex.Execute(conn, `UPDATE project SET worktree = ?, name = 'app now'`, &sqlitex.ExecOptions{Args: []any{now}})
+			if err := errors.Join(err, conn.Close()); err != nil {
+				t.Fatal(err)
+			}
+			world.force = true
+			for range 2 {
+				world.harvest(t, false)
+				after := world.location(t, session)
+				if keeps := storedRemote(after) == fixture.Original && after.ProjectHash == before.ProjectHash; keeps != c.Keeps {
+					t.Errorf("the session kept its remote and project: %t, want %t (%q, %s)", keeps, c.Keeps, storedRemote(after), after.HostSlug)
+				}
+				saved := world.savedMetadata(t, session, after)
+				if saved.Project.FilePath != now {
+					t.Errorf("the project folder is %q, want the one OpenCode names now, %q", saved.Project.FilePath, now)
+				}
+			}
+		})
+	}
+}
+
+func (w *storedProjectWorld) location(t *testing.T, id ingest.SessionID) ingest.SessionLocation {
+	t.Helper()
+	db := openEvidenceStore(t, w.database)
+	found, err := db.BulkLookupSessionLocations(t.Context(), []ingest.SessionID{id})
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	location, stored := found[id]
+	if !stored {
+		t.Fatalf("session %s is not stored", id)
+	}
+	return location
+}
+
+func (w *storedProjectWorld) savedMetadata(t *testing.T, id ingest.SessionID, location ingest.SessionLocation) ingest.UnifiedMetadata {
+	t.Helper()
+	data, err := os.ReadFile(ingest.SessionMetadataPath(w.output, string(location.HostSlug), id.String(), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metadata ingest.UnifiedMetadata
+	if err := json.Unmarshal(data, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	return metadata
 }
 
 func storedRemote(location ingest.SessionLocation) string {

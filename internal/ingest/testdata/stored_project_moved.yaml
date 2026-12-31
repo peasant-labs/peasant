@@ -1,0 +1,23 @@
+# A session of a deleted worktree of a project that OpenCode's own tables name.
+# `now` is the folder they name later, and `remote` the remote it has then. The
+# session keeps its project when that folder is the same repository, and always
+# gets the folder OpenCode names.
+requiredNames:
+  - the-same-project-folder
+  - moved-to-a-new-folder
+  - moved-to-a-folder-with-another-remote
+  - moved-to-a-folder-without-a-remote
+original: https://git.example.com/org/app.git
+cases:
+  - name: the-same-project-folder
+    now: checkout
+    keeps: true
+  - name: moved-to-a-new-folder
+    now: checkout-moved
+    remote: https://git.example.com/org/app.git
+    keeps: true
+  - name: moved-to-a-folder-with-another-remote
+    now: checkout-moved
+    remote: https://git.example.com/org/renamed.git
+  - name: moved-to-a-folder-without-a-remote
+    now: checkout-moved

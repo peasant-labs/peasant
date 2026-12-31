@@ -5,6 +5,11 @@
 #   delete-folders   remove the linked worktree and the folder with no remote
 #   change-sources   append one message to every transcript
 #   new-remote       point the main checkout at another remote
+#   remove-remote    take the remote of the main checkout away
+#   lock-folder      make the main checkout unreadable, and unlock-folder readable
+#   rename-recorded-folder
+#                    make the transcripts of the worktree name another folder that
+#                    is not there either
 #   lose-saved-files remove half of the saved transcripts
 #   harvest          run a harvest to its end
 #   stopped-harvest  run a harvest that ends after a few sessions
@@ -13,7 +18,8 @@
 #
 # A folder that is gone has no answer for git, so its sessions keep the remote
 # and the project they were stored with. moved names the folders whose sessions
-# must be stored under the new remote instead.
+# must be stored under the new remote instead, and dropped the ones whose
+# sessions must be stored without a remote.
 requiredNames:
   - upgrade-after-the-folder-is-gone
   - stopped-upgrade-after-the-folder-is-gone
@@ -21,6 +27,10 @@ requiredNames:
   - three-harvests-with-changed-files
   - forced-harvest-after-the-folder-is-gone
   - folder-that-is-there-takes-its-new-remote
+  - folder-that-is-there-without-its-remote
+  - folder-that-cannot-be-read-keeps-its-remote
+  - folder-that-can-be-read-again-takes-its-new-remote
+  - recording-that-names-another-folder
 original: https://git.example.com/org/app.git
 replacement: https://git.example.com/org/renamed.git
 cases:
@@ -41,3 +51,14 @@ cases:
   - name: folder-that-is-there-takes-its-new-remote
     steps: [delete-folders, new-remote, change-sources, harvest, change-sources, harvest]
     moved: [checkout]
+  - name: folder-that-is-there-without-its-remote
+    steps: [remove-remote, change-sources, harvest]
+    dropped: [checkout, worktree]
+  - name: folder-that-cannot-be-read-keeps-its-remote
+    steps: [new-remote, lock-folder, change-sources, harvest, change-sources, harvest]
+  - name: folder-that-can-be-read-again-takes-its-new-remote
+    steps: [new-remote, lock-folder, change-sources, harvest, unlock-folder, change-sources, harvest]
+    moved: [checkout, worktree]
+  - name: recording-that-names-another-folder
+    steps: [delete-folders, rename-recorded-folder, change-sources, harvest]
+    dropped: [worktree]
