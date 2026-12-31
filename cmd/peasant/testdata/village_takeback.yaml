@@ -778,7 +778,7 @@ cases:
       "Fix the login page" was deleted from peasant online.
       Its 3 subagent transcripts were deleted too.
       The copy on this computer stays. Anyone who already downloaded a copy keeps it.
-      If the session is published again, by you or by an auto-publish rule, it goes back online.
+      If you publish the session again, it goes back online.
     stderr: |+
       This deletes a transcript from peasant online for good:
 
@@ -822,7 +822,7 @@ cases:
       "Fix the login page" was deleted from peasant online.
       Its subagent transcript was deleted too.
       The copy on this computer stays. Anyone who already downloaded a copy keeps it.
-      If the session is published again, by you or by an auto-publish rule, it goes back online.
+      If you publish the session again, it goes back online.
     stderrContains: ["This also deletes its 1 subagent transcript."]
     writes: ["DELETE /api/v1/transcripts/{a}"]
     gone: ["{a}", "{s1}"]
@@ -891,7 +891,7 @@ cases:
     stdout: |
       "Fix the login page" was deleted from peasant online.
       The copy on this computer stays. Anyone who already downloaded a copy keeps it.
-      If the session is published again, by you or by an auto-publish rule, it goes back online.
+      If you publish the session again, it goes back online.
     writes: ["DELETE /api/v1/transcripts/{a}"]
     gone: ["{a}"]
   - name: delete_confirmed_json
@@ -902,7 +902,7 @@ cases:
       subagents: 3
       deleted: true
       subagents_left: []
-      notes: ["The copy on this computer stays. Anyone who already downloaded a copy keeps it.", "If the session is published again, by you or by an auto-publish rule, it goes back online."]
+      notes: ["The copy on this computer stays. Anyone who already downloaded a copy keeps it.", "If you publish the session again, it goes back online."]
     writes: ["DELETE /api/v1/transcripts/{a}"]
     gone: ["{a}", "{s1}", "{s2}", "{s3}"]
   - name: delete_confirmed_by_address
@@ -1117,7 +1117,7 @@ cases:
     stdout: |
       "Fix the login page" was deleted from peasant online.
       The copy on this computer stays. Anyone who already downloaded a copy keeps it.
-      If the session is published again, by you or by an auto-publish rule, it goes back online.
+      If you publish the session again, it goes back online.
     error: |-
       3 of its subagent transcripts are still online:
         {s3}
@@ -1209,7 +1209,7 @@ cases:
       "Fix the login page" was deleted from peasant online.
       Its 3 subagent transcripts were deleted too.
       The copy on this computer stays. Anyone who already downloaded a copy keeps it.
-      If the session is published again, by you or by an auto-publish rule, it goes back online.
+      If you publish the session again, it goes back online.
     writes: ["DELETE /api/v1/transcripts/{a}"]
     gone: ["{a}", "{s1}"]
   - name: delete_connection_lost_for_good
@@ -1238,7 +1238,7 @@ cases:
     stdout: |
       "Fix the login page" was deleted from peasant online.
       The copy on this computer stays. Anyone who already downloaded a copy keeps it.
-      If the session is published again, by you or by an auto-publish rule, it goes back online.
+      If you publish the session again, it goes back online.
     error: The transcript was deleted, but it could not be checked whether its subagent transcripts are gone. Peasant online could not be reached. Check your connection, then run the command again.
     writes: ["DELETE /api/v1/transcripts/{a}"]
     gone: ["{a}"]

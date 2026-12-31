@@ -187,7 +187,7 @@ func runVillageDelete(cmd *cobra.Command, opts villageDeleteOptions, args []stri
 	deletion := deleteTranscript(ctx, client, owner, shown)
 	doc.Deleted, doc.SubagentsLeft, doc.AlsoGone, doc.Error = deletion.deleted, deletion.left, deletion.alsoGone, deletion.failure
 	if doc.Deleted {
-		doc.Notes = append(doc.Notes, "The copy on this computer stays. "+copiesStay, "If the session is published again, by you or by an auto-publish rule, it goes back online.")
+		doc.Notes = append(doc.Notes, "The copy on this computer stays. "+copiesStay, "If you publish the session again, it goes back online.")
 	}
 	if opts.jsonOutput {
 		if err := clicontract.WriteJSON(cmd.OutOrStdout(), doc); err != nil {
