@@ -5,8 +5,8 @@
 # uses: a small 80x24 window and a large 120x40 one. Each state also names what
 # its screen must and must not show, so a golden that changes says WHAT changed
 # rather than only THAT it changed.
-expectedCaseCount: 21
-expectedAssertionCount: 11
+expectedCaseCount: 23
+expectedAssertionCount: 12
 
 cases:
   - name: start-dark-120x40
@@ -101,6 +101,16 @@ cases:
     height: 40
   - name: receipt-unread-light-80x24
     state: receipt-unread
+    theme: light
+    width: 80
+    height: 24
+  - name: receipt-added-dark-120x40
+    state: receipt-added
+    theme: dark
+    width: 120
+    height: 40
+  - name: receipt-added-light-80x24
+    state: receipt-added
     theme: light
     width: 80
     height: 24
@@ -207,6 +217,14 @@ assertions:
     wantMissing:
       - "…"
       - "counting the parts"
+  - state: receipt-added
+    wantContains:
+      - "publish 3 sessions now?"
+      - "publishing again will add 2 messages that aren't in the online version yet."
+      - "you typed them while Claude was still working."
+      - "nothing is removed from this computer."
+    wantMissing:
+      - "…"
   - state: help
     wantContains:
       - "keyboard shortcuts"

@@ -574,6 +574,25 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					return hookErr
 				}
 
+				// A person who confirms this push is told before that how many
+				// messages its updates add. Otherwise its result says it.
+				addedMessages := func(sessionIDs []string) int {
+					total := 0
+					for _, added := range new(push.AddedMessages).Count(ctx, db, creds, cfg.Output.BasePath, sessionIDs) {
+						total += added
+					}
+					return total
+				}
+				toldAddedMessages := false
+				tellAddedMessages := func(candidates []ingest.PushSessionRow) {
+					ids := make([]string, len(candidates))
+					for i, candidate := range candidates {
+						ids[i] = candidate.SessionID
+					}
+					printAddedMessages(cmd.ErrOrStderr(), addedMessages(ids), false)
+					toldAddedMessages = true
+				}
+
 				// Run the push wizard for interactive confirmation.
 				// Skipped for --dry-run, --json, non-TTY, --non-interactive/--yes,
 				// or --last-good. The last-good flag skips it because the wizard
@@ -612,6 +631,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						wizQuery, runCfg.Selection,
 						push.NewPublishedTurns(storedSessionEntries(ctx, db), pushRedactor),
 						func(sessionIDs []string) (int, error) { return push.CountUnreadParts(ctx, db, sessionIDs) },
+						addedMessages,
 						audience,
 					)
 					if ask.Interrupted(wizErr) {
@@ -625,6 +645,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						return nil
 					}
 					runCfg.FilterSessionIDs = wizardIDs
+					toldAddedMessages = true
 				}
 
 				// The auto-publish rules the developer set up decide the audience
@@ -669,6 +690,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 							return fmt.Errorf("village push: read the sessions to confirm: %w; nothing was uploaded", queryErr)
 						}
 						kept, _ := push.NarrowCandidates(candidates, runCfg)
+						tellAddedMessages(kept)
 						confirmed, promptErr := promptCollectiveConfirmation(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), len(kept), collectiveNames)
 						if promptErr != nil {
 							return promptErr
@@ -777,6 +799,16 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					return errors.New("village push: " + publicConsentJSONRefusal)
 				}
 				if !dryRun && !jsonOutput && effectiveVisibility == config.VisibilityPublic {
+					if isTTY && !nonInteractive && !toldAddedMessages {
+						candidates, queryErr := push.QueryPushCandidates(ctx, db, push.PushCandidateQuery{
+							Force: runCfg.Force, SourceProvider: runCfg.SourceProvider, Method: cfg.Push.Method, Sources: cfg.Push.Sources,
+						})
+						if queryErr != nil {
+							return fmt.Errorf("village push: read the sessions to confirm: %w; nothing was uploaded", queryErr)
+						}
+						kept, _ := push.NarrowCandidates(candidates, runCfg)
+						tellAddedMessages(kept)
+					}
 					consented, promptErr := promptPublicConsent(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), nonInteractive, isTTY, push.NewLicenseChoice(runCfg, cfg))
 					if promptErr != nil {
 						return fmt.Errorf("consent prompt: %w", promptErr)
@@ -1108,6 +1140,14 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					if annSummary != nil && (annSummary.Total > 0 || annSummary.Retracted > 0 || annSummary.SkipReason != "" || len(annSummary.Unpublishable) > 0 || annErr != nil) {
 						printAnnotationSummary(cmd.OutOrStdout(), annSummary, annErr, dryRun)
 					}
+				}
+
+				if !jsonOutput && !toldAddedMessages {
+					added := 0
+					for _, session := range result.Sessions {
+						added += session.AddedMessages
+					}
+					printAddedMessages(cmd.OutOrStdout(), added, !dryRun)
 				}
 
 				// On any upload failure, dump per-session error detail to a log file
@@ -1939,6 +1979,9 @@ type jsonPushSession struct {
 	// UnreadParts is how many parts of the session peasant can't read. They are
 	// left out of the upload.
 	UnreadParts int `json:"unread_parts,omitempty"`
+	// AddedMessages is how many messages an update adds that were typed before
+	// the session was published and that the published version lacked.
+	AddedMessages int `json:"added_messages,omitempty"`
 }
 
 // jsonPushPlan is the plan of a push that names its sessions: one entry per
@@ -2022,7 +2065,8 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 			Title:     sr.Title,
 			Status:    sr.Status.String(),
 
-			UnreadParts: sr.UnreadParts,
+			UnreadParts:   sr.UnreadParts,
+			AddedMessages: sr.AddedMessages,
 		}
 		for _, capability := range sr.RequiredCapabilities {
 			js.RequiredCapabilities = append(js.RequiredCapabilities, string(capability))
@@ -2265,6 +2309,16 @@ func printPushResultLine(w io.Writer, counts pushCounts, dryRun bool) {
 	}
 }
 
+// printAddedMessages says how many messages the updates of a push add, or added.
+func printAddedMessages(w io.Writer, messages int, published bool) {
+	if messages == 0 {
+		return
+	}
+	for _, line := range push.AddedMessagesText(messages, published) {
+		fmt.Fprintln(w, line)
+	}
+}
+
 // printPushSummary outputs the human-readable push summary.
 // Per-session detail rows are only printed when verbose=true. The counts are
 // runCounts: a plan's tally when the push names its sessions.
@@ -2449,6 +2503,7 @@ func runPushWizard(
 	selection *push.SessionSelection,
 	turns push.PublishedTurnsFunc,
 	unread push.UnreadPartsFunc,
+	added push.AddedMessagesFunc,
 	audience push.AudienceFunc,
 ) ([]string, error) {
 	wizSessions, err := buildPushWizardSessions(ctx, db, q, selection)
@@ -2461,7 +2516,7 @@ func runPushWizard(
 	}
 
 	finalModel, err := runProgram(ctx, themedModel(cfg, terminalAnswers(), func(th theme.Theme) tea.Model {
-		return push.NewPushWizard(th, wizSessions, turns, audience).WithUnreadParts(unread)
+		return push.NewPushWizard(th, wizSessions, turns, audience).WithUnreadParts(unread).WithAddedMessages(added)
 	}))
 	if err != nil {
 		return nil, fmt.Errorf("push wizard: %w", err)

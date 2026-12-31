@@ -106,7 +106,7 @@ remote_transcript_id=excluded.remote_transcript_id,transcript_url=excluded.trans
 	if changes := conn.Changes(); changes != 1 {
 		return fmt.Errorf("save publication receipt: session %q in project %q was not updated exactly once; the transaction was rolled back so retry can target the exact publication identity", record.SessionID, record.ProjectHash)
 	}
-	return nil
+	return logUnloggedReading(conn, record.SessionID)
 }
 
 func (s *Store) Publication(ctx context.Context, origin, owner string, projectHash schema.ProjectHash, sessionID string) (*PublicationRecord, error) {

@@ -247,6 +247,9 @@ type SessionPushResult struct {
 	// UnreadParts is how many parts of the session peasant could not read and
 	// left out of the upload. A dry run states it before anything is sent.
 	UnreadParts int
+	// AddedMessages is how many messages an update adds that the published
+	// version lacked although they were typed before it was published.
+	AddedMessages int
 }
 
 // PushResult is the aggregate outcome of a complete push run.
