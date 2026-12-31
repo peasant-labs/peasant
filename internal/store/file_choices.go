@@ -55,10 +55,10 @@ FROM transcript CROSS JOIN session_redaction_choices c ON c.session_id = transcr
 	return saved, nil
 }
 
-// countingFileChoices returns the choices that count in a session. A person
-// answers for a transcript, so an answer given in one of its sessions counts in
-// all of them, one that comes later included. Leaving files out wins, unless the
-// person included them in this very session afterwards.
+// countingFileChoices returns the choices that count in a session. Leaving files
+// out in one session of a transcript counts in all of them, one that comes later
+// included. Including them counts only in the sessions the person was shown: it
+// is saved for each of those, and the last answer wins there.
 func countingFileChoices(saved []fileChoice) (counts []RedactionChoice) {
 	for _, kind := range []ChoiceKind{ChoiceInstructions, ChoiceMemory} {
 		of := func(decision Decision, own bool) (last fileChoice, ok bool) {
@@ -77,8 +77,6 @@ func countingFileChoices(saved []fileChoice) (counts []RedactionChoice) {
 			counts = append(counts, own.RedactionChoice)
 		} else if leaves {
 			counts = append(counts, out.RedactionChoice)
-		} else if included, ok := of(DecisionLeaveIn, false); ok {
-			counts = append(counts, included.RedactionChoice)
 		}
 	}
 	return counts

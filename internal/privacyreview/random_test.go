@@ -351,7 +351,7 @@ func (w *randomWorld) step(t *testing.T) {
 }
 
 // chooseFiles gives an answer about the files, and checks that leaving them out
-// counts in every session.
+// counts in every session, and including them only in this one.
 func (w *randomWorld) chooseFiles(t *testing.T, id schema.SessionID) {
 	t.Helper()
 	decision := []store.Decision{store.DecisionRedact, store.DecisionLeaveIn}[w.rng.IntN(2)]
@@ -363,6 +363,16 @@ func (w *randomWorld) chooseFiles(t *testing.T, id schema.SessionID) {
 		kept := w.files(t, other).Now.Instructions == config.LoadedFileInclude
 		if kept && decision == store.DecisionRedact || !kept && decision == store.DecisionLeaveIn && other == id {
 			t.Errorf("%s keeps the files: %t, after %s for %s", other, kept, decision, id)
+		}
+		choices, err := w.db.RedactionChoices(t.Context(), other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		own := slices.ContainsFunc(choices.Own, func(c store.RedactionChoice) bool {
+			return c.Kind == store.ChoiceInstructions && c.Decision == store.DecisionLeaveIn
+		})
+		if len(choices.Set(w.db.RedactionKey()).Include) > 0 && !own {
+			t.Errorf("%s includes the files, and the person said so only for another session", other)
 		}
 	}
 }

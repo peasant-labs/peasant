@@ -128,7 +128,7 @@ cases:
       - decide: { all: instructions, choose: leave_in }
     want:
       main: { sent: [water the plants] }
-      subagent: { sent: [buy green tea] }
+      subagent: { sent: [sweep the floor], notSent: [buy green tea] }
 
   - name: files_left_out_in_a_subagent_after_all
     main: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nwater the plants\n</system-reminder>\ntidy the desk" }]
