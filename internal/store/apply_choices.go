@@ -17,7 +17,7 @@ import (
 // ErrChoiceWithoutEntry says that a message the person redacted, or a text in
 // it, cannot be found any more, because the session was read again and its text
 // is another one.
-var ErrChoiceWithoutEntry = errors.New("a message you redacted has changed since; review this session again before publishing")
+var ErrChoiceWithoutEntry = errors.New("something you redacted in this session has changed since; review the session again and decide before it is published")
 
 // applySavedChoicesOnConn puts what the person chose into the input of a
 // publication. The messages they redacted are taken out here, so nothing that
