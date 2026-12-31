@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/imageclean"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/redact"
@@ -57,7 +58,7 @@ func RedactExportRetained(records []schema.RetainedUnknownRecord, redactor redac
 		}
 		out[i].Kind = kind
 		out[i].Namespace = namespace
-		payload, err := ingest.RedactRetainedJSON(out[i].Payload, redactor, 0)
+		payload, err := ingest.RedactRetainedJSON(imageclean.String(out[i].Payload), redactor, 0)
 		if err != nil {
 			return nil, fmt.Errorf("export retained evidence for publication: baseline redaction failed for retained payload; nothing exported; correct the baseline engine and retry")
 		}

@@ -31,6 +31,7 @@ func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, o
 	if extra == nil || redactor == nil || !json.Valid([]byte(*extra)) {
 		return extra, false, nil
 	}
+	extra = cleanImages(extra)
 	redacted, err := ingest.RedactRetainedJSON(*extra, redactor, 0)
 	if err != nil {
 		return nil, false, fmt.Errorf("redact entry Extra for publication: %w", err)

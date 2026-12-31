@@ -8,6 +8,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/imageclean"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/perf"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
@@ -260,6 +261,9 @@ func RedactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.Se
 	}
 	protected := make(map[int]*string)
 	for i := range entries {
+		if redactor != nil {
+			entries[i].Extra = cleanImages(entries[i].Extra)
+		}
 		extra, pi, err := ingest.DecodePiEntryExtra(entries[i])
 		if err != nil {
 			return nil, err
@@ -419,7 +423,19 @@ func restoreObservedModelExtra(extra *string, value string) (*string, error) {
 	return &result, nil
 }
 
+// cleanImages takes the place, camera, author and other descriptive data out of
+// the images in an entry's Extra. The document passes read Extra apart from the
+// rest of the entry, so it is cleaned apart from it too.
+func cleanImages(text *string) *string {
+	if text == nil {
+		return nil
+	}
+	cleaned := imageclean.String(*text)
+	return &cleaned
+}
+
 // redactJSONDocumentWithInputCap redacts a marshalled document and PROVES it did.
+// It also cleans the images the document holds as base64.
 //
 // redact.RedactJSONDocBytes fails OPEN: if the decode or the re-marshal fails it
 // returns its INPUT UNCHANGED, with no error. For a viewer that is survivable.
@@ -442,6 +458,9 @@ func redactJSONDocumentWithInputCap(redactor redact.JSONRedactor, document []byt
 	if len(document) > maxDocumentBytes {
 		return nil, TooLargeToPublish(what, len(document), maxDocumentBytes)
 	}
+	// An image in the text is cleaned before the rules run, so a rule that
+	// matches inside its base64 cannot hide the rest of it from the cleaning.
+	document = imageclean.Text(document)
 	if err := schema.ScanRawJSONDocument(document, schema.RawJSONPathPolicy{MaxDocumentBytes: maxDocumentBytes, MaxDocumentDepth: 64}); err != nil {
 		return nil, err
 	}
