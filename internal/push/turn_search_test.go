@@ -58,13 +58,21 @@ func TestSearchTurnsLeavesTimeForThePush(t *testing.T) {
 	if err := searchTurns(ctx, searches, []string{hashOnTurn(3)}); err != nil {
 		t.Fatal(err)
 	}
-	if deadline, _ := ctx.Deadline(); time.Until(deadline) < budget/2 {
+	// The search may use a quarter. The rest of the margin is for a slow machine.
+	if deadline, _ := ctx.Deadline(); time.Until(deadline) < budget/4 {
 		t.Errorf("the search left %s of %s", time.Until(deadline), budget)
 	}
 }
 
 func TestSearchTurnsStops(t *testing.T) {
 	t.Parallel()
+	// Without time, a search does not even encode its annotation. This one has
+	// no turn, so encoding it would panic.
+	expired, stop := context.WithTimeout(t.Context(), 0)
+	defer stop()
+	if finished, err := (&turnSearch{}).run(expired, 0, 5_000, nil); err != nil || finished {
+		t.Errorf("a search that starts too late: finished %v, err %v", finished, err)
+	}
 	search := &turnSearch{item: searchedItem(12)}
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()

@@ -62,6 +62,9 @@ func searchTurns(ctx context.Context, searches []*turnSearch, wanted []string) e
 		group := errgroup.Group{}
 		group.SetLimit(runtime.GOMAXPROCS(0))
 		for _, search := range searches {
+			if limited.Err() != nil {
+				break
+			}
 			group.Go(func() error {
 				finished, err := search.run(limited, turns.from, turns.to, hashes)
 				search.complete = finished && round == len(searchedTurns)-1
@@ -77,6 +80,9 @@ func searchTurns(ctx context.Context, searches []*turnSearch, wanted []string) e
 
 // run tries the turns [from, to). It reports whether it tried them all.
 func (s *turnSearch) run(ctx context.Context, from, to int, wanted map[[32]byte]string) (bool, error) {
+	if ctx.Err() != nil {
+		return false, nil
+	}
 	before, after, width, err := turnTemplate(s.item)
 	if err != nil {
 		return false, err
