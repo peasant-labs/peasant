@@ -7,9 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/peasant-labs/peasant/internal/export"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
@@ -95,6 +98,18 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 				t.Error("the saved transcript lost the line")
 			}
 
+			if !c.Partial {
+				local, err := export.ExportSession(t.Context(), db, nil, agentID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				shown, err := json.Marshal(local)
+				if err != nil {
+					t.Fatal(err)
+				}
+				requireLeftOut(t, "the session as it is shown on this computer", shown, []string{fixture.Marker})
+			}
+
 			engine, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
 			if err != nil {
 				t.Fatal(err)
@@ -129,7 +144,19 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 			if len(detail.Turns) != 2 {
 				t.Errorf("the published transcript has %d turns, want the 2 of the conversation: %+v", len(detail.Turns), detail.Turns)
 			}
-			requireLeftOut(t, "the uploaded transcript", body, []string{fixture.Marker})
+			request, err := json.Marshal(publisher.AuthoritativeCalls[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The bookkeeping lines alone have this time.
+			at := time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)
+			leftOut := []string{fixture.Marker, at.Format(time.DateOnly), strconv.FormatInt(at.UnixMilli(), 10)}
+			requireLeftOut(t, "the uploaded transcript", body, leftOut)
+			requireLeftOut(t, "the uploaded metadata", publisher.Calls[0].MetadataJSON, leftOut)
+			requireLeftOut(t, "the publish request", request, leftOut)
+			if warnings := publisher.AuthoritativeCalls[0].Diagnostics.Warnings; len(warnings) != 0 {
+				t.Errorf("the published metadata warns about the line: %+v", warnings)
+			}
 		})
 	}
 }

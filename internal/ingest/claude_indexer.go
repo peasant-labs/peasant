@@ -259,6 +259,11 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 
 		var line claudeIndexLine
 		decodeErr := json.Unmarshal(trimmed, &line)
+		if isClaudeBookkeepingRecord(line.Type) {
+			// A path that retains unknown data did this above. The others must not
+			// project the message a request line repeats either.
+			trimmed, line, decodeErr = []byte("{}"), claudeIndexLine{Type: line.Type}, nil
+		}
 		if strict {
 			if decodeErr != nil {
 				return nil, decodeErr

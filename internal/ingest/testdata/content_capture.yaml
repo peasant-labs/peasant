@@ -74,6 +74,11 @@ required_names:
   - claude-control-last-prompt
   - claude-control-data-flow-records
   - claude-data-flow-records-with-conversation-content
+  - claude-control-api-request
+  - claude-control-api-request-blob
+  - claude-control-api-request-route
+  - claude-control-api-request-shape
+  - claude-api-request-with-a-message
   - claude-control-tool-reference
   - claude-unknown-record-kind
   - codex-reasoning-full-text
@@ -733,6 +738,30 @@ cases:
   - name: claude-data-flow-records-with-conversation-content
     harness: claude-code
     source: '{"type":"data-flow-records","v":1,"content":"text this build does not read"}'
+    unknown: true
+  - name: claude-control-api-request
+    harness: claude-code
+    control: true
+    source: '{"type":"api-request","version":1,"id":"request-1","account":"synthetic-account","params":{"synthetic":1}}'
+    want_preview_absent: true
+  - name: claude-control-api-request-blob
+    harness: claude-code
+    control: true
+    source: '{"type":"api-request-blob","hash":"synthetic","message":{"role":"assistant","content":[{"type":"text","text":"a repeated message"}]}}'
+    want_preview_absent: true
+  - name: claude-control-api-request-route
+    harness: claude-code
+    control: true
+    source: '{"type":"api-request-route","credential":"synthetic-credential","provider":"synthetic"}'
+    want_preview_absent: true
+  - name: claude-control-api-request-shape
+    harness: claude-code
+    control: true
+    source: '{"type":"api-request-shape","version":1,"shape":{"synthetic":1},"shapeHash":"synthetic"}'
+    want_preview_absent: true
+  - name: claude-api-request-with-a-message
+    harness: claude-code
+    source: '{"type":"api-request","message":{"role":"user","content":"text this build does not read"}}'
     unknown: true
   - name: claude-control-tool-reference
     harness: claude-code

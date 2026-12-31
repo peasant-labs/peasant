@@ -1316,7 +1316,10 @@ func parseClaudeTranscriptMetadataWithIdentity(data []byte, meta *UnifiedMetadat
 		}
 
 		var line claudeJSONLLine
-		if err := json.Unmarshal(raw, &line); err != nil {
+		err := json.Unmarshal(raw, &line)
+		// A field of another type does not stop the decoder, so the kind is known.
+		bookkeeping := isClaudeBookkeepingRecord(line.Type.String())
+		if err != nil && !bookkeeping {
 			meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, DiagnosticEntry{
 				ErrorType:   "parse_error",
 				Location:    fmt.Sprintf("line %d", lineNum),
@@ -1331,6 +1334,10 @@ func parseClaudeTranscriptMetadataWithIdentity(data []byte, meta *UnifiedMetadat
 		identityMismatch := foreignSession && foreignParent && !allowed[line.SessionID]
 		if identityMismatch {
 			return nil, fmt.Errorf("Claude metadata capture for %s: transcript sessionId disagrees with the discovered session or parent identity; no capture was written; restore the matching source and rerun peasant ingest", meta.SessionID)
+		}
+		if bookkeeping {
+			// Its version and time are the request's, not the session's.
+			continue
 		}
 		if literalCWD == "" {
 			literalCWD = line.CWD

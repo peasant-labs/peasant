@@ -30,7 +30,7 @@ type IgnoredSourceRecord struct {
 // a known kind still receives strict field validation. Source-derived registry
 // checks require declarations when a specialized handler is added or removed.
 func claudeStrictRecordKinds() []string {
-	return []string{
+	return append([]string{
 		"user",
 		"assistant",
 		"human",
@@ -41,8 +41,7 @@ func claudeStrictRecordKinds() []string {
 		"queue-operation",
 		"file-history-snapshot",
 		"last-prompt",
-		claudeDataFlowRecordKind,
-	}
+	}, claudeBookkeepingRecordKinds()...)
 }
 
 func claudeStrictSystemSubtypes() []string {
@@ -457,6 +456,10 @@ func validateClaudeDecodedRecord(line claudeIndexLine) (*IgnoredSourceRecord, er
 	if !slices.Contains(claudeStrictRecordKinds(), line.Type) && !isClaudeControlRecordType(line.Type) {
 		return nil, &UnrepresentedRecordError{Harness: HarnessClaudeCode, Kind: line.Type}
 	}
+	if isClaudeBookkeepingRecord(line.Type) {
+		// One that carries conversation content was retained before this point.
+		return &IgnoredSourceRecord{Kind: line.Type, Reason: IgnoredRecordControl}, nil
+	}
 	switch line.Type {
 	case "user", "assistant", "human":
 		if line.Message.Role != "" {
@@ -492,7 +495,7 @@ func validateClaudeDecodedRecord(line claudeIndexLine) (*IgnoredSourceRecord, er
 		return nil, nil
 	case "result":
 		return nil, validateMessageContent(HarnessClaudeCode, line.Result)
-	case "progress", "queue-operation", "file-history-snapshot", claudeDataFlowRecordKind:
+	case "progress", "queue-operation", "file-history-snapshot":
 		if len(line.Message.Content) > 0 || len(line.Content) > 0 {
 			return nil, &UnrepresentedRecordError{Harness: HarnessClaudeCode, Kind: line.Type}
 		}

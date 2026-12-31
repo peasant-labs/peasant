@@ -8,6 +8,7 @@ requiredNames:
   - claude-adapter-4
   - claude-adapter-5
   - claude-adapter-6
+  - claude-adapter-7
   - claude-indexer-25
   - claude-indexer-26-managed
   - claude-indexer-27-managed

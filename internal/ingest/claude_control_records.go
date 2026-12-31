@@ -82,27 +82,59 @@ var claudeOwnerRotationRecordTypes = map[string]bool{
 	"file-history-snapshot": true,
 }
 
-// claudeDataFlowRecordKind is a bookkeeping line Claude Code writes beside the
-// conversation, mostly in subagent transcripts. It holds nothing a reader of the
-// session is missing, so it is known and ignored: its line stays in the saved
-// transcript and adds no content to the index or to a publication. A line of
-// this kind that does carry conversation content is retained as unread evidence.
-const claudeDataFlowRecordKind = "data-flow-records"
+// claudeRequestBlobRecordKind is the bookkeeping line that repeats a message of
+// a request. The conversation lines hold the same message, so the copy is
+// ignored like the rest of the line.
+const claudeRequestBlobRecordKind = "api-request-blob"
+
+// claudeBookkeepingRecordKinds are the lines Claude Code writes beside the
+// conversation about its own requests and data. They hold nothing a reader of
+// the session is missing, so they are known and ignored: the line stays in the
+// saved transcript, and none of its fields, an account or a credential among
+// them, reaches the index, the metadata or a publication.
+func claudeBookkeepingRecordKinds() []string {
+	return []string{
+		"data-flow-records",
+		"api-request",
+		claudeRequestBlobRecordKind,
+		"api-request-route",
+		"api-request-shape",
+	}
+}
+
+func isClaudeBookkeepingRecord(recordType string) bool {
+	return slices.Contains(claudeBookkeepingRecordKinds(), recordType)
+}
+
+// claudeBookkeepingEnvelope is what later stages read of an ignored bookkeeping
+// line: its kind alone. Its other fields share names with conversation fields
+// but not their types or their meaning. It reports false for any other line, and
+// for a bookkeeping line that carries conversation content, which is retained
+// as unread evidence.
+func claudeBookkeepingEnvelope(recordType string, fields map[string]json.RawMessage) ([]byte, bool) {
+	if !isClaudeBookkeepingRecord(recordType) || fields["content"] != nil {
+		return nil, false
+	}
+	if fields["message"] != nil && recordType != claudeRequestBlobRecordKind {
+		return nil, false
+	}
+	envelope, err := json.Marshal(map[string]string{"type": recordType})
+	return envelope, err == nil
+}
 
 // claudeRecordNeedsSidechainMarker reports whether a record that names its agent
 // must also carry isSidechain before it can support a native subagent proof. A
 // kind this build reads as part of the conversation must, and so must a record
 // without a kind. Claude Code also writes bookkeeping lines into subagent
-// transcripts (data-flow-records, api-request and others) that carry sessionId
-// and agentId but no marker. Those lines hold no conversation to misplace, and
-// new kinds arrive with new Claude Code versions, so an absent marker on any
-// other kind proves nothing either way: the line must still name the same
-// session and the same agent as every other record, and an explicit false still
-// contradicts the proof. This decides admission only. How a line is stored is
-// decided by the record-kind vocabulary, so a kind it does not hold stays opaque
-// retained evidence.
+// transcripts that carry sessionId and agentId but no marker. Those lines hold
+// no conversation to misplace, and new kinds arrive with new Claude Code
+// versions, so an absent marker on any other kind proves nothing either way: the
+// line must still name the same session and the same agent as every other
+// record, and an explicit false still contradicts the proof. This decides
+// admission only. How a line is stored is decided by the record-kind vocabulary,
+// so a kind it does not hold stays opaque retained evidence.
 func claudeRecordNeedsSidechainMarker(recordType string) bool {
-	if recordType == claudeDataFlowRecordKind {
+	if isClaudeBookkeepingRecord(recordType) {
 		return false
 	}
 	return recordType == "" || slices.Contains(claudeStrictRecordKinds(), recordType)
