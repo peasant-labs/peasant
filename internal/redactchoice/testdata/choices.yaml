@@ -210,7 +210,7 @@ cases:
   - name: what_an_agent_program_recorded
     redact: ["rosa", "4711", "Müller"]
     document: '{"extra": "{\"model_id\":\"rosa-1\",\"from\":\"rosa\",\"n\":4711,\"rosa\":\"M\\u00fcller\"}", "nativeMetadata": [{"kind": "rosa", "data": {"kind": "rosa", "id": "rosa"}}]}'
-    want: '{"extra": "{\"from\":\"[redacted]\",\"model_id\":\"rosa-1\",\"n\":\"[redacted]\",\"rosa\":\"[redacted]\"}", "nativeMetadata": [{"kind": "rosa", "data": {"kind": "[redacted]", "id": "[redacted]"}}]}'
+    want: '{"extra": "{\"[redacted]\":\"[redacted]\",\"from\":\"[redacted]\",\"model_id\":\"rosa-1\",\"n\":\"[redacted]\"}", "nativeMetadata": [{"kind": "rosa", "data": {"kind": "[redacted]", "id": "[redacted]"}}]}'
     broken: '{"extra": "{\"from\":\"rosa\"}"}'
 
 
@@ -219,3 +219,11 @@ cases:
     document: '{"text": "an [image redacted] here"}'
     want: '{"text": "an [image redacted] h[redacted]r[redacted]"}'
 
+
+  # A name is kept only when Peasant itself writes or reads it.
+  - name: names_in_what_a_program_recorded
+    patterns: ["acme-[a-z]+", "model|kind"]
+    redact: ["Rosa"]
+    document: '{"extra": "{\"kind\":\"x\",\"model_id\":\"m-1\",\"answer\":{\"Rosa Example\":1,\"acme-one\":3,\"acme-two\":4,\"help@example.org\":5,\"model\":6}}", "nativeMetadata": [{"data": {"acme-one": 1, "kind": 2}}]}'
+    want: '{"extra": "{\"kind\":\"x\",\"model_id\":\"m-1\",\"answer\":{\"<EMAIL>\":5,\"[own]\":3,\"[own]_\":4,\"[own]__\":6,\"[redacted] Example\":1}}", "nativeMetadata": [{"data": {"[own]": 1, "kind": 2}}]}'
+    broken: '{"extra": "{\"answer\":{\"Rosa Example\":1}}"}'

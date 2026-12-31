@@ -34,8 +34,8 @@ func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, o
 	if extra == nil || redactor == nil || !json.Valid([]byte(*extra)) {
 		return extra, false, nil
 	}
-	// What the person chose, and their own patterns, are about the values of the
-	// document. Read as text, a short one would also be found in its names.
+	// What the person chose, and their own patterns, are about the session. Read as
+	// text, a short one would also be found in the names of the contract.
 	recorded := extra
 	chosen, _ := redactor.(*redactchoice.Redactor)
 	if chosen != nil && !chosen.HasChoices() {
