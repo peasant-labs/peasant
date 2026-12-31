@@ -36,7 +36,9 @@ type harvestProjectFixture struct {
 		Remote string `yaml:"remote"`
 		// Tracks is the remote the checked-out branch follows instead of origin.
 		Tracks string `yaml:"tracks"`
-		Bare   bool   `yaml:"bare"`
+		// Commits is a file the repository holds.
+		Commits string `yaml:"commits"`
+		Bare    bool   `yaml:"bare"`
 	} `yaml:"repositories"`
 	Worktrees []struct {
 		Folder string `yaml:"folder"`
@@ -81,10 +83,14 @@ type harvestProjectStoredCase struct {
 	Name        string   `yaml:"name"`
 	Removes     []string `yaml:"removes"`
 	SourcesGone bool     `yaml:"sourcesGone"`
-	Project     string   `yaml:"project"`
-	Args        []string `yaml:"args"`
-	Reports     []string `yaml:"reports"`
-	Prints      string   `yaml:"prints"`
+	// Renames is a repository that gets another remote, and Moves the sessions
+	// that are stored under it then.
+	Renames string   `yaml:"renames"`
+	Moves   []string `yaml:"moves"`
+	Project string   `yaml:"project"`
+	Args    []string `yaml:"args"`
+	Reports []string `yaml:"reports"`
+	Prints  string   `yaml:"prints"`
 }
 
 func loadHarvestProjectFixture(t *testing.T) harvestProjectFixture {
@@ -170,6 +176,14 @@ func newHarvestProjectHome(t *testing.T, fixture harvestProjectFixture) harvestP
 		git(at(repository.Folder), "init", "--quiet")
 		if repository.Remote != "" {
 			git(at(repository.Folder), "remote", "add", "origin", repository.Remote)
+		}
+		if repository.Commits != "" {
+			file := filepath.Join(at(repository.Folder), filepath.FromSlash(repository.Commits))
+			mkdir(filepath.Dir(file))
+			if err := os.WriteFile(file, []byte("synthetic\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			git(at(repository.Folder), "add", "--", repository.Commits)
 		}
 		git(at(repository.Folder), "commit", "--quiet", "--allow-empty", "-m", "start")
 		if repository.Tracks != "" {
@@ -407,6 +421,13 @@ func TestHarvestProjectReadsTheStore(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if c.Renames != "" {
+				folder := filepath.Join(computer.home, filepath.FromSlash(c.Renames))
+				if out, err := exec.Command("git", "-C", folder, "remote", "set-url", "origin", "https://github.com/example/renamed.git").CombinedOutput(); err != nil {
+					t.Fatalf("rename the remote: %v\n%s", err, out)
+				}
+			}
+			moves := fixture.ids(t, c.Moves)
 			projects := computer.projects(t)
 			if len(projects) != len(fixture.Sessions) {
 				t.Fatalf("%d sessions are stored, want %d", len(projects), len(fixture.Sessions))
@@ -437,8 +458,8 @@ func TestHarvestProjectReadsTheStore(t *testing.T) {
 					t.Errorf("harvest %d printed %q, want %q", run, stderr, c.Prints)
 				}
 				for id, project := range computer.projects(t) {
-					if project != projects[id] {
-						t.Errorf("harvest %d moved session %s from %q to %q", run, id, projects[id], project)
+					if moved := project != projects[id]; moved != slices.Contains(moves, id) {
+						t.Errorf("harvest %d moved session %s: %t, from %q to %q", run, id, moved, projects[id], project)
 					}
 				}
 			}

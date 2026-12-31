@@ -53,6 +53,12 @@ requiredSessions:
   - soup-other-clone
   - soup-worktree-in-recipes
   - stew
+  - rice
+  - rice-worktree-inside
+  - stock
+  - tea-subfolder
+  - tea-worktree-in-rice
+  - pots
 requiredStoredNames:
   - a-worktree-that-was-removed
   - a-project-that-was-removed
@@ -63,6 +69,8 @@ requiredStoredNames:
   - session-files-of-one-harness-that-are-gone
   - session-files-in-another-place
   - a-harness-that-saved-none
+  - a-project-whose-remote-was-renamed
+  - a-renamed-project-with-a-removed-subfolder-only
 repositories:
   - {folder: code/recipes, remote: "https://github.com/example/recipes.git"}
   - {folder: copies/recipes, remote: "git@github.com:example/recipes.git"}
@@ -71,10 +79,16 @@ repositories:
   - {folder: code/soup, remote: "https://github.com/example/soup.git", tracks: "https://github.com/other-person/soup.git"}
   - {folder: notes/stew, remote: "https://github.com/example/stew.git"}
   - {folder: copies/soup, remote: "https://github.com/example/soup.git"}
+  - {folder: code/rice, remote: "https://github.com/example/rice.git"}
+  - {folder: code/rice/vendor/stock, remote: "https://github.com/example/stock.git"}
+  - {folder: code/tea, remote: "https://github.com/example/tea.git", commits: app/list.txt}
+  - {folder: code/tea/vendor/pots, remote: "https://github.com/example/pots.git"}
   - {folder: code/bare.git, bare: true}
 worktrees:
   - {folder: trees/fix-card, of: code/recipes}
   - {folder: code/recipes/fix-soup, of: code/soup}
+  - {folder: code/rice/.trees/fix-lid, of: code/rice}
+  - {folder: code/rice/fix-tea, of: code/tea}
   - {folder: trees/bare-one, of: code/bare.git}
   - {folder: trees/bare-two, of: code/bare.git}
 folders: [code/recipes/app, code/empty, notes, notes/plans]
@@ -118,9 +132,16 @@ sessions:
   - {name: soup-other-clone, id: 10000000-0000-4000-8000-000000000011, harness: claude-code, folder: copies/soup}
   - {name: soup-worktree-in-recipes, id: 10000000-0000-4000-8000-000000000012, harness: claude-code, folder: code/recipes/fix-soup}
   - {name: stew, id: 10000000-0000-4000-8000-000000000013, harness: claude-code, folder: notes/stew}
+  - {name: rice, id: 10000000-0000-4000-8000-000000000014, harness: claude-code, folder: code/rice}
+  - {name: rice-worktree-inside, id: 10000000-0000-4000-8000-000000000015, harness: claude-code, folder: code/rice/.trees/fix-lid}
+  - {name: stock, id: 10000000-0000-4000-8000-000000000016, harness: claude-code, folder: code/rice/vendor/stock}
+  - {name: tea-subfolder, id: 10000000-0000-4000-8000-000000000017, harness: claude-code, folder: code/tea/app}
+  - {name: tea-worktree-in-rice, id: 10000000-0000-4000-8000-000000000018, harness: claude-code, folder: code/rice/fix-tea}
+  - {name: pots, id: 10000000-0000-4000-8000-000000000019, harness: claude-code, folder: code/tea/vendor/pots}
 # Each of these harvests everything first. Then the removed folders go, every
 # session file gets a newer time, or goes too when sourcesGone is set, and the
-# project is harvested, twice. No session may change its project.
+# project is harvested, twice. `renames` gives a repository another remote first.
+# Only the sessions in `moves` may change their project.
 storedCases:
   - name: a-worktree-that-was-removed
     removes: [trees/fix-card]
@@ -160,6 +181,21 @@ storedCases:
     project: "{home}/code/recipes/vendor/sauces"
     args: [--harness, codex]
     prints: "No codex sessions found for ~/code/recipes/vendor/sauces.\n"
+  # A project keeps the sessions of its removed folders, which are stored under
+  # its earlier remote. The other removed ones inside it were another project's.
+  # Here a session that worked in the project's own folder has that remote too.
+  - name: a-project-whose-remote-was-renamed
+    renames: code/rice
+    removes: [code/rice/.trees/fix-lid, code/rice/fix-tea, code/rice/vendor/stock]
+    project: "{home}/code/rice"
+    reports: [rice, rice-worktree-inside]
+    moves: [rice]
+  # And here only the history of the repository knows the removed folder.
+  - name: a-renamed-project-with-a-removed-subfolder-only
+    renames: code/tea
+    removes: [code/tea/app, code/rice/fix-tea, code/tea/vendor/pots]
+    project: "{home}/code/tea"
+    reports: [tea-subfolder]
 cases:
   - name: the-project-folder
     args: [--project, "{home}/code/recipes"]
@@ -223,7 +259,7 @@ cases:
     harvests: *recipes
     neverPrints: ["left out"]
   - name: no-project-harvests-everything
-    harvests: [recipes, recipes-subagent-in-garden, recipes-subfolder, recipes-worktree, recipes-gone-subfolder, recipes-other-clone, recipes-gone-clone, sauces, recipes-old, garden, garden-subagent-in-recipes, garden-codex, notes, notes-subfolder, sauces-gone-worktree, bare-one, bare-two, soup, soup-other-clone, soup-worktree-in-recipes, stew]
+    harvests: [recipes, recipes-subagent-in-garden, recipes-subfolder, recipes-worktree, recipes-gone-subfolder, recipes-other-clone, recipes-gone-clone, sauces, recipes-old, garden, garden-subagent-in-recipes, garden-codex, notes, notes-subfolder, sauces-gone-worktree, bare-one, bare-two, soup, soup-other-clone, soup-worktree-in-recipes, stew, rice, rice-worktree-inside, stock, tea-subfolder, tea-worktree-in-rice, pots]
   - name: a-branch-that-tracks-a-fork
     args: [--project, "{home}/code/soup"]
     harvests: [soup, soup-other-clone, soup-worktree-in-recipes]

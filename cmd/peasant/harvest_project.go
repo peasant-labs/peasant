@@ -34,6 +34,7 @@ func (f *folderFlag) Type() string           { return "<folder>" }
 type harvestProjectGit interface {
 	autopublish.RepositoryGit
 	ingest.RepositoryIdentityResolver
+	TrackedFolder(ctx context.Context, root, folder string) bool
 }
 
 // harvestProjectStore is what the flag asks the store about a saved session.
@@ -75,6 +76,7 @@ type harvestProject struct {
 	// Sessions share folders and repositories, and each answer is a git process.
 	repositories map[string]autopublish.Repository
 	owned        map[string]bool
+	formerly     map[string]bool
 	// found is whether a discovered session belongs to the project.
 	found bool
 }
@@ -99,7 +101,7 @@ func newHarvestProject(ctx context.Context, git harvestProjectGit, raw string) (
 	if err != nil {
 		return nil, err
 	}
-	project := &harvestProject{folder: folder, gone: folderIsGone(folder), git: git, repositories: map[string]autopublish.Repository{}, owned: map[string]bool{}}
+	project := &harvestProject{folder: folder, gone: folderIsGone(folder), git: git, repositories: map[string]autopublish.Repository{}, owned: map[string]bool{}, formerly: map[string]bool{}}
 	repo, err := autopublish.Resolve(ctx, git, folder, true)
 	if err != nil {
 		// Gone, or not in a repository: the folder is all there is to go by.
@@ -194,12 +196,46 @@ func (p *harvestProject) holds(ctx context.Context, session ingest.DiscoveredSes
 	if p.names(remote) {
 		return true
 	}
-	if projectRemote(remote) != "" && !p.gone && folderIsGone(folder) {
+	gone := physicalFolder(repo.Gone)
+	if projectRemote(remote) != "" && !p.gone && folderIsGone(folder) && !p.formerlyNamed(ctx, remote) && !p.tracked(ctx, gone) {
 		// A deleted folder below the project can have been a worktree or a
-		// repository of another one. The recorded remote says which.
+		// repository of another one. The recorded remote says so, unless the
+		// project had that remote before or the folder was part of it.
 		return false
 	}
-	return p.heldFolder(ctx, physicalFolder(repo.Gone))
+	return p.heldFolder(ctx, gone)
+}
+
+// formerlyNamed reports whether the project had this remote before it got the
+// one it has now. A session with that remote then worked in a folder that is
+// still there and is the project's.
+func (p *harvestProject) formerlyNamed(ctx context.Context, remote string) bool {
+	former := projectRemote(remote)
+	named, asked := p.formerly[former]
+	if asked {
+		return named
+	}
+	for _, session := range p.known {
+		if projectRemote(session.GitRemote) != former {
+			continue
+		}
+		for _, folder := range []string{session.GitWorktree, session.CanonicalCwd} {
+			if folder == "" || named {
+				continue
+			}
+			repo := p.repository(ctx, folder)
+			named = repo.Gone == "" && p.owns(ctx, repo)
+		}
+	}
+	p.formerly[former] = named
+	return named
+}
+
+// tracked reports whether a folder that is gone was once part of the repository
+// around it. A worktree or a repository of another project never is.
+func (p *harvestProject) tracked(ctx context.Context, folder string) bool {
+	root := p.repository(ctx, nearestFolder(folder)).Root
+	return root != "" && p.git.TrackedFolder(ctx, physicalFolder(root), folder)
 }
 
 // heldFolder reports whether a folder that is gone, or is in no repository, was
