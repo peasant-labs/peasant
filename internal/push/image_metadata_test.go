@@ -5,7 +5,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/base64"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/testutil/testimage"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
+	regexp "github.com/wasilibs/go-re2"
 )
 
 //go:embed testdata/image_metadata.yaml

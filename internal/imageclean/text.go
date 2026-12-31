@@ -3,7 +3,8 @@ package imageclean
 import (
 	"bytes"
 	"encoding/base64"
-	"regexp"
+
+	regexp "github.com/wasilibs/go-re2"
 )
 
 // LeftOut stands in the text where an image was that could not be cleaned: a

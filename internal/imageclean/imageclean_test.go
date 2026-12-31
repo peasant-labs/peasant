@@ -15,7 +15,6 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +22,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/imageclean"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/testutil/testimage"
+	regexp "github.com/wasilibs/go-re2"
 )
 
 //go:embed testdata/images.yaml
