@@ -34,6 +34,11 @@ func (p *Pipeline) keepStoredProject(ctx context.Context, session DiscoveredSess
 	if stored == nil || stored.HostSlug == "" || stored.Project.Hash == "" {
 		return
 	}
+	sameProject := metadata.Project.Hash == stored.Project.Hash && metadata.HostSlug == stored.HostSlug
+	if sameProject && derefString(stored.Git.Remote) == "" {
+		// Nothing was lost, and the name the harness gives the project can be new.
+		return
+	}
 	if folder == "" {
 		folder = KnownSession{GitWorktree: derefString(stored.Git.Worktree), CanonicalCwd: stored.Project.FilePath}.WorkingDirectory()
 		if !folderGone(stat, folder) {
