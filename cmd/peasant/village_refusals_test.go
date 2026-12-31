@@ -48,7 +48,7 @@ func TestVillageRefusalsAreReadable(t *testing.T) {
 			for _, arg := range tc.Args {
 				args = append(args, expand(arg))
 			}
-			out := runVillageCommand(t, w.dir, false, "", append(args, "--config", w.cfgPath))
+			out := runVillageCommand(t, w.dir, false, strings.NewReader(""), append(args, "--config", w.cfgPath))
 			if out.err == nil {
 				t.Fatalf("the command succeeded:\n%s\n%s", out.stdout, out.stderr)
 			}

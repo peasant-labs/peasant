@@ -185,9 +185,13 @@ online.
 `village delete` always asks, and has no `--yes`. Where it cannot ask, under
 `--json` or without a terminal, it exits 3, deletes nothing, and gives the
 command to run after the person has said yes to that transcript, in the
-document's `confirm_command` field under `--json`. That command repeats the
-transcript's id in `--confirm`, so one yes never covers another transcript. An
-agent shows the person what would be deleted and asks before it runs it.
+document's `confirm_command` field under `--json`. The code in its `--confirm`
+stands for the transcript, its title, who can read it and the exact subagent
+transcripts, as they were shown. The command reads all of that again, and
+deletes nothing when the code does not match, so a yes covers only what the
+person saw. An agent shows the person what would be deleted and asks before it
+runs the command. At a terminal the command also reads everything again after
+the yes, and asks again when something changed.
 
 ## What a refusal from peasant online says
 
@@ -195,7 +199,8 @@ When peasant online refuses a request with a sentence written for people, a
 `village` command shows only that sentence. The operation, the HTTP status and
 the code stay in the `--json` document and in the push error log. A refusal
 without such a sentence keeps the operation, the status and peasant online's
-short error text. The body itself is never printed.
+short error text. The body itself is never printed. When it has no error text,
+the `--json` document and the log keep its first 200 characters, without markup.
 
 ## The `village share` document
 
@@ -364,7 +369,7 @@ resolves the names), or a `--collective` confirmation it cannot ask for. Under
 | `village push` | `--json` with `warnings`, `empty_code` and `empty_reason`, and `unread_parts` on a session whose upload leaves out parts Peasant can't read; `-y`; `--sessions-from`, with a per-session `plan` (below) |
 | `village share` | `--json` with `warnings`, `empty_code` and `empty_reason`; `-y`; `--sessions-from`; `--dry-run` |
 | `village unshare` | `--json` with `warnings`, `empty_code` and `empty_reason`; `--sessions-from` |
-| `village delete` | `--json` with `warnings`, `empty_code` and `empty_reason`; `--confirm <transcript id>` instead of `--yes` |
+| `village delete` | `--json` with `warnings`, `empty_code` and `empty_reason`; `--confirm <code>` instead of `--yes` |
 | `upgrade` | `-y` |
 
 `sessions list --json` prints a bare array, which has no place for `warnings`.

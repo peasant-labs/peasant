@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/clicontract"
@@ -20,6 +24,8 @@ import (
 const (
 	deleteConfirmFlag = "confirm"
 	nothingDeleted    = "Nothing was deleted."
+	// notAsShown refuses a code that does not belong to what the site says now.
+	notAsShown = nothingDeleted + " This transcript changed since it was shown. Run the command without --" + deleteConfirmFlag + " to see it again."
 )
 
 type villageDeleteOptions struct {
@@ -29,10 +35,10 @@ type villageDeleteOptions struct {
 
 // BuildVillageDeleteCommand constructs `peasant village delete`.
 func BuildVillageDeleteCommand() *cobra.Command {
-	return buildVillageDeleteCommand(func() bool { return term.IsTerminal(int(os.Stdin.Fd())) })
+	return buildVillageDeleteCommand(commandInputIsTerminal)
 }
 
-func buildVillageDeleteCommand(isTTY func() bool) *cobra.Command {
+func buildVillageDeleteCommand(isTTY func(io.Reader) bool) *cobra.Command {
 	var opts villageDeleteOptions
 	cmd := &cobra.Command{
 		Use:   "delete <transcript-uuid|url>",
@@ -47,8 +53,9 @@ nothing.
 
 With --json or without a terminal it cannot ask. It then deletes nothing, shows
 what it would delete, and prints the command to run after the person has said yes to
-deleting this transcript. That command names the transcript in --confirm, so one
-yes never covers another transcript. An agent must ask the person first.
+deleting this transcript. An agent must ask the person first. The code in that
+command stands for exactly what was shown. If the title, the readers or the
+subagent transcripts have changed since, it deletes nothing.
 
 To take a transcript out of a collective and keep it online, use
 'peasant village unshare'.`,
@@ -58,7 +65,7 @@ To take a transcript out of a collective and keep it online, use
 			return runVillageDelete(cmd, opts, args, isTTY)
 		},
 	}
-	cmd.Flags().StringVar(&opts.confirm, deleteConfirmFlag, "", "The id of this same transcript, given after the person has said yes to deleting it")
+	cmd.Flags().StringVar(&opts.confirm, deleteConfirmFlag, "", "The code this command showed for the transcript, given after the person has said yes to deleting it")
 	cmd.Flags().BoolVar(&opts.jsonOutput, defaults.JSONFlagName, false, "Print one JSON document on stdout")
 	flagErrorsSentNothing(cmd)
 	return cmd
@@ -88,7 +95,7 @@ type deleteDocument struct {
 	Refusal string `json:"refusal,omitempty"`
 }
 
-func runVillageDelete(cmd *cobra.Command, opts villageDeleteOptions, args []string, isTTY func() bool) error {
+func runVillageDelete(cmd *cobra.Command, opts villageDeleteOptions, args []string, isTTY func(io.Reader) bool) error {
 	ctx := cmd.Context()
 	doc := deleteDocument{Collectives: []accessShare{}, Notes: []string{}, Meta: clicontract.NewMeta()}
 	// refuse ends a run that asked peasant online to delete nothing, exit
@@ -123,9 +130,6 @@ func runVillageDelete(cmd *cobra.Command, opts villageDeleteOptions, args []stri
 	}
 	doc.TranscriptID = id
 	confirmed := cmd.Flags().Changed(deleteConfirmFlag)
-	if confirmed && !strings.EqualFold(strings.TrimSpace(opts.confirm), id.String()) {
-		return refuseText(fmt.Sprintf("The id in --%s is not the id of this transcript. %s Run the command without --%s to see what it would delete.", deleteConfirmFlag, nothingDeleted, deleteConfirmFlag))
-	}
 	creds, err := takeBackCredentials(cmd, nothingDeleted)
 	if err != nil {
 		return refuse(err, err.Error())
@@ -136,43 +140,48 @@ func runVillageDelete(cmd *cobra.Command, opts villageDeleteOptions, args []stri
 	if err != nil {
 		return refuseFailure(whyFailed(err)+" "+nothingDeleted, err)
 	}
-	own, err := client.OwnTranscript(ctx, owner.ID, id)
-	if err != nil {
-		return refuseFailure(whyNotRead(id, "delete", err)+" "+nothingDeleted, err)
+	reader := deletionReader{client: client, owner: owner, key: creds.APIKey}
+	shown, failed := reader.read(ctx, id)
+	if failed != nil {
+		return refuseFailure(failed.text, failed.cause)
 	}
-	doc.Title, doc.Visibility, doc.Collectives = own.Title, own.Access.Visibility, liveShares(own.Access)
-	var policies collectivePolicies
-	if own.Access.Visibility == schema.VillageTranscriptVisibilityShared && len(doc.Collectives) > 0 {
-		// A failed read only makes the sentence less precise.
-		memberships, _ := client.ListCollectives(ctx)
-		policies = policiesOf(memberships)
+	doc.show(shown)
+	switch {
+	case confirmed && !shown.confirmedBy(opts.confirm):
+		return refuseText(notAsShown)
+	case confirmed:
+	case opts.jsonOutput || !isTTY(cmd.InOrStdin()):
+		doc.ConfirmCommand = fmt.Sprintf("%s village delete %s --%s %s", clicommand.Prefix(commandBinding(cmd)), id, deleteConfirmFlag, shown.code)
+		return refuse(errors.New(deleteNeedsYes(shown, doc.ConfirmCommand)), "Nothing was deleted yet. Show the person the title, the readers and the number of subagent transcripts, and ask them about this transcript. A general or earlier yes does not count. After they say yes, run confirm_command.")
+	default:
+		lead := "This deletes a transcript from peasant online for good:"
+		for {
+			question := lead + "\n\n" + shown.lines() + "\nIf you are an agent, ask the person first.\nDelete it? [y/N] "
+			yes, err := readConfirmation(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), question, "nothing was deleted")
+			if err != nil {
+				return err
+			}
+			if !yes {
+				fmt.Fprintln(cmd.ErrOrStderr(), nothingDeleted)
+				return nil
+			}
+			// The yes is for what was shown, so what the site says now must
+			// still be that.
+			now, failed := reader.read(ctx, id)
+			if failed != nil {
+				return refuseFailure(failed.text, failed.cause)
+			}
+			if now.confirmedBy(shown.code) {
+				break
+			}
+			lead = "\nNothing was deleted yet. This transcript changed since it was shown. This would be deleted now:"
+			shown = now
+			doc.show(shown)
+		}
 	}
-	doc.Readers = readersOf(own.Access, policies)
-	subagents, err := client.SubagentTranscripts(ctx, owner, id)
-	if err != nil {
-		return refuseFailure("Its subagent transcripts could not be counted, so nothing was deleted. "+whyFailed(err), err)
-	}
-	count := len(subagents)
-	doc.Subagents = &count
 
-	name := transcriptName(own.Title, id)
-	if !confirmed {
-		if opts.jsonOutput || !isTTY() {
-			doc.ConfirmCommand = fmt.Sprintf("%s village delete %s --%s %s", clicommand.Prefix(commandBinding(cmd)), id, deleteConfirmFlag, id)
-			return refuse(errors.New(deleteNeedsYes(name, doc)), "Nothing was deleted yet. Show the person the title, the readers and the number of subagent transcripts, and ask them about this transcript. A general or earlier yes does not count. After they say yes, run confirm_command.")
-		}
-		question := "This deletes a transcript from peasant online for good:\n\n" + deletePlan(name, doc) + "\nDelete it? [y/N] "
-		yes, err := readConfirmation(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), question, "nothing was deleted")
-		if err != nil {
-			return err
-		}
-		if !yes {
-			fmt.Fprintln(cmd.ErrOrStderr(), nothingDeleted)
-			return nil
-		}
-	}
-
-	deletion := deleteTranscript(ctx, client, owner, id, subagents)
+	name, count := shown.name(), len(shown.subagents)
+	deletion := deleteTranscript(ctx, client, owner, id, shown.subagents)
 	doc.Deleted, doc.SubagentsLeft, doc.Error = deletion.deleted, deletion.left, deletion.failure
 	if doc.Deleted {
 		doc.Notes = append(doc.Notes, "The copy on this computer stays. "+copiesStay, "If the session is published again, by you or by an auto-publish rule, it goes back online.")
@@ -196,11 +205,26 @@ func runVillageDelete(cmd *cobra.Command, opts villageDeleteOptions, args []stri
 	return nil
 }
 
-// deletePlan is what a deletion takes and what it leaves, before it is
-// confirmed.
-func deletePlan(name string, doc deleteDocument) string {
-	lines := []string{name, doc.Readers}
-	switch count := *doc.Subagents; count {
+// deletionPlan is what one deletion takes, as a person is shown it.
+type deletionPlan struct {
+	own       village.OwnTranscript
+	readers   string
+	subagents []schema.TranscriptID
+	// code stands for everything above.
+	code string
+}
+
+func (p deletionPlan) name() string { return transcriptName(p.own.Title, p.own.ID) }
+
+// confirmedBy reports whether code was given for this same plan.
+func (p deletionPlan) confirmedBy(code string) bool {
+	return hmac.Equal([]byte(strings.TrimSpace(code)), []byte(p.code))
+}
+
+// lines are the plan for a person, before it is confirmed.
+func (p deletionPlan) lines() string {
+	lines := []string{p.name(), p.readers}
+	switch count := len(p.subagents); count {
 	case 0:
 	case 1:
 		lines = append(lines, "This also deletes its 1 subagent transcript.")
@@ -211,15 +235,84 @@ func deletePlan(name string, doc deleteDocument) string {
 	return "  " + strings.Join(lines, "\n  ") + "\n"
 }
 
+// deletionCodeLength is how many characters of the code a person or an agent
+// copies: enough that nobody hits one by trying.
+const deletionCodeLength = 10
+
+// planCode is a short code of the plan. It is keyed by the login, so that it
+// can only be had from this command, which shows the plan with it.
+func planCode(key string, plan deletionPlan) (string, error) {
+	shares := liveShares(plan.own.Access)
+	slices.SortFunc(shares, func(a, b accessShare) int { return strings.Compare(a.ID.String(), b.ID.String()) })
+	whole, err := json.Marshal(struct {
+		ID         schema.TranscriptID
+		Title      string
+		Visibility schema.VillageTranscriptVisibility
+		Shares     []accessShare
+		Readers    string
+		Subagents  []schema.TranscriptID
+	}{plan.own.ID, plan.own.Title, plan.own.Access.Visibility, shares, plan.readers, slices.Sorted(slices.Values(plan.subagents))})
+	if err != nil {
+		return "", fmt.Errorf("encode what would be deleted: %w", err)
+	}
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte("village delete\n"))
+	mac.Write(whole)
+	return hex.EncodeToString(mac.Sum(nil))[:deletionCodeLength], nil
+}
+
+// deletionReader reads what a deletion would take.
+type deletionReader struct {
+	client *village.VillageClient
+	owner  schema.VillageUser
+	key    string
+}
+
+// deletionRefusal is why a plan could not be had, for a person and in full.
+type deletionRefusal struct {
+	text  string
+	cause error
+}
+
+func (r deletionReader) read(ctx context.Context, id schema.TranscriptID) (deletionPlan, *deletionRefusal) {
+	own, err := r.client.OwnTranscript(ctx, r.owner.ID, id)
+	if err != nil {
+		return deletionPlan{}, &deletionRefusal{text: whyNotRead(id, "delete", err) + " " + nothingDeleted, cause: err}
+	}
+	plan := deletionPlan{own: own}
+	var policies collectivePolicies
+	if own.Access.Visibility == schema.VillageTranscriptVisibilityShared && len(liveShares(own.Access)) > 0 {
+		// A failed read only makes the sentence less precise.
+		memberships, _ := r.client.ListCollectives(ctx)
+		policies = policiesOf(memberships)
+	}
+	plan.readers = readersOf(own.Access, policies)
+	plan.subagents, err = r.client.SubagentTranscripts(ctx, r.owner, id)
+	if err != nil {
+		return deletionPlan{}, &deletionRefusal{text: "Its subagent transcripts could not be counted, so nothing was deleted. " + whyFailed(err), cause: err}
+	}
+	plan.code, err = planCode(r.key, plan)
+	if err != nil {
+		return deletionPlan{}, &deletionRefusal{text: err.Error() + ". " + nothingDeleted, cause: err}
+	}
+	return plan, nil
+}
+
+func (d *deleteDocument) show(plan deletionPlan) {
+	count := len(plan.subagents)
+	d.Title, d.Visibility, d.Readers = plan.own.Title, plan.own.Access.Visibility, plan.readers
+	d.Collectives, d.Subagents = liveShares(plan.own.Access), &count
+}
+
 // deleteNeedsYes is the refusal where nobody can answer a question. It is
 // written for an agent as much as for a person.
-func deleteNeedsYes(name string, doc deleteDocument) string {
+func deleteNeedsYes(plan deletionPlan, command string) string {
 	return "Nothing was deleted yet. A person has to say yes to this first.\n\n" +
 		"This would be deleted from peasant online for good:\n\n" +
-		deletePlan(name, doc) +
+		plan.lines() +
 		"\nIf you are an agent, show the person these lines and ask them about this transcript.\n" +
 		"A general or earlier yes does not count. After they say yes to it, run:\n\n" +
-		"  " + doc.ConfirmCommand
+		"  " + command
 }
 
 func subagentsGone(count int) string {
@@ -247,6 +340,11 @@ func deleteTranscript(ctx context.Context, client *village.VillageClient, owner 
 	if deleteErr != nil {
 		_, readErr := client.TranscriptVisibility(ctx, id)
 		switch {
+		case unanswered(deleteErr) && !transcriptGone(readErr):
+			// The deletion can still be under way, so a transcript that is
+			// still there now proves nothing.
+			deletion.failure = newOnlineFailure("Peasant online did not answer, so it may or may not be deleted. Run the command again to check.", deleteErr)
+			return deletion
 		case readErr == nil:
 			deletion.failure = newOnlineFailure("The transcript is still online. "+whyFailed(deleteErr), deleteErr)
 			return deletion

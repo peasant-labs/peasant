@@ -14,8 +14,9 @@ nothing.
 
 With --json or without a terminal it cannot ask. It then deletes nothing, shows
 what it would delete, and prints the command to run after the person has said yes to
-deleting this transcript. That command names the transcript in --confirm, so one
-yes never covers another transcript. An agent must ask the person first.
+deleting this transcript. An agent must ask the person first. The code in that
+command stands for exactly what was shown. If the title, the readers or the
+subagent transcripts have changed since, it deletes nothing.
 
 To take a transcript out of a collective and keep it online, use
 'peasant village unshare'.
@@ -27,7 +28,7 @@ peasant village delete <transcript-uuid|url> [flags]
 ### Options
 
 ```
-      --confirm string   The id of this same transcript, given after the person has said yes to deleting it
+      --confirm string   The code this command showed for the transcript, given after the person has said yes to deleting it
   -h, --help             help for delete
       --json             Print one JSON document on stdout
 ```

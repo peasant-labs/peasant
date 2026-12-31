@@ -4,6 +4,9 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"fmt"
+	"io"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -53,8 +56,8 @@ var expandTakeBack = func() func(string) string {
 	return strings.NewReplacer(pairs...).Replace
 }()
 
-type takeBackCase struct {
-	Name        string `yaml:"name"`
+// takeBackState is what a site holds.
+type takeBackState struct {
 	Transcripts []struct {
 		ID           string `yaml:"id"`
 		Title        string `yaml:"title"`
@@ -68,6 +71,30 @@ type takeBackCase struct {
 		Collective string                    `yaml:"collective"`
 		Status     schema.VillageShareStatus `yaml:"status"`
 	} `yaml:"shares"`
+}
+
+func (s takeBackState) putOn(site *testutil.CollectiveVillage) {
+	for _, one := range s.Transcripts {
+		id := schema.TranscriptID(expandTakeBack(one.ID))
+		site.AddTranscript(id, testutil.VillageTranscriptDetails{Title: one.Title, Parent: schema.TranscriptID(expandTakeBack(one.Parent)), Agent: one.Agent, SomeoneElses: one.SomeoneElses})
+		site.SetPublic(id, one.Public)
+	}
+	for _, share := range s.Shares {
+		at := slices.IndexFunc(takeBackCollectives, func(one testutil.VillageCollective) bool { return one.Name == share.Collective })
+		site.Share(schema.TranscriptID(expandTakeBack(share.Transcript)), takeBackCollectives[at].ID, share.Status)
+	}
+}
+
+type takeBackCase struct {
+	Name          string `yaml:"name"`
+	takeBackState `yaml:",inline"`
+	Shown         *struct {
+		takeBackState `yaml:",inline"`
+		// Ask is the transcript that was shown, {a} when empty.
+		Ask string `yaml:"ask"`
+	} `yaml:"shown"`
+	WhileAsked *takeBackState `yaml:"whileAsked"`
+
 	Faults    []testutil.VillageFault `yaml:"faults"`
 	Older     []string                `yaml:"older"`
 	LoggedOut bool                    `yaml:"loggedOut"`
@@ -92,15 +119,7 @@ type takeBackCase struct {
 func takeBackSite(t *testing.T, tc takeBackCase) *testutil.CollectiveVillage {
 	t.Helper()
 	site := testutil.NewCollectiveVillage(t, takeBackCollectives...)
-	for _, one := range tc.Transcripts {
-		id := schema.TranscriptID(expandTakeBack(one.ID))
-		site.AddTranscript(id, testutil.VillageTranscriptDetails{Title: one.Title, Parent: schema.TranscriptID(expandTakeBack(one.Parent)), Agent: one.Agent, SomeoneElses: one.SomeoneElses})
-		site.SetPublic(id, one.Public)
-	}
-	for _, share := range tc.Shares {
-		at := slices.IndexFunc(takeBackCollectives, func(one testutil.VillageCollective) bool { return one.Name == share.Collective })
-		site.Share(schema.TranscriptID(expandTakeBack(share.Transcript)), takeBackCollectives[at].ID, share.Status)
-	}
+	tc.putOn(site)
 	for _, fault := range tc.Faults {
 		fault.Path, fault.Body = expandTakeBack(fault.Path), expandTakeBack(fault.Body)
 		site.Fail(fault)
@@ -120,12 +139,54 @@ func takeBackSite(t *testing.T, tc takeBackCase) *testutil.CollectiveVillage {
 	return site
 }
 
+// deletionCode is the code the command shows for the case's transcript, had
+// from a site of its own.
+func deletionCode(t *testing.T, tc takeBackCase) string {
+	t.Helper()
+	state, ask := tc.takeBackState, "{a}"
+	if tc.Shown != nil {
+		state = tc.Shown.takeBackState
+		if tc.Shown.Ask != "" {
+			ask = tc.Shown.Ask
+		}
+	}
+	site, dir := takeBackSite(t, takeBackCase{takeBackState: state}), t.TempDir()
+	writeTestCredentialsFor(t, dir, site.URL())
+	out := runVillageCommand(t, dir, false, strings.NewReader(""), []string{"delete", expandTakeBack(ask), "--json"})
+	var shown struct {
+		Command string `json:"confirm_command"`
+	}
+	if err := json.Unmarshal([]byte(out.stdout), &shown); err != nil {
+		t.Fatalf("show the transcript: %v\n%s", err, out.stdout)
+	}
+	_, code, found := strings.Cut(shown.Command, "--confirm ")
+	if !found {
+		return "none" // not a transcript this account can delete
+	}
+	return code
+}
+
+// changingInput changes the site when the first answer is read.
+type changingInput struct {
+	io.Reader
+	change func()
+}
+
+func (r *changingInput) Read(p []byte) (int, error) {
+	if r.change != nil {
+		r.change()
+		r.change = nil
+	}
+	return r.Reader.Read(p)
+}
+
 // runVillageCommand runs one `peasant village` command the way the program does.
-func runVillageCommand(t *testing.T, dir string, tty bool, stdin string, args []string) runOutcome {
+func runVillageCommand(t *testing.T, dir string, tty bool, stdin io.Reader, args []string) runOutcome {
 	t.Helper()
 	answers := func() bool { return tty }
+	reads := func(io.Reader) bool { return tty }
 	group := &cobra.Command{Use: "village"}
-	group.AddCommand(buildVillageDeleteCommand(answers), BuildVillageUnshareCommand(), buildVillageShareCommand(pushCommandDependencies{isTTY: answers}), buildPushCommand(pushCommandDependencies{isTTY: answers}), BuildVillageTranscriptsCommand())
+	group.AddCommand(buildVillageDeleteCommand(reads), BuildVillageUnshareCommand(), buildVillageShareCommand(pushCommandDependencies{isTTY: answers}), buildPushCommand(pushCommandDependencies{isTTY: answers}), BuildVillageTranscriptsCommand())
 	readableRefusals(group)
 	root := newTestRoot()
 	root.Use = "peasant"
@@ -134,7 +195,7 @@ func runVillageCommand(t *testing.T, dir string, tty bool, stdin string, args []
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	root.SetIn(strings.NewReader(stdin))
+	root.SetIn(stdin)
 	root.SetArgs(append([]string{"--data-dir", dir, "--config-dir", dir, "--state-dir", dir, "village"}, args...))
 	err := root.Execute()
 	return runOutcome{stdout: stdout.String(), stderr: stderr.String(), err: err}
@@ -156,25 +217,37 @@ func TestVillageTakeBack(t *testing.T) {
 			if !tc.LoggedOut {
 				writeTestCredentialsFor(t, dir, site.URL())
 			}
+			code := "none"
+			if strings.Contains(strings.Join(tc.Args, " ")+tc.Error+fmt.Sprint(tc.Document), "{code}") || slices.Contains(tc.Args, "{part}") {
+				code = deletionCode(t, tc)
+			}
 			args := make([]string, len(tc.Args))
 			for i, arg := range tc.Args {
-				args[i] = expandTakeBack(arg)
+				args[i] = strings.NewReplacer("{code}", code, "{part}", code[:len(code)-1]).Replace(expandTakeBack(arg))
 			}
-			out := runVillageCommand(t, dir, tc.TTY, tc.Stdin, args)
+			stdin := &changingInput{Reader: strings.NewReader(tc.Stdin)}
+			if tc.WhileAsked != nil {
+				stdin.change = func() { tc.WhileAsked.putOn(site) }
+			}
+			out := runVillageCommand(t, dir, tc.TTY, stdin, args)
 			// The folders are the run's own, so the fixture names the program
 			// and its flags with one word.
 			program := clicommand.Prefix(clicommand.Binding{ConfigDir: dir, DataDir: dir, StateDir: dir})
 			out.stdout = strings.ReplaceAll(out.stdout, program, "{peasant}")
-			assertTakeBack(t, tc, site, out, program)
+			if out.err != nil {
+				out.err = &readableError{text: strings.NewReplacer(program, "{peasant}", code, "{code}").Replace(out.err.Error()), cause: out.err}
+			}
+			out.stdout = strings.ReplaceAll(out.stdout, "--confirm "+code, "--confirm {code}")
+			assertTakeBack(t, tc, site, out)
 		})
 	}
 }
 
-func assertTakeBack(t *testing.T, tc takeBackCase, site *testutil.CollectiveVillage, out runOutcome, program string) {
+func assertTakeBack(t *testing.T, tc takeBackCase, site *testutil.CollectiveVillage, out runOutcome) {
 	t.Helper()
 	exit, message := defaults.ExitOK, ""
 	if out.err != nil {
-		exit, message = exitCodeFor(out.err), strings.ReplaceAll(out.err.Error(), program, "{peasant}")
+		exit, message = exitCodeFor(out.err), out.err.Error()
 	}
 	if exit.Int() != tc.Exit {
 		t.Errorf("exit = %d, want %d", exit, tc.Exit)
@@ -261,7 +334,7 @@ func TestVillageUnshareBySession(t *testing.T) {
 		{ID: unpublished, Kind: "ready", Where: "repo"},
 	}})
 	w.village.Share(published, selectedCollectiveID(t, "research"), schema.VillageShareStatusApproved)
-	out := runVillageCommand(t, w.dir, false, "", []string{"unshare", "--session", published, "--session", unpublished, "--collective", "research"})
+	out := runVillageCommand(t, w.dir, false, strings.NewReader(""), []string{"unshare", "--session", published, "--session", unpublished, "--collective", "research"})
 	if want := "Session " + unpublished + " was not published from this computer with this login. Give the transcript's id or page address instead.\n"; out.stderr != want {
 		t.Errorf("stderr = %q, want %q", out.stderr, want)
 	}
@@ -271,4 +344,47 @@ func TestVillageUnshareBySession(t *testing.T) {
 	if held := w.village.Audience(published); len(held) != 0 {
 		t.Errorf("collectives after unshare = %v, want none", held)
 	}
+}
+
+// TestVillageDeleteAsksOnlyAtATerminal runs the command as the program builds
+// it: a yes from anything but a terminal deletes nothing.
+func TestVillageDeleteAsksOnlyAtATerminal(t *testing.T) {
+	t.Parallel()
+	const id = "bbbbbbbb-0000-4000-8000-00000000000a"
+	run := func(t *testing.T, in io.Reader) (*testutil.CollectiveVillage, error) {
+		t.Helper()
+		site, dir := testutil.NewCollectiveVillage(t), t.TempDir()
+		site.AddTranscript(id, testutil.VillageTranscriptDetails{Title: "Fix the login page"})
+		writeTestCredentialsFor(t, dir, site.URL())
+		root := newTestRoot()
+		root.AddCommand(BuildVillageDeleteCommand())
+		root.SetIn(in)
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		root.SetArgs([]string{"--data-dir", dir, "--config-dir", dir, "--state-dir", dir, "delete", id})
+		return site, root.Execute()
+	}
+	t.Run("a pipe is refused", func(t *testing.T) {
+		t.Parallel()
+		in, out, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		_, _ = out.WriteString("y\n")
+		_ = out.Close()
+		site, err := run(t, in)
+		if err == nil || exitCodeFor(err) != defaults.ExitNothingAttempted || !site.Holds(id) {
+			t.Errorf("err = %v, still online = %v, want a refusal and the transcript", err, site.Holds(id))
+		}
+	})
+	t.Run("a terminal is asked", func(t *testing.T) {
+		t.Parallel()
+		master, terminal := openTestTerminal(t)
+		_, _ = master.WriteString("y\n")
+		site, err := run(t, terminal)
+		if err != nil || site.Holds(id) {
+			t.Errorf("err = %v, still online = %v, want it deleted", err, site.Holds(id))
+		}
+	})
 }

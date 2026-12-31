@@ -32,6 +32,8 @@ type VillageFault struct {
 	// Status and Body are a refusal. With no Status the connection is lost.
 	Status int    `yaml:"status"`
 	Body   string `yaml:"body"`
+	// Location sends the client elsewhere, with a redirect Status.
+	Location string `yaml:"location"`
 	// Applied does what was asked before it fails.
 	Applied bool `yaml:"applied"`
 	// Skip lets this many matching requests through first, and Times is how many
@@ -124,6 +126,9 @@ func (v *CollectiveVillage) fault(w http.ResponseWriter, r *http.Request) bool {
 		v.answer(httptest.NewRecorder(), r)
 	}
 	if hit.Status != 0 {
+		if hit.Location != "" {
+			w.Header().Set("Location", hit.Location)
+		}
 		w.WriteHeader(hit.Status)
 		_, _ = w.Write([]byte(hit.Body))
 		return true

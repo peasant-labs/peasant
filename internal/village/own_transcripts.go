@@ -93,21 +93,21 @@ const listReads = 3
 // transcript, so this reads owner's whole list. Its number is for a sentence:
 // what a deletion takes is Village's to decide.
 func (c *VillageClient) SubagentTranscripts(ctx context.Context, owner schema.VillageUser, id schema.TranscriptID) ([]schema.TranscriptID, error) {
-	rows, err := c.ownList(ctx, owner)
+	list, err := c.ReadOwnList(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
-	return subagentsOf(rows, id)
+	return list.SubagentsOf(id)
 }
 
 // StillListed returns which of ids owner's list still holds.
 func (c *VillageClient) StillListed(ctx context.Context, owner schema.VillageUser, ids []schema.TranscriptID) ([]schema.TranscriptID, error) {
-	rows, err := c.ownList(ctx, owner)
+	list, err := c.ReadOwnList(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
-	listed := make(map[schema.TranscriptID]bool, len(rows))
-	for _, row := range rows {
+	listed := make(map[schema.TranscriptID]bool, len(list.rows))
+	for _, row := range list.rows {
 		listed[row.id] = true
 	}
 	left := []schema.TranscriptID{}
@@ -122,10 +122,15 @@ func (c *VillageClient) StillListed(ctx context.Context, owner schema.VillageUse
 // listedTranscript is one row of the list and the transcript that started it.
 type listedTranscript struct{ id, parent schema.TranscriptID }
 
-// subagentsOf follows the parents the way Village does: when transcripts name
+// OwnList is everything one account has published, from one read of its list.
+type OwnList struct{ rows []listedTranscript }
+
+// SubagentsOf returns the transcripts that are under id, at any depth. It
+// follows the parents the way Village does: when transcripts name
 // each other in a circle none is under another, so a step never goes back to
 // one above id.
-func subagentsOf(rows []listedTranscript, id schema.TranscriptID) ([]schema.TranscriptID, error) {
+func (l OwnList) SubagentsOf(id schema.TranscriptID) ([]schema.TranscriptID, error) {
+	rows := l.rows
 	parents := make(map[schema.TranscriptID]schema.TranscriptID, len(rows))
 	children := map[schema.TranscriptID][]schema.TranscriptID{}
 	for _, row := range rows {
@@ -154,9 +159,9 @@ func subagentsOf(rows []listedTranscript, id schema.TranscriptID) ([]schema.Tran
 	return under, nil
 }
 
-// ownList reads every transcript owner has published. The list leaves out the
+// ReadOwnList reads every transcript owner has published. The list leaves out the
 // sessions an agent started and counts them, so those are read as well.
-func (c *VillageClient) ownList(ctx context.Context, owner schema.VillageUser) ([]listedTranscript, error) {
+func (c *VillageClient) ReadOwnList(ctx context.Context, owner schema.VillageUser) (OwnList, error) {
 	var err error
 	for range listReads {
 		var rows, agents []listedTranscript
@@ -166,13 +171,13 @@ func (c *VillageClient) ownList(ctx context.Context, owner schema.VillageUser) (
 			agents, _, err = c.wholeList(ctx, owner, schema.SessionOriginAgent)
 		}
 		if err == nil {
-			return append(rows, agents...), nil
+			return OwnList{rows: append(rows, agents...)}, nil
 		}
 		if !errors.Is(err, ErrListChanged) {
 			break
 		}
 	}
-	return nil, err
+	return OwnList{}, err
 }
 
 func (c *VillageClient) wholeList(ctx context.Context, owner schema.VillageUser, origin schema.SessionOrigin) ([]listedTranscript, int, error) {

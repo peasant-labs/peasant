@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -55,6 +57,12 @@ const maxShownTitle = 100
 // quoted is text from a transcript or the command line on one line, unable to
 // drive the terminal.
 func quoted(text string) string {
+	text = strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return -1 // such as a character that reverses what follows it
+		}
+		return r
+	}, text)
 	text = escapeSnippetControls(strings.TrimSpace(text))
 	if utf8.RuneCountInString(text) > maxShownTitle {
 		text = string([]rune(text)[:maxShownTitle]) + "..."
@@ -184,7 +192,7 @@ type onlineFailure struct {
 }
 
 func newOnlineFailure(message string, err error) *onlineFailure {
-	failure := &onlineFailure{Message: message, Detail: err.Error()}
+	failure := &onlineFailure{Message: message, Detail: village.ForLog(err)}
 	var refusal *village.StatusError
 	if errors.As(err, &refusal) {
 		failure.Status, failure.Code = refusal.StatusCode, refusal.Code
@@ -200,6 +208,17 @@ func answered(err error) (int, bool) {
 		return refusal.StatusCode, true
 	}
 	return 0, false
+}
+
+// unanswered reports a request that may have been carried out all the same: the
+// connection was lost, or a proxy gave up on peasant online.
+func unanswered(err error) bool {
+	if status, ok := answered(err); ok {
+		gateway := []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout}
+		return slices.Contains(gateway, status) && village.RefusalSentence(err) == ""
+	}
+	var transport *url.Error
+	return errors.As(err, &transport) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
 // transcriptGone reports a transcript peasant online no longer serves.

@@ -315,7 +315,12 @@ type unsharer struct {
 	historyBehind bool
 }
 
-const unshareNotTried = "This was not tried, because peasant online stopped answering."
+const (
+	unshareNotTried = "This was not tried, because peasant online stopped answering."
+	// unshareUndecided is a change whose answer was lost. It can still be under
+	// way, so a share that is still there now proves nothing.
+	unshareUndecided = "Peasant online did not answer, so this may or may not be done. Run the command again to check."
+)
 
 func (u *unsharer) unshare(ctx context.Context, target shareTarget, before village.OwnTranscript, collectives []shareCollective, all bool, policies collectivePolicies) unshareTranscript {
 	entry := unshareTranscript{TranscriptID: target.Transcript, SessionID: target.SessionID, Title: before.Title, Steps: []schema.SyncPushStepResult{}, names: map[schema.VillageUUID]string{}}
@@ -352,10 +357,10 @@ func (u *unsharer) unshare(ctx context.Context, target shareTarget, before villa
 			}
 			if err != nil {
 				step.Outcome, step.Reason = schema.SyncPushStepFailed, whyFailed(err)
-				entry.Error = newOnlineFailure(step.Reason, err)
-				if _, ok := answered(err); !ok {
-					u.lost = true
+				if unanswered(err) {
+					u.lost, step.Reason = true, unshareUndecided
 				}
+				entry.Error = newOnlineFailure(step.Reason, err)
 			}
 		}
 		entry.Steps = append(entry.Steps, step)
@@ -461,11 +466,12 @@ func printUnshareDocument(stdout, stderr io.Writer, doc unshareDocument) {
 			if step.Outcome != schema.SyncPushStepFailed {
 				continue
 			}
-			line := "The %s is still shared with %s. %s\n"
-			if entry.Readers == "" && step.Reason != unshareNotTried {
-				line = "It is not known whether the %s was taken out of %s. %s\n"
+			collective := namedCollective(entry.names[*step.CollectiveID])
+			if step.Reason == unshareUndecided {
+				fmt.Fprintf(stderr, "Peasant online did not answer, so the %s may or may not still be shared with %s. Run the command again to check.\n", name, collective)
+				continue
 			}
-			fmt.Fprintf(stderr, line, name, namedCollective(entry.names[*step.CollectiveID]), step.Reason)
+			fmt.Fprintf(stderr, "The %s is still shared with %s. %s\n", name, collective, step.Reason)
 		}
 		if entry.Readers == "" {
 			if entry.Error != nil {
