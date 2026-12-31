@@ -42,9 +42,9 @@ const (
 func (r LeftOutReason) Text(again string) string {
 	switch r {
 	case LeftOutDeleted:
-		return "you deleted its transcript from peasant online; to publish it again, " + again
+		return "you deleted its transcript from village; to publish it again, " + again
 	case LeftOutParentDeleted:
-		return "you deleted the transcript of the session that started it from peasant online; to publish it again, " + again
+		return "you deleted the transcript of the session that started it from village; to publish it again, " + again
 	default:
 		return ""
 	}
@@ -68,9 +68,9 @@ func LeftOutSummary(result *PushResult) []string {
 	var lines []string
 	switch {
 	case deleted == 1:
-		lines = append(lines, "1 session was left out because you deleted its transcript from peasant online. To publish it again, name it with --session.")
+		lines = append(lines, "1 session was left out because you deleted its transcript from village. To publish it again, name it with --session.")
 	case deleted > 1:
-		lines = append(lines, fmt.Sprintf("%d sessions were left out because you deleted their transcripts from peasant online. To publish one again, name it with --session.", deleted))
+		lines = append(lines, fmt.Sprintf("%d sessions were left out because you deleted their transcripts from village. To publish one again, name it with --session.", deleted))
 	}
 	switch {
 	case children == 1:
@@ -101,7 +101,7 @@ func (e *transcriptStateError) Error() string {
 	case errors.As(e.cause, &unreached):
 		why = "it could not be reached"
 	}
-	return fmt.Sprintf("peasant online did not say whether this transcript is still there (%s), so nothing was sent; %s", why, next)
+	return fmt.Sprintf("village did not say whether this transcript is still there (%s), so nothing was sent; %s", why, next)
 }
 
 func (e *transcriptStateError) Unwrap() []error {

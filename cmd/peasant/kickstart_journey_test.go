@@ -300,7 +300,7 @@ func TestKickstartPublicationSaysWhatItLeftOut(t *testing.T) {
 	if err != nil || len(retries) != 0 || len(effects) != 1 {
 		t.Fatalf("effects = %+v, retries = %+v, err = %v", effects, retries, err)
 	}
-	want := "you deleted its transcript from peasant online; to publish it again, run 'peasant village push --session session-gone'"
+	want := "you deleted its transcript from village; to publish it again, run 'peasant village push --session session-gone'"
 	if effects[0].Status != ftue.StatusSkipped || effects[0].SessionID != "session-gone" || effects[0].Detail != want {
 		t.Fatalf("effect = %+v, want it skipped with %q", effects[0], want)
 	}

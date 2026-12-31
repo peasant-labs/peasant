@@ -262,7 +262,7 @@ can add one, which the next harvest records; a harvest alone cannot.
 document is larger than the 64 MiB publication redaction input cap; its detail
 names the document's size and the cap, and no harvest can clear it.
 `transcript_deleted` is a `held` session whose transcript you deleted from
-peasant online, and `parent_transcript_deleted` is a `held` subagent session of
+village, and `parent_transcript_deleted` is a `held` subagent session of
 one. A `--sessions-from` list leaves both out; `--session` publishes the
 session again as a new, private transcript, with its subagent sessions. A push
 that names no session carries the same two codes in the `left_out` key of the

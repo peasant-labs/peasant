@@ -274,17 +274,17 @@ func (c *VillageClient) HeldTranscripts(ctx context.Context, ids []schema.Transc
 		raw, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil {
-			return nil, fmt.Errorf("%s: read peasant online's answer: %w", operation, err)
+			return nil, fmt.Errorf("%s: read village's answer: %w", operation, err)
 		}
 		if resp.StatusCode != http.StatusOK {
 			return nil, &StatusError{Operation: operation, Path: pullSkipGatePath, StatusCode: resp.StatusCode, Message: villageErrorText(raw)}
 		}
 		var answer schema.PullSkipGateResponse
 		if err := json.Unmarshal(raw, &answer); err != nil {
-			return nil, fmt.Errorf("%s: decode peasant online's answer: %w", operation, err)
+			return nil, fmt.Errorf("%s: decode village's answer: %w", operation, err)
 		}
 		if answer.Results == nil {
-			return nil, fmt.Errorf("%s: peasant online's answer names no results", operation)
+			return nil, fmt.Errorf("%s: village's answer names no results", operation)
 		}
 		for _, result := range answer.Results {
 			held[result.TranscriptID] = true

@@ -26,7 +26,7 @@ cases:
         delete: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
         change: ["0a0a0a0a-0000-4000-8000-00000000000a", "0c0c0c0c-0000-4000-8000-00000000000c"]
         wantPublished: ["0c0c0c0c-0000-4000-8000-00000000000c"]
-        wantOutputContains: ["2 sessions were left out because you deleted their transcripts from peasant online. To publish one again, name it with --session."]
+        wantOutputContains: ["2 sessions were left out because you deleted their transcripts from village. To publish one again, name it with --session."]
         wantQuestions: 1
 
   - name: one_deleted_is_said_in_the_singular
@@ -36,7 +36,7 @@ cases:
       - args: ["--non-interactive"]
         delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
-        wantOutputContains: ["Summary: 0 new, 0 updated, 0 error(s), 0 skipped, 1 held", "1 session was left out because you deleted its transcript from peasant online. To publish it again, name it with --session."]
+        wantOutputContains: ["Summary: 0 new, 0 updated, 0 error(s), 0 skipped, 1 held", "1 session was left out because you deleted its transcript from village. To publish it again, name it with --session."]
         wantOutputOmits: ["auto-publish", "unchanged"]
         wantQuestions: 1
 
@@ -46,7 +46,7 @@ cases:
     runs:
       - args: ["--non-interactive", "--force"]
         delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
-        wantOutputContains: ["1 session was left out because you deleted its transcript from peasant online. To publish it again, name it with --session."]
+        wantOutputContains: ["1 session was left out because you deleted its transcript from village. To publish it again, name it with --session."]
         wantQuestions: 1
 
   - name: json_names_the_reason
@@ -71,7 +71,7 @@ cases:
       - args: ["--dry-run"]
         delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         change: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
-        wantOutputContains: ["Dry run summary: 1 would push, 0 unchanged, 1 held, 0 error(s)", "1 session was left out because you deleted its transcript from peasant online. To publish it again, name it with --session."]
+        wantOutputContains: ["Dry run summary: 1 would push, 0 unchanged, 1 held, 0 error(s)", "1 session was left out because you deleted its transcript from village. To publish it again, name it with --session."]
         wantQuestions: 1
 
   - name: rule_and_hook_leave_out
@@ -190,7 +190,7 @@ cases:
       - args: ["--non-interactive"]
         delete: ["0d0d0d0d-0000-4000-8000-00000000000d"]
         change: ["5a5a5a5a-0000-4000-8000-0000000000a1"]
-        wantOutputContains: ["1 session was left out because you deleted its transcript from peasant online. To publish it again, name it with --session.", "2 subagent sessions were left out with the sessions that started them."]
+        wantOutputContains: ["1 session was left out because you deleted its transcript from village. To publish it again, name it with --session.", "2 subagent sessions were left out with the sessions that started them."]
         wantQuestions: 1
       - args: ["--non-interactive", "--json"]
         wantLeftOut: { 0d0d0d0d-0000-4000-8000-00000000000d: "transcript_deleted", 5a5a5a5a-0000-4000-8000-0000000000a1: "parent_transcript_deleted", 5a5a5a5a-0000-4000-8000-0000000000a2: "parent_transcript_deleted" }
@@ -204,7 +204,7 @@ cases:
       - args: ["--non-interactive"]
         delete: ["0d0d0d0d-0000-4000-8000-00000000000d", "5a5a5a5a-0000-4000-8000-0000000000a1"]
         change: ["0d0d0d0d-0000-4000-8000-00000000000d", "5a5a5a5a-0000-4000-8000-0000000000a1"]
-        wantOutputContains: ["2 sessions were left out because you deleted their transcripts from peasant online. To publish one again, name it with --session."]
+        wantOutputContains: ["2 sessions were left out because you deleted their transcripts from village. To publish one again, name it with --session."]
         wantOutputOmits: ["subagent session"]
         wantQuestions: 1
 
@@ -244,7 +244,7 @@ cases:
         change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         wantExit: 1
         wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
-        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "peasant online did not say whether this transcript is still there (it answered 500), so nothing was sent; try again"]
+        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "village did not say whether this transcript is still there (it answered 500), so nothing was sent; try again"]
         wantOutputOmits: ["you deleted"]
         wantQuestions: 1
 
@@ -261,7 +261,7 @@ cases:
         change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         wantExit: 1
         wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
-        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "peasant online did not say whether this transcript is still there (it answered 404), so nothing was sent; try again"]
+        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "village did not say whether this transcript is still there (it answered 404), so nothing was sent; try again"]
         wantOutputOmits: ["you deleted"]
         wantQuestions: 1
 
@@ -278,7 +278,7 @@ cases:
         change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         wantExit: 1
         wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
-        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "peasant online did not say whether this transcript is still there (it did not accept your login), so nothing was sent; run 'peasant village login', then try again"]
+        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "village did not say whether this transcript is still there (it did not accept your login), so nothing was sent; run 'peasant village login', then try again"]
         wantOutputOmits: ["you deleted"]
         wantQuestions: 1
 
@@ -292,7 +292,7 @@ cases:
         change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         wantExit: 1
         wantVerdicts: { 0a0a0a0a-0000-4000-8000-00000000000a: "failed" }
-        wantOutputContains: ["peasant online did not say whether this transcript is still there (it answered 500), so nothing was sent; try again"]
+        wantOutputContains: ["village did not say whether this transcript is still there (it answered 500), so nothing was sent; try again"]
         wantOutputOmits: ["you deleted"]
         wantQuestions: 1
 
