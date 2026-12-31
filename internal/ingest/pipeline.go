@@ -2375,6 +2375,13 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 	recordIndexProfileMax(maxActiveParses, active)
 	parseStart := time.Now()
 	input, err := p.captureIndexInput(ctx, im, indexer)
+	if errors.Is(err, errOnlyOriginal) {
+		activeParses.Add(-1)
+		reason := err.Error()
+		result.bytes = 0
+		result.logEntry = p.makeIndexLogEntry(im, IndexOutcomeSkipped, 0, result.startedAt, &reason, nil)
+		return result
+	}
 	defer func() {
 		if input != nil {
 			input.openCodeSnapshot = nil
