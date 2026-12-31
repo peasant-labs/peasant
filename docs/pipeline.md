@@ -81,7 +81,8 @@ The ingest command reports a ten-stage progress pipeline:
 6. **INDEX** - parse the on-disk transcript into `session_entries`.
 7. **COMPUTE** - derive metrics from indexed entries.
 8. **ANNOTATE** - run local classifiers and persist session and entry
-   annotations.
+   annotations. The rule-based classifiers are switched off, so this stage
+   writes nothing now; see [ANNOTATE fast paths](#annotate-fast-paths).
 9. **CLEANUP** - remove orphan `.tmp-*` directories and orphan project rows.
 10. **REPORT** - return the final pipeline summary.
 
@@ -236,6 +237,16 @@ or a skip/repair finalization clears the latest-attempt pointer in the same
 transaction; the ordinary sweep keeps the latest attempt's rows until then.
 
 ### ANNOTATE fast paths
+
+The five rule-based classifiers (`quality.session_outcome`,
+`quality.user_frustration`, `quality.frustration_signal`,
+`quality.resolution_evidence` and `metadata.session_scope`) are switched off.
+The switch is `defaults.AutomaticAnnotations` in `internal/defaults/annotations.go`.
+While it is off, harvest, kickstart and the dashboard's sync run without a
+classifier. Annotations that are already stored stay, and so do the rules, their
+types and their tests. An import never retires the stored ones, because retiring
+is part of a classifier pass. The rest of this section applies when the switch
+is on.
 
 ANNOTATE records an `annotation_run_state` row after a successful classifier pass.
 The row stores the `session_entries_hash`, compute version, classifier version,
