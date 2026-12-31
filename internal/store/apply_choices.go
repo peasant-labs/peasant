@@ -89,10 +89,7 @@ func TitleWithout(set redactchoice.Set, input ingest.PublicationInputBundle) str
 	if err != nil {
 		return redactchoice.TextPlaceholder
 	}
-	about := redact.TitleContext{Harness: input.Metadata.ModelHarness, ProjectPath: input.Metadata.Project.FilePath}
-	if worktree := input.Metadata.Git.Worktree; worktree != nil && *worktree != "" {
-		about.ProjectPath = *worktree
-	}
+	about := TitleContextOf(input)
 	take := set.Taker()
 	for _, entry := range input.Entries {
 		for _, text := range redactchoice.TextsOf(entry) {
@@ -111,6 +108,15 @@ func TitleWithout(set redactchoice.Set, input ingest.PublicationInputBundle) str
 		}
 	}
 	return stored
+}
+
+// TitleContextOf is what a title of the session is cleaned with.
+func TitleContextOf(input ingest.PublicationInputBundle) redact.TitleContext {
+	about := redact.TitleContext{Harness: input.Metadata.ModelHarness, ProjectPath: input.Metadata.Project.FilePath}
+	if worktree := input.Metadata.Git.Worktree; worktree != nil && *worktree != "" {
+		about.ProjectPath = *worktree
+	}
+	return about
 }
 
 // Set is what the choices come to.

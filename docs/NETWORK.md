@@ -166,7 +166,7 @@ Your agent loads some files by itself at the start of a session: instruction fil
 
 A flag wins over everything else. Then comes the choice you made for that transcript, also when you publish it again later. A setting decides only where you made none. The terminal output says when an earlier choice or a setting decided.
 
-Readers see one line in the place of the files, such as `instructions left out (CLAUDE.md)`. In a session of Claude Code the files were in data that the transcript page does not show, but that a published transcript holds. The line has no folder names, and counts files whose names could say something about you.
+Readers see one line in the place of the files, such as `instructions left out (CLAUDE.md)`. In a session of Claude Code the files were in data that the transcript page does not show, but that a published transcript holds. The line has no folder names, and counts files whose names could say something about you. A title that was made from such a file is made again from your own words.
 
 What you or the agent did stays: a `CLAUDE.md` the agent opened or changed with a tool, or text you pasted from it. Redaction covers those as it covers the rest of the session. The session on your computer always keeps everything.
 

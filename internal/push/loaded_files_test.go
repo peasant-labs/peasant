@@ -18,6 +18,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/export"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/loadedfiles"
+	"github.com/peasant-labs/peasant/internal/metrics"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/store/storetest"
@@ -42,6 +43,7 @@ type loadedFilesCase struct {
 	Unknown      []string          `yaml:"unknown"`
 	Line         string            `yaml:"line"`
 	Stays        []string          `yaml:"stays"`
+	Title        string            `yaml:"title"`
 }
 
 func loadLoadedFilesCases(t *testing.T) []loadedFilesCase {
@@ -89,7 +91,7 @@ func harvestLoadedFiles(t *testing.T, c loadedFilesCase) *store.Store {
 			c.Harness: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(source)}},
 		},
 		OutputDir: ingest.ResolvedPath(output), Parallelism: 1,
-	}, ingest.WithArenaSizeBytes(64<<20), ingest.WithStore(db), ingest.WithMetricsStore(db), ingest.WithIndexers(ingest.NewIndexerRegistry(files, ingest.IndexerRegistryOptions{})))
+	}, ingest.WithArenaSizeBytes(64<<20), ingest.WithStore(db), ingest.WithMetricsStore(db), ingest.WithAnalyzer(metrics.NewEngine(db)), ingest.WithIndexers(ingest.NewIndexerRegistry(files, ingest.IndexerRegistryOptions{})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,6 +179,9 @@ func TestFilesTheHarnessLoadedAreLeftOut(t *testing.T) {
 			}
 			if !strings.Contains(string(body), c.Line) {
 				t.Errorf("the uploaded transcript does not say %q", c.Line)
+			}
+			if title := `"titleGenerated":"` + c.Title + `"`; c.Title != "" && !bytes.Contains(publisher.Calls[0].MetadataJSON, []byte(title)) {
+				t.Errorf("the uploaded metadata does not hold %s", title)
 			}
 			found := session.LoadedFiles.Found
 			if got := [2]int{found.Count(loadedfiles.Instructions), found.Count(loadedfiles.Memory)}; got != [2]int{c.Instructions, c.Memory} || !slices.Equal(found.UnknownKinds, c.Unknown) || found.Unplaced {
@@ -529,5 +534,31 @@ func TestFilesInOneTextAreLeftOutTogether(t *testing.T) {
 				t.Errorf("the run gives the reasons %v, want %v", reasons, want)
 			}
 		})
+	}
+}
+
+// TestARedactionDoesNotBringAFileIntoTheTitle redacts a text that stands in a
+// message and in a left out file. A title is made again without what was
+// redacted, and must not be made from the file.
+func TestARedactionDoesNotBringAFileIntoTheTitle(t *testing.T) {
+	t.Parallel()
+	for _, c := range loadLoadedFilesCases(t) {
+		if c.Name != "codex older agents file that repeats the title" {
+			continue
+		}
+		db := harvestLoadedFiles(t, c)
+		redacted := store.RedactionChoice{Kind: store.ChoiceText, Decision: store.DecisionRedact, Text: db.RedactionKey().Text("Rosa Example", false)}
+		if err := db.SaveRedactionChoices(t.Context(), ingest.SessionID(c.Session), []store.RedactionChoice{redacted}, nil, 1); err != nil {
+			t.Fatal(err)
+		}
+		_, publisher := publishLoadedFiles(t, db, c.Session, push.PipelineConfig{}, push.LoadedFilePolicy{})
+		sent := append(slices.Clone(publisher.Calls[0].TranscriptBody), publisher.Calls[0].MetadataJSON...)
+		requireNoPrivateText(t, "the upload", sent)
+		if !bytes.Contains(sent, []byte(`"titleGenerated":"tidy the desk"`)) {
+			t.Error("the title is not made from the message of the person")
+		}
+		if bytes.Contains(sent, []byte("Rosa Example")) || !bytes.Contains(sent, []byte("the desk is tidy")) {
+			t.Error("the upload holds the redacted text, or lost the rest of its message")
+		}
 	}
 }

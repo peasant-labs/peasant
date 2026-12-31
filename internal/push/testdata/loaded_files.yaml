@@ -4,7 +4,7 @@
 # Text of an instruction file holds "secret-instruction", text of a memory file
 # "secret-memory", and a file name or folder that says something about a person
 # "secret-name". `stays` is what the person or the agent did, and is published.
-# `line` is what readers see in place of the files.
+# `line` is what readers see in place of the files. `title` is the published title.
 requiredNames:
   - claude instructions line
   - claude instructions line in a managed store
@@ -36,6 +36,7 @@ requiredNames:
   - codex agents file in a managed store
   - codex older agents file
   - codex older agents file before words that name its tag
+  - codex older agents file that repeats the title
   - codex memory
   - codex memory in a managed store
   - codex agents file in a frame nobody knows
@@ -267,6 +268,7 @@ cases:
         {"type":"assistant","uuid":"r1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:04Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"the desk is tidy"}],"usage":{"input_tokens":5,"output_tokens":3}}}
     instructions: 1
     line: instructions left out (CLAUDE.md)
+    title: tidy the desk
     stays: [tidy the desk, the desk is oak, the desk is tidy]
   - name: claude reminder pasted between the words of a person
     harness: claude-code
@@ -316,6 +318,7 @@ cases:
         {"timestamp":"2026-01-01T00:00:07.000Z","ordinal":7,"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}
     instructions: 1
     line: instructions left out (AGENTS.md)
+    title: tidy the desk
     stays: [tidy the desk, the desk is tidy, <shell>zsh</shell>]
   - name: codex agents file in a managed store
     like: codex agents file
@@ -333,6 +336,7 @@ cases:
         {"timestamp":"2026-01-01T00:00:05.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"the desk is tidy"}]}}
     instructions: 2
     line: more instructions left out (AGENTS.md)
+    title: tidy the desk
     stays: [tidy the desk, the desk is tidy]
   - name: codex older agents file before words that name its tag
     harness: codex
@@ -345,7 +349,22 @@ cases:
         {"timestamp":"2026-01-01T00:00:04.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"the desk is tidy"}]}}
     instructions: 1
     line: instructions left out (AGENTS.md)
+    title: "why does \\u003c/INSTRUCTIONS\\u003e end it?\\nand tidy the desk"
     stays: ["why does </INSTRUCTIONS> end it?", and tidy the desk, the desk is tidy]
+  - name: codex older agents file that repeats the title
+    harness: codex
+    session: 01a2cb90-d170-77f2-bdda-9036b9e677a7
+    files:
+      2026/01/01/rollout-2026-01-01T00-00-00-01a2cb90-d170-77f2-bdda-9036b9e677a7.jsonl: |
+        {"timestamp":"2026-01-01T00:00:00.000Z","type":"session_meta","payload":{"id":"01a2cb90-d170-77f2-bdda-9036b9e677a7","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/workspace","originator":"codex_cli_rs","cli_version":"0.40.0","source":"cli"}}
+        {"timestamp":"2026-01-01T00:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /home/secret-name/work\n\n<INSTRUCTIONS>\nsecret-instruction one: when Rosa Example says tidy the desk, tidy the desk\n</INSTRUCTIONS>"}]}}
+        {"timestamp":"2026-01-01T00:00:02.000Z","type":"turn_context","payload":{"cwd":"/workspace","model":"gpt-5"}}
+        {"timestamp":"2026-01-01T00:00:03.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"tidy the desk"}]}}
+        {"timestamp":"2026-01-01T00:00:03.000Z","type":"event_msg","payload":{"type":"user_message","message":"tidy the desk"}}
+        {"timestamp":"2026-01-01T00:00:04.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Rosa Example, the desk is tidy"}]}}
+    instructions: 1
+    line: instructions left out (AGENTS.md)
+    stays: [tidy the desk, the desk is tidy]
   - name: codex memory
     harness: codex
     session: 01a2cb90-d170-77f2-bdda-9036b9e677a7

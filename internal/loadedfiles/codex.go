@@ -56,7 +56,7 @@ func leaveOutOfCodex(entries []schema.SessionEntry, keep Keep, found *Found) {
 			placed = placed || frame.file.kind == Instructions
 			found.add(frame.file)
 			if out := split([]file{frame.file}, keep); len(out.files) > 0 {
-				entries[i].ContentPreview = new(strings.Replace(*entries[i].ContentPreview, frame.text, out.line(), 1))
+				entries[i].ContentPreview = new(strings.ReplaceAll(*entries[i].ContentPreview, frame.text, out.line()))
 			}
 		}
 	}

@@ -834,6 +834,7 @@ func (f *copyFacts) detailsWith(redactor *redactchoice.Redactor, set redactchoic
 		input, quality := f.input, *f.input.Quality
 		title := store.TitleWithout(set, input)
 		quality.TitleGenerated, input.Quality, input.Choices = &title, &quality, set
+		title = push.TitleWithoutFiles(set, input, f.entries)
 		title = push.PublicationTitle(push.PublicationSource{Input: input, Redactor: f.engine})
 		details.Quality.TitleGenerated = &title
 	}

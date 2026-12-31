@@ -7,11 +7,14 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/loadedfiles"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/title"
 	"github.com/peasant-labs/peasant/internal/transcript"
 	"github.com/peasant-labs/schema"
 )
@@ -95,8 +98,85 @@ func (l *fileLeaver) leaveOut(entries []schema.SessionEntry) []schema.SessionEnt
 }
 
 func (l *fileLeaver) finish(input *ingest.PublicationInputBundle) {
-	input.Entries = leaveOutOfEntries(input.Entries, l.marks, l.leaveOut)
+	left := leaveOutOfEntries(input.Entries, l.marks, l.leaveOut)
 	input.LoadedFiles = l.found
+	if input.Quality != nil && input.Quality.TitleGenerated != nil {
+		quality, title := *input.Quality, TitleWithoutFiles(input.Choices, *input, left)
+		quality.TitleGenerated = &title
+		input.Quality = &quality
+	}
+	input.Entries = left
+}
+
+// TitleWithoutFiles returns the title of a session without the loaded files. A
+// title is made from the first message that can give one, and Codex sends its
+// AGENTS.md as the first message. Such a title is made again from the words of
+// the person. input has the entries with the files, and left are the same
+// entries without them.
+func TitleWithoutFiles(set redactchoice.Set, input ingest.PublicationInputBundle, left []schema.SessionEntry) string {
+	stored := *input.Quality.TitleGenerated
+	pipeline, err := title.Default()
+	if stored == "" {
+		return stored
+	}
+	if err != nil {
+		return redactchoice.TextPlaceholder
+	}
+	about := store.TitleContextOf(input)
+	take := set.Taker()
+	made := func(text string) string {
+		again, err := pipeline.Generate(take(text), about)
+		if err != nil {
+			return ""
+		}
+		return again.Text
+	}
+	fromFile := false
+	var words []string
+	for i, entry := range input.Entries {
+		if entry.ContentPreview == nil || entry.Role != schema.RoleUser || entry.Depth != 0 {
+			continue
+		}
+		switch text := *entry.ContentPreview; {
+		case text == *left[i].ContentPreview:
+			words = append(words, text)
+		default:
+			beside := outsideFiles(text, *left[i].ContentPreview)
+			words = append(words, beside)
+			fromFile = fromFile || startsLike(stored, text) || made(text) == stored
+		}
+	}
+	if !fromFile {
+		return stored
+	}
+	for _, text := range words {
+		if again := made(text); again != "" {
+			return again
+		}
+	}
+	return redactchoice.TextPlaceholder
+}
+
+// titleStart is how much of a title is compared with the message it can be from.
+// What follows can read differently, because a title is cleaned.
+const titleStart = 20
+
+// outsideFiles returns what the person wrote before and after the files of a
+// message, given the same message without them.
+func outsideFiles(message, left string) string {
+	start, end := 0, 0
+	for start < len(message) && start < len(left) && message[start] == left[start] {
+		start++
+	}
+	for end < len(message)-start && end < len(left)-start && message[len(message)-1-end] == left[len(left)-1-end] {
+		end++
+	}
+	return strings.TrimSpace(strings.ToValidUTF8(message[:start]+"\n"+message[len(message)-end:], ""))
+}
+
+func startsLike(title, text string) bool {
+	title, text = strings.Join(strings.Fields(title), " "), strings.Join(strings.Fields(text), " ")
+	return title != "" && strings.HasPrefix(text, title[:min(len(title), titleStart)])
 }
 
 // entryMark is what the generation records of an entry and the metadata part does
