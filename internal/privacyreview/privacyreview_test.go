@@ -49,6 +49,10 @@ type reviewStep struct {
 		All    store.ChoiceKind    `yaml:"all"`
 		Choose string              `yaml:"choose"`
 		Always bool                `yaml:"always"`
+		// Subagent answers about the subagent session.
+		Subagent bool `yaml:"subagent"`
+		// Missing answers the item about a redaction that is not where it was.
+		Missing bool `yaml:"missing"`
 		// Refused says that the answer is refused and changes nothing.
 		Refused bool `yaml:"refused"`
 	} `yaml:"decide"`
@@ -57,11 +61,14 @@ type reviewStep struct {
 		Turn   *int   `yaml:"turn"`
 		Reason string `yaml:"reason"`
 	} `yaml:"suggest"`
-	Grow    []message `yaml:"grow"`
-	Change  []message `yaml:"change"`
-	Setting string    `yaml:"setting"`
-	Look    bool      `yaml:"look"`
-	Result  bool      `yaml:"result"`
+	Grow          []message `yaml:"grow"`
+	Change        []message `yaml:"change"`
+	Setting       string    `yaml:"setting"`
+	DropSettings  bool      `yaml:"dropSettings"`
+	Prune         bool      `yaml:"prune"`
+	PruneSubagent bool      `yaml:"pruneSubagent"`
+	Look          bool      `yaml:"look"`
+	Result        bool      `yaml:"result"`
 }
 
 const takeBack = "take_back"
@@ -72,8 +79,8 @@ const (
 	approveOK        approval = "ok"
 	approveLookAgain approval = "look_again"
 	approveUndecided approval = "undecided"
-	// approveChanged is a redacted message that reads differently now.
-	approveChanged approval = "changed_message"
+	// approveMissing is a redaction whose text is not where it was.
+	approveMissing approval = "missing"
 )
 
 type reviewCase struct {
@@ -119,7 +126,10 @@ func loadReviewCases(t *testing.T) []reviewCase {
 	return fixture.Cases
 }
 
-const reviewedSession = "7b7b7b7b-0000-4000-8000-000000000001"
+const (
+	reviewedSession = "7b7b7b7b-0000-4000-8000-000000000001"
+	subagentSession = "7b7b7b7b-0000-4000-8000-000000000002"
+)
 
 // world is a store with one made-up session, and a settings file.
 type world struct {
@@ -128,6 +138,9 @@ type world struct {
 	service  *privacyreview.Service
 	messages []message
 	copies   int
+	// subagents are published with the session.
+	subagents []string
+	parents   map[schema.SessionID]schema.SessionID
 }
 
 func newWorld(t *testing.T, messages []message) *world {
@@ -142,6 +155,7 @@ func newWorld(t *testing.T, messages []message) *world {
 			patterns, err := config.CustomPatternsToUserPatterns(w.config(t).Redaction.CustomPatterns)
 			return privacyreview.Rules{Policy: store.CurrentRedactionPolicy(redact.Standard, patterns, redact.XDGPaths{})}, err
 		},
+		Subagents: func(context.Context, string) ([]string, error) { return w.subagents, nil },
 		SaveAlways: func(ctx context.Context, text string) error {
 			_, err := config.AddExactText(ctx, w.settings, text, time.Now().Add(time.Second))
 			return err
@@ -166,8 +180,16 @@ func (w *world) config(t *testing.T) *config.Config {
 // save stores the messages as a harvest does.
 func (w *world) save(t *testing.T) {
 	t.Helper()
+	w.saveAs(t, reviewedSession, w.messages)
+}
+
+func (w *world) saveAs(t *testing.T, id schema.SessionID, messages []message) {
+	t.Helper()
 	meta := ingest.NewUnifiedMetadata()
-	meta.SessionID, meta.HostSlug, meta.ModelHarness, meta.Model = reviewedSession, testutil.TestHostSlug, schema.HarnessClaudeCode, testutil.TestModel
+	if parent := w.parents[id]; parent != "" {
+		meta.ParentUUID = &parent
+	}
+	meta.SessionID, meta.HostSlug, meta.ModelHarness, meta.Model = id, testutil.TestHostSlug, schema.HarnessClaudeCode, testutil.TestModel
 	ingested := int64(1740312400000 + w.copies)
 	meta.Timestamp = ingest.TimestampInfo{Start: 1740312000000, End: 1740312360000 + int64(w.copies), Ingested: &ingested}
 	meta.Project = ingest.ProjectInfo{Hash: testutil.TestProjectHash, Name: "tools", FilePath: "/srv/tools"}
@@ -180,7 +202,7 @@ func (w *world) save(t *testing.T) {
 		value = testutil.FillImages(value)
 		return &value
 	}
-	for _, m := range w.messages {
+	for _, m := range messages {
 		parent := len(entries)
 		entries = append(entries, schema.SessionEntry{EntryType: schema.EntryTypeText, Role: m.Role, ContentPreview: text(m.Text)})
 		if m.Tool == "" {
@@ -195,6 +217,14 @@ func (w *world) save(t *testing.T) {
 	storetest.SaveSessionCopy(t, w.db, meta, fmt.Sprintf("copy-%d", w.copies), entries)
 }
 
+// addSubagent saves a session that the reviewed one started, and has it reviewed
+// with it.
+func (w *world) addSubagent(t *testing.T, messages []message) {
+	t.Helper()
+	w.parents, w.subagents = map[schema.SessionID]schema.SessionID{subagentSession: reviewedSession}, []string{subagentSession}
+	w.saveAs(t, subagentSession, messages)
+}
+
 func (w *world) open(t *testing.T) privacyreview.Review {
 	t.Helper()
 	review, err := w.service.Open(t.Context(), reviewedSession)
@@ -204,11 +234,15 @@ func (w *world) open(t *testing.T) privacyreview.Review {
 	return review
 }
 
-func (w *world) item(t *testing.T, group privacyreview.Group, part string) privacyreview.Item {
+func (w *world) item(t *testing.T, subagent bool, group privacyreview.Group, part string) privacyreview.Item {
 	t.Helper()
 	var found []privacyreview.Item
-	for _, item := range w.open(t).Sessions[0].Items {
-		if item.Group == group && strings.Contains(item.Text, part) {
+	session := 0
+	if subagent {
+		session = 1
+	}
+	for _, item := range w.open(t).Sessions[session].Items {
+		if item.Group == group && item.Kind != privacyreview.KindMissing && strings.Contains(item.Text, part) {
 			found = append(found, item)
 		}
 	}
@@ -225,7 +259,20 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		d := step.Decide
 		answer := privacyreview.Answer{Text: d.Text, Turn: d.Turn, All: d.All, Always: d.Always}
 		if d.Item != "" {
-			answer.ItemID = w.item(t, d.Item, d.Part).ID
+			answer.ItemID = w.item(t, d.Subagent, d.Item, d.Part).ID
+		}
+		if d.Subagent {
+			answer.SessionID = subagentSession
+		}
+		if d.Missing {
+			for _, item := range w.open(t).Sessions[0].Items {
+				if item.Kind == privacyreview.KindMissing {
+					answer.ItemID = item.ID
+				}
+			}
+			if answer.ItemID == "" {
+				t.Fatal("nothing is missing")
+			}
 		}
 		if d.Choose != takeBack {
 			choice := store.Decision(d.Choose)
@@ -254,6 +301,19 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		if _, err := config.AddExactText(t.Context(), w.settings, step.Setting, time.Now().Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
+	case step.DropSettings:
+		if err := os.WriteFile(w.settings, []byte("# my settings\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	case step.Prune:
+		if pruned, err := w.db.PruneSessions(t.Context(), []ingest.SessionID{reviewedSession}); err != nil || pruned.Deleted != 1 {
+			t.Fatalf("pruned %+v: %v", pruned, err)
+		}
+		w.save(t)
+	case step.PruneSubagent:
+		if pruned, err := w.db.PruneSessions(t.Context(), []ingest.SessionID{subagentSession}); err != nil || pruned.Deleted != 1 {
+			t.Fatalf("pruned %+v: %v", pruned, err)
+		}
 	case step.Look:
 		if _, err := w.service.Start(t.Context(), reviewedSession); err != nil {
 			t.Fatal(err)
@@ -273,7 +333,7 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 func (w *world) requireNoPassword(t *testing.T) {
 	t.Helper()
 	const password = "FAKEcanaryNOTaTOKEN"
-	choices, err := w.db.RedactionChoices(t.Context(), reviewedSession, "")
+	choices, err := w.db.RedactionChoices(t.Context(), reviewedSession)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,8 +402,8 @@ func TestReview(t *testing.T) {
 				got = approveLookAgain
 			case errors.Is(err, privacyreview.ErrUndecided):
 				got = approveUndecided
-			case errors.Is(err, store.ErrChoiceWithoutEntry):
-				got = approveChanged
+			case errors.Is(err, store.ErrRedactionMissing):
+				got = approveMissing
 			}
 			for text, want := range tc.Want.States {
 				got := "missing"

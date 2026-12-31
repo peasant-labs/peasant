@@ -30,6 +30,7 @@ type choiceCase struct {
 		Rule string `yaml:"rule"`
 	} `yaml:"leaveIn"`
 	Patterns     []string `yaml:"patterns"`
+	RedactWhole  []string `yaml:"redactWhole"`
 	RedactImages []string `yaml:"redactImages"`
 	KeepImages   []string `yaml:"keepImages"`
 	AllImages    bool     `yaml:"allImages"`
@@ -37,6 +38,8 @@ type choiceCase struct {
 	Want         string   `yaml:"want"`
 	Broken       string   `yaml:"broken"`
 }
+
+var testKey = redactchoice.NewKey([]byte("a made-up salt"))
 
 func loadChoiceCases(t *testing.T) []choiceCase {
 	t.Helper()
@@ -79,14 +82,44 @@ func imageIDs(t *testing.T, data []string) []redactchoice.ImageID {
 
 func (c choiceCase) set(t *testing.T) redactchoice.Set {
 	t.Helper()
+	var redacted []redactchoice.Text
+	for _, text := range c.Redact {
+		redacted = append(redacted, testKey.Text(text, false))
+	}
+	for _, text := range c.RedactWhole {
+		redacted = append(redacted, testKey.Text(text, true))
+	}
 	var left []redactchoice.LeftIn
 	for _, one := range c.LeaveIn {
-		left = append(left, redactchoice.LeftIn{Text: one.Text, Rule: one.Rule})
+		left = append(left, redactchoice.LeftIn{Text: testKey.Text(one.Text, false), Rule: one.Rule})
 	}
 	return redactchoice.Set{
-		Redact: c.Redact, LeaveIn: left, AllImages: c.AllImages,
+		Key: testKey, Redact: redacted, LeaveIn: left, AllImages: c.AllImages,
 		Images: imageIDs(t, c.RedactImages), KeepImages: imageIDs(t, c.KeepImages),
 	}
+}
+
+func (c choiceCase) leftTexts() (texts []string) {
+	for _, one := range c.LeaveIn {
+		texts = append(texts, one.Text)
+	}
+	return texts
+}
+
+func textsIn(value any) (texts []string) {
+	switch v := value.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		for _, element := range v {
+			texts = append(texts, textsIn(element)...)
+		}
+	case map[string]any:
+		for _, element := range v {
+			texts = append(texts, textsIn(element)...)
+		}
+	}
+	return texts
 }
 
 func decode(t *testing.T, document string) any {
@@ -125,6 +158,21 @@ func TestChoices(t *testing.T) {
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("got  %v\nwant %v", got, want)
 			}
+			// Seen agrees with what is really left.
+			for _, text := range textsIn(decode(t, tc.Document)) {
+				if redactor.TakeImages(text) != text {
+					continue
+				}
+				for _, value := range slices.Concat(tc.Redact, tc.leftTexts(), []string{text}) {
+					sight := redactor.Read(text).Of(value)
+					if (sight != redactchoice.NotThere) != redactchoice.Holds(text, value) {
+						t.Errorf("%q in %q is %d", value, text, sight)
+					}
+					if result := redactor.Text(text); (sight == redactchoice.Seen) != redactchoice.Holds(result, value) {
+						t.Errorf("%q is %d, and the result is %q", value, sight, result)
+					}
+				}
+			}
 			// A publish redacts the same text more than once.
 			if again := redactor.RedactJSON(got); !reflect.DeepEqual(again, want) {
 				t.Errorf("a second pass gives %v", again)
@@ -151,10 +199,20 @@ func TestSetDigest(t *testing.T) {
 		t.Errorf("no choice has the digest %q", got)
 	}
 	image := redactchoice.ImageID{1}
+	names := func(texts ...string) (named []redactchoice.Text) {
+		for _, text := range texts {
+			named = append(named, testKey.Text(text, false))
+		}
+		return named
+	}
+	left := func(text, rule string) []redactchoice.LeftIn {
+		return []redactchoice.LeftIn{{Text: testKey.Text(text, false), Rule: rule}}
+	}
 	sets := []redactchoice.Set{
-		{}, {Redact: []string{"a"}}, {LeaveIn: []redactchoice.LeftIn{{Text: "a"}}}, {LeaveIn: []redactchoice.LeftIn{{Text: "a", Rule: "email"}}}, {Redact: []string{"a", "b"}}, {Redact: []string{"ab"}},
+		{}, {Redact: names("a")}, {LeaveIn: left("a", "")}, {LeaveIn: left("a", "email")}, {Redact: names("a", "b")}, {Redact: names("ab")},
+		{Redact: []redactchoice.Text{testKey.Text("a", true)}}, {LeaveIn: []redactchoice.LeftIn{{Text: testKey.Text("a", true)}}},
 		{Images: []redactchoice.ImageID{image}}, {KeepImages: []redactchoice.ImageID{image}}, {AllImages: true},
-		{Turns: []int{1}}, {Turns: []int{2}}, {KeepTurns: []int{1}}, {Include: []string{"memory"}}, {LeaveOut: []string{"memory"}}, {LeaveOut: []string{"instructions"}},
+		{Include: []string{"memory"}}, {LeaveOut: []string{"memory"}}, {LeaveOut: []string{"instructions"}},
 	}
 	var digests []string
 	for _, set := range sets {
@@ -164,7 +222,7 @@ func TestSetDigest(t *testing.T) {
 	if len(slices.Compact(digests)) != len(sets) {
 		t.Error("two different sets of choices share a digest")
 	}
-	forward, backward := redactchoice.Set{Redact: []string{"a", "b"}}, redactchoice.Set{Redact: []string{"b", "a"}}
+	forward, backward := redactchoice.Set{Redact: names("a", "b")}, redactchoice.Set{Redact: names("b", "a")}
 	if forward.Digest(none) != backward.Digest(none) {
 		t.Error("the order of the choices changes the digest")
 	}
@@ -175,10 +233,7 @@ func TestSetDigest(t *testing.T) {
 func TestNoRulesNoRedactor(t *testing.T) {
 	t.Parallel()
 	closed := struct{ redactchoice.Rules }{newEngine(t)}
-	if _, err := redactchoice.NewRedactor(closed, redactchoice.Set{Redact: []string{"a"}}); err == nil {
+	if _, err := redactchoice.NewRedactor(closed, redactchoice.Set{}); err == nil {
 		t.Error("a redactor without its rules was accepted")
-	}
-	if _, err := redactchoice.NewRedactor(newEngine(t), redactchoice.Set{Redact: []string{" "}}); err == nil {
-		t.Error("a blank text was accepted")
 	}
 }

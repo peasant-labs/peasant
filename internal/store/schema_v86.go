@@ -29,17 +29,14 @@ const redactedProjectionSchemaVersion = 86
 // deleting its generation deletes it.
 //
 // session_redaction_choices holds what a person chose to redact or to leave in.
-// A text to redact is kept as it is, because it also has to be found in messages
-// that come later. A choice about one entry belongs to the row that holds the
-// entry's text. When that row is deleted and the session holds the same text in
-// another row, as after it is read again, the trigger moves the choice there.
-// Without such a row a choice to leave something in is deleted, so it is asked
-// again. A choice to redact always stays: without its entry, or when no entry
-// holds its text any more, it stops every publish of the session until the
-// person answers again, and entry_index says where the entry was. It is NULL for
-// a text that was in no entry when it was chosen, such as one in the title. The
-// text of a possible password is never kept: a choice
-// about one names its place in the entry.
+// A text is there by its names only: digests under a key made from the salt of
+// this installation, one for each way the text is written. The text can be a
+// possible password, and a choice stays when the session is pruned, so that it
+// counts again when the session is read again. The table therefore has no
+// foreign key. A row to redact goes only when the person leaves that very text
+// or image in, which is recorded in its place. seen names the places where a
+// redacted text was last seen, each by a digest of what is around it. While one
+// of them is gone, nothing of the session is published.
 //
 // session_redaction_suggestions holds what an agent proposed. Nothing that is
 // published depends on it.
@@ -89,25 +86,17 @@ CREATE TABLE IF NOT EXISTS session_redacted_projections (
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS session_redaction_choices (
-  choice_id    INTEGER PRIMARY KEY,
-  session_id   TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-  kind         TEXT NOT NULL CHECK(kind IN ('text','finding','turn','image','all_images','instructions','memory')),
+  session_id   TEXT NOT NULL,
+  kind         TEXT NOT NULL CHECK(kind IN ('text','message','image','all_images','instructions','memory')),
+  name         BLOB NOT NULL CHECK(length(name) = CASE WHEN kind IN ('text','message','image') THEN 32 ELSE 0 END),
+  rule         TEXT NOT NULL,
   decision     TEXT NOT NULL CHECK(decision IN ('redact','leave_in')),
-  body_id      INTEGER REFERENCES session_entry_bodies(body_id) ON DELETE SET NULL,
-  entry_index  INTEGER,
-  finding_id   TEXT,
-  text         TEXT,
-  image_id     TEXT CHECK(image_id IS NULL OR length(image_id) = 64),
+  forms        BLOB NOT NULL CHECK((length(forms) > 0) = (kind IN ('text','message'))),
+  seen         BLOB NOT NULL,
   chosen_at_ms INTEGER NOT NULL CHECK(chosen_at_ms >= 0),
-  CHECK((kind = 'text') = (text IS NOT NULL)),
-  CHECK((kind = 'finding') = (finding_id IS NOT NULL)),
-  CHECK((kind = 'image') = (image_id IS NOT NULL)),
-  CHECK(body_id IS NULL OR kind IN ('finding','turn')),
-  CHECK(entry_index IS NULL OR kind IN ('text','finding','turn'))
+  PRIMARY KEY (session_id, kind, name, rule),
+  CHECK(rule = '' OR decision = 'leave_in')
 ) STRICT;
-
-CREATE INDEX IF NOT EXISTS idx_redaction_choices_session ON session_redaction_choices(session_id);
-CREATE INDEX IF NOT EXISTS idx_redaction_choices_body ON session_redaction_choices(body_id) WHERE body_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS session_redaction_suggestions (
   suggestion_id   INTEGER PRIMARY KEY,
@@ -140,20 +129,6 @@ CREATE TABLE IF NOT EXISTS session_reviews (
     REFERENCES session_generations(session_id, generation_id) ON DELETE CASCADE
 ) STRICT;
 
-CREATE TRIGGER IF NOT EXISTS session_entry_bodies_keep_choices BEFORE DELETE ON session_entry_bodies
-WHEN EXISTS (SELECT 1 FROM session_redaction_choices WHERE body_id = old.body_id)
-BEGIN
-  UPDATE session_redaction_choices SET entry_index = old.entry_index, body_id = (
-    SELECT n.body_id FROM session_entry_bodies n
-    WHERE n.body_id <> old.body_id AND n.session_id = old.session_id
-      AND n.entry_type IS old.entry_type AND n.role IS old.role
-      AND n.content_preview IS old.content_preview AND n.tool_input IS old.tool_input AND n.tool_output IS old.tool_output
-      AND n.extra IS old.extra AND n.extra_verbatim IS old.extra_verbatim
-    ORDER BY abs(n.entry_index - old.entry_index) LIMIT 1)
-  WHERE body_id = old.body_id;
-  DELETE FROM session_redaction_choices WHERE decision = 'leave_in' AND kind IN ('finding','turn') AND body_id IS NULL AND session_id = old.session_id;
-END;
-
 CREATE TABLE IF NOT EXISTS published_transcripts (
   village_origin TEXT NOT NULL,
   owner_user_id  TEXT NOT NULL,
@@ -181,7 +156,7 @@ var ErrUnreleasedSchema = errors.New("this store was made by a build of Peasant 
 // be upgraded, and its tables are other ones.
 func refuseUnreleasedSchemaOnConn(conn *sqlite.Conn, dbPath string) error {
 	found := 0
-	err := sqlitex.Execute(conn, `SELECT (SELECT COUNT(*) FROM pragma_table_info('session_redaction_choices') WHERE name = 'entry_index')
+	err := sqlitex.Execute(conn, `SELECT (SELECT COUNT(*) FROM pragma_table_info('session_redaction_choices') WHERE name = 'seen')
   + (SELECT COUNT(*) FROM pragma_table_info('published_transcripts') WHERE name = 'keep_private')`, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error { found = stmt.ColumnInt(0); return nil },
 	})

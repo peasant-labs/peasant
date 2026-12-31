@@ -7,21 +7,25 @@
 # A step is one of:
 #   decide   an answer. item finds an item by its group and, when a group has
 #            more than one, by a part of its text; text, turn and all name
-#            something else. choose is redact, leave_in or take_back.
+#            something else, and missing the item about a redaction that is not
+#            where it was. choose is redact, leave_in or take_back.
 #   suggest  what an agent proposes
 #   grow     messages that come later, and a harvest reads them
 #   change   the text of one message, as when the session is read again
-#   setting  a setting that changes the rules
+#   setting  a setting that changes the rules, and dropSettings removes all
+#   prune    the session is pruned, and the next harvest reads it again.
+#            pruneSubagent does so for the subagent session, and it stays gone
 #   look     the person starts a new review
 #   result   the person is shown what would be sent
 # After the steps, want says what holds:
 #   open       the undecided items by group. A redacted item is not open.
 #   sent       texts that are in what would be sent
 #   notSent    texts that are not
-#   approve    ok, look_again or undecided
+#   approve    ok, look_again, undecided or missing
 #   newMessages, always (texts in the settings)
 #   everywhere the items that are redacted in every transcript
-#   states     what the review says about a text: redact, leave_in or open
+#   states     what the review says about a text: redact, leave_in,
+#              open, or missing when no item shows it
 # No case may leave the fake password in a saved choice or in the settings.
 cases:
   - name: nothing_to_decide
@@ -189,69 +193,6 @@ cases:
       - result: true
     want: { approve: look_again }
 
-  - name: a_redacted_message_that_changes_is_asked_again
-    messages: [{ role: user, text: "my neighbour told me a secret" }, { role: assistant, text: "I see" }]
-    steps:
-      - decide: { turn: 0, choose: redact }
-      - change: [{ role: user, text: "my neighbour told me a big secret" }, { role: assistant, text: "I see" }]
-      - look: true
-    want: { approve: changed_message, open: { added: 1 }, states: { "a big secret": open } }
-
-  - name: a_new_look_does_not_answer_for_the_person
-    messages: [{ role: user, text: "my neighbour told me a secret" }]
-    steps:
-      - decide: { turn: 0, choose: redact }
-      - change: [{ role: user, text: "my neighbour told me a big secret" }]
-      - look: true
-      - look: true
-      - decide: { item: added, choose: take_back }
-    want: { approve: changed_message, open: { added: 1 } }
-
-  - name: a_changed_message_is_redacted_again
-    messages: [{ role: user, text: "my neighbour told me a secret" }, { role: assistant, text: "I see" }]
-    steps:
-      - decide: { turn: 0, choose: redact }
-      - change: [{ role: user, text: "my neighbour told me a big secret" }, { role: assistant, text: "I see" }]
-      - look: true
-      - decide: { item: added, choose: redact }
-      - result: true
-    want: { approve: ok, notSent: ["my neighbour"], sent: ["I see"] }
-
-  - name: a_changed_message_is_left_in
-    messages: [{ role: user, text: "my neighbour told me a secret" }]
-    steps:
-      - decide: { turn: 0, choose: redact }
-      - change: [{ role: user, text: "the parser is broken" }]
-      - look: true
-      - decide: { item: added, choose: leave_in }
-      - result: true
-    want: { approve: ok, sent: ["the parser is broken"] }
-
-  - name: a_redacted_text_that_changes_is_asked_again
-    messages: [{ role: user, text: "Rosa Example lives beside the mill" }, { role: assistant, text: "I see" }]
-    steps:
-      - decide: { text: "Rosa Example lives", choose: redact }
-      - change: [{ role: user, text: "Rosa Example now lives beside the mill" }, { role: assistant, text: "I see" }]
-      - look: true
-    want: { approve: changed_message, open: { added: 1 }, states: { "now lives": open } }
-
-  - name: a_redacted_text_that_stays_in_another_message
-    messages: [{ role: user, text: "Rosa Example lives here" }, { role: assistant, text: "Rosa Example, noted" }]
-    steps:
-      - decide: { text: "Rosa Example", choose: redact }
-      - change: [{ role: user, text: "she lives here" }, { role: assistant, text: "Rosa Example, noted" }]
-      - look: true
-      - result: true
-    want: { approve: ok, notSent: ["Rosa Example"], sent: ["she lives here"] }
-
-  - name: a_redacted_password_in_a_message_that_changes
-    messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
-    steps:
-      - decide: { item: possible_passwords, choose: redact }
-      - change: [{ role: user, text: "please log in with Bearer FAKEcanaryNOTaTOKEN" }]
-      - look: true
-    want: { approve: changed_message, open: { added: 1, possible_passwords: 1 } }
-
   - name: a_redacted_password_comes_again_in_a_later_message
     messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
     steps:
@@ -300,3 +241,190 @@ cases:
       - decide: { item: possible_passwords, choose: redact }
       - result: true
     want: { approve: ok, sent: ["read the settings"], notSent: ["FAKE-canary"] }
+
+  - name: a_redacted_message_that_changes_is_missing
+    messages: [{ role: user, text: "my neighbour has a secret" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - change: [{ role: user, text: "my neighbour has a big secret" }]
+      - look: true
+      - look: true
+    want: { approve: missing, open: { added: 1 }, states: { "a big secret": missing } }
+
+  - name: a_missing_redaction_cannot_be_left_in
+    messages: [{ role: user, text: "my neighbour has a secret" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - change: [{ role: user, text: "my neighbour has a big secret" }]
+      - look: true
+      - decide: { missing: true, choose: leave_in, refused: true }
+      - decide: { missing: true, choose: take_back, refused: true }
+    want: { approve: missing, open: { added: 1 } }
+
+  - name: a_redaction_stays_after_the_person_looked
+    messages: [{ role: user, text: "my neighbour has a secret" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - change: [{ role: user, text: "my neighbour has a big secret" }]
+      - look: true
+      - decide: { missing: true, choose: redact }
+      - grow: [{ role: assistant, text: "you said: my neighbour has a secret" }]
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["a big secret", "you said"], notSent: ["neighbour has a secret"] }
+
+  - name: a_removed_message_that_returns_is_redacted
+    messages: [{ role: user, text: "my neighbour has a secret" }, { role: assistant, text: "I see" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - change: [{ role: assistant, text: "I see" }]
+      - look: true
+      - decide: { missing: true, choose: redact }
+      - change: [{ role: user, text: "hello" }, { role: user, text: "my neighbour has a secret" }, { role: assistant, text: "I see" }]
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["hello"], notSent: ["my neighbour"] }
+
+  - name: a_message_inserted_before_a_redacted_one
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }, { role: assistant, text: "I see" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - change: [{ role: user, text: "fix the parser" }, { role: user, text: "Rosa Example lives beside the mill" }, { role: assistant, text: "I see" }]
+      - look: true
+    want: { approve: missing, open: { added: 1 }, states: { "fix the parser": missing, "Rosa Example": redact } }
+
+  - name: a_changed_message_with_an_identical_one_elsewhere
+    messages: [{ role: user, text: "the code is 4711" }, { role: assistant, text: "I see" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - change: [{ role: user, text: "the code is 47 11" }, { role: assistant, text: "I see" }, { role: user, text: "the code is 4711" }]
+      - look: true
+    want: { approve: missing, open: { added: 1 } }
+
+  - name: a_redacted_text_that_changes_is_missing
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }, { role: assistant, text: "I see" }]
+    steps:
+      - decide: { text: "Rosa Example lives", choose: redact }
+      - change: [{ role: user, text: "Rosa Example now lives beside the mill" }, { role: assistant, text: "I see" }]
+      - look: true
+    want: { approve: missing, open: { added: 1 }, states: { "now lives": missing } }
+
+  - name: a_redacted_text_that_only_stays_in_another_message
+    messages: [{ role: user, text: "Rosa Example lives here" }, { role: assistant, text: "Rosa Example, noted" }]
+    steps:
+      - decide: { text: "Rosa Example", choose: redact }
+      - change: [{ role: user, text: "she lives here" }, { role: assistant, text: "Rosa Example, noted" }]
+      - look: true
+    want: { approve: missing, open: { added: 1 }, states: { "Rosa Example": redact } }
+
+  - name: redacting_the_text_again_does_not_answer_for_a_missing_one
+    messages: [{ role: user, text: "Rosa Example lives here" }, { role: assistant, text: "Rosa Example, noted" }]
+    steps:
+      - decide: { text: "Rosa Example", choose: redact }
+      - change: [{ role: user, text: "R. Example lives here" }, { role: assistant, text: "Rosa Example, noted" }]
+      - look: true
+      - decide: { text: "Rosa Example", choose: redact }
+    want: { approve: missing, open: { added: 1 } }
+
+  - name: a_redacted_password_in_a_message_that_changes
+    messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    steps:
+      - decide: { item: possible_passwords, choose: redact }
+      - change: [{ role: user, text: "please log in now with a Bearer FAKEcanaryNOTaTOKEN" }]
+      - look: true
+      - decide: { missing: true, choose: redact }
+      - result: true
+    want: { approve: ok, sent: ["please log in"], notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_redaction_is_not_taken_back_without_a_decision
+    messages: [{ role: user, text: "Rosa Example lives here" }]
+    steps:
+      - decide: { text: "Rosa Example", choose: redact }
+      - decide: { text: "Rosa Example", choose: take_back, refused: true }
+      - result: true
+    want: { approve: ok, notSent: ["Rosa Example"] }
+
+  - name: a_redacted_text_is_left_in_after_all
+    messages: [{ role: user, text: "Rosa Example lives here" }]
+    steps:
+      - decide: { text: "Rosa Example", choose: redact }
+      - decide: { item: added, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["Rosa Example"] }
+
+  - name: a_redacted_message_is_left_in_after_all
+    messages: [{ role: user, text: "Rosa Example lives here" }, { role: user, text: "thanks" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - decide: { turn: 0, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["Rosa Example"] }
+
+  - name: a_rule_and_the_person_redact_the_same
+    messages: [{ role: user, text: "write to Project Heron" }]
+    steps:
+      - setting: Project Heron
+      - look: true
+      - decide: { item: redacted, choose: redact }
+      - decide: { text: "Project Heron", choose: redact }
+      - dropSettings: true
+      - look: true
+      - result: true
+    want: { approve: ok, notSent: ["Project Heron"], states: { "Project Heron": redact } }
+
+  - name: a_redaction_outlives_a_prune
+    messages: [{ role: user, text: "Rosa Example lives here" }, { role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    steps:
+      - decide: { text: "Rosa Example", choose: redact }
+      - decide: { item: possible_passwords, choose: redact }
+      - prune: true
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["lives here", "log in with"], notSent: ["Rosa Example", FAKEcanaryNOTaTOKEN] }
+
+  - name: a_pattern_wins_over_a_text_left_in_without_a_rule
+    messages: [{ role: user, text: "write to help@example.org" }]
+    steps:
+      - decide: { text: help@example.org, choose: leave_in }
+      - setting: help@example.org
+      - look: true
+      - result: true
+    want: { approve: ok, notSent: [help@example.org], states: { help@example.org: redact }, always: [help@example.org], everywhere: [help@example.org] }
+
+  - name: a_text_left_in_completes_a_password
+    messages: [{ role: user, text: "password: Tr0ub4dor&3x" }]
+    steps:
+      - decide: { item: redacted, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["Tr0ub4dor"] }
+
+  - name: a_suggestion_that_is_turned_down_lets_nothing_through
+    messages: [{ role: user, text: "write to help@example.org about the parser" }]
+    steps:
+      - suggest: { text: "write to help@example.org about", reason: "a made-up reason" }
+      - decide: { item: suggestions, choose: leave_in }
+      - result: true
+    want: { approve: ok, notSent: [help@example.org] }
+
+  - name: a_title_that_holds_a_part_of_a_redacted_text
+    messages: [{ role: user, text: "write to help@example.orgBearer FAKEcanaryNOTaTOKEN" }]
+    steps:
+      - decide: { text: "Bearer FAKEcanaryNOTaTOKEN", choose: redact }
+      - result: true
+    want: { approve: ok, sent: ["write to"], notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_title_that_ends_inside_a_redacted_text
+    messages: [{ role: user, text: "please have a look at the parser and the tests today and tell the others Rosa Example lives beside the mill" }]
+    steps:
+      - decide: { text: "Rosa Example lives beside the mill", choose: redact }
+      - result: true
+    want: { approve: ok, sent: ["please have a look"], notSent: ["Rosa"] }
+
+  - name: a_redacted_password_that_the_rules_changed_comes_again
+    messages: [{ role: user, text: "log in with Bearer help@example.orgXYZ123abcDEF" }]
+    steps:
+      - decide: { item: possible_passwords, choose: redact }
+      - grow: [{ role: user, text: "try Bearer help@example.orgXYZ123abcDEF again" }]
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["again"], notSent: ["123abcDEF"] }

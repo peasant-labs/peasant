@@ -5,27 +5,26 @@
 cases:
   - name: each_kind_is_saved_and_read
     asserts: Every kind of choice comes back as it was saved, and a second answer about the same thing replaces the first.
-  - name: a_choice_is_taken_back
-    asserts: Taking a choice back removes it and no other one.
+  - name: a_choice_to_leave_in_is_withdrawn
+    asserts: Withdrawing removes a choice to leave something in. A choice to redact is not withdrawn.
+  - name: only_leaving_it_in_ends_a_redaction
+    asserts: >-
+      Redacting a text again, or leaving a part of it in, keeps the redaction.
+      Leaving that very text in ends it, also as a whole message, and is recorded.
   - name: an_incomplete_choice_is_refused
-    asserts: A choice that lacks what its kind needs, or is about an entry the copy does not have, writes nothing.
+    asserts: A choice that lacks what its kind needs, or mixes the fields of two kinds, writes nothing.
   - name: choices_stay_when_the_session_grows
     asserts: >-
       After new messages are read and the old copy is swept, every choice is
-      still about the same text.
-  - name: choices_stay_when_the_same_text_is_saved_again
+      still there and nothing is missing.
+  - name: a_changed_message_is_missing
     asserts: >-
-      An entry that keeps its text and gets another row, as after a change in
-      its position or its counts, keeps its choices.
-  - name: a_changed_message_is_asked_again
+      When a redacted message reads differently, or another one stands before it,
+      every publication is refused until the person looked. The redaction stays.
+  - name: a_message_that_came_later_is_missing_too
     asserts: >-
-      When the text of an entry is gone, a choice to leave something in is gone
-      too. A choice to redact a message, or something in it, stays and refuses
-      every publication until the person answered it.
-  - name: a_choice_follows_only_its_text
-    asserts: >-
-      When the row of an entry is deleted, its choice moves to a row with the
-      same text, and never to one that differs in any part of the text.
+      A redacted text in a message that came later is missed when it goes, once
+      its places were noted as they are after a publication.
   - name: a_redacted_message_is_not_in_a_publication
     asserts: >-
       The input of a publication has no text of a redacted message: not in its
@@ -47,5 +46,7 @@ cases:
     asserts: Without a review there is no reviewed copy to read, and ending one is not an error.
   - name: suggestions_are_kept_apart
     asserts: A suggestion is saved once and changes no set and no publication.
-  - name: a_deleted_session_takes_everything
-    asserts: Nothing is left of the choices, the suggestions and the review of a deleted session.
+  - name: choices_outlive_a_pruned_session
+    asserts: >-
+      Pruning a session removes its suggestions and its review. The choices stay
+      and count again when the session is read again.

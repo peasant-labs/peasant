@@ -64,15 +64,7 @@ func (s *Store) readCommittedPublicationInput(ctx context.Context, id ingest.Ses
 	if input, err = s.committedPublicationInputOnConn(ctx, conn, id, selection); err != nil || input.Readiness != ingest.PublicationReady {
 		return input, err
 	}
-	return input, applySavedChoicesOnConn(conn, id, generationIDOf(input), &input)
-}
-
-// generationIDOf returns the managed generation an input was read from, or "".
-func generationIDOf(input ingest.PublicationInputBundle) string {
-	if input.Generation == nil {
-		return ""
-	}
-	return input.Generation.GenerationID
+	return input, s.applySavedChoicesOnConn(ctx, conn, id, &input)
 }
 
 // committedPublicationInputOnConn composes the input as it is recorded, without

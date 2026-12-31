@@ -2,7 +2,7 @@
 # positions they redacted, and want is what is left. An entry has role, text,
 # input, output, extra and parent, the position of the message it belongs to.
 # earlier is an earlier part of the same session, and wantEarlier what is left
-# of it. titles maps a title to whether it was made from a redacted message.
+# of it. titles maps a title to whether it was made from the first message.
 cases:
   - name: a_message_goes_whole
     chosen: [0]
@@ -14,7 +14,7 @@ cases:
       - { role: assistant, text: "noted" }
 
   - name: what_belongs_to_a_message_goes_too
-    chosen: [0]
+    chosen: [0, 1, 2]
     entries:
       - { role: assistant, text: "I will look" }
       - { role: assistant, input: '{"command":"cat diary.txt"}', extra: '{"note":"diary"}', parent: 0 }
@@ -33,14 +33,14 @@ cases:
       - { role: user, text: "my neighbour told me something" }
     want:
       - { role: user, text: "[redacted]" }
-      - { role: user, text: "my neighbour told me something" }
+      - { role: user, text: "[redacted]" }
     earlier:
       - { role: user, text: "my neighbour told me something" }
       - { role: assistant, text: "my neighbour told me something" }
       - { role: user, text: "my neighbour told me something else" }
     wantEarlier:
       - { role: user, text: "[redacted]" }
-      - { role: assistant, text: "my neighbour told me something" }
+      - { role: assistant, text: "[redacted]" }
       - { role: user, text: "my neighbour told me something else" }
 
   - name: a_title_made_from_a_message
@@ -52,5 +52,17 @@ cases:
     titles:
       "My neighbour told me something…": true
       "my neighbour told me...": true
+      "My neighbour <NAME> me something": true
+      "me something told": false
+      "<EMAIL>": false
       "Fix the parser": false
       "": false
+
+  - name: a_tool_with_another_output_stays
+    chosen: [0]
+    entries:
+      - { role: tool, input: '{"command":"ls"}', output: "diary.txt" }
+      - { role: tool, input: '{"command":"ls"}', output: "parser.go" }
+    want:
+      - { role: tool, input: "[redacted]", output: "[redacted]" }
+      - { role: tool, input: '{"command":"ls"}', output: "parser.go" }
