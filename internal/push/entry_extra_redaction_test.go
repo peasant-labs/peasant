@@ -13,6 +13,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
@@ -57,6 +58,43 @@ func loadEntryExtraRedactionCases(t *testing.T) []entryExtraRedactionCase {
 		t.Fatal(err)
 	}
 	return fixture.Cases
+}
+
+// TestNamesOfAnExtraAreKnown proves that every name Peasant writes into an Extra
+// survives a pattern of the person that matches it.
+func TestNamesOfAnExtraAreKnown(t *testing.T) {
+	t.Parallel()
+	names := []string{
+		ingest.SessionNameExtraKey, ingest.ClaudeSummaryExtraKey, ingest.ThinkingLevelExtraKey, ingest.ThinkingLevelRawExtraKey, ingest.OmittedRecordExtraKey,
+	}
+	seen := map[reflect.Type]bool{}
+	var walk func(of reflect.Type)
+	walk = func(of reflect.Type) {
+		switch of.Kind() {
+		case reflect.Pointer, reflect.Slice:
+			walk(of.Elem())
+		case reflect.Struct:
+			if seen[of] {
+				return
+			}
+			seen[of] = true
+			for i := range of.NumField() {
+				// ast-grep-ignore: no-bare-format-literals
+				if name, _, _ := strings.Cut(of.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
+					names = append(names, name)
+				}
+				walk(of.Field(i).Type)
+			}
+		}
+	}
+	walk(reflect.TypeFor[ingest.PiExtra]())
+	walk(reflect.TypeFor[ingest.OmittedRecord]())
+	walk(reflect.TypeFor[schema.ClaudeCodeCompactionDetails]())
+	for _, name := range names {
+		if !redactchoice.IsContractName(name) {
+			t.Errorf("Peasant writes %q into an Extra, and a pattern of the person could redact it", name)
+		}
+	}
 }
 
 // TestEntryExtraRedactedAsDocument proves publication redaction keeps a stored

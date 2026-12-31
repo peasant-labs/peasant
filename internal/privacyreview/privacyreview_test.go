@@ -119,6 +119,9 @@ type reviewCase struct {
 		Waits []string `yaml:"waits"`
 		// Places are the entries in which the review asks about a text.
 		Places map[string][]int `yaml:"places"`
+		// RedactedIn are the entries in which the review shows a text as redacted
+		// by a rule, or as left in although one finds it.
+		RedactedIn map[string][]int `yaml:"redactedIn"`
 		// Everywhere lists the items that the review says are redacted in every
 		// transcript.
 		Everywhere []string `yaml:"everywhere"`
@@ -287,7 +290,7 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		}
 		if d.Missing || d.Forgotten {
 			kind := map[bool]string{true: privacyreview.KindMissing, false: privacyreview.KindForgotten}[d.Missing]
-			for _, item := range w.open(t).Sessions[0].Items {
+			for _, item := range w.open(t).Sessions[map[bool]int{true: 1}[d.Subagent]].Items {
 				if item.Kind == kind {
 					answer.ItemID = item.ID
 				}
@@ -519,8 +522,21 @@ func TestReview(t *testing.T) {
 					waits = append(waits, sessionNames[id])
 				}
 			}
-			if tc.Want.Approve != approveMissing && !slices.Equal(waits, tc.Want.Waits) {
+			if (tc.Want.Approve != approveMissing || tc.Want.Waits != nil) && !slices.Equal(waits, tc.Want.Waits) {
 				t.Errorf("the sessions %q wait, want %q", waits, tc.Want.Waits)
+			}
+			for text, want := range tc.Want.RedactedIn {
+				var got []int
+				for _, item := range review.Sessions[0].Items {
+					if item.Text == text && item.Group == privacyreview.GroupRedacted {
+						for _, place := range item.Places {
+							got = append(got, place.EntryIndex)
+						}
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("the review shows %q as redacted in the entries %v, want %v", text, got, want)
+				}
 			}
 			for text, want := range tc.Want.Places {
 				var got []int

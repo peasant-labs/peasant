@@ -39,7 +39,7 @@ cases:
       - "village push: session abab1212-abab-4bab-8bab-abababababab was not published: something you redacted in it cannot be found where it was"
       - "open the session in the Peasant dashboard, review it, and then publish it"
   - name: a_password_that_stands_elsewhere_is_told
-    text: '{"password":"xK9blueQ7vLm2pRt"} it is xK9blueQ7vLm2pRt'
+    text: "curl -u admin:clover https://api.example.org and it is clover"
     args: []
     sent: true
     err: ""
@@ -52,5 +52,5 @@ cases:
     sent: false
     err: "1 session was not published, because you have to decide something first"
     says:
-      - "village push: session abab1212-abab-4bab-8bab-abababababab was not published: short texts you redacted in it are not redacted any more, because Peasant does not keep them when a session is pruned"
+      - "village push: session abab1212-abab-4bab-8bab-abababababab was not published: short texts you redacted in it or in a session that belongs to it are not redacted any more, because Peasant does not keep them when a session is pruned"
       - "redact them again, say that you are done, and then publish it"

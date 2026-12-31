@@ -209,7 +209,7 @@ func TestSetDigest(t *testing.T) {
 		return []redactchoice.LeftIn{{Text: testKey.Text(text, false), Rule: rule}}
 	}
 	sets := []redactchoice.Set{
-		{}, {Redact: names("a")}, {LeaveIn: left("a", "")}, {LeaveIn: left("a", "email")}, {Redact: names("a", "b")}, {Redact: names("ab")},
+		{}, {Redact: names("a")}, {LeaveIn: left("a", "")}, {LeaveIn: left("a", "email")}, {Redact: names("a", "b")}, {Redact: names("ab")}, {Secrets: names("a")}, {Secrets: names("b")},
 		{Redact: []redactchoice.Text{testKey.Text("a", true)}}, {LeaveIn: []redactchoice.LeftIn{{Text: testKey.Text("a", true)}}},
 		{Images: []redactchoice.ImageID{image}}, {KeepImages: []redactchoice.ImageID{image}}, {AllImages: true},
 		{Include: []string{"memory"}}, {LeaveOut: []string{"memory"}}, {LeaveOut: []string{"instructions"}},

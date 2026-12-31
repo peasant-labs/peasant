@@ -89,15 +89,34 @@ func saidIn(t *testing.T, members map[string]bool, publication *push.Publication
 		var document map[string]any
 		if member == "extra" && json.Unmarshal([]byte(text), &document) == nil {
 			delete(document, "model_id")
-			for _, value := range document {
-				if inner, ok := value.(string); ok {
-					texts = append(texts, withoutMarks.Replace(inner))
-				}
+			for _, inner := range recorded(document) {
+				texts = append(texts, withoutMarks.Replace(inner))
 			}
 			return
 		}
 		texts = append(texts, withoutMarks.Replace(text))
 	})
+	return texts
+}
+
+// recorded returns the texts of a document that a program recorded beside a
+// message: its values, and the names that are none of Peasant's.
+func recorded(value any) (texts []string) {
+	switch v := value.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		for _, inner := range v {
+			texts = append(texts, recorded(inner)...)
+		}
+	case map[string]any:
+		for name, inner := range v {
+			if !redactchoice.IsContractName(name) {
+				texts = append(texts, name)
+			}
+			texts = append(texts, recorded(inner)...)
+		}
+	}
 	return texts
 }
 

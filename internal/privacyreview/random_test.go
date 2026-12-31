@@ -33,6 +33,7 @@ var randomPieces = []string{
 	"Rosa Example", "Project Heron", "ask Rosa Example about Project Heron", "I see", "fix the parser",
 	"help@example.org", "write to help@example.org", "Bearer FAKEcanaryNOTaTOKEN", "Bearer help@example.orgXYZ123abcDEF",
 	"password: hunter2FAKEcanary99", "AWS_SECRET_ACCESS_KEY=/home/rosa/abcDEF1234567890", "https://rosa:hunter2pw@example.org/x",
+	"hunter2FAKEcanary99", "/srv/hunter2pw/x", "curl -u admin:clover https://api.example.org", "clover",
 	"she said \"Rosa Example\" & <left>", "C:\\new\\Rosa Example", "C:\\rosa", "C:\\temp\\rosa", "/srv/rosa", "Dr. Müller 🌻", "say \"hi\"\nRosa",
 	"a private user", "7", "a", "null",
 }
@@ -62,11 +63,12 @@ const forgettable = 20
 
 // remembered is what the test knows about a redaction.
 type remembered struct {
-	// faded names the sessions that were pruned while they held a short text. They
-	// wait until the person says that they are done, and may forget it then.
-	faded map[schema.SessionID]bool
-	// gone names the sessions that may send the text: they forgot it, or never
-	// held it when the session that did was pruned.
+	// faded names the sessions in which a short text is not known any more after a
+	// prune. They wait until the person says that they are done. stood names those
+	// of them that held it.
+	faded, stood map[schema.SessionID]bool
+	// gone names the sessions that may send the text, as the person was done there,
+	// or where it stood.
 	gone map[schema.SessionID]bool
 }
 
@@ -169,6 +171,9 @@ func (w *randomWorld) message() message {
 	// The rules refuse a login in a URL there: their match reaches past the quote.
 	if note := w.piece(); m.Role == schema.RoleAssistant && w.rng.IntN(3) == 0 && !strings.HasPrefix(note, "https:") {
 		m.Extra = `{"model_id":"claude-fake-1","cost":0.47,"note":` + w.quoted(note) + `}`
+		if name := w.piece(); w.rng.IntN(2) == 0 && !strings.HasPrefix(name, "https:") {
+			m.Extra = strings.TrimSuffix(m.Extra, "}") + `,"answer":{` + w.quoted(name) + `:3}}`
+		}
 	}
 	if w.rng.IntN(3) == 0 {
 		m.Role, m.Tool, m.Call = schema.RoleAssistant, "Bash", fmt.Sprintf("call-%d", w.rng.IntN(1<<30))
@@ -278,6 +283,11 @@ func (w *randomWorld) step(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.fade(subagentSession)
+		if w.rng.IntN(2) == 0 {
+			w.note("before that, a message comes in the session")
+			w.sessions[reviewedSession] = append(slices.Clone(w.sessions[reviewedSession]), w.message())
+			w.harvest(t, reviewedSession)
+		}
 		w.harvest(t, subagentSession)
 		w.look(t)
 	case kind == 8:
@@ -326,12 +336,9 @@ func (w *randomWorld) fade(pruned ...schema.SessionID) {
 			continue
 		}
 		for _, id := range w.ids() {
-			switch {
-			case !w.holds(id, one):
-				known.gone[id] = true
-			case slices.Contains(pruned, id):
-				known.faded[id] = true
-			}
+			holds := w.holds(id, one)
+			known.faded[id] = known.faded[id] || !holds || slices.Contains(pruned, id)
+			known.stood[id] = known.stood[id] || holds && slices.Contains(pruned, id)
 		}
 	}
 	w.forgotten = w.forgotten || w.chose
@@ -416,10 +423,15 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	}
 	if forgotten {
 		for _, known := range w.redacted {
-			known.gone[id] = known.gone[id] || known.faded[id]
+			for _, one := range w.ids() {
+				known.gone[one] = known.gone[one] || known.faded[one] && (one == id || known.stood[id])
+			}
 		}
 	}
 	if answer.Decision == nil {
+		for _, one := range about {
+			delete(w.leftIn, one.text)
+		}
 		return true
 	}
 	w.chose = w.chose || *answer.Decision == store.DecisionRedact
@@ -434,7 +446,7 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	for _, one := range about {
 		w.leftIn[one.text] = *answer.Decision == store.DecisionLeaveIn
 		if *answer.Decision == store.DecisionRedact {
-			w.redacted[one] = &remembered{faded: map[schema.SessionID]bool{}, gone: map[schema.SessionID]bool{}}
+			w.redacted[one] = &remembered{faded: map[schema.SessionID]bool{}, stood: map[schema.SessionID]bool{}, gone: map[schema.SessionID]bool{}}
 			continue
 		}
 		delete(w.redacted, redaction{text: one.text})
@@ -609,6 +621,56 @@ func (w *randomWorld) reviewedTexts(t *testing.T, id schema.SessionID) [][]redac
 	return turns
 }
 
+// leavesIn reports whether the person left in a text, by itself or in a passage.
+func (w *randomWorld) leavesIn(text string) bool {
+	for left, still := range w.leftIn {
+		if still && says(left, text) {
+			return true
+		}
+	}
+	return false
+}
+
+// secret returns a password that a rule recognised in one of the sessions, in the
+// copy it has now or in the reviewed one, and that is in one of the texts that are
+// sent. What the person left in may be sent, by itself or inside a passage.
+func (w *randomWorld) secret(t *testing.T, texts []string) string {
+	t.Helper()
+	var said []string
+	for _, id := range w.ids() {
+		for _, m := range w.sessions[id] {
+			said = append(said, m.Text, m.Input, m.Output)
+		}
+		reviewed, err := push.LoadReviewedCopy(t.Context(), w.db, string(id), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range reviewed.Input.Entries {
+			said = append(said, redactchoice.TextsOf(entry)...)
+		}
+	}
+	rules, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range said {
+		for _, match := range rules.Detect(one) {
+			if match.Category != redact.CategorySecrets || w.leftIn[plain(redactchoice.Matched(match.MatchedText))] {
+				continue
+			}
+			for _, value := range redactchoice.SecretValues(match.Rule, match.MatchedText) {
+				if !redactchoice.IsNoWord(value) || w.leavesIn(value) {
+					continue
+				}
+				if at := slices.IndexFunc(texts, func(text string) bool { return says(text, value) }); at >= 0 {
+					return fmt.Sprintf("%q in %q", value, texts[at])
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // left returns something the person redacted that is in one of the texts that are
 // sent of a session.
 func (w *randomWorld) left(id schema.SessionID, texts []string) string {
@@ -660,6 +722,9 @@ func (w *randomWorld) check(t *testing.T) {
 		if left := w.left(id, saidIn(t, w.members, publication)); left != "" {
 			t.Errorf("automatic publishing of %s sends %s", id, left)
 		}
+		if secret := w.secret(t, saidIn(t, w.members, publication)); secret != "" {
+			t.Errorf("automatic publishing of %s sends the password %s", id, secret)
+		}
 	}
 	// What the review shows and what its publish sends.
 	review := w.open(t)
@@ -677,6 +742,9 @@ func (w *randomWorld) check(t *testing.T) {
 	for i, state := range review.Sessions {
 		if left := w.left(schema.SessionID(state.ID), saidIn(t, w.members, result.Sessions[i])); left != "" {
 			t.Errorf("publishing the review of %s sends %s", state.ID, left)
+		}
+		if secret := w.secret(t, saidIn(t, w.members, result.Sessions[i])); secret != "" {
+			t.Errorf("publishing the review of %s sends the password %s", state.ID, secret)
 		}
 		w.compare(t, state, result.Sessions[i])
 		reviewed, err := push.LoadReviewedCopy(t.Context(), w.db, state.ID, true)
@@ -746,9 +814,12 @@ func (w *randomWorld) compare(t *testing.T, state privacyreview.SessionState, pu
 		shown := item.Decision == nil && item.Group != privacyreview.GroupRedacted || item.Decision != nil && *item.Decision == store.DecisionLeaveIn
 		if visible && !shown && item.Group == privacyreview.GroupRedacted && item.Decision == nil {
 			// A rule redacts it in one place and not in another one. The review asks
-			// about the other one by itself.
-			shown = slices.ContainsFunc(state.Items, func(other privacyreview.Item) bool {
-				return other.Group != privacyreview.GroupRedacted && says(other.Text, item.Text) && (other.Decision == nil || *other.Decision == store.DecisionLeaveIn)
+			// about the other one by itself, or about the password in it. The person
+			// can have left that in.
+			values := redactchoice.SecretValues(item.Rule, item.Text)
+			shown = slices.ContainsFunc(values, w.leavesIn) || slices.ContainsFunc(state.Items, func(other privacyreview.Item) bool {
+				about := says(other.Text, item.Text) || slices.Contains(values, other.Text)
+				return other.Group != privacyreview.GroupRedacted && about && (other.Decision == nil || *other.Decision == store.DecisionLeaveIn)
 			})
 		}
 		if visible != shown {

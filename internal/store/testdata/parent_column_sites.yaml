@@ -89,6 +89,15 @@ residual:
       SyncParentIdentities. The shared identity reader applies generation and
       snapshot authority before this last fallback; candidate root/child
       membership and child counts never use the cache directly.
+  - name: store-transcript-candidates
+    file: internal/store/transcript_secrets.go
+    declaration: sqlSessionsUnder
+    literals: 1
+    class: availability
+    reason: >-
+      Finds the candidates for the sessions that one session started, through the
+      index of the cache and that of the evidence. LogicalParentSQL in the same
+      statement decides about each one.
   - name: store-parent-cache-reader
     file: internal/store/parent_reader.go
     declaration: Store.ParentCacheForSession
