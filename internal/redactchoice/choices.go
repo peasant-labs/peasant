@@ -331,7 +331,7 @@ func (r *Redactor) extra(text string) string {
 	}
 	changed := false
 	document = eachText(extraField, document, func(_ field, text string) string {
-		redacted := r.withoutRedacted(r.engine.Redact(text, r.engine.Detect(text)))
+		redacted := r.withoutRedacted(r.engine.Redact(text, r.matches(text)))
 		changed = changed || redacted != text
 		return redacted
 	})
@@ -350,6 +350,15 @@ func (r *Redactor) extra(text string) string {
 
 // Matches returns what the rules find in a text, whatever the person chose.
 func (r *Redactor) Matches(text string) []redact.Match { return r.engine.Detect(text) }
+
+// matches returns what the rules find in a text. A pattern of the person, such as
+// one letter, can also match in a mark that stands for something redacted. That
+// is no text of the session, and a mark in pieces would not be known for one.
+func (r *Redactor) matches(text string) []redact.Match {
+	return slices.DeleteFunc(r.engine.Detect(text), func(match redact.Match) bool {
+		return OwnPattern(match.Rule) && inMark(text, spanOf(match))
+	})
+}
 
 // ShippedRules redacts a text with the rules of Peasant's own alone.
 func (r *Redactor) ShippedRules(text string) string {
@@ -456,6 +465,11 @@ func (r *Redactor) touches(at field, text string) bool {
 	if len(r.leaves) > 0 && (len(r.left.find(text)) > 0 || slices.ContainsFunc(r.engine.Detect(text), func(match redact.Match) bool { return r.leavesMatch(text, match) })) {
 		return true
 	}
+	if strings.Contains(text, TextPlaceholder) || strings.Contains(text, ImagePlaceholder) {
+		if len(r.matches(text)) != len(r.engine.Detect(text)) {
+			return true
+		}
+	}
 	if r.set.AllImages || len(r.images) > 0 {
 		_, images := sessionreview.TakeImages(text)
 		return slices.ContainsFunc(images, func(image sessionreview.EncodedImage) bool { return r.redactsImage(image) })
@@ -498,7 +512,7 @@ func (r *Redactor) Finds(text string) bool {
 // Read reads a text as a publish does.
 func (r *Redactor) Read(text string) Reading {
 	text = r.TakeImages(text)
-	matches := r.engine.Detect(text)
+	matches := r.matches(text)
 	hidden, _ := r.hidden(text, matches)
 	reading := Reading{text: text, result: r.apply(text, matches), hidden: hidden}
 	// A publish redacts a text more than once, and what is left can match again.
@@ -565,7 +579,7 @@ func (r Reading) Of(value string) (sight Sight) {
 // under key, when it is a member of one.
 func (r *Redactor) text(object map[string]any, key, text string) string {
 	text = r.TakeImages(text)
-	matches := r.engine.Detect(text)
+	matches := r.matches(text)
 	if object != nil && !r.leavesText(text) {
 		// Some rules read a value together with the name it is under. Such a
 		// value is redacted as a whole, and no choice is taken inside it.
@@ -578,7 +592,7 @@ func (r *Redactor) text(object map[string]any, key, text string) string {
 		}
 		beside[key] = text
 		if whole, ok := r.Rules.RedactJSON(beside).(map[string]any); ok {
-			if withName, ok := whole[key].(string); ok && withName != r.engine.Redact(text, matches) {
+			if withName, ok := whole[key].(string); ok && withName != r.engine.Redact(text, r.engine.Detect(text)) {
 				return r.withoutRedacted(withName)
 			}
 		}
