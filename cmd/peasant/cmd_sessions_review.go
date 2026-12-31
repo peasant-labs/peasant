@@ -320,6 +320,11 @@ func resolveReviewSelection(cmd *cobra.Command, sessions []string, jsonOutput bo
 // openReviewStore opens the store read-only. The configuration comes from
 // buildRedactor; its output path is the managed-generation root.
 func openReviewStore(cmd *cobra.Command, cfg *config.Config) (*store.Store, error) {
+	return openSessionStore(cmd, cfg, true)
+}
+
+// openSessionStore opens the configured store, for reading only or to write.
+func openSessionStore(cmd *cobra.Command, cfg *config.Config, readOnly bool) (*store.Store, error) {
 	ownedRoot := ""
 	if cfg.Output.BasePath != "" {
 		resolved, err := ingest.NewResolvedPath(cfg.Output.BasePath)
@@ -328,7 +333,7 @@ func openReviewStore(cmd *cobra.Command, cfg *config.Config) (*store.Store, erro
 		}
 		ownedRoot = string(resolved)
 	}
-	db, err := openRunStore(cmd, true, ownedRoot, ingest.WriteConfig{}, storeUpgradeProgressAuto)
+	db, err := openRunStore(cmd, readOnly, ownedRoot, ingest.WriteConfig{}, storeUpgradeProgressAuto)
 	if err != nil {
 		return nil, fmt.Errorf("open analytics store: %w", err)
 	}

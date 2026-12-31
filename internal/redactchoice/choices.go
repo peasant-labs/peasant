@@ -452,18 +452,27 @@ func joined(spans []span) []span {
 
 // Mask returns text without the texts a person redacted. It runs no rule.
 func Mask(text string, redacted []string) string {
+	return MaskWith(text, redacted, TextPlaceholder)
+}
+
+// MaskWith is Mask with another mark.
+func MaskWith(text string, redacted []string, mark string) string {
 	r := &Redactor{}
 	for _, chosen := range redacted {
 		r.forms = append(r.forms, writtenForms(chosen)...)
 	}
-	return r.replaceForms(text)
+	return r.replaceFormsWith(text, mark)
 }
 
 func (r *Redactor) replaceForms(text string) string {
+	return r.replaceFormsWith(text, TextPlaceholder)
+}
+
+func (r *Redactor) replaceFormsWith(text, mark string) string {
 	var out strings.Builder
 	cursor := 0
 	for _, at := range r.formSpans(text) {
-		out.WriteString(text[cursor:at.start] + TextPlaceholder)
+		out.WriteString(text[cursor:at.start] + mark)
 		cursor = at.end
 	}
 	return out.String() + text[cursor:]

@@ -1,0 +1,12 @@
+# Required-name manifest for sessions_suggest.yaml: deletion protection by NAME.
+requiredNames:
+  - an_agent_reads_the_session
+  - an_agent_reads_json
+  - suggestions_are_handed_in
+  - nothing_was_found
+  - a_text_that_is_not_there
+  - a_suggestion_without_a_reason
+  - two_things_at_once
+  - a_turn_that_is_not_there
+  - something_else_than_json
+  - handed_in_before_reading
