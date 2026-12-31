@@ -1,0 +1,347 @@
+package privacyreview_test
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/privacyreview"
+	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
+	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/redact"
+	"github.com/peasant-labs/schema"
+)
+
+//go:embed testdata/reviews.yaml
+var reviewsYAML []byte
+
+//go:embed testdata/reviews.manifest.yaml
+var reviewsManifestYAML []byte
+
+type message struct {
+	Role   schema.Role `yaml:"role"`
+	Text   string      `yaml:"text"`
+	Tool   string      `yaml:"tool"`
+	Call   string      `yaml:"call"`
+	Input  string      `yaml:"input"`
+	Output string      `yaml:"output"`
+}
+
+type reviewStep struct {
+	Decide *struct {
+		Item   privacyreview.Group `yaml:"item"`
+		Part   string              `yaml:"part"`
+		Text   string              `yaml:"text"`
+		Turn   *int                `yaml:"turn"`
+		All    store.ChoiceKind    `yaml:"all"`
+		Choose string              `yaml:"choose"`
+		Always bool                `yaml:"always"`
+	} `yaml:"decide"`
+	Suggest *struct {
+		Text   string `yaml:"text"`
+		Turn   *int   `yaml:"turn"`
+		Reason string `yaml:"reason"`
+	} `yaml:"suggest"`
+	Grow    []message `yaml:"grow"`
+	Change  []message `yaml:"change"`
+	Setting string    `yaml:"setting"`
+	Look    bool      `yaml:"look"`
+	Result  bool      `yaml:"result"`
+}
+
+const takeBack = "take_back"
+
+type approval string
+
+const (
+	approveOK        approval = "ok"
+	approveLookAgain approval = "look_again"
+	approveUndecided approval = "undecided"
+)
+
+type reviewCase struct {
+	Name     string       `yaml:"name"`
+	Messages []message    `yaml:"messages"`
+	Steps    []reviewStep `yaml:"steps"`
+	Want     struct {
+		Open        map[privacyreview.Group]int `yaml:"open"`
+		Sent        []string                    `yaml:"sent"`
+		NotSent     []string                    `yaml:"notSent"`
+		Approve     approval                    `yaml:"approve"`
+		NewMessages int                         `yaml:"newMessages"`
+		Always      []string                    `yaml:"always"`
+	} `yaml:"want"`
+}
+
+func loadReviewCases(t *testing.T) []reviewCase {
+	t.Helper()
+	var fixture struct {
+		Cases []reviewCase `yaml:"cases"`
+	}
+	if err := testutil.DecodeFixtureYAML(reviewsYAML, &fixture); err != nil {
+		t.Fatalf("decode reviews.yaml: %v", err)
+	}
+	manifest, err := testutil.DecodeRequiredNamesManifest(reviewsManifestYAML, "privacy reviews")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(fixture.Cases))
+	for i, c := range fixture.Cases {
+		names[i] = c.Name
+	}
+	if err := testutil.ValidateRequiredNames(manifest, names, "privacy reviews"); err != nil {
+		t.Fatal(err)
+	}
+	return fixture.Cases
+}
+
+const reviewedSession = "7b7b7b7b-0000-4000-8000-000000000001"
+
+// world is a store with one made-up session, and a settings file.
+type world struct {
+	db       *store.Store
+	settings string
+	service  *privacyreview.Service
+	messages []message
+	copies   int
+}
+
+func newWorld(t *testing.T, messages []message) *world {
+	t.Helper()
+	w := &world{db: storetest.OpenForCopies(t), settings: filepath.Join(t.TempDir(), "config.yaml"), messages: messages}
+	if err := os.WriteFile(w.settings, []byte("# my settings\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	w.service, err = privacyreview.New(w.db, privacyreview.Options{
+		Rules: func() (privacyreview.Rules, error) {
+			patterns, err := config.CustomPatternsToUserPatterns(w.config(t).Redaction.CustomPatterns)
+			return privacyreview.Rules{Policy: store.CurrentRedactionPolicy(redact.Standard, patterns, redact.XDGPaths{})}, err
+		},
+		SaveAlways: func(ctx context.Context, text string) error {
+			_, err := config.AddExactText(ctx, w.settings, text, time.Now().Add(time.Second))
+			return err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.save(t)
+	return w
+}
+
+func (w *world) config(t *testing.T) *config.Config {
+	t.Helper()
+	_, _, cfg, err := config.ReadDocumentFile(t.Context(), w.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+// save stores the messages as a harvest does.
+func (w *world) save(t *testing.T) {
+	t.Helper()
+	meta := ingest.NewUnifiedMetadata()
+	meta.SessionID, meta.HostSlug, meta.ModelHarness, meta.Model = reviewedSession, testutil.TestHostSlug, schema.HarnessClaudeCode, testutil.TestModel
+	ingested := int64(1740312400000 + w.copies)
+	meta.Timestamp = ingest.TimestampInfo{Start: 1740312000000, End: 1740312360000 + int64(w.copies), Ingested: &ingested}
+	meta.Project = ingest.ProjectInfo{Hash: testutil.TestProjectHash, Name: "tools", FilePath: "/srv/tools"}
+	meta.Source = ingest.SourceInfo{FilePath: "session.jsonl", Format: ingest.SourceFormatJSONL}
+	var entries []schema.SessionEntry
+	text := func(value string) *string {
+		if value == "" {
+			return nil
+		}
+		value = testutil.FillImages(value)
+		return &value
+	}
+	for _, m := range w.messages {
+		parent := len(entries)
+		entries = append(entries, schema.SessionEntry{EntryType: schema.EntryTypeText, Role: m.Role, ContentPreview: text(m.Text)})
+		if m.Tool == "" {
+			continue
+		}
+		entries = append(entries,
+			schema.SessionEntry{EntryType: schema.EntryTypeToolUse, Role: schema.RoleAssistant, Depth: 1, ParentIndex: &parent, HasToolUse: true, ToolNamesCSV: text(m.Tool), ToolCallID: text(m.Call), ToolInput: text(m.Input)},
+			schema.SessionEntry{EntryType: schema.EntryTypeToolResult, Role: schema.RoleUser, Depth: 1, ParentIndex: &parent, ToolCallID: text(m.Call), ToolOutput: text(m.Output)},
+		)
+	}
+	w.copies++
+	storetest.SaveSessionCopy(t, w.db, meta, fmt.Sprintf("copy-%d", w.copies), entries)
+}
+
+func (w *world) open(t *testing.T) privacyreview.Review {
+	t.Helper()
+	review, err := w.service.Open(t.Context(), reviewedSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return review
+}
+
+func (w *world) item(t *testing.T, group privacyreview.Group, part string) privacyreview.Item {
+	t.Helper()
+	var found []privacyreview.Item
+	for _, item := range w.open(t).Sessions[0].Items {
+		if item.Group == group && strings.Contains(item.Text, part) {
+			found = append(found, item)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d items of the group %s hold %q, want 1", len(found), group, part)
+	}
+	return found[0]
+}
+
+func (w *world) run(t *testing.T, step reviewStep) (approval string) {
+	t.Helper()
+	switch {
+	case step.Decide != nil:
+		d := step.Decide
+		answer := privacyreview.Answer{Text: d.Text, Turn: d.Turn, All: d.All, Always: d.Always}
+		if d.Item != "" {
+			answer.ItemID = w.item(t, d.Item, d.Part).ID
+		}
+		if d.Choose != takeBack {
+			choice := store.Decision(d.Choose)
+			answer.Decision = &choice
+		}
+		if _, err := w.service.Decide(t.Context(), reviewedSession, []privacyreview.Answer{answer}); err != nil {
+			t.Fatal(err)
+		}
+	case step.Suggest != nil:
+		suggestion := store.RedactionSuggestion{Kind: store.SuggestText, Text: step.Suggest.Text, Reason: step.Suggest.Reason}
+		if step.Suggest.Turn != nil {
+			suggestion.Kind, suggestion.EntryIndex = store.SuggestTurn, *step.Suggest.Turn
+		}
+		if n, err := w.service.Suggest(t.Context(), reviewedSession, "codex", []store.RedactionSuggestion{suggestion}); err != nil || n != 1 {
+			t.Fatalf("%d suggestions were saved: %v", n, err)
+		}
+	case step.Grow != nil:
+		w.messages = append(slices.Clone(w.messages), step.Grow...)
+		w.save(t)
+		w.sweep(t)
+	case step.Change != nil:
+		w.messages = step.Change
+		w.save(t)
+		w.sweep(t)
+	case step.Setting != "":
+		if _, err := config.AddExactText(t.Context(), w.settings, step.Setting, time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	case step.Look:
+		if _, err := w.service.Start(t.Context(), reviewedSession); err != nil {
+			t.Fatal(err)
+		}
+	case step.Result:
+		result, err := w.service.Result(t.Context(), reviewedSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Approval
+	}
+	return ""
+}
+
+func (w *world) sweep(t *testing.T) {
+	t.Helper()
+	if _, err := w.db.SweepSession(t.Context(), reviewedSession); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sends returns everything a publish of the reviewed copy would send.
+func (w *world) sends(t *testing.T) string {
+	t.Helper()
+	result, err := w.service.Result(t.Context(), reviewedSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := json.Marshal(result.Sessions[0].Request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(result.Sessions[0].Transcript) + string(request)
+}
+
+func TestReview(t *testing.T) {
+	t.Parallel()
+	for _, tc := range loadReviewCases(t) {
+		t.Run(tc.Name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, tc.Messages)
+			if _, err := w.service.Start(t.Context(), reviewedSession); err != nil {
+				t.Fatal(err)
+			}
+			given := ""
+			for _, step := range tc.Steps {
+				if approval := w.run(t, step); approval != "" {
+					given = approval
+				}
+			}
+			review := w.open(t)
+			open := map[privacyreview.Group]int{}
+			for _, item := range review.Sessions[0].Items {
+				if item.Decision == nil && item.Group != privacyreview.GroupRedacted {
+					open[item.Group]++
+				}
+			}
+			if !maps.Equal(open, tc.Want.Open) {
+				t.Errorf("open items are %v, want %v", open, tc.Want.Open)
+			}
+			if got := review.NewMessages(); got != tc.Want.NewMessages {
+				t.Errorf("%d new messages, want %d", got, tc.Want.NewMessages)
+			}
+			sessions, err := w.service.Approve(t.Context(), reviewedSession, given)
+			got := map[bool]approval{true: approveOK, false: approval(fmt.Sprint(err))}[err == nil && len(sessions) == 1]
+			switch {
+			case errors.Is(err, push.ErrNotAsReviewed):
+				got = approveLookAgain
+			case errors.Is(err, privacyreview.ErrUndecided):
+				got = approveUndecided
+			}
+			if got != tc.Want.Approve {
+				t.Errorf("a publish is %s, want %s", got, tc.Want.Approve)
+			}
+			var always []string
+			for _, pattern := range w.config(t).Redaction.CustomPatterns {
+				text, ok := pattern.ExactText()
+				if !ok {
+					t.Errorf("the settings hold a pattern that is no exact text: %+v", pattern)
+				}
+				always = append(always, text)
+			}
+			if !slices.Equal(always, tc.Want.Always) {
+				t.Errorf("the settings redact %q in every transcript, want %q", always, tc.Want.Always)
+			}
+			if len(tc.Want.Sent)+len(tc.Want.NotSent) == 0 {
+				return
+			}
+			sent := w.sends(t)
+			for _, text := range tc.Want.Sent {
+				if !strings.Contains(sent, testutil.FillImages(text)) {
+					t.Errorf("%q is not in what would be sent", text)
+				}
+			}
+			for _, text := range tc.Want.NotSent {
+				if strings.Contains(sent, testutil.FillImages(text)) {
+					t.Errorf("%q is in what would be sent", text)
+				}
+			}
+		})
+	}
+}

@@ -1,0 +1,178 @@
+# Whole reviews of made-up sessions. A session is stored, a person starts a
+# review, and steps happen in order. TestReview says what each step does.
+#
+# messages is the session. A message has role, text, tool, call, input and
+# output. {{png N}} stands for a made-up image of N bytes.
+#
+# A step is one of:
+#   decide   an answer. item finds an item by its group and, when a group has
+#            more than one, by a part of its text; text, turn and all name
+#            something else. choose is redact, leave_in or take_back.
+#   suggest  what an agent proposes
+#   grow     messages that come later, and a harvest reads them
+#   change   the text of one message, as when the session is read again
+#   setting  a setting that changes the rules
+#   look     the person starts a new review
+#   result   the person is shown what would be sent
+# After the steps, want says what holds:
+#   open       the undecided items by group. A redacted item is not open.
+#   sent       texts that are in what would be sent
+#   notSent    texts that are not
+#   approve    ok, look_again or undecided
+#   newMessages, always (texts in the settings)
+cases:
+  - name: nothing_to_decide
+    messages: [{ role: user, text: "fix the parser" }, { role: assistant, text: "it is fixed" }]
+    steps: [{ result: true }]
+    want: { approve: ok, sent: ["fix the parser"] }
+
+  - name: a_password_needs_a_decision
+    messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    steps: [{ result: true }]
+    want: { approve: undecided, open: { possible_passwords: 1 }, sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_password_is_redacted
+    messages:
+      - { role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }
+      - { role: assistant, text: "I used FAKEcanaryNOTaTOKEN and it works" }
+    steps:
+      - decide: { item: possible_passwords, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: [FAKEcanaryNOTaTOKEN], sent: ["and it works"] }
+
+  - name: a_password_is_left_in
+    messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    steps:
+      - decide: { item: possible_passwords, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_decision_is_changed
+    messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    steps:
+      - decide: { item: possible_passwords, choose: redact }
+      - decide: { item: possible_passwords, choose: leave_in }
+      - decide: { item: possible_passwords, choose: take_back }
+      - result: true
+    want: { approve: undecided, open: { possible_passwords: 1 }, sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_redacted_email_is_left_in
+    messages: [{ role: user, text: "write to help@example.org and to rosa@example.org" }]
+    steps:
+      - decide: { item: redacted, part: help@, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: [help@example.org], notSent: [rosa@example.org] }
+
+  - name: a_redacted_email_is_redacted_again
+    messages: [{ role: user, text: "write to help@example.org" }]
+    steps:
+      - decide: { item: redacted, choose: leave_in }
+      - decide: { item: redacted, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: [help@example.org] }
+
+  - name: a_text_the_person_names
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }, { role: assistant, text: "Rosa Example, noted" }]
+    steps:
+      - decide: { text: "Rosa Example", choose: redact }
+      - result: true
+    want: { approve: ok, notSent: ["Rosa Example"], sent: ["lives beside the mill"] }
+
+  - name: a_text_for_every_transcript
+    messages: [{ role: user, text: "Rosa Example lives beside the mill (yes)" }]
+    steps:
+      - decide: { text: "the mill (yes)", choose: redact, always: true }
+      - result: true
+    want: { approve: ok, notSent: ["the mill"], sent: ["Rosa Example"], always: ["the mill (yes)"] }
+
+  - name: a_whole_message
+    messages: [{ role: user, text: "my neighbour told me a secret" }, { role: assistant, text: "I will not repeat it" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: ["my neighbour told"], sent: ["I will not repeat it"] }
+
+  - name: an_image_is_redacted
+    messages:
+      - { role: user, text: "show me the page" }
+      - { role: assistant, text: "here", tool: screenshot, call: c1, input: "{}", output: '[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"{{png 900}}"}}]' }
+    steps:
+      - decide: { item: images, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: ["{{png 900}}"], sent: ["[image redacted]"] }
+
+  - name: images_do_not_stop_a_publish
+    messages:
+      - { role: user, text: "show me the page" }
+      - { role: assistant, text: "here", tool: screenshot, call: c1, input: "{}", output: '[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"{{png 900}}"}}]' }
+    steps: [{ result: true }]
+    want: { approve: ok, open: { images: 1 }, sent: ["{{png 900}}"] }
+
+  - name: no_image_goes_out
+    messages:
+      - { role: user, text: "show me the page" }
+      - { role: assistant, text: "here", tool: screenshot, call: c1, input: "{}", output: '[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"{{png 900}}"}}]' }
+    steps:
+      - decide: { item: images, choose: leave_in }
+      - decide: { all: all_images, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: ["{{png 900}}"] }
+
+  - name: a_suggestion_changes_nothing
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    steps:
+      - suggest: { text: "Rosa Example", reason: "a full name" }
+      - result: true
+    want: { approve: ok, open: { suggestions: 1 }, sent: ["Rosa Example"] }
+
+  - name: a_suggestion_is_followed
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }, { role: user, text: "a private message" }]
+    steps:
+      - suggest: { text: "Rosa Example", reason: "a full name" }
+      - suggest: { turn: 1, reason: "private talk" }
+      - decide: { item: suggestions, part: Rosa, choose: redact }
+      - decide: { item: suggestions, part: private, choose: leave_in }
+      - result: true
+    want: { approve: ok, notSent: ["Rosa Example"], sent: ["a private message"] }
+
+  - name: new_messages_wait
+    messages: [{ role: user, text: "fix the parser" }]
+    steps:
+      - result: true
+      - grow: [{ role: assistant, text: "it is fixed" }, { role: user, text: "Bearer FAKEcanaryNOTaTOKEN" }]
+    want: { approve: ok, newMessages: 2, sent: ["fix the parser"], notSent: ["it is fixed", FAKEcanaryNOTaTOKEN] }
+
+  - name: a_choice_after_the_result
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    steps:
+      - result: true
+      - decide: { text: "Rosa Example", choose: redact }
+    want: { approve: look_again }
+
+  - name: a_setting_after_the_result
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    steps:
+      - result: true
+      - setting: "the mill"
+    want: { approve: look_again, always: ["the mill"] }
+
+  - name: a_changed_message
+    messages: [{ role: user, text: "fix the parser" }]
+    steps:
+      - result: true
+      - change: [{ role: user, text: "fix the parser, please" }]
+    want: { approve: look_again }
+
+  - name: a_new_look_after_a_setting
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    steps:
+      - decide: { text: "Rosa Example", choose: redact }
+      - setting: "the mill"
+      - look: true
+      - result: true
+    want: { approve: ok, notSent: ["Rosa Example", "the mill"], always: ["the mill"] }
+
+  - name: nothing_was_shown
+    messages: [{ role: user, text: "fix the parser" }]
+    steps: []
+    want: { approve: look_again }
