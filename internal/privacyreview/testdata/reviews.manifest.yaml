@@ -82,3 +82,14 @@ requiredNames:
   - the_end_for_the_session_is_none_for_its_subagent
   - the_end_where_the_text_stood_is_one_for_the_transcript
   - a_new_subagent_after_a_prune_waits
+  - a_recognised_password_is_redacted_everywhere
+  - a_password_recognised_in_a_subagent_is_redacted_in_the_session
+  - a_recognised_password_is_left_in_everywhere
+  - what_a_rule_matched_is_left_in_and_so_is_the_password
+  - a_recognised_password_is_redacted_again
+  - a_passage_with_a_password_is_left_in_where_it_stands
+  - a_password_recognised_after_the_review
+  - a_password_stays_redacted_when_the_subagent_is_pruned
+  - a_word_of_letters_is_asked_about
+  - a_password_that_is_left_in_is_no_question_of_another_rule
+  - a_password_recognised_in_the_reviewed_copy_only

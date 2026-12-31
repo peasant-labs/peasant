@@ -53,7 +53,8 @@ func TextsOf(entry schema.SessionEntry) (texts []string) {
 // Taker returns a function that takes out what the person redacted in a text. It
 // runs no rule.
 func (s Set) Taker() func(text string) string {
-	return (&Redactor{redacted: newFinder(s.Key, s.Redact)}).withoutRedacted
+	redacted, secrets, left := s.finders()
+	return (&Redactor{redacted: redacted, secrets: secrets, left: left}).withoutRedacted
 }
 
 // MadeFrom reports whether a title was made from a text: the text holds the

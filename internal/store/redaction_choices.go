@@ -75,6 +75,19 @@ type RedactionChoices struct {
 	// Elsewhere is what they redacted in another session of the same transcript:
 	// the main session or one of its subagent sessions.
 	Elsewhere []RedactionChoice
+	// Secrets are the passwords and keys that Peasant's own rules recognised in
+	// the transcript.
+	Secrets []redactchoice.Secret
+	// LeftIn names what the person left in in any session of the transcript.
+	LeftIn []findings.Digest
+}
+
+func (c RedactionChoices) left() map[findings.Digest]bool {
+	left := map[findings.Digest]bool{}
+	for _, name := range c.LeftIn {
+		left[name] = true
+	}
+	return left
 }
 
 // Held returns the choices to look for in the session: its own, and what a prune
@@ -274,6 +287,9 @@ func (c RedactionChoices) With(id ingest.SessionID, decided []SessionChoices) Re
 			if choice.Decision != DecisionLeaveIn || one.SessionID != id && len(choice.name()) == 0 {
 				continue
 			}
+			if choice.Kind == ChoiceText {
+				c.LeftIn = append(slices.Clip(c.LeftIn), choice.Text.Name)
+			}
 			c.Own, c.Elsewhere = without(c.Own, choice, DecisionRedact, true), without(c.Elsewhere, choice, DecisionRedact, true)
 			if one.SessionID == id {
 				c.Own = append(without(c.Own, choice, DecisionLeaveIn, false), choice)
@@ -304,7 +320,10 @@ func (s *Store) RedactionChoices(ctx context.Context, id ingest.SessionID) (choi
 	defer s.pool.Put(conn)
 	end := sqlitex.Save(conn)
 	defer end(&err)
-	return redactionChoicesOnConn(conn, id)
+	if choices, err = redactionChoicesOnConn(conn, id); err != nil {
+		return choices, err
+	}
+	return choices, s.addSecretsOnConn(ctx, conn, id, &choices)
 }
 
 // sqlElsewhereRedacted selects the sessions of the same transcript in which the

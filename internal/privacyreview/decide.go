@@ -578,21 +578,22 @@ func LookThrough(source push.PublicationSource, publication *push.Publication) (
 	plain := map[int]bool{}
 	for _, text := range facts.texts {
 		for _, match := range redactor.Matches(text) {
-			value := redactchoice.Matched(text[match.Offset : match.Offset+match.Length])
-			if known[value] {
-				continue
-			}
-			known[value] = true
 			kind, err := privacycheck.HiddenKindOf(match.Rule, match.Category)
 			if err != nil || kind != privacycheck.HiddenKeys {
 				continue
 			}
-			item := Item{Kind: string(kind), Text: value, texts: []string{value}, Places: states.seen([]string{value})}
-			if decision, _ := states.of(item); len(item.Places) == 0 || decision != nil {
-				continue
-			}
-			for _, place := range item.Places {
-				plain[place.EntryIndex] = true
+			for _, value := range redactchoice.SecretValues(match.Rule, text[match.Offset:match.Offset+match.Length]) {
+				if known[value] || source.Input.Choices.IsLeftSecret(value) {
+					continue
+				}
+				known[value] = true
+				item := Item{Kind: string(kind), Text: value, texts: []string{value}, Places: states.seen([]string{value})}
+				if decision, _ := states.of(item); len(item.Places) == 0 || decision != nil {
+					continue
+				}
+				for _, place := range item.Places {
+					plain[place.EntryIndex] = true
+				}
 			}
 		}
 	}

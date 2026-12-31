@@ -39,7 +39,7 @@ cases:
       - "village push: session abab1212-abab-4bab-8bab-abababababab was not published: something you redacted in it cannot be found where it was"
       - "open the session in the Peasant dashboard, review it, and then publish it"
   - name: a_password_that_stands_elsewhere_is_told
-    text: '{"password":"xK9blueQ7vLm2pRt"} it is xK9blueQ7vLm2pRt'
+    text: "curl -u admin:clover https://api.example.org and it is clover"
     args: []
     sent: true
     err: ""
