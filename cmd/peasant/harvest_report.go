@@ -19,6 +19,11 @@ type harvestReportFacts struct {
 	mode          harvestMode
 	dryRun        bool
 	includeActive bool
+	// args are the flags a named harvest command needs to cover the same
+	// sessions, with a leading space. Only a --project run has them.
+	args string
+	// nothingFound replaces the line of a run that found no session.
+	nothingFound string
 }
 
 // printHarvestReport says what a harvest did in a few lines: what was indexed,
@@ -50,7 +55,7 @@ func printHarvestReport(w io.Writer, result *ingest.PipelineResult, facts harves
 	next := ""
 	switch {
 	case facts.dryRun && s.New+s.Updated > 0:
-		next = fmt.Sprintf("nothing was changed. run `peasant %s` to do it.", harvestCommandName(facts.mode))
+		next = fmt.Sprintf("nothing was changed. run `peasant %s%s` to do it.", harvestCommandName(facts.mode), facts.args)
 	case facts.dryRun:
 	case facts.mode == harvestLogsOnly && s.New+s.Updated > 0:
 		next = "they are not indexed yet. run `peasant harvest index` to do it."
@@ -128,7 +133,7 @@ func printShortWarnings(w io.Writer, result *ingest.PipelineResult, facts harves
 // own log, whose path is the last line of the report. A dry run has none.
 func fullReport(facts harvestReportFacts) string {
 	if facts.dryRun {
-		return fmt.Sprintf("`peasant %s --dry-run --verbose`", harvestCommandName(facts.mode))
+		return fmt.Sprintf("`peasant %s%s --dry-run --verbose`", harvestCommandName(facts.mode), facts.args)
 	}
 	return "the harvest log"
 }
@@ -182,6 +187,9 @@ func harvestHeadline(result *ingest.PipelineResult, facts harvestReportFacts) st
 		return fmt.Sprintf("indexed %d %s%s.", s.Indexed, defaults.SessionWord(s.Indexed), took)
 	case s.Active+s.ExcludedBySelection+s.Errors+keptSessions(result)+left > 0:
 		return "nothing new was indexed."
+	}
+	if facts.nothingFound != "" {
+		return facts.nothingFound
 	}
 	return "no sessions found. `peasant config` shows where peasant looks."
 }

@@ -1,0 +1,159 @@
+# Which sessions `peasant harvest --project` covers. Every folder is below one
+# temporary home, and "{home}" in an argument stands for it. A folder that is
+# not listed under repositories, worktrees, folders or links is gone: only the
+# sessions remember it.
+requiredNames:
+  - the-project-folder
+  - a-trailing-slash
+  - a-dot-in-the-project
+  - a-dot-in-a-subfolder
+  - a-symbolic-link-to-the-project
+  - a-linked-worktree-of-the-project
+  - one-harness-of-the-project
+  - a-dry-run-stores-nothing
+  - a-repository-without-a-remote
+  - a-repository-inside-another-one
+  - a-folder-that-is-gone
+  - a-worktree-that-is-gone
+  - a-folder-outside-git
+  - a-subfolder-outside-git
+  - a-project-without-sessions
+  - a-project-without-sessions-as-json
+  - the-saved-selection-does-not-limit-a-named-project
+  - no-project-harvests-everything
+  - with-session
+  - with-all
+  - an-empty-value
+  - a-file-instead-of-a-folder
+requiredSessions:
+  - recipes
+  - recipes-subagent-in-garden
+  - recipes-subfolder
+  - recipes-worktree
+  - recipes-gone-subfolder
+  - recipes-other-clone
+  - recipes-gone-clone
+  - sauces
+  - recipes-old
+  - garden
+  - garden-subagent-in-recipes
+  - garden-codex
+  - notes
+  - notes-subfolder
+repositories:
+  - {folder: code/recipes, remote: "https://github.com/example/recipes.git"}
+  - {folder: copies/recipes, remote: "git@github.com:example/recipes.git"}
+  - {folder: code/recipes/vendor/sauces, remote: "https://github.com/example/sauces.git"}
+  - {folder: code/garden}
+worktrees:
+  - {folder: trees/fix-card, of: code/recipes}
+folders: [code/recipes/app, code/empty, notes, notes/plans]
+links:
+  - {folder: recipes-link, to: code/recipes}
+files: [notes/list.txt]
+recordings:
+  claude-code: |
+    {"type":"user","sessionId":"{id}","uuid":"{id}-0","cwd":"{folder}","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"synthetic question"}}
+    {"type":"assistant","sessionId":"{id}","uuid":"{id}-1","cwd":"{folder}","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"ok"}]}}
+  claude-code-subagent: |
+    {"type":"user","sessionId":"{parent}","uuid":"{id}-0","isSidechain":true,"agentId":"{agent}","cwd":"{folder}","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"synthetic question"}}
+    {"type":"assistant","sessionId":"{parent}","uuid":"{id}-1","isSidechain":true,"agentId":"{agent}","cwd":"{folder}","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"ok"}]}}
+  codex: |
+    {"timestamp":"2026-01-01T00:00:00.000Z","type":"session_meta","payload":{"id":"{id}","timestamp":"2026-01-01T00:00:00.000Z","cwd":"{folder}","originator":"codex_vscode","cli_version":"1.0","source":"vscode","thread_source":"user","model_provider":"openai"}}
+    {"timestamp":"2026-01-01T00:00:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"synthetic question"}]}}
+    {"timestamp":"2026-01-01T00:00:01.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}}
+  codex-with-remote: |
+    {"timestamp":"2026-01-01T00:00:00.000Z","type":"session_meta","payload":{"id":"{id}","timestamp":"2026-01-01T00:00:00.000Z","cwd":"{folder}","originator":"codex_vscode","cli_version":"1.0","source":"vscode","thread_source":"user","model_provider":"openai","git":{"commit_hash":"abc123","branch":"main","repository_url":"{remote}"}}}
+    {"timestamp":"2026-01-01T00:00:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"synthetic question"}]}}
+    {"timestamp":"2026-01-01T00:00:01.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}}
+sessions:
+  - {name: recipes, id: 10000000-0000-4000-8000-000000000001, harness: claude-code, folder: code/recipes}
+  - {name: recipes-subagent-in-garden, id: agent-a1, harness: claude-code, folder: code/garden, parent: 10000000-0000-4000-8000-000000000001}
+  - {name: recipes-subfolder, id: 10000000-0000-4000-8000-000000000002, harness: codex, folder: code/recipes/app}
+  - {name: recipes-worktree, id: 10000000-0000-4000-8000-000000000003, harness: claude-code, folder: trees/fix-card}
+  - {name: recipes-gone-subfolder, id: 10000000-0000-4000-8000-000000000004, harness: claude-code, folder: code/recipes/.trees/gone}
+  - {name: recipes-other-clone, id: 10000000-0000-4000-8000-000000000005, harness: claude-code, folder: copies/recipes}
+  - {name: recipes-gone-clone, id: 10000000-0000-4000-8000-000000000006, harness: codex, folder: copies/gone, remote: "https://github.com/example/recipes.git"}
+  - {name: sauces, id: 10000000-0000-4000-8000-000000000007, harness: claude-code, folder: code/recipes/vendor/sauces}
+  - {name: recipes-old, id: 10000000-0000-4000-8000-000000000008, harness: claude-code, folder: code/recipes-old}
+  - {name: garden, id: 10000000-0000-4000-8000-000000000009, harness: claude-code, folder: code/garden}
+  - {name: garden-subagent-in-recipes, id: agent-b2, harness: claude-code, folder: code/recipes, parent: 10000000-0000-4000-8000-000000000009}
+  - {name: garden-codex, id: 10000000-0000-4000-8000-00000000000a, harness: codex, folder: code/garden}
+  - {name: notes, id: 10000000-0000-4000-8000-00000000000b, harness: claude-code, folder: notes}
+  - {name: notes-subfolder, id: 10000000-0000-4000-8000-00000000000c, harness: codex, folder: notes/plans}
+cases:
+  - name: the-project-folder
+    args: [--project, "{home}/code/recipes"]
+    harvests: &recipes [recipes, recipes-subagent-in-garden, recipes-subfolder, recipes-worktree, recipes-gone-subfolder, recipes-other-clone, recipes-gone-clone]
+    prints: ["indexed 7 new sessions in "]
+    neverPrints: ["left out", "had not changed", "failed", "warning"]
+  - name: a-trailing-slash
+    args: [--project, "{home}/code/recipes/"]
+    harvests: *recipes
+  - name: a-dot-in-the-project
+    in: code/recipes
+    args: [--project, "."]
+    harvests: *recipes
+  - name: a-dot-in-a-subfolder
+    in: code/recipes/app
+    args: [--project, "."]
+    harvests: *recipes
+  - name: a-symbolic-link-to-the-project
+    args: [--project, "{home}/recipes-link"]
+    harvests: *recipes
+  - name: a-linked-worktree-of-the-project
+    args: [--project, "~/trees/fix-card"]
+    harvests: *recipes
+  - name: one-harness-of-the-project
+    args: [--project, "{home}/code/recipes", --harness, codex]
+    harvests: [recipes-subfolder, recipes-gone-clone]
+  - name: a-dry-run-stores-nothing
+    in: code/recipes
+    args: [--project, ".", --harness, codex, --dry-run]
+    prints:
+      - "a harvest would index 2 new sessions."
+      - "nothing was changed. run `peasant harvest --project . --harness codex` to do it."
+  - name: a-repository-without-a-remote
+    args: [--project, "{home}/code/garden"]
+    harvests: [garden, garden-subagent-in-recipes, garden-codex]
+  - name: a-repository-inside-another-one
+    args: [--project, "{home}/code/recipes/vendor/sauces"]
+    harvests: [sauces]
+  - name: a-folder-that-is-gone
+    args: [--project, "{home}/code/recipes-old"]
+    harvests: [recipes-old]
+  - name: a-worktree-that-is-gone
+    args: [--project, "{home}/code/recipes/.trees/gone"]
+    harvests: [recipes-gone-subfolder]
+  - name: a-folder-outside-git
+    args: [--project, "{home}/notes"]
+    harvests: [notes, notes-subfolder]
+  - name: a-subfolder-outside-git
+    args: [--project, "{home}/notes/plans"]
+    harvests: [notes-subfolder]
+  - name: a-project-without-sessions
+    args: [--project, "{home}/code/empty"]
+    prints: ["No sessions found for ~/code/empty.\n"]
+    neverPrints: ["peasant config", "peasant web start", "sessions found.", "not changed", "left out"]
+  - name: a-project-without-sessions-as-json
+    args: [--project, "{home}/code/empty", --json]
+    prints: ["No sessions found for ~/code/empty.\n", "\"sessions\": null"]
+  - name: the-saved-selection-does-not-limit-a-named-project
+    selected: garden
+    args: [--project, "{home}/code/recipes"]
+    harvests: *recipes
+    neverPrints: ["left out"]
+  - name: no-project-harvests-everything
+    harvests: [recipes, recipes-subagent-in-garden, recipes-subfolder, recipes-worktree, recipes-gone-subfolder, recipes-other-clone, recipes-gone-clone, sauces, recipes-old, garden, garden-subagent-in-recipes, garden-codex, notes, notes-subfolder]
+  - name: with-session
+    args: [--project, "{home}/code/recipes", --session, 10000000-0000-4000-8000-000000000001]
+    refuses: "Use --project or --session, not both. --session already names the sessions to harvest."
+  - name: with-all
+    args: [--project, "{home}/code/recipes", --all]
+    refuses: "Use --project or --all, not both. --all harvests every project."
+  - name: an-empty-value
+    args: ["--project="]
+    refuses: "--project needs a folder. Use . for the folder you're in."
+  - name: a-file-instead-of-a-folder
+    args: [--project, "{home}/notes/list.txt"]
+    refuses: "~/notes/list.txt is a file. --project needs a folder."

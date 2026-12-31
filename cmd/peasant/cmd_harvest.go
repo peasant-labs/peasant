@@ -93,6 +93,7 @@ type harvestFlags struct {
 	sessionIDs     []string
 	since          string
 	noRelated      bool
+	project        string
 	// knownSources is set by `peasant open` only, for a session it found without
 	// an id lookup. No flag sets it.
 	knownSources map[ingest.SessionID]ingest.KnownSource
@@ -209,6 +210,7 @@ func registerHarvestFlags(cmd *cobra.Command, flags *harvestFlags, mode harvestM
 	// no store to write, and index does not take this path, so neither accepts
 	// the flag.
 	if mode == harvestAll {
+		cmd.Flags().Var((*folderFlag)(&flags.project), harvestProjectFlag, "harvest only this project's sessions. Use . for the folder you're in.")
 		cmd.Flags().BoolVar(&flags.refreshCommits, "refresh-commits", false, "For a named unchanged session, refresh its commit rows without re-extracting or re-indexing")
 	}
 }
@@ -301,6 +303,12 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		cmd.SilenceUsage = true
 		return harvestCancellationError(err, context.Cause(ctx))
 	}
+	if mode == harvestAll {
+		if err := checkHarvestProjectFlags(cmd, flags); err != nil {
+			cmd.SilenceUsage = true
+			return err
+		}
+	}
 	// resolveConfigPath, not the raw flag: reading --config directly returns its
 	// default when unset, so --config-dir was ignored and this command read a
 	// DIFFERENT configuration than the one the user pointed at - including its
@@ -310,6 +318,13 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	// 1. Construct real dependencies.
 	fs := filesystem
 	git := &ingest.ExecGitResolver{}
+	var project *harvestProject
+	if flags.project != "" {
+		if project, err = newHarvestProject(ctx, git, flags.project); err != nil {
+			cmd.SilenceUsage = true
+			return err
+		}
+	}
 
 	var nativeHarness *defaults.Harness
 	if mode != harvestIndexOnly && flags.sourceHarness != "" && flags.sourcePath == "" {
@@ -678,8 +693,8 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	}
 
 	// 6d. Saved selection scopes native discovery, not stored maintenance.
-	// Index-only, --all, and an explicit --session keep their own scope and do
-	// not apply the saved selection.
+	// Index-only, --all, and an explicit --session or --project keep their own
+	// scope and do not apply the saved selection.
 	var selectionConflicts *selectionfilter.ConflictRecorder
 	if harvestAppliesSavedSelection(mode, flags, cfg) {
 		selectionFilter, recorder := selectionfilter.New(cfg, git, ingest.NewPhysicalPathResolver(),
@@ -688,6 +703,11 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		pipelineCfg.SessionFilter = selectionFilter.Match
 		pipelineCfg.SessionExclusionFilter = selectionFilter.Excludes
 		selectionConflicts = recorder
+	}
+
+	if project != nil {
+		project.known, project.staleness = storedSessions, staleness
+		pipelineCfg.CoverSessions = project.cover
 	}
 
 	// Inject git diff analyzer when --detect-commits is set (not for logs-only).
@@ -723,6 +743,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		command:    pipelineCfg.Command,
 		prefix:     pipelineCfg.CommandPrefix,
 		mode:       mode,
+		project:    project,
 		startedAt:  startedAt,
 		stateDir:   stateDirOverride(cmd),
 		heldBefore: heldBefore,
@@ -751,6 +772,8 @@ type harvestOutputOptions struct {
 	prefix   string
 	// mode names the subcommand in the run log when command is unset.
 	mode harvestMode
+	// project is the project the run was limited to, or nil.
+	project *harvestProject
 	// startedAt is the run's start; it names the run log file.
 	startedAt time.Time
 	// stateDir is the --state-dir override the run log is written under.
@@ -809,7 +832,13 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 
 	// 10. Output results.
 	short := !options.flags.verbose && !options.flags.jsonOutput
-	facts := harvestReportFacts{mode: options.mode, dryRun: options.flags.dryRun, includeActive: options.flags.includeActive}
+	facts := harvestReportFacts{mode: options.mode, dryRun: options.flags.dryRun, includeActive: options.flags.includeActive, args: harvestProjectArgs(options.flags)}
+	if options.project != nil {
+		facts.nothingFound = options.project.nothingFound()
+		if !short && len(result.Sessions) == 0 {
+			fmt.Fprintln(cmd.ErrOrStderr(), facts.nothingFound)
+		}
+	}
 	if result.Summary.StoreError != nil {
 		fmt.Fprintf(os.Stderr, "warning: %v\n", result.Summary.StoreError)
 	}
@@ -1881,11 +1910,11 @@ func printSummaryWithForecast(w io.Writer, result *ingest.PipelineResult, includ
 
 // harvestAppliesSavedSelection reports whether this harvest run should scope
 // native discovery with the saved selection. Index-only maintenance, --all, and
-// an explicit --session keep their own scope. A nil config or flag set does not
-// apply a selection.
+// an explicit --session or --project keep their own scope. A nil config or flag
+// set does not apply a selection.
 func harvestAppliesSavedSelection(mode harvestMode, flags *harvestFlags, cfg *config.Config) bool {
 	if cfg == nil || flags == nil {
 		return false
 	}
-	return mode != harvestIndexOnly && !flags.all && len(flags.sessionIDs) == 0 && cfg.Selection.Mode == config.SelectionModeSelected
+	return mode != harvestIndexOnly && !flags.all && len(flags.sessionIDs) == 0 && flags.project == "" && cfg.Selection.Mode == config.SelectionModeSelected
 }
