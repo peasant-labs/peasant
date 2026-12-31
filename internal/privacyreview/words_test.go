@@ -17,12 +17,15 @@ import (
 	"github.com/peasant-labs/schema"
 )
 
+// textMembersPath is a fixture of the redactor.
+const textMembersPath = "../redactchoice/testdata/text_members.manifest.yaml"
+
 // textMembers are the members of a published document that hold a text of the
 // session. The list is that of the redactor, which a test holds against the
 // published schema.
 func textMembers(t *testing.T) map[string]bool {
 	t.Helper()
-	raw, err := os.ReadFile("../redactchoice/testdata/text_members.manifest.yaml")
+	raw, err := os.ReadFile(textMembersPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +59,7 @@ func eachPublished(t *testing.T, publication *push.Publication, visit func(membe
 			}
 		case map[string]any:
 			for name, one := range v {
-				if name != "client" && name != "cost" {
+				if redactchoice.HoldsText(name) {
 					walk(name, one)
 				}
 			}
