@@ -9,10 +9,14 @@
 #   in; offline takes the site away; otherAccount logs another account
 #   in before the runs.
 #
+# annotated sessions carry an annotation that no push has sent; wantAnnotations is
+#   how many annotation uploads a run made, none when absent.
+# refusePublish has the site refuse the upload of these sessions.
+#
 # Each run first deletes the transcripts in delete from the site and records new
 # content for the sessions in change. wantPublished is every session the run
 # published, none when absent. wantLeftOut and wantVerdicts are the complete
-# left_out reasons and plan verdicts ("verdict reason") of a --json run.
+# not_published reasons and plan verdicts ("verdict reason") of a --json run.
 # deleteDuring removes a transcript when the upload of another session arrives.
 # wantQuestions is how often the run asked the site about transcripts: once for
 # all of them, and once more right before each update it sends.
@@ -28,7 +32,7 @@ cases:
         delete: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
         change: ["0a0a0a0a-0000-4000-8000-00000000000a", "0c0c0c0c-0000-4000-8000-00000000000c"]
         wantPublished: ["0c0c0c0c-0000-4000-8000-00000000000c"]
-        wantOutputContains: ["2 sessions were left out because you deleted their transcripts from village. To publish one again, name it with --session."]
+        wantOutputContains: ["2 sessions were not published, because you deleted them from village. to publish one again, name it with `--session`."]
         wantQuestions: 2
 
   - name: one_deleted_is_said_in_the_singular
@@ -39,7 +43,7 @@ cases:
       - args: ["--non-interactive"]
         delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
-        wantOutputContains: ["Summary: 0 new, 0 updated, 0 error(s), 1 skipped, 1 held", "1 session was left out because you deleted its transcript from village. To publish it again, name it with --session."]
+        wantOutputContains: ["Summary: 0 new, 0 updated, 0 error(s), 1 skipped, 1 held", "1 session was not published, because you deleted it from village. to publish it again, name it with `--session`."]
         wantOutputOmits: ["auto-publish"]
         wantQuestions: 1
 
@@ -50,7 +54,7 @@ cases:
     runs:
       - args: ["--non-interactive", "--force"]
         delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
-        wantOutputContains: ["1 session was left out because you deleted its transcript from village. To publish it again, name it with --session."]
+        wantOutputContains: ["1 session was not published, because you deleted it from village. to publish it again, name it with `--session`."]
         wantPublished: ["0f0f0f0f-0000-4000-8000-00000000000f"]
         wantQuestions: 2
 
@@ -76,7 +80,7 @@ cases:
       - args: ["--dry-run"]
         delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         change: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
-        wantOutputContains: ["Dry run summary: 1 would push, 0 unchanged, 1 held, 0 error(s)", "1 session was left out because you deleted its transcript from village. To publish it again, name it with --session."]
+        wantOutputContains: ["Dry run summary: 1 would push, 0 unchanged, 1 held, 0 error(s)", "1 session was not published, because you deleted it from village. to publish it again, name it with `--session`."]
         wantQuestions: 1
 
   - name: rule_and_hook_leave_out
@@ -221,7 +225,7 @@ cases:
       - args: ["--non-interactive"]
         delete: ["0d0d0d0d-0000-4000-8000-00000000000d"]
         change: ["5a5a5a5a-0000-4000-8000-0000000000a1"]
-        wantOutputContains: ["1 session was left out because you deleted its transcript from village. To publish it again, name it with --session.", "2 subagent sessions were left out with the sessions that started them."]
+        wantOutputContains: ["1 session was not published, because you deleted it from village. to publish it again, name it with `--session`.", "2 subagent sessions were not published, because you deleted the parent transcripts they belong to."]
         wantQuestions: 1
       - args: ["--non-interactive", "--json"]
         wantLeftOut: { 0d0d0d0d-0000-4000-8000-00000000000d: "transcript_deleted", 5a5a5a5a-0000-4000-8000-0000000000a1: "parent_transcript_deleted", 5a5a5a5a-0000-4000-8000-0000000000a2: "parent_transcript_deleted" }
@@ -236,7 +240,7 @@ cases:
       - args: ["--non-interactive"]
         delete: ["0d0d0d0d-0000-4000-8000-00000000000d", "5a5a5a5a-0000-4000-8000-0000000000a1"]
         change: ["0d0d0d0d-0000-4000-8000-00000000000d", "5a5a5a5a-0000-4000-8000-0000000000a1"]
-        wantOutputContains: ["2 sessions were left out because you deleted their transcripts from village. To publish one again, name it with --session."]
+        wantOutputContains: ["2 sessions were not published, because you deleted them from village. to publish one again, name it with `--session`."]
         wantOutputOmits: ["subagent session"]
         wantQuestions: 1
 
@@ -276,8 +280,52 @@ cases:
         change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         wantExit: 1
         wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
-        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "couldn't check with village, so 1 session was left out. try again."]
+        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "couldn't check with village, so 1 session was not published. try again."]
         wantOutputOmits: ["you deleted"]
+        wantQuestions: 1
+
+  # B did not change, and its transcript is online. Its annotation goes out with
+  # an ordinary push, and waits when the site gives no answer about A.
+  - name: annotations_follow_an_answer
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    annotated: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+    runs:
+      - args: ["--non-interactive"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantQuestions: 2
+        wantAnnotations: 1
+
+  - name: annotations_wait_without_an_answer
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    annotated: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+    checkStatus: 500
+    runs:
+      - args: ["--non-interactive"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantExit: 1
+        wantOutputContains: ["couldn't check with village, so nothing was published. try again."]
+        wantOutputOmits: ["the others in this run were sent", "may be published"]
+        wantQuestions: 1
+
+  # A was refused and B could not be checked: two failures, and nothing went out.
+  - name: a_refusal_beside_no_answer_says_nothing_was_sent
+    seeds:
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    later:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready }
+    refusePublish: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+    checkStatus: 500
+    runs:
+      - args: ["--non-interactive"]
+        change: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantExit: 1
+        wantOutputContains: ["couldn't check with village, so nothing was published. try again.", "village push: 1 session(s) could not be published; the per-session errors are"]
+        wantOutputOmits: ["the others in this run were sent", "may be published"]
         wantQuestions: 1
 
   - name: cannot_tell_older_site
@@ -293,7 +341,7 @@ cases:
         change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         wantExit: 1
         wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
-        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "couldn't check with village, so 1 session was left out. try again."]
+        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "couldn't check with village, so 1 session was not published. try again."]
         wantOutputOmits: ["you deleted"]
         wantQuestions: 1
 
@@ -310,7 +358,7 @@ cases:
         change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         wantExit: 1
         wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
-        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "your village login has expired, so 1 session was left out. run `peasant village login`, then try again."]
+        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "your village login has expired, so 1 session was not published. run `peasant village login`, then try again."]
         wantOutputOmits: ["you deleted"]
         wantQuestions: 1
 
@@ -387,7 +435,7 @@ cases:
         wantPublished: ["0d0d0d0d-0000-4000-8000-00000000000d"]
         wantLeftOut: { 5a5a5a5a-0000-4000-8000-0000000000a1: "transcript_deleted", 5b5b5b5b-0000-4000-8000-0000000000b1: "parent_transcript_deleted" }
         wantVerdicts: { 0d0d0d0d-0000-4000-8000-00000000000d: "will_update", 5a5a5a5a-0000-4000-8000-0000000000a1: "held transcript_deleted", 5b5b5b5b-0000-4000-8000-0000000000b1: "held parent_transcript_deleted" }
-        wantOutputContains: ["nothing was sent: the transcript that started this one was previously deleted from village. run `peasant open --session 5a5a5a5a-0000-4000-8000-0000000000a1` to open and publish it again."]
+        wantOutputContains: ["nothing was sent: the parent transcript this one belongs to was previously deleted from village. run `peasant open --session 5a5a5a5a-0000-4000-8000-0000000000a1` to open and publish it again."]
         wantQuestions: 2
       - args: ["--non-interactive", "--json", "--session", "5a5a5a5a-0000-4000-8000-0000000000a1"]
         wantPublished: ["5a5a5a5a-0000-4000-8000-0000000000a1", "5b5b5b5b-0000-4000-8000-0000000000b1"]
@@ -404,7 +452,7 @@ cases:
         change: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
         deleteDuring: { 0b0b0b0b-0000-4000-8000-00000000000b: "0a0a0a0a-0000-4000-8000-00000000000a" }
         wantPublished: ["0b0b0b0b-0000-4000-8000-00000000000b"]
-        wantOutputContains: ["Summary: 0 new, 1 updated, 0 error(s), 0 skipped, 1 held", "1 session was left out because you deleted its transcript from village. To publish it again, name it with --session."]
+        wantOutputContains: ["Summary: 0 new, 1 updated, 0 error(s), 0 skipped, 1 held", "1 session was not published, because you deleted it from village. to publish it again, name it with `--session`."]
         wantQuestions: 3
 
   - name: parent_deleted_during_a_long_push
@@ -448,7 +496,7 @@ cases:
         change: ["0d0d0d0d-0000-4000-8000-00000000000d"]
         wantExit: 1
         wantOutputContains: ["0 new, 0 updated, 2 error(s), 0 skipped, 0 held", "couldn't check with village, so nothing was published. try again."]
-        wantOutputOmits: ["you deleted", "left out"]
+        wantOutputOmits: ["you deleted", "left out", "1 session"]
         wantQuestions: 1
 
   # The answer is complete and empty, as from a site that lost its data. A was
@@ -467,7 +515,7 @@ cases:
         delete: ["0c0c0c0c-0000-4000-8000-000000000001", "0c0c0c0c-0000-4000-8000-000000000002", "0c0c0c0c-0000-4000-8000-000000000003", "0c0c0c0c-0000-4000-8000-000000000004", "0c0c0c0c-0000-4000-8000-000000000005"]
         change: ["0c0c0c0c-0000-4000-8000-000000000001"]
         wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
-        wantOutputContains: ["1 new, 0 updated, 0 error(s), 0 skipped, 5 held", "5 sessions were left out because village has none of your transcripts. If you deleted them, name one with --session to publish it again."]
+        wantOutputContains: ["1 new, 0 updated, 0 error(s), 0 skipped, 5 held", "5 sessions were not published, because village has none of your transcripts. if you deleted them, name one with `--session` to publish it again."]
         wantOutputOmits: ["because you deleted", "error details"]
         wantQuestions: 1
       - args: ["--non-interactive", "--json", "--session", "0c0c0c0c-0000-4000-8000-000000000001"]
@@ -498,7 +546,7 @@ cases:
     runs:
       - args: ["--non-interactive"]
         delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
-        wantOutputContains: ["1 session was left out because village has none of your transcripts. If you deleted it, name it with --session to publish it again."]
+        wantOutputContains: ["1 session was not published, because village has none of your transcripts. if you deleted it, name it with `--session` to publish it again."]
         wantOutputOmits: ["because you deleted", "All selected sessions already pushed"]
         wantQuestions: 1
 

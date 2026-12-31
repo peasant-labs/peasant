@@ -20,6 +20,9 @@ requiredNames:
   - named_parent_brings_its_subagents
   - deleted_subagent_leaves_its_parent_alone
   - cannot_tell_site_error
+  - annotations_follow_an_answer
+  - annotations_wait_without_an_answer
+  - a_refusal_beside_no_answer_says_nothing_was_sent
   - cannot_tell_older_site
   - cannot_tell_login_refused
   - cannot_tell_named

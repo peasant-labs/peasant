@@ -26,11 +26,13 @@
 # The Village double keeps the visibility a transcript had before a republish,
 # which is what peasant-labs/village#254 makes the real Village do. A run can
 # have the Village refuse its owner visibility updates (failVisibilityUpdates),
-# or commit its upload and lose the answer (losePublishResponse). Every
+# or commit its upload (losePublishResponse) or its owner update
+# (loseVisibilityResponse) and lose the answer. Every
 # expectation is what one run did and what the Village observed:
 #
 #   failed             whether the door reported a failed session;
-#   says               text the door's answer must contain (optional);
+#   says               text the door's answer must contain (optional); PAGE is the
+#                      transcript and LOG the error log the run wrote;
 #   published          whether a publish request arrived at all;
 #   license            the license that request carried, or none;
 #   visibilityUpdates  every owner visibility update it received, in order;
@@ -234,4 +236,25 @@ cases:
     ownerShares: true
     change: none
     update: {door: cli, flags: [--visibility, public], failVisibilityUpdates: true}
-    expectUpdate: {failed: true, says: "couldn't change who can read this transcript", published: false, license: none, visibilityUpdates: [public], visibility: group, villageLicense: none}
+    expectUpdate: {failed: true, says: "couldn't change who can read this transcript. try again.\nif this keeps happening, see `LOG`, or report it at github.com/peasant-labs/peasant/issues", published: false, license: none, visibilityUpdates: [public], visibility: group, villageLicense: none}
+
+  # The Village applied the change, and its answer was lost. Nothing says that
+  # the change failed, because the transcript is public now.
+  - name: cli-visibility-flag-lost-answer-is-not-called-a-failure
+    configured: {visibility: private, license: none}
+    first: {door: cli}
+    expectFirst: {failed: false, published: true, license: none, visibilityUpdates: [], visibility: private, villageLicense: none}
+    ownerShares: true
+    change: none
+    update: {door: cli, flags: [--visibility, public], loseVisibilityResponse: true}
+    expectUpdate: {failed: true, says: "village couldn't confirm who can read this transcript. check it at https://village.example/transcripts/PAGE, then try again.\nif this keeps happening, see `LOG`, or report it at github.com/peasant-labs/peasant/issues", published: false, license: none, visibilityUpdates: [public], visibility: public, villageLicense: none}
+
+  # The run cannot write its error log, so no line names one.
+  - name: cli-visibility-flag-failure-without-a-log-names-none
+    configured: {visibility: private, license: none}
+    first: {door: cli}
+    expectFirst: {failed: false, published: true, license: none, visibilityUpdates: [], visibility: private, villageLicense: none}
+    ownerShares: true
+    change: none
+    update: {door: cli, flags: [--visibility, public], loseVisibilityResponse: true, noLog: true}
+    expectUpdate: {failed: true, says: "village couldn't confirm who can read this transcript. check it at https://village.example/transcripts/PAGE, then try again.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues", published: false, license: none, visibilityUpdates: [public], visibility: public, villageLicense: none}

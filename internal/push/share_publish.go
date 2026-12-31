@@ -117,9 +117,14 @@ type SharePublishResult struct {
 	// Pushed is the pipeline's own result, which the annotation push is scoped
 	// by. It is nil when the pipeline returned none.
 	Pushed *PushResult
+	// runErr is what stopped the pipeline after it considered the sessions.
+	runErr error
 	// stopped names the sessions the user stopped.
 	stopped map[string]bool
 }
+
+// Unanswered reports whether Village left a question of this publish unanswered.
+func (r SharePublishResult) Unanswered() bool { return Unanswered(r.Pushed, r.runErr) }
 
 // Annotations selects the annotations that may follow this publish: the ones on a
 // session it left on Village, except a session the user stopped.
@@ -200,7 +205,7 @@ func (s SharePublish) Run(ctx context.Context, sessionIDs []string, changes Coll
 	if err := response.Validate(); err != nil {
 		return SharePublishResult{Pushed: pushed}, fmt.Errorf("the publish ran, but its result breaks the Local API contract, so it is not reported as success: %w; open the transcripts on peasant online to see what they hold", err)
 	}
-	return SharePublishResult{Response: response, Pushed: pushed, stopped: stopped}, nil
+	return SharePublishResult{Response: response, Pushed: pushed, runErr: runErr, stopped: stopped}, nil
 }
 
 // RuleShareStore is the local store surface sharing under an auto-publish rule
@@ -437,7 +442,7 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 			// the stored sessions either, so this comes first.
 			outcome.status = schema.SyncPushSessionHeld
 			content.Outcome = schema.SyncPushStepSkipped
-			content.Reason = "the session is held because its metrics are not computed yet; nothing was sent; run 'peasant ingest' and publish again"
+			content.Reason = "this session isn't ready yet, so it wasn't published. run `peasant harvest`, then publish again."
 		case !hasRow(rows, id):
 			outcome.status = schema.SyncPushSessionError
 			outcomes[id] = outcome

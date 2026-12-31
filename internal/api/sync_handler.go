@@ -1017,7 +1017,9 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	// session this request published and nobody stopped. The user chose those
 	// sessions; an annotation on any other session, or on no session at all, is
 	// outside what they chose to share.
-	_, _ = push.PushAnnotationsSelected(ctx, client, h.store, published.Annotations(), false, push.DefaultConcurrency)
+	if !published.Unanswered() {
+		_, _ = push.PushAnnotationsSelected(ctx, client, h.store, published.Annotations(), false, push.DefaultConcurrency)
+	}
 
 	_ = json.NewEncoder(w).Encode(published.Response)
 }

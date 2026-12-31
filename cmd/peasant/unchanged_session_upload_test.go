@@ -183,6 +183,9 @@ func newPublishingStandIn(t *testing.T) *publishingStandIn {
 	t.Helper()
 	standIn := &publishingStandIn{ids: map[string]schema.TranscriptID{}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if testutil.AnswerHeldTranscripts(w, r) {
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == schemaroute.VillageGetAuthenticatedVillageUser.Pattern() {
 			_ = json.NewEncoder(w).Encode(schema.VillageUser{ID: testutil.VillageFixtureAccountID})

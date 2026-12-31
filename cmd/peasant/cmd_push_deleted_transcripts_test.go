@@ -44,6 +44,8 @@ type deletedRun struct {
 	WantLeftOut        map[string]string `yaml:"wantLeftOut"`
 	WantVerdicts       map[string]string `yaml:"wantVerdicts"`
 	WantQuestions      int               `yaml:"wantQuestions"`
+	// WantAnnotations is how many annotation uploads the run made.
+	WantAnnotations int `yaml:"wantAnnotations"`
 }
 
 type deletedCase struct {
@@ -51,6 +53,10 @@ type deletedCase struct {
 	Seeds []selectedSeed `yaml:"seeds"`
 	// Later are sessions recorded after the first publish.
 	Later []selectedSeed `yaml:"later"`
+	// Annotated are the sessions that carry an annotation nobody has yet.
+	Annotated []string `yaml:"annotated"`
+	// RefusePublish has the site refuse the upload of these sessions.
+	RefusePublish []string `yaml:"refusePublish"`
 	// SharedWith shares each published transcript with this collective first.
 	SharedWith string `yaml:"sharedWith"`
 	// Rule binds the repository to the collective "research" on pre-push.
@@ -102,6 +108,12 @@ func TestPushCmd_DeletedTranscripts(t *testing.T) {
 			for i, seed := range tc.Later {
 				w.seed(t, seed, int64(100+i))
 			}
+			for _, id := range tc.Annotated {
+				seedProfileAnnotation(t, w.dir, id, "approve", "")
+			}
+			for _, id := range tc.RefusePublish {
+				w.village.RefusePublish(schema.SessionID(id))
+			}
 			if tc.SharedWith != "" {
 				for _, seed := range tc.Seeds {
 					w.village.Share(schema.TranscriptID(seed.ID), selectedCollectiveID(t, tc.SharedWith), schema.VillageShareStatusApproved)
@@ -134,7 +146,7 @@ func TestPushCmd_DeletedTranscripts(t *testing.T) {
 						w.village.DeleteTranscript(schema.TranscriptID(gone))
 					}
 				})
-				published, questions := len(w.village.Publishes()), w.village.SkipGateCalls()
+				published, questions, annotated := len(w.village.Publishes()), w.village.SkipGateCalls(), w.village.AnnotationUploads()
 				context, out := w.push(t, run.Args, run.Stdin, false)
 				context = "run " + string(rune('0'+i)) + " " + strings.Join(run.Args, " ") + "\n" + context
 				exit := defaults.ExitOK
@@ -166,6 +178,9 @@ func TestPushCmd_DeletedTranscripts(t *testing.T) {
 				if got := w.village.SkipGateCalls() - questions; got != run.WantQuestions {
 					t.Errorf("questions about transcripts = %d, want %d\n%s", got, run.WantQuestions, context)
 				}
+				if got := w.village.AnnotationUploads() - annotated; got != run.WantAnnotations {
+					t.Errorf("annotation uploads = %d, want %d\n%s", got, run.WantAnnotations, context)
+				}
 				for id, want := range run.WantAudience {
 					if got := w.audienceOf(id); got != want {
 						t.Errorf("audience of %s = %q, want %q\n%s", id, got, want, context)
@@ -178,7 +193,7 @@ func TestPushCmd_DeletedTranscripts(t *testing.T) {
 					Sessions []struct {
 						ID      string `json:"session_id"`
 						Status  string `json:"status"`
-						LeftOut string `json:"left_out"`
+						LeftOut string `json:"not_published"`
 					} `json:"sessions"`
 					Plan []planEntry `json:"plan"`
 				}

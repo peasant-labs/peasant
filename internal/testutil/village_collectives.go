@@ -460,6 +460,18 @@ func (v *CollectiveVillage) PullListCalls() int {
 	return v.pullListCalls
 }
 
+// AnnotationUploads is how many annotation uploads arrived.
+func (v *CollectiveVillage) AnnotationUploads() int {
+	upload := http.MethodPost + " " + schemaroute.VillagePushAnnotations.Pattern()
+	count := 0
+	for _, request := range v.Requests() {
+		if request == upload {
+			count++
+		}
+	}
+	return count
+}
+
 // SkipGateCalls is the number of skip-gate questions received.
 func (v *CollectiveVillage) SkipGateCalls() int {
 	v.mu.Lock()

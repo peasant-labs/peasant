@@ -21,6 +21,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/githooks"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
@@ -84,6 +85,11 @@ type audienceRun struct {
 	Flags []string     `yaml:"flags"`
 	// FailVisibilityUpdates has the Village refuse this run's owner updates.
 	FailVisibilityUpdates bool `yaml:"failVisibilityUpdates"`
+	// LoseVisibilityResponse has the Village apply this run's owner update and
+	// then answer with a gateway failure.
+	LoseVisibilityResponse bool `yaml:"loseVisibilityResponse"`
+	// NoLog keeps this run from writing an error log.
+	NoLog bool `yaml:"noLog"`
 	// LosePublishResponse has the Village commit this run's upload and then
 	// answer with a gateway failure, as when the answer is lost on the way.
 	LosePublishResponse bool `yaml:"losePublishResponse"`
@@ -222,6 +228,14 @@ func runRepublishAudienceCase(t *testing.T, c audienceCase) {
 		}
 	}
 	village.setRun(c.Update)
+	if c.Update.NoLog {
+		if err := os.MkdirAll(filepath.Dir(doors.logDir()), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(doors.logDir(), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	failed, said = doors.run(t, c.Update)
 	village.expect(t, "update", c.ExpectUpdate, failed, said, doors)
 }
@@ -304,6 +318,24 @@ func (d *audienceDoors) run(t *testing.T, run audienceRun) (failed bool, said st
 	}
 }
 
+// expand puts the transcript and the newest error log of the runs into an
+// expected text.
+func (d *audienceDoors) expand(t *testing.T, says string) string {
+	t.Helper()
+	if strings.Contains(says, "LOG") {
+		logs, err := filepath.Glob(filepath.Join(d.logDir(), "push--error--*.log"))
+		if err != nil || len(logs) == 0 {
+			t.Fatalf("the run wrote no error log: %v", err)
+		}
+		says = strings.ReplaceAll(says, "LOG", push.HomePath(slices.Max(logs)))
+	}
+	return strings.ReplaceAll(says, "PAGE", testutil.TestSessionUUID)
+}
+
+func (d *audienceDoors) logDir() string {
+	return filepath.Join(defaults.ResolveStateDirPathWith(d.dir).String(), "logs")
+}
+
 // audienceNothingToPublish is how a run that uploads nothing says so instead
 // of printing a result line.
 const audienceNothingToPublish = "already pushed with unchanged content"
@@ -341,16 +373,17 @@ func (d *audienceDoors) execute(t *testing.T, args []string) (failed bool, said 
 type audienceVillage struct {
 	server *httptest.Server
 
-	mu          sync.Mutex
-	held        bool
-	visibility  schema.Visibility
-	license     *schema.License
-	fingerprint schema.PublishRequestFingerprint
-	published   []schema.License    // the license each publish request carried
-	updates     []schema.Visibility // every owner visibility update received
-	refuse      bool                // answer owner visibility updates with 503
-	loseAnswer  bool                // commit an upload, then answer 504
-	observedAt  struct{ published, updates int }
+	mu               sync.Mutex
+	held             bool
+	visibility       schema.Visibility
+	license          *schema.License
+	fingerprint      schema.PublishRequestFingerprint
+	published        []schema.License    // the license each publish request carried
+	updates          []schema.Visibility // every owner visibility update received
+	refuse           bool                // answer owner visibility updates with 403
+	loseAnswer       bool                // commit an upload, then answer 504
+	loseUpdateAnswer bool                // apply an owner update, then answer 502
+	observedAt       struct{ published, updates int }
 }
 
 func newAudienceVillage(t *testing.T) *audienceVillage {
@@ -453,19 +486,23 @@ func (v *audienceVillage) update(t *testing.T, w http.ResponseWriter, r *http.Re
 	defer v.mu.Unlock()
 	v.updates = append(v.updates, schema.Visibility(*request.Visibility))
 	if v.refuse {
-		http.Error(w, `{"error":"owner update unavailable"}`, http.StatusServiceUnavailable)
+		http.Error(w, `{"error":"owner update refused"}`, http.StatusForbidden)
 		return
 	}
 	v.visibility = schema.Visibility(*request.Visibility)
+	if v.loseUpdateAnswer {
+		http.Error(w, "bad gateway", http.StatusBadGateway)
+		return
+	}
 	_ = json.NewEncoder(w).Encode(schema.OwnerTranscriptUpdateResponse{TranscriptID: id, TranscriptURL: "https://village.example/transcripts/" + id.String(), License: v.license, Visibility: *request.Visibility, Tags: []string{}, UpdatedAt: 2})
 }
 
 // setRun applies the run's failure knobs: refusing owner visibility updates,
-// and losing the answer to an upload the Village committed.
+// and losing the answer to an upload or an owner update the Village committed.
 func (v *audienceVillage) setRun(run audienceRun) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.refuse, v.loseAnswer = run.FailVisibilityUpdates, run.LosePublishResponse
+	v.refuse, v.loseAnswer, v.loseUpdateAnswer = run.FailVisibilityUpdates, run.LosePublishResponse, run.LoseVisibilityResponse
 }
 
 // shareWithCollectives is the owner sharing the transcript with collectives on
@@ -495,8 +532,8 @@ func (v *audienceVillage) expect(t *testing.T, label string, want audienceExpect
 	v.observedAt.published, v.observedAt.updates = len(v.published), len(v.updates)
 	v.mu.Unlock()
 
-	if want.Says != "" && !strings.Contains(said, want.Says) {
-		t.Errorf("%s: the door's answer does not say %q:\n%s", label, want.Says, said)
+	if says := doors.expand(t, want.Says); !strings.Contains(said, says) {
+		t.Errorf("%s: the door's answer does not say %q:\n%s", label, says, said)
 	}
 	if license != want.VillageLicense.license() {
 		t.Errorf("%s: the transcript carries license %q on the Village; want %q", label, license, want.VillageLicense.license())

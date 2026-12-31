@@ -1125,10 +1125,14 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// On any upload failure, dump per-session error detail to a log file
 				// (the summary only shows a count) and point the user at it. The path
 				// is announced on STDERR so it never pollutes --json/stdout.
+				logPath := ""
 				if !dryRun && (runCounts(result, plan).Errors > 0 || annErr != nil) {
-					if logPath, logErr := writePushErrorLog(result, runCounts(result, plan), annSummary, annErr, creds.VillageURL, stateDirOverride(cmd)); logErr != nil {
+					var logErr error
+					if logPath, logErr = writePushErrorLog(result, runCounts(result, plan), annSummary, annErr, creds.VillageURL, stateDirOverride(cmd)); logErr != nil {
 						fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not write push error log: %v\n", logErr)
-					} else {
+						logPath = ""
+					} else if _, named := push.ReadersSummary(result); named == 0 || !run.reachedVillage() {
+						// The error the run ends with names the log otherwise.
 						fmt.Fprintf(cmd.ErrOrStderr(), "error details written to %s\n", logPath)
 					}
 				}
@@ -1145,7 +1149,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// part of the work may be published.
 				var sessionsFailed error
 				if !dryRun && run.reachedVillage() && !errors.Is(transcErr, push.ErrVillageUnanswered) {
-					sessionsFailed = failedSessionsError(result, plan)
+					sessionsFailed = failedSessionsError(result, plan, logPath)
 				}
 				return errors.Join(firstPushStageError(transcErr, annErr), shareFailure, sessionsFailed)
 			}(ctx)
@@ -1755,16 +1759,16 @@ func raisedBudget(budget time.Duration) time.Duration {
 
 // runPushStages preserves both stage outcomes while enforcing the ordering
 // required by transcript-backed annotation targets. The same context is passed
-// to both stages, including when the transcript stage returns an error. Only a
-// run that village did not answer at its first question ends there: the same
-// question would stop the annotations too.
+// to both stages, including when the transcript stage returns an error. A run
+// that village left a question of unanswered sends no annotations: the line it
+// ends with says that nothing was published, or how much was not.
 func runPushStages(
 	ctx context.Context,
 	transcriptStage func(context.Context) (*push.PushResult, error),
 	annotationStage func(context.Context, *push.PushResult) (*push.AnnotationPushSummary, error),
 ) (result *push.PushResult, transcriptErr error, annotationSummary *push.AnnotationPushSummary, annotationErr error) {
 	result, transcriptErr = transcriptStage(ctx)
-	if errors.Is(transcriptErr, push.ErrVillageUnanswered) {
+	if push.Unanswered(result, transcriptErr) {
 		return
 	}
 	annotationSummary, annotationErr = annotationStage(ctx, result)
@@ -1810,34 +1814,57 @@ func failedSessions(result *push.PushResult, plan *jsonPushPlan) int {
 
 // pushSessionsFailedError is the error of a run that reached peasant online
 // and could not send some of its sessions. It exits 1.
-type pushSessionsFailedError struct{ failed int }
-
-func (e *pushSessionsFailedError) Error() string {
-	return fmt.Sprintf("village push: %d session(s) could not be published; the others in this run were sent, so part of the work may be published; the per-session errors are in the command's output and the push error log; fix them and re-run the push", e.failed)
+type pushSessionsFailedError struct {
+	failed int
+	// published is what the run published besides, as a clause of its own, or "".
+	published string
 }
 
-// villageUnansweredError is the error of a run whose only failures are the
-// sessions village gave no answer about. It exits 1.
-type villageUnansweredError struct{ line string }
+func (e *pushSessionsFailedError) Error() string {
+	return fmt.Sprintf("village push: %d session(s) could not be published; %sthe per-session errors are in the command's output and the push error log; fix them and re-run the push", e.failed, e.published)
+}
 
-func (e *villageUnansweredError) Error() string { return e.line }
+// publishedBesides says that part of a run with failures may be published.
+// allFailures is that every session the run did not publish is counted as one of
+// them; only then does it speak of the others.
+func publishedBesides(result *push.PushResult, allFailures bool) string {
+	switch sent, maySent := result.SentToVillage(); {
+	case sent && allFailures:
+		return "the others in this run were sent, so part of the work may be published; "
+	case sent || maySent:
+		return "part of the work may be published; "
+	default:
+		return ""
+	}
+}
+
+// pushEndedError is the error of a run whose failures have lines of their own:
+// what happened and what to do. It exits 1.
+type pushEndedError struct{ lines []string }
+
+func (e *pushEndedError) Error() string { return strings.Join(e.lines, "\n") }
 
 // failedSessionsError is the error of a run with failed sessions, nil when
-// none failed. The sessions village gave no answer about have one line of their
-// own, which names what to do.
-func failedSessionsError(result *push.PushResult, plan *jsonPushPlan) error {
+// none failed. logPath is the error log the run wrote, or empty.
+func failedSessionsError(result *push.PushResult, plan *jsonPushPlan, logPath string) error {
 	failed := failedSessions(result, plan)
+	var said []string
 	if line, unanswered := push.UnansweredSummary(result); unanswered > 0 {
-		silent := &villageUnansweredError{line: line}
-		if failed <= unanswered {
-			return silent
-		}
-		return errors.Join(silent, &pushSessionsFailedError{failed: failed - unanswered})
+		said, failed = append(said, line), failed-unanswered
 	}
-	if failed == 0 {
+	if lines, readers := push.ReadersSummary(result); readers > 0 {
+		said, failed = append(append(said, lines...), push.IfThisKeepsHappening(logPath)), failed-readers
+	}
+	switch {
+	case failed <= 0 && len(said) == 0:
 		return nil
+	case failed <= 0:
+		return &pushEndedError{lines: said}
+	case len(said) == 0:
+		return &pushSessionsFailedError{failed: failed, published: publishedBesides(result, true)}
+	default:
+		return errors.Join(&pushEndedError{lines: said}, &pushSessionsFailedError{failed: failed, published: publishedBesides(result, false)})
 	}
-	return &pushSessionsFailedError{failed: failed}
 }
 
 // firstPushStageError retains the existing transcript-before-annotation error
@@ -1962,9 +1989,9 @@ type jsonPushSession struct {
 	Title     string `json:"title,omitempty"`
 	Status    string `json:"status"`
 	Error     string `json:"error,omitempty"`
-	// LeftOut says why a held session was left out: transcript_deleted,
+	// LeftOut says why a held session was not published: transcript_deleted,
 	// parent_transcript_deleted or no_transcripts_online.
-	LeftOut string `json:"left_out,omitempty"`
+	LeftOut string `json:"not_published,omitempty"`
 	// RequiredCapabilities lists the exact receiver capability tokens this
 	// session's durable payload requires, derived locally without any network
 	// call. It is populated on a dry-run scan and on a real push; it describes

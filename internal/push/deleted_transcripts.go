@@ -51,7 +51,7 @@ func (r SessionPushResult) LeftOutText() string {
 	case LeftOutDeleted:
 		return "nothing was sent: this transcript was previously deleted from village. " + command + " to open and publish it again."
 	case LeftOutParentDeleted:
-		return "nothing was sent: the transcript that started this one was previously deleted from village. " + command + " to open and publish it again."
+		return "nothing was sent: the parent transcript this one belongs to was previously deleted from village. " + command + " to open and publish it again."
 	case LeftOutNoneOnline:
 		return "nothing was sent: village has none of your transcripts. if you deleted them, " + command + " to open and publish one again."
 	default:
@@ -79,21 +79,21 @@ func LeftOutSummary(result *PushResult) []string {
 	var lines []string
 	switch {
 	case deleted == 1:
-		lines = append(lines, "1 session was left out because you deleted its transcript from village. To publish it again, name it with --session.")
+		lines = append(lines, "1 session was not published, because you deleted it from village. to publish it again, name it with `--session`.")
 	case deleted > 1:
-		lines = append(lines, fmt.Sprintf("%d sessions were left out because you deleted their transcripts from village. To publish one again, name it with --session.", deleted))
+		lines = append(lines, fmt.Sprintf("%d sessions were not published, because you deleted them from village. to publish one again, name it with `--session`.", deleted))
 	}
 	switch {
 	case children == 1:
-		lines = append(lines, "1 subagent session was left out with the session that started it.")
+		lines = append(lines, "1 subagent session was not published, because you deleted the parent transcript it belongs to.")
 	case children > 1:
-		lines = append(lines, fmt.Sprintf("%d subagent sessions were left out with the sessions that started them.", children))
+		lines = append(lines, fmt.Sprintf("%d subagent sessions were not published, because you deleted the parent transcripts they belong to.", children))
 	}
 	switch {
 	case none == 1:
-		lines = append(lines, "1 session was left out because village has none of your transcripts. If you deleted it, name it with --session to publish it again.")
+		lines = append(lines, "1 session was not published, because village has none of your transcripts. if you deleted it, name it with `--session` to publish it again.")
 	case none > 1:
-		lines = append(lines, fmt.Sprintf("%d sessions were left out because village has none of your transcripts. If you deleted them, name one with --session to publish it again.", none))
+		lines = append(lines, fmt.Sprintf("%d sessions were not published, because village has none of your transcripts. if you deleted them, name one with `--session` to publish it again.", none))
 	}
 	return lines
 }
