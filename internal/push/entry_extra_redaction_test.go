@@ -79,6 +79,7 @@ func TestNamesOfAnExtraAreKnown(t *testing.T) {
 			}
 			seen[of] = true
 			for i := range of.NumField() {
+				// ast-grep-ignore: no-bare-format-literals
 				if name, _, _ := strings.Cut(of.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
 					names = append(names, name)
 				}
