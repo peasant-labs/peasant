@@ -159,14 +159,16 @@ You can also add them in the web dashboard: open settings, find **redaction**, a
 
 Your agent loads some files by itself at the start of a session: instruction files such as `CLAUDE.md` and `AGENTS.md`, and its memory files. They become part of the session, and they can say private things. You choose whether they are published:
 
-- **When you publish in the terminal**, `peasant village push` names the files and asks once. Instructions and memory are separate choices. Peasant saves your answer with the session, for later updates of the same transcript.
-- **`--instructions` and `--memory`** answer the question ahead of time, with `include` or `leave-out`. They work on `peasant village push` and `peasant export sessions`.
+- **When you publish in the terminal**, `peasant village push` names the files and asks once. Instructions and memory are separate choices. Peasant saves your answer for later updates of the same transcript. It counts for the subagent sessions of that transcript too, also for ones that start later.
+- **`--instructions` and `--memory`** answer the question ahead of time, with `include` or `leave-out`. They work on `peasant village push` and `peasant export sessions`. `peasant village push` saves them for that transcript, also when it has no such files yet.
 - **A setting** answers it for every transcript: `push.instructionFiles` and `push.memoryFiles` in `config.yaml`, with `include` or `leave-out`, or the same rows under **redaction** in the web settings. Leave a key out to be asked each time.
 - **Where nobody can be asked**, such as in a hook, a script, an export or the web dashboard, the files are left out unless you chose otherwise. The terminal output and the `--json` document say what was left out, and the command that changes it.
 
 A flag wins over everything else. Then comes the choice you made for that transcript, also when you publish it again later. A setting decides only where you made none. The terminal output says when an earlier choice or a setting decided.
 
 Readers see one line in the place of the files, such as `instructions left out (CLAUDE.md)`. In a session of Claude Code the files were in data that the transcript page does not show, but that a published transcript holds. The line has no folder names, and counts files whose names could say something about you. A title that was made from such a file is made again from your own words.
+
+Claude Code also adds text about these files by itself: a note that one of them changed, and a copy of one that you mention. That goes with the files.
 
 What you or the agent did stays: a `CLAUDE.md` the agent opened or changed with a tool, or text you pasted from it. Redaction covers those as it covers the rest of the session. The session on your computer always keeps everything.
 
