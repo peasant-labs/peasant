@@ -4,7 +4,7 @@ cases:
   - name: a_password_is_redacted_and_the_reviewed_copy_is_sent
     messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN please" }]
     steps:
-      - { do: start, status: 200, has: ['"group":"possible_passwords"', '"text":"FAKEcanaryNOTaTOKEN"', '"places":[{"turnPosition":0}]', "peasant sessions suggest --session 8c8c8c8c"], hasNot: ['"choice"'] }
+      - { do: start, status: 200, has: ['"group":"possible_passwords"', '"text":"FAKEcanaryNOTaTOKEN"', '"places":[{"turnIndex":0}]', "peasant sessions suggest --session 8c8c8c8c"], hasNot: ['"choice"'] }
       - { do: result, status: 200 }
       - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 409, code: sync_push_undecided }
       - { do: choose, body: '{"answers":[{"itemId":"{{possible_passwords}}","choice":"redact"}]}', status: 200, has: ['"choice":"redact"'] }
@@ -70,7 +70,7 @@ cases:
     messages: [{ role: user, text: "my neighbour told me a secret" }, { role: assistant, text: "I see" }]
     steps:
       - { do: start, status: 200 }
-      - { do: choose, body: '{"answers":[{"turnPosition":0,"choice":"redact"}]}', status: 200 }
+      - { do: choose, body: '{"answers":[{"turnIndex":0,"choice":"redact"}]}', status: 200 }
       - change: [{ role: user, text: "my neighbour told me a big secret" }, { role: assistant, text: "I see" }]
       - { do: start, status: 200, has: ['"kind":"missing"', '"places":[]'], hasNot: ['"choice"', '"text":"my neighbour told me a big'] }
       - { do: result, status: 409, code: review_look_again }

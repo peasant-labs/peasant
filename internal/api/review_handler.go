@@ -84,7 +84,7 @@ func (h *reviewHandler) handleChoices(w http.ResponseWriter, r *http.Request) {
 	}
 	answers := make([]privacyreview.Answer, len(request.Answers))
 	for i, given := range request.Answers {
-		answer := privacyreview.Answer{SessionID: given.SessionID, ItemID: given.ItemID, Text: given.Text, Turn: given.TurnPosition, Always: given.Always}
+		answer := privacyreview.Answer{SessionID: given.SessionID, ItemID: given.ItemID, Text: given.Text, Turn: given.TurnIndex, Always: given.Always}
 		switch given.Group {
 		case schema.PrivacyReviewGroupImages:
 			answer.All = store.ChoiceAllImages
@@ -268,7 +268,7 @@ func reviewItemWire(item privacyreview.Item) schema.PrivacyReviewItem {
 		if place.Position == nil {
 			continue
 		}
-		at := schema.PrivacyReviewPlace{TurnPosition: place.Position.Turn, ToolCallID: place.Position.ToolCallID}
+		at := schema.PrivacyReviewPlace{TurnIndex: place.Position.Turn, ToolCallID: place.Position.ToolCallID}
 		if !slices.Contains(wire.Places, at) {
 			wire.Places = append(wire.Places, at)
 		}
