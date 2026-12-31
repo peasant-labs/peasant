@@ -69,3 +69,4 @@ requiredNames:
   - a_short_text_for_every_transcript_and_what_a_program_recorded
   - a_text_beside_a_redacted_message_is_no_question
   - a_rule_that_matches_into_an_escape
+  - a_part_of_a_finding_is_redacted

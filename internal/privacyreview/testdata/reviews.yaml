@@ -614,3 +614,9 @@ cases:
       - decide: { item: redacted, part: hunter2, choose: leave_in }
       - result: true
     want: { approve: ok, sent: ["password: hunter2FAKEcanary99"], states: { hunter2FAKEcanary99: leave_in } }
+
+  - name: a_part_of_a_finding_is_redacted
+    messages: [{ role: assistant, text: "done", tool: Bash, call: c1, input: '{"dir":"\u002f\u0068\u006f\u006d\u0065\u002f\u0072\u006f\u0073\u0061\u002f\u0061\u0062\u0063\u0044\u0045\u0046\u0031\u0032\u0033\u0034\u0035\u0036\u0037\u0038\u0039\u0030"}', output: "ok" }]
+    steps:
+      - decide: { text: "7", choose: redact }
+    want: { approve: look_again, open: { other: 1 }, states: { /home/rosa/abcDEF123456: open, /home/rosa/abcDEF1234567890: missing } }
