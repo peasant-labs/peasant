@@ -22,7 +22,7 @@ func unknownRedactionSettingError(key *yaml.Node) error {
 	if option := misspelledRedactionSetting(key.Value); option != "" {
 		return fmt.Errorf("%s on line %d isn't a real option. Did you mean %q?", shownKey(key.Value), key.Line, option)
 	}
-	return fmt.Errorf("%s on line %d isn't a real option. The \"redaction\" section only has %q and %q", shownKey(key.Value), key.Line, redactionLevelKey, customPatternsKey)
+	return fmt.Errorf("%s on line %d isn't a real option. The \"redaction\" section only has the options %q and %q", shownKey(key.Value), key.Line, redactionLevelKey, customPatternsKey)
 }
 
 // shownKey is the key in quotes, cut when it is very long. Quoting escapes

@@ -98,7 +98,7 @@ cases:
       redaction:
         level: standard
         hide_names: [{id: code-name, category: project, pattern: bluefinch}]
-    error: 'config: "hide_names" on line 4 isn''t a real option. The "redaction" section only has "level" and "custom_patterns"'
+    error: 'config: "hide_names" on line 4 isn''t a real option. The "redaction" section only has the options "level" and "custom_patterns"'
   - name: misspelled-setting-in-a-merged-section
     document: |
       version: 1

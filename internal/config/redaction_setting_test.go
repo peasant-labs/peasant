@@ -36,7 +36,7 @@ func TestUnknownRedactionSettingIsNamed(t *testing.T) {
 			if err == nil {
 				t.Fatal("the unknown setting was accepted")
 			}
-			want := fmt.Sprintf(`config: %s on line 3 isn't a real option. The "redaction" section only has "level" and "custom_patterns"`, tc.Shown)
+			want := fmt.Sprintf(`config: %s on line 3 isn't a real option. The "redaction" section only has the options "level" and "custom_patterns"`, tc.Shown)
 			if tc.Suggests != "" {
 				want = fmt.Sprintf(`config: %s on line 3 isn't a real option. Did you mean %q?`, tc.Shown, tc.Suggests)
 			}
