@@ -1380,6 +1380,15 @@ func stampHarmonizedBookkeeping(conn *sqlite.Conn, sessionID schema.SessionID, s
 			return fmt.Errorf("store: update index state for session %s: %w", sessionID, err)
 		}
 	}
+	// The stored content is what these bytes produce, so it belongs to this
+	// capture revision as well. Publication needs the two to agree.
+	if stamps.captureRevision > 0 {
+		if err := sqlitex.Execute(conn, `UPDATE session_content_captures SET publication_capture_revision = ? WHERE session_id = ?`, &sqlitex.ExecOptions{
+			Args: []any{stamps.captureRevision, string(sessionID)},
+		}); err != nil {
+			return fmt.Errorf("store: move the content capture of session %s to metadata capture revision %d: %w", sessionID, stamps.captureRevision, err)
+		}
+	}
 	if err := stampPublicationIndex(conn, sessionID, stamps.captureRevision); err != nil {
 		return err
 	}

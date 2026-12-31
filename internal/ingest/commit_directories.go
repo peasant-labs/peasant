@@ -407,7 +407,13 @@ func (p *Pipeline) detectSessionCommitsAcrossLanes(
 		if adoptedRemote != "" {
 			meta.Git.Remote = &adoptedRemote
 		}
-		meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, diags...)
+		// A refresh starts from the stored metadata, which has the warnings of
+		// the last run. The same one again would make the session look changed.
+		for _, diag := range diags {
+			if !slices.Contains(meta.Diagnostics.Warnings, diag) {
+				meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, diag)
+			}
+		}
 	} else if adoptedRemote != "" {
 		// Detection clears CommitInfo.Repository when it adopts a single
 		// repository for an empty-remote session, expecting the extraction
