@@ -331,7 +331,7 @@ func (r *Redactor) extra(text string) string {
 	}
 	changed := false
 	document = eachText(extraField, document, func(_ field, text string) string {
-		redacted := r.withoutRedacted(r.engine.Redact(text, r.matches(text)))
+		redacted := r.withoutRedacted(r.ApplyRules(text))
 		changed = changed || redacted != text
 		return redacted
 	})
@@ -356,6 +356,10 @@ func (r *Redactor) matches(text string) []redact.Match {
 		return OwnPattern(match.Rule) && inMark(text, spanOf(match))
 	})
 }
+
+// ApplyRules redacts a text with the rules and the patterns of the person, without
+// their choices. It leaves the marks in it whole.
+func (r *Redactor) ApplyRules(text string) string { return r.engine.Redact(text, r.matches(text)) }
 
 // ShippedRules redacts a text with the rules of Peasant's own alone.
 func (r *Redactor) ShippedRules(text string) string {
