@@ -9,7 +9,8 @@
 #   decide   an answer. item finds an item by its group and, when a group has
 #            more than one, by a part of its text; text, turn and all name
 #            something else, and missing the item about a redaction that is not
-#            where it was. choose is redact, leave_in or take_back.
+#            where it was. choose is redact, leave_in or take_back. leaveInAt
+#            are the places of the item, from 0, where a redacted text stays.
 #   suggest  what an agent proposes
 #   grow     messages that come later, and a harvest reads them
 #   change   the text of one message, as when the session is read again
@@ -31,6 +32,10 @@
 #   waits      the sessions that automatic publishing holds: main, subagent
 #   places     the entries in which the review asks about a text
 #   redactedIn the entries in which the review shows a text as redacted by a rule
+#   spots      what the review says about each place of a text: rule or redacted,
+#              left_in for a single place that the person left in, or seen
+#   around     the ends of the words before and after each place, with | between
+#   transcript texts that the published transcript itself shows
 #   everywhere the items that are redacted in every transcript
 #   states     what the review says about a text: redact, leave_in,
 #              open, or missing when no item shows it
@@ -878,6 +883,213 @@ cases:
       - change: [{ role: assistant, text: "it is hunter2FAKE99" }]
     want: { approve: look_again, redactedIn: { hunter2FAKE99: [0, 1] } }
 
+  - name: a_single_place_stays
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { clover: [left_in, redacted, redacted, redacted] }, transcript: ["my dog is clover and she"], sent: ["my dog is clover and she"], notSent: ["clover is", "adopt clover"] }
+
+  - name: a_single_place_in_the_input_of_a_tool_stays
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [2] }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted, left_in, redacted] }, transcript: ["adopt clover --now"], notSent: ["dog is clover", "clover is"] }
+
+  - name: one_of_two_places_in_a_message_stays
+    messages: [{ role: user, text: "clover is my dog, and the login is clover too" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { clover: [left_in, redacted] }, transcript: ["clover is my dog, and the login is [redacted] too"], notSent: ["login is clover"] }
+
+  - name: a_place_that_comes_later_is_redacted
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - grow: [{ role: user, text: "say clover again" }]
+      - look: true
+      - result: true
+    want: { approve: ok, spots: { clover: [left_in, redacted, redacted, redacted, redacted] }, sent: ["my dog is clover and she"], notSent: ["say clover"] }
+
+  - name: a_place_with_other_words_around_it_is_redacted
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - change: [{ role: user, text: "my cat is clover and she is old" }]
+      - look: true
+      - decide: { missing: true, choose: redact }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted] }, notSent: [clover] }
+
+  - name: the_same_message_again_makes_a_place_uncertain
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - grow: [{ role: user, text: "my dog is clover and she is old" }]
+      - look: true
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted, redacted, redacted, redacted] }, notSent: [clover] }
+
+  - name: the_same_message_twice_stays_when_both_places_do
+    messages: [{ role: user, text: "ask clover" }, { role: assistant, text: "I did" }, { role: user, text: "ask clover" }, { role: assistant, text: "clover said yes" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0, 1] }
+      - result: true
+    want: { approve: ok, spots: { clover: [left_in, left_in, redacted] }, transcript: ["ask clover"], notSent: ["clover said"] }
+
+  - name: another_answer_replaces_the_places
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [1] }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, left_in, redacted, redacted] }, transcript: ["clover is a nice name"], notSent: ["dog is clover", "adopt clover"] }
+
+  - name: to_redact_again_takes_the_places_back
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - decide: { text: clover, choose: redact }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted, redacted, redacted] }, notSent: [clover] }
+
+  - name: to_leave_a_text_in_forgets_its_places
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - decide: { text: clover, choose: leave_in }
+      - decide: { text: clover, choose: redact }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted, redacted, redacted] }, notSent: [clover] }
+
+  - name: a_place_inside_another_redacted_text_is_redacted
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - decide: { text: "dog is clover", choose: redact }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted, redacted, redacted] }, notSent: [clover] }
+
+  - name: a_pattern_of_the_person_wins_over_a_place
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - setting: clover
+      - look: true
+      - result: true
+    want: { approve: ok, always: [clover], everywhere: [clover], notSent: [clover] }
+
+  - name: a_prune_forgets_the_places
+    messages: [{ role: user, text: "the dog clover of the North Sea barks" }, { role: assistant, text: "good clover of the North Sea" }]
+    steps:
+      - decide: { text: "clover of the North Sea", choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - prune: true
+      - look: true
+      - decide: { missing: true, choose: redact }
+      - result: true
+    want: { approve: ok, spots: { "clover of the North Sea": [redacted, redacted] }, notSent: ["clover of"] }
+
+  - name: a_password_stays_at_a_single_place
+    messages: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }, { role: assistant, text: "I used hunter2FAKE99 here" }]
+    steps:
+      - decide: { item: redacted, part: hunter2FAKE99, choose: redact, leaveInAt: [1] }
+      - result: true
+    want: { approve: ok, transcript: ["I used hunter2FAKE99 here"], notSent: ["PASSWORD=hunter2FAKE99"] }
+
+  - name: a_password_stays_where_a_rule_finds_it
+    messages: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }, { role: assistant, text: "I used hunter2FAKE99 here" }]
+    steps:
+      - decide: { item: redacted, part: hunter2FAKE99, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, transcript: ["DB_PASSWORD=hunter2FAKE99"], notSent: ["used hunter2FAKE99"] }
+
+  - name: a_possible_password_stays_at_a_single_place
+    messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }, { role: assistant, text: "FAKEcanaryNOTaTOKEN did work" }]
+    steps:
+      - decide: { item: possible_passwords, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { FAKEcanaryNOTaTOKEN: [left_in, redacted] }, transcript: ["Bearer FAKEcanaryNOTaTOKEN"], notSent: ["FAKEcanaryNOTaTOKEN did"] }
+
+  - name: a_place_is_refused_for_a_text_that_is_left_in
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: leave_in, leaveInAt: [0], refused: true }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted, redacted, redacted] }, notSent: [clover] }
+
+  - name: a_place_of_the_session_is_none_of_its_subagent
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    subagent: [{ role: user, text: "my dog is clover and she is old" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { clover: [left_in, redacted, redacted, redacted] }, transcript: ["my dog is clover and she"], notSent: ["clover is"] }
+
+  - name: a_place_beside_a_redacted_image_stays
+    messages: [{ role: user, text: "clover sees {{png 90}} and clover sleeps" }]
+    steps:
+      - decide: { all: all_images, choose: redact }
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [1] }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, left_in] }, transcript: ["and clover sleeps"], notSent: ["clover sees", "{{png 90}}"] }
+
+  - name: a_message_that_reads_like_one_with_a_place_is_redacted
+    messages: [{ role: user, text: "ask clover or clover" }, { role: assistant, text: "ask clover or [redacted]" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted, redacted] }, notSent: [clover] }
+
+  - name: an_email_stays_at_a_single_place
+    messages: [{ role: user, text: "write to help@example.org" }, { role: assistant, text: "I wrote to help@example.org today" }]
+    steps:
+      - decide: { item: redacted, part: help@example.org, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { help@example.org: [left_in, rule] }, transcript: ["write to help@example.org"], notSent: ["wrote to help@example.org"] }
+
   - name: a_password_without_a_digit_is_asked_about
     messages:
       - { role: user, text: "curl -u admin:correct-horse-battery https://api.example.org" }
@@ -924,3 +1136,64 @@ cases:
       - { role: assistant, text: "done", extra: '{"note":"9f8abc123d0"}' }
     steps: [{ result: true }]
     want: { approve: undecided, open: { possible_passwords: 1 }, places: { abc123: [1] }, sent: [9f8abc123d0] }
+
+  - name: a_place_in_a_message_that_is_redacted_whole_is_redacted
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - decide: { turn: 0, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: [clover, "my dog"] }
+
+  - name: a_place_partly_inside_another_redacted_text_is_redacted
+    messages:
+      - { role: user, text: "my dog is clover and she is old" }
+      - { role: assistant, text: "clover is a nice name", tool: Bash, call: c1, input: '{"command":"adopt clover --now"}', output: "clover is adopted" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - decide: { text: "clover and she", choose: redact }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted, redacted, redacted] }, notSent: [clover] }
+
+  - name: the_words_around_a_place_are_as_they_read
+    messages:
+      - { role: user, text: "adopt clover" }
+      - { role: assistant, text: ok, tool: Bash, call: c1, input: '{"body":"{\"command\":\"say \\\"clover\\\" now\"}"}', output: ok }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - result: true
+    want: { approve: ok, around: { clover: ["adopt |", 'say "|" now"}"}'] }, notSent: [clover] }
+
+  - name: to_leave_a_text_in_forgets_its_places_for_every_session
+    messages: [{ role: user, text: "my dog is clover and she is old" }]
+    subagent: [{ role: user, text: "say clover" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - decide: { text: clover, choose: leave_in }
+      - decide: { text: clover, choose: redact, subagent: true }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted] }, notSent: [clover] }
+
+  - name: the_same_words_around_a_later_place_make_it_uncertain
+    messages: [{ role: user, text: "we walked along the whole shore of the lake and saw clover run after the ducks until it was dark, today" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - grow: [{ role: user, text: "we walked along the whole shore of the lake and saw clover run after the ducks until it was dark, again" }]
+      - look: true
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted] }, notSent: [clover] }
+
+  - name: a_password_beside_a_user_name_stays_where_a_rule_finds_it
+    messages:
+      - { role: user, text: "curl -u admin:canaryPw0rd https://api.example.org" }
+      - { role: assistant, text: "I used canaryPw0rd here" }
+    steps:
+      - decide: { item: redacted, part: canaryPw0rd, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, transcript: ["admin:canaryPw0rd"], notSent: ["used canaryPw0rd"] }

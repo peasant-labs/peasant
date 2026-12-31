@@ -66,7 +66,7 @@ func (s *Store) applySavedChoicesOnConn(ctx context.Context, conn *sqlite.Conn, 
 		}
 		return fmt.Errorf("store: apply the redaction choices of session %s: %w", id, reason)
 	}
-	set := choices.Set(s.RedactionKey())
+	set := PlacesIn(choices.Set(s.RedactionKey()), *input)
 	if set.Empty() {
 		return nil
 	}
@@ -95,6 +95,29 @@ func (s *Store) applySavedChoicesOnConn(ctx context.Context, conn *sqlite.Conn, 
 	}
 	input.Generation = &snapshot
 	return nil
+}
+
+// PlacesIn returns a set of choices for what is published of a session: its
+// messages, and the earlier versions of them. It finds the single places that the
+// person left in, so it needs the messages as they were recorded.
+func PlacesIn(set redactchoice.Set, input ingest.PublicationInputBundle) redactchoice.Set {
+	if len(set.Places) == 0 {
+		return set
+	}
+	strings := func(entries []schema.SessionEntry) (texts []string) {
+		for _, entry := range entries {
+			texts = append(texts, redactchoice.TextsOf(entry)...)
+		}
+		return texts
+	}
+	copies := [][]string{strings(input.Entries)}
+	if input.Generation != nil {
+		copies = append(copies, strings(input.Generation.Main.Entries))
+		for _, earlier := range input.Generation.Earlier {
+			copies = append(copies, strings(earlier.Content.Entries))
+		}
+	}
+	return set.In(copies...)
 }
 
 // TitleWithout returns the title of a session without what the person redacted.
@@ -140,7 +163,7 @@ func TitleWithout(set redactchoice.Set, input ingest.PublicationInputBundle) str
 
 // Set is what the choices come to.
 func (c RedactionChoices) Set(key redactchoice.Key) redactchoice.Set {
-	set := redactchoice.Set{Key: key}
+	set := redactchoice.Set{Key: key, Places: c.Places}
 	left := c.left()
 	for _, secret := range c.Secrets {
 		if secret.EndedBy(left) {
@@ -518,6 +541,9 @@ func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.C
 		}
 	}
 	for _, id := range pruned {
+		if err := writeChoiceOnConn(conn, ingest.SessionID(id), `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND kind = ?2`, string(kindPlaces)); err != nil {
+			return err
+		}
 		choices, err := redactionChoicesOnConn(conn, ingest.SessionID(id))
 		if err != nil {
 			return err

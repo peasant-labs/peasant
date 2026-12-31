@@ -85,6 +85,8 @@ type randomWorld struct {
 	members  map[string]bool
 	// leftIn are the texts the person left in and did not redact since.
 	leftIn map[string]bool
+	// places are the single places where the person left in a redacted text.
+	places map[schema.SessionID][]privacyreview.Spot
 	// chose is set by any redaction since everything was left in. An answer about a
 	// message can also be about how the rules left its text.
 	chose bool
@@ -117,6 +119,7 @@ func TestRandomReviews(t *testing.T) {
 				rng:      rand.New(rand.NewPCG(uint64(seed), 0)),
 				sessions: map[schema.SessionID][]message{}, removed: map[schema.SessionID][]message{},
 				redacted: map[redaction]*remembered{}, members: textMembers(t), leftIn: map[string]bool{},
+				places: map[schema.SessionID][]privacyreview.Spot{},
 			}
 			defer func() {
 				if t.Failed() {
@@ -331,6 +334,9 @@ func (w *randomWorld) step(t *testing.T) {
 
 // fade notes what a prune of some sessions does to the short texts.
 func (w *randomWorld) fade(pruned ...schema.SessionID) {
+	for _, id := range pruned {
+		delete(w.places, id)
+	}
 	for one, known := range w.redacted {
 		if len(one.text) >= forgettable {
 			continue
@@ -364,6 +370,13 @@ func (w *randomWorld) answer(t *testing.T) {
 		item := state.Items[w.rng.IntN(len(state.Items))]
 		if item.Kind == privacyreview.KindForgotten && w.rng.IntN(2) == 0 {
 			answer.Done, answer.Decision = true, nil
+		}
+		if answer.Decision == &redacts && w.rng.IntN(2) == 0 {
+			for _, spot := range item.Spots {
+				if w.rng.IntN(3) == 0 {
+					answer.LeaveInAt = append(answer.LeaveInAt, spot.ID)
+				}
+			}
 		}
 		w.decide(t, answer, id, &item)
 	case kind < 8:
@@ -403,7 +416,15 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	} else if answer.Done {
 		decided = "done"
 	}
-	w.note("%s: item %.6s, text %q, turn %d, about %+v: %s, %v", id, answer.ItemID, answer.Text, turn, about, decided, err)
+	var stays []privacyreview.Spot
+	if item != nil {
+		for _, spot := range item.Spots {
+			if slices.Contains(answer.LeaveInAt, spot.ID) {
+				stays = append(stays, spot)
+			}
+		}
+	}
+	w.note("%s: item %.6s, text %q, turn %d, about %+v: %s apart from %d places, %v", id, answer.ItemID, answer.Text, turn, about, decided, len(stays), err)
 	switch {
 	case forgotten && !answer.Done:
 		if !errors.Is(err, privacyreview.ErrForgotten) {
@@ -444,6 +465,10 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 		return true
 	}
 	for _, one := range about {
+		again := func(spot privacyreview.Spot) bool { return says(one.text, spot.Text) }
+		if *answer.Decision == store.DecisionRedact {
+			w.places[id] = slices.DeleteFunc(slices.Clone(w.places[id]), func(spot privacyreview.Spot) bool { return !one.whole && again(spot) })
+		}
 		w.leftIn[one.text] = *answer.Decision == store.DecisionLeaveIn && (item == nil || item.Rule != redactchoice.InsideWord)
 		if *answer.Decision == store.DecisionRedact {
 			w.redacted[one] = &remembered{faded: map[schema.SessionID]bool{}, stood: map[schema.SessionID]bool{}, gone: map[schema.SessionID]bool{}}
@@ -452,7 +477,36 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 		delete(w.redacted, redaction{text: one.text})
 		delete(w.redacted, redaction{text: one.text, whole: true})
 	}
+	w.places[id] = append(w.places[id], stays...)
 	return true
+}
+
+// withoutPlaces returns a text that is sent without the single places where the
+// person left in part, by itself or inside another text. It knows them by the
+// words around them.
+func (w *randomWorld) withoutPlaces(id schema.SessionID, text, part string) string {
+	for _, spot := range w.places[id] {
+		if !says(spot.Text, part) {
+			continue
+		}
+		text = plain(text)
+		said, before, after := plain(spot.Text), plain(spot.Before), plain(spot.After)
+		for from := 0; ; {
+			at := strings.Index(text[from:], said)
+			if at < 0 {
+				break
+			}
+			at += from
+			from = at + 1
+			end := at + len(said)
+			left, right := text[max(0, at-6):at], text[end:min(len(text), end+6)]
+			same := func(sent, recorded string) bool { return sent == recorded || strings.ContainsAny(sent, "[]<>¤\x00") }
+			if same(left, before[max(0, len(before)-len(left)):]) && same(right, after[:min(len(after), len(right))]) {
+				text = text[:at] + "\x00" + text[end:]
+			}
+		}
+	}
+	return text
 }
 
 // stands reports whether a text is in one of the sessions, in the copy that is
@@ -538,6 +592,7 @@ func (w *randomWorld) undoAll(t *testing.T) {
 		}
 	}
 	clear(w.redacted)
+	clear(w.places)
 	w.chose, w.forgotten = false, false
 	key, review := w.db.RedactionKey(), w.open(t)
 	for i, id := range w.ids() {
@@ -634,7 +689,7 @@ func (w *randomWorld) leavesIn(text string) bool {
 // secret returns a password that a rule recognised in one of the sessions, in the
 // copy it has now or in the reviewed one, and that is in one of the texts that are
 // sent. What the person left in may be sent, by itself or inside a passage.
-func (w *randomWorld) secret(t *testing.T, texts []string) string {
+func (w *randomWorld) secret(t *testing.T, session schema.SessionID, texts []string) string {
 	t.Helper()
 	var said []string
 	for _, id := range w.ids() {
@@ -662,7 +717,10 @@ func (w *randomWorld) secret(t *testing.T, texts []string) string {
 				if !redactchoice.IsNoWord(value) || w.leavesIn(value) {
 					continue
 				}
-				if at := slices.IndexFunc(texts, func(text string) bool { return says(text, value) && (len(value) >= 8 || saysAlone(text, value)) }); at >= 0 {
+				if at := slices.IndexFunc(texts, func(text string) bool {
+					text = w.withoutPlaces(session, text, value)
+					return says(text, value) && (len(value) >= 8 || saysAlone(text, value))
+				}); at >= 0 {
 					return fmt.Sprintf("%q in %q", value, texts[at])
 				}
 			}
@@ -704,7 +762,7 @@ func (w *randomWorld) left(id schema.SessionID, texts []string) string {
 			continue
 		}
 		for _, text := range texts {
-			if redacted.in(text) {
+			if redacted.in(w.withoutPlaces(id, text, redacted.text)) {
 				return fmt.Sprintf("%q in %q", redacted.text, text)
 			}
 		}
@@ -747,7 +805,7 @@ func (w *randomWorld) check(t *testing.T) {
 		if left := w.left(id, saidIn(t, w.members, publication)); left != "" {
 			t.Errorf("automatic publishing of %s sends %s", id, left)
 		}
-		if secret := w.secret(t, saidIn(t, w.members, publication)); secret != "" {
+		if secret := w.secret(t, id, saidIn(t, w.members, publication)); secret != "" {
 			t.Errorf("automatic publishing of %s sends the password %s", id, secret)
 		}
 	}
@@ -768,7 +826,7 @@ func (w *randomWorld) check(t *testing.T) {
 		if left := w.left(schema.SessionID(state.ID), saidIn(t, w.members, result.Sessions[i])); left != "" {
 			t.Errorf("publishing the review of %s sends %s", state.ID, left)
 		}
-		if secret := w.secret(t, saidIn(t, w.members, result.Sessions[i])); secret != "" {
+		if secret := w.secret(t, schema.SessionID(state.ID), saidIn(t, w.members, result.Sessions[i])); secret != "" {
 			t.Errorf("publishing the review of %s sends the password %s", state.ID, secret)
 		}
 		w.compare(t, state, result.Sessions[i])
@@ -834,7 +892,9 @@ func (w *randomWorld) compare(t *testing.T, state privacyreview.SessionState, pu
 		for _, place := range item.Places {
 			texts = append(texts, sent[place.EntryIndex]...)
 		}
-		at := slices.IndexFunc(texts, func(text string) bool { return says(withoutMarks.Replace(text), item.Text) })
+		at := slices.IndexFunc(texts, func(text string) bool {
+			return says(withoutMarks.Replace(w.withoutPlaces(schema.SessionID(state.ID), text, item.Text)), item.Text)
+		})
 		visible := at >= 0
 		shown := item.Decision == nil && item.Group != privacyreview.GroupRedacted || item.Decision != nil && *item.Decision == store.DecisionLeaveIn
 		if visible && !shown && item.Group == privacyreview.GroupRedacted && item.Decision == nil {

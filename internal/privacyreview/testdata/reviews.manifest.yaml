@@ -97,9 +97,36 @@ requiredNames:
   - a_password_of_a_subagent_is_not_saved_in_the_settings
   - a_password_left_in_in_a_subagent_is_redacted_again
   - a_password_makes_no_session_wait_after_two_prunes
+  - a_single_place_stays
+  - a_single_place_in_the_input_of_a_tool_stays
+  - one_of_two_places_in_a_message_stays
+  - a_place_that_comes_later_is_redacted
+  - a_place_with_other_words_around_it_is_redacted
+  - the_same_message_again_makes_a_place_uncertain
+  - the_same_message_twice_stays_when_both_places_do
+  - another_answer_replaces_the_places
+  - to_redact_again_takes_the_places_back
+  - to_leave_a_text_in_forgets_its_places
+  - a_place_inside_another_redacted_text_is_redacted
+  - a_pattern_of_the_person_wins_over_a_place
+  - a_prune_forgets_the_places
+  - a_password_stays_at_a_single_place
+  - a_password_stays_where_a_rule_finds_it
+  - a_possible_password_stays_at_a_single_place
+  - a_place_is_refused_for_a_text_that_is_left_in
+  - a_place_of_the_session_is_none_of_its_subagent
+  - a_place_beside_a_redacted_image_stays
+  - a_message_that_reads_like_one_with_a_place_is_redacted
+  - an_email_stays_at_a_single_place
   - a_password_without_a_digit_is_asked_about
   - a_text_that_was_left_in_is_taken_back_with_its_message
   - a_short_password_is_redacted_where_it_stands_alone
   - a_short_password_is_left_in_inside_words_only
   - a_short_password_is_redacted_inside_words_too
   - a_short_password_inside_a_word_beside_a_message_is_asked_about
+  - a_place_in_a_message_that_is_redacted_whole_is_redacted
+  - a_place_partly_inside_another_redacted_text_is_redacted
+  - the_words_around_a_place_are_as_they_read
+  - to_leave_a_text_in_forgets_its_places_for_every_session
+  - the_same_words_around_a_later_place_make_it_uncertain
+  - a_password_beside_a_user_name_stays_where_a_rule_finds_it
