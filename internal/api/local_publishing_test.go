@@ -178,14 +178,6 @@ func (w *publishingWorld) decode(t *testing.T, method, path string, into contrac
 	decodeContract(t, status, body, into)
 }
 
-// scan runs the scan the page shows before it offers a publish.
-func (w *publishingWorld) scan(t *testing.T, sessionID string) {
-	t.Helper()
-	if status, body := w.request(t, http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id="+sessionID, nil); status != http.StatusOK {
-		t.Fatalf("scan %s = %d %s", sessionID, status, body)
-	}
-}
-
 // publish publishes one session from the local web and shares it with the
 // collectives, failing the test unless every step applied.
 func (w *publishingWorld) publish(t *testing.T, sessionID string, add ...string) schema.SyncPushResponse {
@@ -197,7 +189,6 @@ func (w *publishingWorld) publish(t *testing.T, sessionID string, add ...string)
 			request.Collectives.Add = append(request.Collectives.Add, publishingCollectives[alias].ID)
 		}
 	}
-	w.scan(t, sessionID)
 	status, body := w.request(t, http.MethodPost, defaults.RouteSyncPush.String(), request)
 	var response schema.SyncPushResponse
 	decodeContract(t, status, body, &response)

@@ -245,13 +245,6 @@ func TestFullContentConsumersDatabaseAuthority(t *testing.T) {
 			defer remote.Close()
 			writeSyncDoorCredentials(t, hs.Config, remote.URL)
 			body, _ := json.Marshal(schema.SyncPushRequest{SessionIDs: []string{id}})
-			// A refused scan already stops the publish. Count the session as
-			// scanned, so the publish has to refuse it by itself.
-			settings, err := reviewSettingsOf(config.ResolveRedactionPolicy("").Effective, handler.currentConfig())
-			if err != nil {
-				t.Fatal(err)
-			}
-			handler.reviewed.record(id, settings)
 			response := httptest.NewRecorder()
 			handler.handleSyncPush(response, httptest.NewRequest("POST", "/api/v1/sync/push", bytes.NewReader(body)))
 			parts := captured.snapshot()

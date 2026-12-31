@@ -12,6 +12,8 @@ requiredNames:
   - duplicate-id
   - not-yaml
   - unreadable-file
+  - misspelled-setting
+  - level-this-version-cannot-apply
 cases:
   - name: no-settings-file
     absent: true
@@ -44,3 +46,14 @@ cases:
   - name: unreadable-file
     folder: true
     refused: There's a mistake in your settings file
+  - name: misspelled-setting
+    document: |
+      version: 1
+      redaction:
+        custom_pattern: [{id: own, category: project, pattern: synthetic turn}]
+    refused: "redaction: line 3 has a setting Peasant doesn't know"
+  - name: level-this-version-cannot-apply
+    document: |
+      version: 1
+      redaction: {level: maximum}
+    refused: "redaction.level is maximum, which this version can't apply; use standard"

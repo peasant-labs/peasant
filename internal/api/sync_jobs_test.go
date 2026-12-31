@@ -33,7 +33,6 @@ type heldPublish struct {
 
 func holdPublish(t *testing.T, w *publishingWorld, sessionID string, add ...string) *heldPublish {
 	t.Helper()
-	w.scan(t, sessionID)
 	arrived, answered := make(chan struct{}, 1), make(chan struct{})
 	w.village.OnPublish(func(schema.SessionID) {
 		arrived <- struct{}{}
@@ -135,7 +134,6 @@ func TestSyncPushGoesOnWhenItsPageLeaves(t *testing.T) {
 		t.Errorf("collectives = %+v, want the ones the push asked for", c)
 	}
 
-	w.scan(t, insideSessionID)
 	status, body := w.request(t, http.MethodPost, defaults.RouteSyncPush.String(), schema.SyncPushRequest{SessionIDs: []string{insideSessionID, outsideSessionID}})
 	decodeRefusal(t, status, body, http.StatusConflict, schema.SyncJobErrorPushRunning.String())
 

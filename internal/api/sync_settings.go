@@ -1,17 +1,14 @@
 package api
 
 import (
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"slices"
-	"sync"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/redact"
+	"github.com/peasant-labs/schema"
 )
 
 // readSettingsFile reads the settings file as it is now, or returns nil when
@@ -29,17 +26,18 @@ func readSettingsFile(outcome, path string, parse func([]byte) (*config.Config, 
 		saved, err = parse(data)
 	}
 	if err != nil {
-		return nil, errors.New((&config.Mistake{Outcome: outcome, File: discovery.DisplayFolder(path), Err: err}).OneLine())
+		return nil, settingsMistake(outcome, path, err)
 	}
 	return saved, nil
 }
 
-// redactionConfig is the server's configuration with the redaction patterns
-// config.yaml holds now. A person can edit the file by hand while the server
-// runs, and then expects the next scan or publish to hide the words they just
-// added. A file that cannot be read stops both, because going on with older
-// patterns would leave those words in. A missing file is no mistake.
-func (h *syncHandler) redactionConfig() (*config.Config, error) {
+// publishConfig is the server's configuration with what config.yaml says now
+// about what leaves this computer: the redaction level and patterns, and which
+// details and which sources a publish may send. A person can edit the file by
+// hand while the server runs, and then expects the next scan or publish to follow
+// it. A file that cannot be used stops both, because going on with older settings
+// would send what the edit was meant to hide. A missing file is no mistake.
+func (h *syncHandler) publishConfig() (*config.Config, error) {
 	var current config.Config
 	if cfg := h.currentConfig(); cfg != nil {
 		current = *cfg
@@ -48,62 +46,47 @@ func (h *syncHandler) redactionConfig() (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if saved == nil {
-		return &current, nil
+	if saved != nil {
+		current.Redaction, current.Push = saved.Redaction, saved.Push
 	}
-	current.Redaction.CustomPatterns = saved.Redaction.CustomPatterns
+	if !config.RedactionLevelSupported(current.Redaction.Level) {
+		return nil, settingsMistake(config.NothingPublished, h.configPath, unsupportedLevel(current.Redaction.Level))
+	}
 	return &current, nil
 }
 
-// reviewSettings identifies the settings that decide what a scan shows and what
-// a publish sends.
-type reviewSettings [sha256.Size]byte
-
-func reviewSettingsOf(level redact.RedactionLevel, cfg *config.Config) (reviewSettings, error) {
-	encoded, err := json.Marshal(struct {
-		Level    redact.RedactionLevel
-		Patterns []config.CustomPattern
-		Fields   config.PushFieldVisibility
-	}{level, append([]config.CustomPattern{}, cfg.Redaction.CustomPatterns...), cfg.Push.Fields})
-	if err != nil {
-		return reviewSettings{}, fmt.Errorf("compare the settings of the scan and the publish: %w", err)
-	}
-	return sha256.Sum256(encoded), nil
+// unsupportedLevel is the mistake of a saved level this version cannot apply.
+func unsupportedLevel(level redact.RedactionLevel) error {
+	return fmt.Errorf("redaction.level is %s, which this version can't apply; use %s", level, config.RecommendedRedactionLevel)
 }
 
-// reviewedSessions keeps the settings each session was last scanned with since
-// the server started. The page shows that scan and may keep it for hours, or
-// across a restart, so the publish asks here whether it still describes what
-// would be sent.
-type reviewedSessions struct {
-	mu   sync.Mutex
-	last map[string]reviewSettings
+// settingsMistake is the shared error about the settings file, on one line.
+func settingsMistake(outcome, path string, err error) error {
+	mistake := &config.Mistake{Outcome: outcome, Err: err}
+	if path != "" {
+		mistake.File = discovery.DisplayFolder(path)
+	}
+	return errors.New(mistake.OneLine())
 }
 
-func (r *reviewedSessions) record(sessionID string, settings reviewSettings) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.last == nil {
-		r.last = map[string]reviewSettings{}
+// refusedPush answers a publish that a mistake in the settings stopped. It is
+// the answer the contract has for a session that was not sent: the content step
+// failed with the reason, and no collective step ran.
+func refusedPush(request schema.SyncPushRequest, reason error) schema.SyncPushResponse {
+	response := schema.SyncPushResponse{Errors: len(request.SessionIDs), Sessions: make([]schema.SyncPushSessionResult, 0, len(request.SessionIDs))}
+	for _, id := range request.SessionIDs {
+		steps := []schema.SyncPushStepResult{{Step: schema.SyncPushStepContent, Outcome: schema.SyncPushStepFailed, Reason: reason.Error()}}
+		if request.Collectives != nil {
+			for _, change := range []struct {
+				step schema.SyncPushStep
+				ids  []schema.VillageUUID
+			}{{schema.SyncPushStepAddCollective, request.Collectives.Add}, {schema.SyncPushStepRemoveCollective, request.Collectives.Remove}} {
+				for _, collective := range change.ids {
+					steps = append(steps, schema.SyncPushStepResult{Step: change.step, CollectiveID: &collective, Outcome: schema.SyncPushStepNotAttempted})
+				}
+			}
+		}
+		response.Sessions = append(response.Sessions, schema.SyncPushSessionResult{SessionID: id, Status: schema.SyncPushSessionError, Error: reason.Error(), Steps: steps})
 	}
-	r.last[sessionID] = settings
-}
-
-// check refuses a publish of a session whose last scan used other settings, or
-// that this server never scanned.
-func (r *reviewedSessions) check(sessionIDs []string, settings reviewSettings) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	stale := slices.ContainsFunc(sessionIDs, func(id string) bool {
-		last, scanned := r.last[id]
-		return !scanned || last != settings
-	})
-	switch {
-	case !stale:
-		return nil
-	case len(sessionIDs) == 1:
-		return errors.New("this session was not checked with the settings you have now, so nothing was published; re-scan it, then publish")
-	default:
-		return errors.New("some of these sessions were not checked with the settings you have now, so nothing was published; go back and re-scan them, then publish")
-	}
+	return response
 }

@@ -59,7 +59,7 @@ func TestSyncStopsOnBrokenSettings(t *testing.T) {
 
 			scan := httptest.NewRecorder()
 			handler.handleSyncRedactions(scan, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id="+insideSessionID, nil))
-			body, err := json.Marshal(schema.SyncPushRequest{SessionIDs: []string{insideSessionID}})
+			body, err := json.Marshal(schema.SyncPushRequest{SessionIDs: []string{insideSessionID}, Collectives: &schema.SyncPushCollectives{Add: []schema.VillageUUID{publishingCollectives["platform"].ID}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -68,20 +68,24 @@ func TestSyncStopsOnBrokenSettings(t *testing.T) {
 			uploads := world.village.Publishes()
 
 			if tc.Refused != "" {
-				for door, answer := range map[string]*httptest.ResponseRecorder{"scan": scan, "publish": publish} {
-					var refusal struct {
-						Error string `json:"error"`
-					}
-					if err := json.Unmarshal(answer.Body.Bytes(), &refusal); err != nil || answer.Code != http.StatusInternalServerError {
-						t.Fatalf("%s = %d %s, want a refusal", door, answer.Code, answer.Body)
-					}
+				// Both answers are ones the contract has: the scan's failure
+				// code, and a publish whose content step failed.
+				var pushed schema.SyncPushResponse
+				decodeContract(t, publish.Code, publish.Body.Bytes(), &pushed)
+				if pushed.Errors != 1 || len(pushed.Sessions) != 1 || len(pushed.Sessions[0].Steps) != 2 || pushed.Sessions[0].Steps[0].Outcome != schema.SyncPushStepFailed || pushed.Sessions[0].Steps[1].Outcome != schema.SyncPushStepNotAttempted {
+					t.Fatalf("publish = %s, want its content step failed and the collective not asked", publish.Body)
+				}
+				for door, said := range map[string]string{
+					"scan":    decodeRefusal(t, scan.Code, scan.Body.Bytes(), http.StatusInternalServerError, schema.SyncRedactionsErrorScanFailed.String()).Error,
+					"publish": pushed.Sessions[0].Error,
+				} {
 					for _, want := range []string{tc.Refused, "Nothing was published. There's a mistake in your settings file: ", ". Fix it in " + handler.configPath + ", then try again."} {
-						if !strings.Contains(refusal.Error, want) {
-							t.Errorf("the %s does not say %q: %s", door, want, refusal.Error)
+						if !strings.Contains(said, want) {
+							t.Errorf("the %s does not say %q: %s", door, want, said)
 						}
 					}
-					if strings.Contains(refusal.Error, fixture.OwnWords) {
-						t.Errorf("the %s quotes the settings file: %s", door, refusal.Error)
+					if strings.Contains(said, fixture.OwnWords) {
+						t.Errorf("the %s quotes the settings file: %s", door, said)
 					}
 				}
 				if len(uploads) != 0 {

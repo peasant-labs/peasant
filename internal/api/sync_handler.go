@@ -76,9 +76,6 @@ type syncHandler struct {
 	// too-large refusal without a session of that size.
 	reviewInputCapBytes int
 
-	// reviewed is what the publish holds each session's last scan to.
-	reviewed reviewedSessions
-
 	// signIn is how the last login started here ended.
 	signIn signInFailure
 	// login runs one browser login. Nil runs auth.LoginWith. A test replaces it,
@@ -330,17 +327,12 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	redactLevel := config.ResolveRedactionPolicy(requestedLevel).Effective
-	cfg, err := h.redactionConfig()
+	cfg, err := h.publishConfig()
 	if err != nil {
 		refuseScan(w, failedScan(err.Error()))
 		return
 	}
 	userPatterns, err := syncUserPatterns(cfg)
-	if err != nil {
-		refuseScan(w, failedScan(err.Error()))
-		return
-	}
-	settings, err := reviewSettingsOf(redactLevel, cfg)
 	if err != nil {
 		refuseScan(w, failedScan(err.Error()))
 		return
@@ -375,7 +367,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	defer job.End()
 	ctx, release := job.Bind(r.Context())
 	defer release()
-	document, err := h.readReviewDocument(ctx, sessionID, redactPasses, job)
+	document, err := h.readReviewDocument(ctx, sessionID, cfg.Push.Fields, redactPasses, job)
 	if err != nil {
 		refuseScan(w, scanRefusalFor(ctx, err))
 		return
@@ -554,7 +546,6 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	h.reviewed.record(sessionID, settings)
 	data, _ := json.Marshal(resp)
 	w.Write(data)
 }
@@ -597,7 +588,11 @@ func (h *syncHandler) readTranscriptContent(ctx context.Context, sessionIDStr st
 }
 
 func (h *syncHandler) readReviewContent(ctx context.Context, sessionIDStr string, redactor redact.JSONRedactor) (string, error) {
-	document, err := h.readReviewDocument(ctx, sessionIDStr, redactor, nil)
+	cfg, err := h.publishConfig()
+	if err != nil {
+		return "", err
+	}
+	document, err := h.readReviewDocument(ctx, sessionIDStr, cfg.Push.Fields, redactor, nil)
 	return document.text, err
 }
 
@@ -639,17 +634,13 @@ func (d reviewDocument) locate(offset int) (entryIndex int, toolCallID string, o
 // follows the scan sees a measured one from its start, and then how much the
 // finished passes covered. The transcript is therefore built first, and a
 // refusal to build it still waits for the entries pass, which answers before it.
-func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr string, redactor redact.JSONRedactor, job *syncjobs.Job) (reviewDocument, error) {
+func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr string, fields config.PushFieldVisibility, redactor redact.JSONRedactor, job *syncjobs.Job) (reviewDocument, error) {
 	input, detail, err := push.LoadPublicationInput(ctx, h.store, sessionIDStr)
 	if err != nil {
 		return reviewDocument{}, err
 	}
 	if err := push.ValidatePublicationInput(input); err != nil {
 		return reviewDocument{}, err
-	}
-	var fields config.PushFieldVisibility
-	if cfg := h.currentConfig(); cfg != nil {
-		fields = cfg.Push.Fields
 	}
 	// The review scan must see the exact bytes the publish will carry, so it
 	// builds the same envelope through the shared durable-first builder and
@@ -936,9 +927,9 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	level := config.ResolveRedactionPolicy(requestedLevel).Effective
-	cfg, err := h.redactionConfig()
+	cfg, err := h.publishConfig()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		_ = json.NewEncoder(w).Encode(refusedPush(req, err))
 		return
 	}
 	userPatterns, err := syncUserPatterns(cfg)
@@ -971,18 +962,6 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	redactor, err := redact.NewRedactor(level, userPatterns, xdg)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "create redactor: "+err.Error())
-		return
-	}
-
-	// What is sent is what the person was shown: the scan they saw used these
-	// same settings, or they scan again first.
-	settings, err := reviewSettingsOf(level, cfg)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := h.reviewed.check(req.SessionIDs, settings); err != nil {
-		writeAPIError(w, http.StatusConflict, err.Error(), "")
 		return
 	}
 

@@ -163,7 +163,6 @@ func TestActiveSnapshotSharePublicationConverges(t *testing.T) {
 		restoreSource := prepareSourceFreePublication(t, db, cfg.Output.BasePath, filepath.Join(source, selectedID+".jsonl"), selectedID, repo)
 		defer restoreSource()
 		body, _ := json.Marshal(schema.SyncPushRequest{SessionIDs: []string{selectedID}})
-		scanForPublish(t, handler, selectedID)
 		response := httptest.NewRecorder()
 		handler.handleSyncPush(response, httptest.NewRequest("POST", "/api/v1/sync/push", bytes.NewReader(body)))
 		var result schema.SyncPushResponse

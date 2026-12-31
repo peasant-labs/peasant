@@ -19,33 +19,21 @@ import (
 //go:embed testdata/sync_settings_changed.yaml
 var syncSettingsChangedYAML []byte
 
-// scanForPublish runs the scan the page shows before it offers a publish. A
-// publish of a session the server has not scanned is refused.
-func scanForPublish(t *testing.T, handler *syncHandler, sessionID string) {
-	t.Helper()
-	scan := httptest.NewRecorder()
-	handler.handleSyncRedactions(scan, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id="+sessionID, nil))
-	if scan.Code != http.StatusOK {
-		t.Fatalf("scan %s = %d %s", sessionID, scan.Code, scan.Body)
-	}
-}
-
-// TestSyncPublishesOnlyWhatTheScanShowed edits config.yaml by hand around the
-// scan. The scan and the publish use the file as it is then, and a publish
-// under other settings than its scan's waits for a new scan.
-func TestSyncPublishesOnlyWhatTheScanShowed(t *testing.T) {
+// TestSyncFollowsTheSettingsFile edits config.yaml by hand under a running
+// server. Each scan and each publish uses the file as it is at that moment.
+func TestSyncFollowsTheSettingsFile(t *testing.T) {
 	t.Parallel()
 	var fixture struct {
-		OwnWords      string   `yaml:"ownWords"`
 		RequiredNames []string `yaml:"requiredNames"`
 		Cases         []struct {
-			Name       string `yaml:"name"`
-			AtScan     string `yaml:"atScan"`
-			AtPublish  string `yaml:"atPublish"`
-			NotScanned bool   `yaml:"notScanned"`
-			Second     bool   `yaml:"second"`
-			Refused    string `yaml:"refused"`
-			Hidden     bool   `yaml:"hidden"`
+			Name        string   `yaml:"name"`
+			AtScan      string   `yaml:"atScan"`
+			AtPublish   string   `yaml:"atPublish"`
+			ScanShows   []string `yaml:"scanShows"`
+			ScanHides   []string `yaml:"scanHides"`
+			Sent        []string `yaml:"sent"`
+			NotSent     []string `yaml:"notSent"`
+			NothingSent bool     `yaml:"nothingSent"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(syncSettingsChangedYAML, &fixture); err != nil {
@@ -67,50 +55,61 @@ func TestSyncPublishesOnlyWhatTheScanShowed(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			sessions := []string{insideSessionID}
-			if tc.Second {
-				sessions = append(sessions, outsideSessionID)
-			}
-			publish := func() *httptest.ResponseRecorder {
-				body, err := json.Marshal(schema.SyncPushRequest{SessionIDs: sessions})
-				if err != nil {
-					t.Fatal(err)
-				}
-				answer := httptest.NewRecorder()
-				handler.handleSyncPush(answer, httptest.NewRequest(http.MethodPost, defaults.RouteSyncPush.String(), bytes.NewReader(body)))
-				return answer
-			}
 
 			edit(tc.AtScan)
-			if !tc.NotScanned {
-				scanForPublish(t, handler, insideSessionID)
+			scan := httptest.NewRecorder()
+			handler.handleSyncRedactions(scan, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id="+insideSessionID, nil))
+			if scan.Code != http.StatusOK {
+				t.Fatalf("scan = %d %s", scan.Code, scan.Body)
 			}
+			shown := map[string]bool{}
+			var preview schema.SyncRedactionsResponse
+			if err := json.Unmarshal(scan.Body.Bytes(), &preview); err != nil {
+				t.Fatal(err)
+			}
+			for _, category := range preview.Categories {
+				for _, rule := range category.Rules {
+					for _, item := range rule.Items {
+						shown[item.OriginalText] = true
+					}
+				}
+			}
+			for want, texts := range map[bool][]string{true: tc.ScanShows, false: tc.ScanHides} {
+				for _, text := range texts {
+					if shown[text] != want {
+						t.Errorf("the scan lists %q = %t, want %t: %s", text, shown[text], want, scan.Body)
+					}
+				}
+			}
+
 			edit(tc.AtPublish)
-			answer := publish()
-			if tc.Refused != "" {
-				refusal := decodeRefusal(t, answer.Code, answer.Body.Bytes(), http.StatusConflict, "")
-				if refusal.Error != tc.Refused {
-					t.Errorf("refusal = %q, want %q", refusal.Error, tc.Refused)
-				}
-				if sent := len(world.village.Publishes()); sent != 0 {
-					t.Fatalf("a refused publish sent %d transcripts", sent)
-				}
-				for _, id := range sessions {
-					scanForPublish(t, handler, id)
-				}
-				answer = publish()
+			body, err := json.Marshal(schema.SyncPushRequest{SessionIDs: []string{insideSessionID}})
+			if err != nil {
+				t.Fatal(err)
 			}
+			answer := httptest.NewRecorder()
+			handler.handleSyncPush(answer, httptest.NewRequest(http.MethodPost, defaults.RouteSyncPush.String(), bytes.NewReader(body)))
+			var response schema.SyncPushResponse
+			decodeContract(t, answer.Code, answer.Body.Bytes(), &response)
 			uploads := world.village.Publishes()
-			if answer.Code != http.StatusOK || len(uploads) != len(sessions) {
-				t.Fatalf("publish = %d %s, uploads = %d", answer.Code, answer.Body, len(uploads))
-			}
-			for _, upload := range uploads {
-				sent, err := json.Marshal(upload)
-				if err != nil {
-					t.Fatal(err)
+			if tc.NothingSent {
+				if len(uploads) != 0 {
+					t.Fatalf("the publish sent a session the settings leave out: %s", answer.Body)
 				}
-				if hidden := !bytes.Contains(sent, []byte(fixture.OwnWords)); hidden != tc.Hidden {
-					t.Errorf("words hidden = %t, want %t: %s", hidden, tc.Hidden, sent)
+				return
+			}
+			if len(uploads) != 1 || response.New != 1 {
+				t.Fatalf("publish = %s, uploads = %d", answer.Body, len(uploads))
+			}
+			sent, err := json.Marshal(uploads[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			for want, texts := range map[bool][]string{true: tc.Sent, false: tc.NotSent} {
+				for _, text := range texts {
+					if got := bytes.Contains(sent, []byte(text)); got != want {
+						t.Errorf("%q was sent = %t, want %t: %s", text, got, want, sent)
+					}
 				}
 			}
 		})
