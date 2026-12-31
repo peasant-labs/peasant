@@ -161,7 +161,14 @@ Your agent loads some files by itself at the start of a session: instruction fil
 
 - **When you publish in the terminal**, `peasant village push` names the files and asks once. Instructions and memory are separate choices. Peasant saves your answer for later updates of the same transcript. If you leave files out, they are left out in the whole transcript, also in subagent sessions that start later. If you include them, that counts for the sessions you published then. A subagent session that starts later follows your setting, or you are asked, or its files are left out.
 - **`--instructions` and `--memory`** answer the question ahead of time, with `include` or `leave-out`. They work on `peasant village push` and `peasant export sessions`. `peasant village push` saves them for that transcript, also when it has no such files yet.
-- **A setting** answers it for every transcript: `push.instructionFiles` and `push.memoryFiles` in `config.yaml`, with `include` or `leave-out`, or the same rows under **redaction** in the web settings. Leave a key out to be asked each time.
+- **A setting** answers it for every transcript. Under **redaction** in the web settings, one choice sets it for instructions and memory together. To set them apart, use the two keys in `config.yaml`. Each takes `include` or `leave-out`. Leave a key out to be asked each time.
+
+  ```yaml
+  push:
+    instructionFiles: include   # files such as CLAUDE.md and AGENTS.md
+    memoryFiles: leave-out      # what your agent remembers between sessions
+  ```
+
 - **Where nobody can be asked**, such as in a hook, a script, an export or the web dashboard, the files are left out unless you chose otherwise. The terminal output and the `--json` document say what was left out, and the command that changes it.
 
 A flag wins over everything else. Then comes the choice you made for that transcript, also when you publish it again later. A setting decides only where you made none. The terminal output says when an earlier choice or a setting decided.

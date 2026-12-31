@@ -9,7 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/testutil"
+)
+
+// The documents that say how to choose about the files an agent loads.
+const (
+	networkDoc = "../../docs/NETWORK.md"
+	readmeDoc  = "../../README.md"
 )
 
 //go:embed testdata/loaded_files_commands.yaml
@@ -104,5 +111,35 @@ func TestCommandsAndTheFilesTheAgentLoaded(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestTheExampleForLoadedFiles holds the help and the docs to one example that
+// the settings accept, so an agent that copies it gets what it says.
+func TestTheExampleForLoadedFiles(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.Parse([]byte(loadedFilesExample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Push.InstructionFiles != config.LoadedFileInclude || cfg.Push.MemoryFiles != config.LoadedFileLeaveOut {
+		t.Errorf("the example sets %q and %q", cfg.Push.InstructionFiles, cfg.Push.MemoryFiles)
+	}
+	network, err := os.ReadFile(networkDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme, err := os.ReadFile(readmeDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indented := "  " + strings.TrimSuffix(strings.ReplaceAll(loadedFilesExample, "\n", "\n  "), "  ")
+	for name, text := range map[string]string{"peasant config --help": BuildConfigCommand().Long, networkDoc: string(network)} {
+		if !strings.Contains(text, indented) {
+			t.Errorf("%s does not have the example:\n%s", name, indented)
+		}
+	}
+	if !strings.Contains(string(readme), loadedFilesExample) {
+		t.Errorf("%s does not have the example:\n%s", readmeDoc, loadedFilesExample)
 	}
 }

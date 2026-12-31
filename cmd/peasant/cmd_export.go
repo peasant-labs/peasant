@@ -716,7 +716,7 @@ cannot be combined with --sessions-from, --output-dir, or --json.
 
 The instruction and memory files your agent loaded by itself, such as CLAUDE.md,
 are left out unless you include them with --instructions include or --memory
-include, or in the settings.
+include. ` + "`peasant config --help`" + ` shows how to set that for every transcript.
 
 ` + exportRedactionHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {

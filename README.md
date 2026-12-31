@@ -642,6 +642,32 @@ The page also lists the auto-publish rules in `hooks.yaml`. It installs their ho
 repositories Peasant has recorded, only when you choose to. `peasant config` edits a subset of
 the keys. On the page, a key that `peasant config` cannot change is tagged "not in peasant config".
 
+### Instruction and memory files
+
+Your agent loads instruction files, such as `CLAUDE.md` and `AGENTS.md`, and memory files by itself.
+Two keys in `config.yaml` say whether they are published:
+
+```yaml
+push:
+  instructionFiles: include   # files such as CLAUDE.md and AGENTS.md
+  memoryFiles: leave-out      # what your agent remembers between sessions
+```
+
+| Key | What it is about |
+|-----|------------------|
+| `push.instructionFiles` | Files such as `CLAUDE.md` and `AGENTS.md`. |
+| `push.memoryFiles` | What your agent remembers between sessions. |
+
+| Value | What it does |
+|-------|--------------|
+| `include` | The files are published. |
+| `leave-out` | The files are left out. |
+| no key | You are asked when you publish in the terminal. Everything else leaves the files out. |
+
+In the web dashboard, one choice under **redaction** sets both keys. A choice you make for one
+transcript counts more than these keys. See
+[Instruction and memory files](docs/NETWORK.md#instruction-and-memory-files).
+
 ### Selection index
 
 Kickstart saves the selection index in `config.yaml`. This example shows its persisted
