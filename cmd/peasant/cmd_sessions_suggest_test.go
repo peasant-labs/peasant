@@ -119,9 +119,9 @@ func TestSessionsSuggest(t *testing.T) {
 			if err != nil || len(got) != tc.Suggestions {
 				t.Errorf("%d suggestions are saved, %v; want %d", len(got), err, tc.Suggestions)
 			}
-			choices, err := db.RedactionChoices(t.Context(), suggestSessionID, "made-up-copy")
-			if err != nil || len(choices) != 0 {
-				t.Errorf("an agent made %d choices, %v", len(choices), err)
+			choices, err := db.RedactionChoices(t.Context(), suggestSessionID)
+			if err != nil || len(choices.Own) != 0 {
+				t.Errorf("an agent made %d choices, %v", len(choices.Own), err)
 			}
 		})
 	}

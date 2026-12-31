@@ -942,7 +942,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					for _, session := range result.Sessions {
 						if session.HeldReason != "" {
 							source := "auto-publish"
-							if session.HeldUndecided {
+							if session.HeldForPerson && !automatic {
 								source = "village push"
 							}
 							fmt.Fprintf(cmd.ErrOrStderr(), "%s: session %s was not published: %s\n", source, session.SessionID, village.RefusalsFrom(ctx).ForPeople(session.HeldReason))
@@ -1150,8 +1150,8 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					sessionsFailed = failedSessionsError(result, plan)
 				}
 				var held error
-				if !dryRun {
-					held = undecidedSessionsError(result)
+				if !dryRun && !automatic {
+					held = heldSessionsError(result)
 				}
 				return errors.Join(firstPushStageError(transcErr, annErr), shareFailure, sessionsFailed, held)
 			}(ctx)

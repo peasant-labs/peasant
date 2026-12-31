@@ -4,20 +4,18 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
-	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
-	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
 )
@@ -51,21 +49,21 @@ func TestRedactionChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	runs := map[string]func(*testing.T, *choiceStore){
-		"each_kind_is_saved_and_read":                    runChoicesSavedAndRead,
-		"a_choice_is_taken_back":                         runChoiceTakenBack,
-		"an_incomplete_choice_is_refused":                runChoiceRefused,
-		"choices_stay_when_the_session_grows":            runChoicesStayWhenSessionGrows,
-		"choices_stay_when_the_same_text_is_saved_again": runChoicesStayForSameText,
-		"a_changed_message_is_asked_again":               runChangedMessageAskedAgain,
-		"a_choice_follows_only_its_text":                 runChoiceFollowsOnlyItsText,
-		"a_redacted_message_is_not_in_a_publication":     runRedactedMessageNotPublished,
-		"a_choice_changes_the_set":                       runChoiceChangesSet,
-		"the_reviewed_copy_stays":                        runReviewedCopyStays,
-		"a_second_review_replaces_the_first":             runReviewReplaced,
-		"new_and_changed_messages":                       runReviewChanges,
-		"nothing_is_reviewed":                            runNoReview,
-		"suggestions_are_kept_apart":                     runSuggestionsKeptApart,
-		"a_deleted_session_takes_everything":             runDeletedSessionTakesEverything,
+		"each_kind_is_saved_and_read":                runChoicesSavedAndRead,
+		"a_choice_to_leave_in_is_withdrawn":          runChoiceWithdrawn,
+		"only_leaving_it_in_ends_a_redaction":        runOnlyLeaveInEndsRedaction,
+		"an_incomplete_choice_is_refused":            runChoiceRefused,
+		"choices_stay_when_the_session_grows":        runChoicesStayWhenSessionGrows,
+		"a_changed_message_is_missing":               runChangedMessageMissing,
+		"a_message_that_came_later_is_missing_too":   runLaterMessageMissing,
+		"a_redacted_message_is_not_in_a_publication": runRedactedMessageNotPublished,
+		"a_choice_changes_the_set":                   runChoiceChangesSet,
+		"the_reviewed_copy_stays":                    runReviewedCopyStays,
+		"a_second_review_replaces_the_first":         runReviewReplaced,
+		"new_and_changed_messages":                   runReviewChanges,
+		"nothing_is_reviewed":                        runNoReview,
+		"suggestions_are_kept_apart":                 runSuggestionsKeptApart,
+		"choices_outlive_a_pruned_session":           runChoicesOutlivePrune,
 	}
 	for _, name := range names {
 		run, ok := runs[name]
@@ -90,23 +88,24 @@ type choiceStore struct {
 	fixture projectionFixture
 }
 
-// personIn names the example address in the first field of an entry.
-func (s *choiceStore) personIn(t *testing.T, index int) string {
-	t.Helper()
-	_, entries := s.entries(t)
-	at := strings.Index(*entries[index].ContentPreview, choicePerson)
-	if at < 0 {
-		t.Fatalf("entry %d does not hold the example address", index)
-	}
-	return findings.Finding{Span: findings.Span{Offset: at, Length: len(choicePerson)}, Rule: "email"}.ID(string(store.FieldContentPreview))
+func (s *choiceStore) text(text string, decision store.Decision, rule string) store.RedactionChoice {
+	return store.RedactionChoice{Kind: store.ChoiceText, Decision: decision, Text: s.RedactionKey().Text(text, false), Rule: rule}
 }
 
+// message is a choice about the first message.
+func (s *choiceStore) message(t *testing.T, decision store.Decision) store.RedactionChoice {
+	t.Helper()
+	_, entries := s.entries(t)
+	return store.RedactionChoice{Kind: store.ChoiceMessage, Decision: decision, Text: s.RedactionKey().Text(*entries[0].ContentPreview, true)}
+}
+
+// everyKind returns a choice of each kind, and two about a text.
 func (s *choiceStore) everyKind(t *testing.T) []store.RedactionChoice {
 	t.Helper()
 	return []store.RedactionChoice{
-		{Kind: store.ChoiceText, Decision: store.DecisionRedact, Text: "the example service"},
-		{Kind: store.ChoiceFinding, Decision: store.DecisionLeaveIn, EntryIndex: 1, FindingID: s.personIn(t, 1)},
-		{Kind: store.ChoiceTurn, Decision: store.DecisionRedact, EntryIndex: 0},
+		s.text("the example service", store.DecisionRedact, ""),
+		s.text(choicePerson, store.DecisionLeaveIn, "email"),
+		s.message(t, store.DecisionRedact),
 		{Kind: store.ChoiceImage, Decision: store.DecisionRedact, Image: redactchoice.ImageID{1, 2}},
 		{Kind: store.ChoiceAllImages, Decision: store.DecisionLeaveIn},
 		{Kind: store.ChoiceInstructions, Decision: store.DecisionLeaveIn},
@@ -114,32 +113,54 @@ func (s *choiceStore) everyKind(t *testing.T) []store.RedactionChoice {
 	}
 }
 
-func (s *choiceStore) save(t *testing.T, generationID string, chosen, takenBack []store.RedactionChoice) {
+func (s *choiceStore) save(t *testing.T, chosen, withdrawn []store.RedactionChoice) {
 	t.Helper()
-	if err := s.SaveRedactionChoices(t.Context(), s.id, generationID, chosen, takenBack, 5); err != nil {
+	_, entries := s.entries(t)
+	store.NoteSeen(s.RedactionKey(), chosen, entries)
+	if err := s.SaveRedactionChoices(t.Context(), s.id, chosen, withdrawn, 5); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func (s *choiceStore) choices(t *testing.T, generationID string) []store.RedactionChoice {
+// choices returns the saved choices without the places where they were seen.
+func (s *choiceStore) choices(t *testing.T) []store.RedactionChoice {
 	t.Helper()
-	choices, err := s.RedactionChoices(t.Context(), s.id, generationID)
+	choices, err := s.RedactionChoices(t.Context(), s.id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range choices {
-		if choices[i].ID == 0 {
-			t.Fatalf("the saved choice %+v has no ID", choices[i])
-		}
-		choices[i].ID = 0
+	if len(choices.Elsewhere) != 0 {
+		t.Fatalf("a session by itself has choices from elsewhere: %+v", choices.Elsewhere)
 	}
-	return choices
+	return withoutPlaces(choices.Own)
 }
 
-func (s *choiceStore) requireChoices(t *testing.T, generationID string, want []store.RedactionChoice) {
+func withoutPlaces(choices []store.RedactionChoice) []store.RedactionChoice {
+	out := slices.Clone(choices)
+	for i := range out {
+		out[i].Seen = nil
+	}
+	slices.SortFunc(out, func(a, b store.RedactionChoice) int {
+		return strings.Compare(fmt.Sprintf("%+v", a), fmt.Sprintf("%+v", b))
+	})
+	return out
+}
+
+func (s *choiceStore) requireChoices(t *testing.T, want []store.RedactionChoice) {
 	t.Helper()
-	if got := s.choices(t, generationID); !reflect.DeepEqual(got, want) {
+	if got, want := s.choices(t), withoutPlaces(want); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the saved choices are\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+func (s *choiceStore) requireMissing(t *testing.T, want bool) {
+	t.Helper()
+	_, _, err := push.LoadPublicationInput(t.Context(), s, string(s.id))
+	if errors.Is(err, store.ErrRedactionMissing) != want {
+		t.Fatalf("the publication input gives %v; want something missing: %t", err, want)
+	}
+	if missing, err := s.RedactionMissing(t.Context(), s.id); err != nil || missing != want {
+		t.Fatalf("something is missing: %t, %v; want %t", missing, err, want)
 	}
 }
 
@@ -171,53 +192,64 @@ func jsonText(t *testing.T, value any) string {
 
 func runChoicesSavedAndRead(t *testing.T, s *choiceStore) {
 	want := s.everyKind(t)
-	var kinds []store.ChoiceKind
+	kinds := map[store.ChoiceKind]bool{}
 	for _, choice := range want {
-		kinds = append(kinds, choice.Kind)
+		kinds[choice.Kind] = true
 	}
-	if !slices.Equal(kinds, store.AllChoiceKinds) {
+	if len(kinds) != len(store.AllChoiceKinds) {
 		t.Fatalf("the case saves %v, and the kinds are %v", kinds, store.AllChoiceKinds)
 	}
-	s.save(t, projectionFirst, want, nil)
-	s.requireChoices(t, projectionFirst, want)
+	s.save(t, want, nil)
+	s.requireChoices(t, want)
+	// The other answer about each of them takes the place of the first.
 	for i := range want {
-		if want[i].Decision = store.DecisionRedact; want[i].Kind == store.ChoiceMemory {
+		if want[i].Rule = ""; want[i].Decision == store.DecisionRedact {
 			want[i].Decision = store.DecisionLeaveIn
+		} else {
+			want[i].Decision = store.DecisionRedact
 		}
 	}
-	s.save(t, projectionFirst, want, nil)
-	s.requireChoices(t, projectionFirst, want)
+	s.save(t, want, nil)
+	s.requireChoices(t, want)
 }
 
-func runChoiceTakenBack(t *testing.T, s *choiceStore) {
-	want := s.everyKind(t)
-	s.save(t, projectionFirst, want, nil)
-	for len(want) > 0 {
-		s.save(t, projectionFirst, nil, want[:1])
-		if want = want[1:]; len(want) > 0 {
-			s.requireChoices(t, projectionFirst, want)
+func runChoiceWithdrawn(t *testing.T, s *choiceStore) {
+	choices := s.everyKind(t)
+	s.save(t, choices, nil)
+	for _, choice := range slices.Clone(choices) {
+		err := s.SaveRedactionChoices(t.Context(), s.id, nil, []store.RedactionChoice{choice}, 6)
+		if (err != nil) != (choice.Decision == store.DecisionRedact) {
+			t.Errorf("withdrawing %s %s gives %v", choice.Decision, choice.Kind, err)
 		}
 	}
-	if left := s.choices(t, projectionFirst); len(left) != 0 {
-		t.Fatalf("%d choices are left", len(left))
-	}
+	s.requireChoices(t, slices.DeleteFunc(choices, func(c store.RedactionChoice) bool { return c.Decision == store.DecisionLeaveIn }))
+}
+
+func runOnlyLeaveInEndsRedaction(t *testing.T, s *choiceStore) {
+	redact := s.text("the example service", store.DecisionRedact, "")
+	whole := store.RedactionChoice{Kind: store.ChoiceMessage, Decision: store.DecisionRedact, Text: s.RedactionKey().Text("the example service", true)}
+	s.save(t, []store.RedactionChoice{redact, whole}, nil)
+	s.save(t, []store.RedactionChoice{redact, s.text("the example", store.DecisionLeaveIn, "")}, nil)
+	s.requireChoices(t, []store.RedactionChoice{redact, whole, s.text("the example", store.DecisionLeaveIn, "")})
+	leave := s.text("the example service", store.DecisionLeaveIn, "email")
+	s.save(t, []store.RedactionChoice{leave}, nil)
+	s.requireChoices(t, []store.RedactionChoice{leave, s.text("the example", store.DecisionLeaveIn, "")})
 }
 
 func runChoiceRefused(t *testing.T, s *choiceStore) {
-	complete := store.RedactionChoice{Kind: store.ChoiceText, Decision: store.DecisionRedact, Text: "x"}
+	complete := s.text("x", store.DecisionRedact, "")
 	for _, choice := range []store.RedactionChoice{
 		{Kind: store.ChoiceText, Decision: store.DecisionRedact},
-		{Kind: store.ChoiceFinding, Decision: store.DecisionLeaveIn},
-		{Kind: store.ChoiceFinding, Decision: store.DecisionLeaveIn, FindingID: "contentPreview:0:1:email", EntryIndex: 99},
-		{Kind: store.ChoiceTurn, Decision: store.DecisionRedact, EntryIndex: -1},
+		{Kind: store.ChoiceMessage, Decision: store.DecisionRedact, Text: complete.Text},
+		{Kind: store.ChoiceText, Decision: store.DecisionRedact, Text: complete.Text, Rule: "email"},
 		{Kind: store.ChoiceImage, Decision: store.DecisionRedact},
 		{Kind: "other", Decision: store.DecisionRedact},
 		{Kind: store.ChoiceMemory, Decision: "other"},
 	} {
-		if err := s.SaveRedactionChoices(t.Context(), s.id, projectionFirst, []store.RedactionChoice{complete, choice}, nil, 5); err == nil {
+		if err := s.SaveRedactionChoices(t.Context(), s.id, []store.RedactionChoice{complete, choice}, nil, 5); err == nil {
 			t.Errorf("%+v was saved", choice)
 		}
-		if left := s.choices(t, projectionFirst); len(left) != 0 {
+		if left := s.choices(t); len(left) != 0 {
 			t.Fatalf("a refused save left %+v", left)
 		}
 	}
@@ -225,116 +257,40 @@ func runChoiceRefused(t *testing.T, s *choiceStore) {
 
 func runChoicesStayWhenSessionGrows(t *testing.T, s *choiceStore) {
 	want := s.everyKind(t)
-	s.save(t, projectionFirst, want, nil)
+	s.save(t, want, nil)
 	s.activate(t, s.fixture, projectionSecond, 3, 0, choicePerson)
 	s.sweep(t)
-	s.requireChoices(t, projectionSecond, want)
-	input, _ := s.publication(t)
-	if !slices.Contains(input.Choices.LeaveIn, redactchoice.LeftIn{Text: choicePerson, Rule: "email"}) {
-		t.Errorf("the address the person left in is lost: %+v", input.Choices)
-	}
+	s.requireChoices(t, want)
+	s.requireMissing(t, false)
 }
 
-func runChoicesStayForSameText(t *testing.T, s *choiceStore) {
-	want := s.everyKind(t)
-	s.save(t, projectionFirst, want, nil)
+func runChangedMessageMissing(t *testing.T, s *choiceStore) {
+	choices := []store.RedactionChoice{s.message(t, store.DecisionRedact)}
+	s.save(t, choices, nil)
 	s.shiftedBy = 1
-	s.activate(t, s.fixture, projectionSecond, 1, 0, choicePerson)
-	want[1].EntryIndex, want[2].EntryIndex = 2, 1
-	s.requireChoices(t, projectionSecond, want)
-	s.sweep(t)
-	s.requireChoices(t, projectionSecond, want)
-}
-
-func runChangedMessageAskedAgain(t *testing.T, s *choiceStore) {
-	s.save(t, projectionFirst, s.everyKind(t), nil)
-	// The person redacted a finding in another message too.
-	s.save(t, projectionFirst, []store.RedactionChoice{{Kind: store.ChoiceFinding, Decision: store.DecisionRedact, EntryIndex: 0, FindingID: "contentPreview:0:3:possible"}}, nil)
 	s.activate(t, s.fixture, projectionSecond, 1, 0, "other.person@example.test")
-	refused := func() {
-		t.Helper()
-		if _, _, err := push.LoadPublicationInput(t.Context(), s, string(s.id)); !errors.Is(err, store.ErrChoiceWithoutEntry) {
-			t.Fatalf("the publication of a session whose redacted message changed = %v, want ErrChoiceWithoutEntry", err)
-		}
-	}
-	refused()
+	s.requireMissing(t, true)
 	s.sweep(t)
-	refused()
-	lost, err := s.HasLostChoices(t.Context(), s.id)
-	if err != nil || !lost {
-		t.Errorf("the session has lost a choice: %v, %v", lost, err)
-	}
-	saved, err := s.RedactionChoices(t.Context(), s.id, projectionSecond)
-	if err != nil {
+	s.requireMissing(t, true)
+	if err := s.NoteRedactionPlaces(t.Context(), s.id); err != nil {
 		t.Fatal(err)
 	}
-	var stayed []store.RedactionChoice
-	for _, choice := range saved {
-		if choice.Kind != store.ChoiceTurn && choice.Kind != store.ChoiceFinding {
-			continue
-		}
-		if choice.Decision != store.DecisionRedact || choice.EntryIndex != store.NoEntryIndex || choice.WasIndex != 0 {
-			t.Errorf("after the sweep there is the choice %+v", choice)
-		}
-		stayed = append(stayed, choice)
-	}
-	if len(stayed) != 2 {
-		t.Fatalf("%d choices to redact are left, want the message and the finding", len(stayed))
-	}
-	// Each one is answered by itself.
-	s.save(t, projectionSecond, nil, stayed[:1])
-	refused()
-	s.save(t, projectionSecond, nil, stayed[1:])
-	s.publication(t)
-	if lost, err := s.HasLostChoices(t.Context(), s.id); err != nil || lost {
-		t.Errorf("after the answers the session has lost a choice: %v, %v", lost, err)
-	}
+	s.requireMissing(t, true)
+	// The person looked, and the redaction stays.
+	s.save(t, choices, nil)
+	s.requireMissing(t, false)
+	s.requireChoices(t, choices)
 }
 
-// runChoiceFollowsOnlyItsText deletes the row a choice is about beside a row
-// that differs from it in one column.
-func runChoiceFollowsOnlyItsText(t *testing.T, s *choiceStore) {
-	s.save(t, projectionFirst, []store.RedactionChoice{{Kind: store.ChoiceTurn, Decision: store.DecisionRedact, EntryIndex: 0}}, nil)
-	conn := takeConn(t, s.PoolForTest())
-	defer s.PoolForTest().Put(conn)
-	var columns []string
-	if err := sqlitex.Execute(conn, `SELECT name FROM pragma_table_info('session_entry_bodies') WHERE name NOT IN ('body_id', 'body_digest') ORDER BY cid`, &sqlitex.ExecOptions{
-		ResultFunc: func(stmt *sqlite.Stmt) error { columns = append(columns, stmt.ColumnText(0)); return nil },
-	}); err != nil {
+func runLaterMessageMissing(t *testing.T, s *choiceStore) {
+	s.save(t, []store.RedactionChoice{s.text(choicePerson, store.DecisionRedact, "")}, nil)
+	s.activate(t, s.fixture, projectionSecond, 3, 0, choicePerson)
+	if err := s.NoteRedactionPlaces(t.Context(), s.id); err != nil {
 		t.Fatal(err)
 	}
-	exec := func(query string, args ...any) {
-		t.Helper()
-		if err := sqlitex.Execute(conn, query, &sqlitex.ExecOptions{Args: args}); err != nil {
-			t.Fatalf("%s: %v", query, err)
-		}
-	}
-	exec(`PRAGMA foreign_keys = ON`)
-	names := strings.Join(columns, ", ")
-	// The text of an entry is these columns. The others can change when a
-	// session is read again.
-	for _, changed := range []string{"", "entry_type", "role", "content_preview", "tool_input", "tool_output", "extra", "extra_verbatim"} {
-		exec(`SAVEPOINT one_column`)
-		exec(`PRAGMA defer_foreign_keys = ON`)
-		values := names
-		if changed != "" {
-			values = strings.Replace(names, changed, "'another'", 1)
-			if changed == "extra" {
-				values = strings.Replace(names, ", extra,", ", 'another',", 1)
-			}
-		}
-		exec(`INSERT INTO session_entry_bodies (body_id, body_digest, ` + names + `)
-SELECT (SELECT MAX(body_id) + 1 FROM session_entry_bodies), lower(hex(randomblob(32))), ` + values + ` FROM session_entry_bodies WHERE body_id = (SELECT body_id FROM session_redaction_choices)`)
-		exec(`DELETE FROM session_entry_bodies WHERE body_id = (SELECT body_id FROM session_redaction_choices)`)
-		if kept := queryInt(t, conn, `SELECT COUNT(*) FROM session_redaction_choices WHERE body_id IS NOT NULL`); (kept == 1) != (changed == "") {
-			t.Errorf("with another %q the choice has %d rows it is about", changed, kept)
-		}
-		if queryInt(t, conn, `SELECT COUNT(*) FROM session_redaction_choices`) != 1 {
-			t.Errorf("with another %q the choice is gone", changed)
-		}
-		exec(`ROLLBACK TO one_column`)
-		exec(`RELEASE one_column`)
-	}
+	s.requireMissing(t, false)
+	s.activate(t, s.fixture, "projection-third", 1, 0, choicePerson)
+	s.requireMissing(t, true)
 }
 
 func runRedactedMessageNotPublished(t *testing.T, s *choiceStore) {
@@ -343,7 +299,7 @@ func runRedactedMessageNotPublished(t *testing.T, s *choiceStore) {
 	if !strings.Contains(detail, words) || before.Choices.Digest(store.NoRedactionChoices) != store.NoRedactionChoices {
 		t.Fatal("the case needs the message in the publication before the choice")
 	}
-	s.save(t, projectionFirst, []store.RedactionChoice{{Kind: store.ChoiceTurn, Decision: store.DecisionRedact, EntryIndex: 0}}, nil)
+	s.save(t, []store.RedactionChoice{s.message(t, store.DecisionRedact)}, nil)
 	after, detail := s.publication(t)
 	if whole := detail + jsonText(t, after.Entries); strings.Contains(whole, words) {
 		t.Fatal("the redacted message is still in the input of the publication")
@@ -365,7 +321,7 @@ func runChoiceChangesSet(t *testing.T, s *choiceStore) {
 	note()
 	all := s.everyKind(t)
 	for _, choice := range all {
-		s.save(t, projectionFirst, []store.RedactionChoice{choice}, nil)
+		s.save(t, []store.RedactionChoice{choice}, nil)
 		note()
 	}
 	slices.Sort(digests)
@@ -422,7 +378,7 @@ func (s *choiceStore) saved(t *testing.T, generationID string) bool {
 }
 
 func runReviewedCopyStays(t *testing.T, s *choiceStore) {
-	s.save(t, projectionFirst, s.everyKind(t), nil)
+	s.save(t, s.everyKind(t), nil)
 	if review := s.review(t); review.GenerationID != projectionFirst || review.AgentState != store.AgentNotAsked || review.OutputDigest != "" {
 		t.Fatalf("the review is %+v", review)
 	}
@@ -439,7 +395,7 @@ func runReviewedCopyStays(t *testing.T, s *choiceStore) {
 	if raw := s.reviewed(t, false); !raw.Input.Choices.Empty() || !strings.Contains(jsonText(t, raw.Detail), "Please check") {
 		t.Error("the reviewed copy as recorded is not whole")
 	}
-	s.save(t, projectionSecond, []store.RedactionChoice{{Kind: store.ChoiceText, Decision: store.DecisionRedact, Text: "handler"}}, nil)
+	s.save(t, []store.RedactionChoice{s.text("handler", store.DecisionRedact, "")}, nil)
 	if _, other := s.output(t); other == want {
 		t.Error("another choice gives the same result")
 	}
@@ -475,11 +431,11 @@ func runReviewChanges(t *testing.T, s *choiceStore) {
 			t.Fatalf("the session differs from the review by %+v, %v; want %+v", got, err, want)
 		}
 	}
-	want(store.ReviewChanges{})
+	want(store.ReviewChanges{Active: projectionFirst})
 	s.activate(t, s.fixture, projectionSecond, 3, 0, choicePerson)
-	want(store.ReviewChanges{NewMessages: 4})
+	want(store.ReviewChanges{NewMessages: 4, Active: projectionSecond})
 	s.activate(t, s.fixture, "projection-third", 1, 0, "other.person@example.test")
-	want(store.ReviewChanges{Changed: true})
+	want(store.ReviewChanges{Changed: true, Active: "projection-third"})
 }
 
 func runReviewReplaced(t *testing.T, s *choiceStore) {
@@ -542,8 +498,9 @@ func runSuggestionsKeptApart(t *testing.T, s *choiceStore) {
 	}
 }
 
-func runDeletedSessionTakesEverything(t *testing.T, s *choiceStore) {
-	s.save(t, projectionFirst, s.everyKind(t), nil)
+func runChoicesOutlivePrune(t *testing.T, s *choiceStore) {
+	want := s.everyKind(t)
+	s.save(t, want, nil)
 	if _, err := s.AddRedactionSuggestions(t.Context(), []store.SessionSuggestions{{SessionID: s.id, GenerationID: projectionFirst, Suggestions: s.everySuggestion()}}, 6); err != nil {
 		t.Fatal(err)
 	}
@@ -551,10 +508,17 @@ func runDeletedSessionTakesEverything(t *testing.T, s *choiceStore) {
 	if _, err := s.PruneSessions(t.Context(), []ingest.SessionID{s.id}); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"session_redaction_choices", "session_redaction_suggestions", "session_reviews"} {
+	for _, table := range []string{"session_redaction_suggestions", "session_reviews"} {
 		if left := s.count(t, `SELECT COUNT(*) FROM `+table); left != 0 {
 			t.Errorf("%d rows are left in %s", left, table)
 		}
 	}
 	s.requireNoForeignKeyDamage(t)
+	s.requireChoices(t, want)
+	s.revision = capturePublication(t, s.Store, s.entry)
+	s.activate(t, s.fixture, projectionSecond, 1, 0, choicePerson)
+	s.requireMissing(t, false)
+	if _, detail := s.publication(t); strings.Contains(detail, "the example service") || !strings.Contains(detail, choicePerson) {
+		t.Error("the choices do not count when the session is read again")
+	}
 }

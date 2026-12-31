@@ -178,8 +178,6 @@ indexes:
   - idx_session_files_path
   - idx_session_publication_parent_uuid
   - idx_sessions_sweep_pending
-  - idx_redaction_choices_session
-  - idx_redaction_choices_body
   - idx_redaction_suggestions_session
   - idx_redaction_suggestions_body
   - idx_session_publications_project

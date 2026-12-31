@@ -4,7 +4,7 @@
 # before are the steps up to the person's approval, and after are what happens
 # between it and the publish. how is reviewed (the page), by_hand (a terminal)
 # or automatic (a rule or --yes). want says what is sent: outcome is sent,
-# look_again, held or changed_message, and nothing leaves the computer unless it is sent.
+# look_again, held or missing, and nothing leaves the computer unless it is sent.
 cases:
   - name: what_was_reviewed_is_sent
     how: reviewed
@@ -93,7 +93,7 @@ cases:
     after:
       - change: [{ role: user, text: "my neighbour told me a big secret" }]
       - look: true
-    want: { outcome: changed_message }
+    want: { outcome: missing }
 
   - name: automatic_publishing_waits_for_a_changed_text
     how: automatic
@@ -102,7 +102,7 @@ cases:
       - decide: { text: "Rosa Example lives", choose: redact }
     after:
       - change: [{ role: user, text: "Rosa Example now lives beside the mill" }]
-    want: { outcome: changed_message }
+    want: { outcome: missing }
 
   - name: by_hand_a_changed_message_waits
     how: by_hand
@@ -111,7 +111,7 @@ cases:
       - decide: { turn: 0, choose: redact }
     after:
       - change: [{ role: user, text: "my neighbour told me a big secret" }]
-    want: { outcome: changed_message }
+    want: { outcome: missing }
 
   - name: automatic_publishing_goes_on_after_the_answer
     how: automatic
@@ -119,10 +119,24 @@ cases:
     before:
       - decide: { turn: 0, choose: redact }
     after:
-      - change: [{ role: user, text: "my neighbour told me a big secret" }, { role: assistant, text: "I see" }]
+      - change: [{ role: user, text: "the parser is broken" }, { role: assistant, text: "you said: my neighbour told me a secret" }]
       - look: true
-      - decide: { item: added, choose: redact }
-    want: { outcome: sent, sent: ["I see"], notSent: ["my neighbour"] }
+      - decide: { missing: true, choose: redact }
+    want: { outcome: sent, sent: ["the parser is broken", "you said: [redacted]"], notSent: ["my neighbour"] }
+
+  - name: by_hand_a_rule_and_the_check_find_the_same
+    how: by_hand
+    messages: [{ role: user, text: "password: hunter2FAKEcanary99" }]
+    before:
+      - decide: { item: redacted, choose: leave_in }
+    want: { outcome: sent, sent: ["hunter2FAKEcanary99"] }
+
+  - name: by_hand_a_password_with_an_address_left_in_is_held
+    how: by_hand
+    messages: [{ role: user, text: "log in with Bearer help@example.orgXYZ123abcDEF" }]
+    before:
+      - decide: { item: redacted, choose: leave_in }
+    want: { outcome: held }
 
   - name: automatic_publishing_follows_a_later_pattern
     how: automatic
@@ -132,3 +146,14 @@ cases:
     after:
       - setting: help@example.org
     want: { outcome: sent, sent: ["write to"], notSent: [help@example.org] }
+
+  - name: a_later_message_is_missed_after_it_was_published
+    how: automatic
+    messages: [{ role: user, text: "Rosa Example lives here" }]
+    before:
+      - decide: { text: "Rosa Example", choose: redact }
+      - grow: [{ role: user, text: "ask Rosa Example" }]
+      - publish: true
+    after:
+      - change: [{ role: user, text: "Rosa Example lives here" }, { role: user, text: "ask R. Example" }]
+    want: { outcome: missing }

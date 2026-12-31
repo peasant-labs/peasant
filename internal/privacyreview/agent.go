@@ -61,20 +61,20 @@ type ReadingImage struct {
 
 // ForAgent returns the session for the person's agent to read, and notes that
 // it is reading. It starts a review when there is none, and a new one when the
-// session has changed. It refuses while something the person redacted has
-// changed: only they can answer that, and a new review is theirs to start.
+// session has changed. It refuses while something the person redacted is
+// missing: only they can answer that, and a new review is theirs to start.
 func (s *Service) ForAgent(ctx context.Context, id, agent string) (Reading, error) {
 	members, err := s.members(ctx, id)
 	if err != nil {
 		return Reading{}, err
 	}
 	for _, member := range members {
-		lost, err := s.db.HasLostChoices(ctx, member)
+		missing, err := s.db.RedactionMissing(ctx, member)
 		if err != nil {
 			return Reading{}, err
 		}
-		if lost {
-			return Reading{}, store.ErrChoiceWithoutEntry
+		if missing {
+			return Reading{}, store.ErrRedactionMissing
 		}
 	}
 	review, err := s.Open(ctx, id)
@@ -234,23 +234,15 @@ func (s *Service) FromAgent(ctx context.Context, id, agent string, given []Agent
 		return 0, err
 	}
 	perSession := make([]store.SessionSuggestions, len(review.Sessions))
-	facts := make([]*copyFacts, len(review.Sessions))
-	rules, policyDigest, err := s.rules()
-	if err != nil {
-		return 0, err
-	}
 	for i, state := range review.Sessions {
 		perSession[i] = store.SessionSuggestions{SessionID: state.review.SessionID, GenerationID: state.review.GenerationID}
-		if facts[i], err = s.copyFacts(ctx, state.review.SessionID, state.review, rules, policyDigest); err != nil {
-			return 0, err
-		}
 	}
 	for i, one := range given {
 		at := slices.IndexFunc(review.Sessions, func(state SessionState) bool { return state.ID == cmp.Or(one.SessionID, id) })
-		if at < 0 {
+		if at < 0 || review.Sessions[at].facts == nil {
 			return 0, fmt.Errorf("suggestion %d: this session is not part of the review; nothing was saved", i+1)
 		}
-		suggestion, err := facts[at].suggestionOf(one)
+		suggestion, err := review.Sessions[at].facts.suggestionOf(one)
 		if err != nil {
 			return 0, fmt.Errorf("suggestion %d: %w; nothing was saved", i+1, err)
 		}
