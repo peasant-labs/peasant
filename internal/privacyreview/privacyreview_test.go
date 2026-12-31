@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -393,37 +394,44 @@ func (w *world) sends(t *testing.T) string {
 // says reports whether a text holds part as it is, or after its escapes are
 // undone any number of times. It is made apart from the code under test.
 func says(text, part string) bool {
-	plain := func(text string) string {
-		for range 8 {
-			var out strings.Builder
-			for i := 0; i < len(text); i++ {
-				if text[i] == '\\' && i+1 < len(text) {
-					if at := strings.IndexByte(`"\/bfnrt`, text[i+1]); at >= 0 {
-						out.WriteByte("\"\\/\b\f\n\r\t"[at])
-						i++
-						continue
-					}
-					if text[i+1] == 'u' && i+6 <= len(text) {
-						if unit, err := strconv.ParseUint(text[i+2:i+6], 16, 32); err == nil {
-							out.WriteRune(rune(unit))
-							i += 5
-							continue
-						}
-					}
-				}
-				out.WriteByte(text[i])
-			}
-			if out.String() == text {
-				break
-			}
-			text = out.String()
-		}
-		return text
-	}
 	if json.Valid([]byte(text)) {
 		return strings.Contains(plain(text), plain(part)) // the n of \n is no letter
 	}
 	return strings.Contains(text, part) || strings.Contains(plain(text), plain(part))
+}
+
+// plain undoes the escapes of a text.
+func plain(text string) string {
+	for range 8 {
+		var out strings.Builder
+		for i := 0; i < len(text); i++ {
+			if text[i] == '\\' && i+1 < len(text) {
+				if at := strings.IndexByte(`"\/bfnrt`, text[i+1]); at >= 0 {
+					out.WriteByte("\"\\/\b\f\n\r\t"[at])
+					i++
+					continue
+				}
+				if text[i+1] == 'u' && i+6 <= len(text) {
+					if unit, err := strconv.ParseUint(text[i+2:i+6], 16, 32); err == nil {
+						char := rune(unit)
+						if i += 5; utf16.IsSurrogate(char) && i+7 <= len(text) && text[i+1:i+3] == `\u` {
+							if low, err := strconv.ParseUint(text[i+3:i+7], 16, 32); err == nil {
+								char, i = utf16.DecodeRune(char, rune(low)), i+6
+							}
+						}
+						out.WriteRune(char)
+						continue
+					}
+				}
+			}
+			out.WriteByte(text[i])
+		}
+		if out.String() == text {
+			break
+		}
+		text = out.String()
+	}
+	return text
 }
 
 func TestReview(t *testing.T) {

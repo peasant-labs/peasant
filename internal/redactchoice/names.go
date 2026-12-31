@@ -168,9 +168,11 @@ func (f *finder) find(text string) (places []found) {
 	if f == nil || len(f.starts) == 0 {
 		return nil
 	}
-	for _, view := range viewsOf(text) {
+	views := viewsOf(text)
+	for _, view := range views {
 		places = f.findIn(text, view, places)
 	}
+	places = slices.DeleteFunc(places, func(place found) bool { return cuts(views, place.at) })
 	return places
 }
 

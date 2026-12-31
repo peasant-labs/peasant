@@ -314,6 +314,9 @@ func eachText(at field, value any, change func(at field, text string) string) an
 	return value
 }
 
+// HasChoices reports whether the person chose anything for the session.
+func (r *Redactor) HasChoices() bool { return !r.set.Empty() }
+
 // Extra redacts what an entry holds in its extra member.
 func (r *Redactor) Extra(text string) string { return r.extra(r.TakeImages(text)) }
 
@@ -584,12 +587,22 @@ func (r *Redactor) leavesText(text string) bool {
 	return len(r.leaves) > 0 && len(r.leaves[r.set.Key.Name(text)]) > 0
 }
 
+// Matched returns the value in what a rule matched. The rules read a text as it
+// is recorded, so in a JSON document a match can end with the backslashes of the
+// quote after the value.
+func Matched(match string) string {
+	if value := strings.TrimRight(match, `\`); value != "" {
+		return value
+	}
+	return match
+}
+
 // leavesMatch reports whether the person left in what a rule matches.
 func (r *Redactor) leavesMatch(text string, match redact.Match) bool {
 	if len(r.leaves) == 0 {
 		return false
 	}
-	return slices.ContainsFunc(r.leaves[r.set.Key.Name(text[match.Offset:match.Offset+match.Length])], func(rule string) bool {
+	return slices.ContainsFunc(r.leaves[r.set.Key.Name(Matched(text[match.Offset:match.Offset+match.Length]))], func(rule string) bool {
 		return rule == match.Rule || rule == "" && !OwnPattern(match.Rule)
 	})
 }
