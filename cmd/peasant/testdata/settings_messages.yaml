@@ -11,7 +11,7 @@ cases:
     path: config.yaml
     outcome: Nothing was published.
     err: 'config: unknown redaction level "loud"'
-    want_err: "Nothing was published. There's a mistake in your settings file:\nunknown redaction level \"loud\"\n\nFix it in ~/config.yaml, then try again."
+    want_err: "Nothing was published. There's a mistake in your settings file:\nunknown redaction level \"loud\"\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in ~/config.yaml, or ask your agent to, then try again."
   - name: no-file-was-read
     err: broken
     want_err: "There's a mistake in your settings file:\nbroken"
@@ -19,13 +19,13 @@ cases:
     path: config.yaml
     old_file: config.toml
     outcome: Nothing was harvested.
-    err: 'config: the file is not valid TOML, near line 2'
-    want_err: "Nothing was harvested. There's a mistake in your settings file:\nthe file is not valid TOML, near line 2\n\nFix it in ~/config.toml, then try again."
+    err: 'config: Peasant can''t read the file. There''s a typo near line 2'
+    want_err: "Nothing was harvested. There's a mistake in your settings file:\nPeasant can't read the file. There's a typo near line 2.\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in ~/config.toml, or ask your agent to, then try again."
   - name: an-old-file-a-reading-command-cannot-convert
     path: config.yaml
     old_file: config.toml
     outcome: Nothing was exported.
-    want_err: "Nothing was exported. Your settings are still in an old file, ~/config.toml, and this command can't convert it. Run `peasant config` once, then try again."
+    want_err: "Nothing was exported. Your settings are in an older file that this command can't read. Run `peasant config` once to update it, then try again."
   - name: not-set-up
     path: config.yaml
     notice: "peasant isn't set up yet, so it uses the defaults. run `peasant kickstart`."

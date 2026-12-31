@@ -42,7 +42,7 @@ cases:
   - name: not-yaml
     document: |
       redaction: [synthetic turn
-    refused: the file is not valid YAML
+    refused: "Peasant can't read the file. There's a typo near line"
   - name: unreadable-file
     folder: true
     refused: There's a mistake in your settings file
@@ -51,9 +51,9 @@ cases:
       version: 1
       redaction:
         custom_pattern: [{id: own, category: project, pattern: synthetic turn}]
-    refused: "redaction: line 3 has a setting Peasant doesn't know"
+    refused: '"custom_pattern" on line 3 isn''t a real option. Did you mean "custom_patterns"?'
   - name: level-this-version-cannot-apply
     document: |
       version: 1
       redaction: {level: maximum}
-    refused: "redaction.level is maximum, which this version can't apply; use standard"
+    refused: "redaction level maximum isn't available. Use standard"

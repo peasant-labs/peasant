@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -624,8 +625,7 @@ type RedactionConfig struct {
 
 // UnmarshalYAML refuses a setting this section does not have. The decoder would
 // leave it out without a word, so a misspelled custom_patterns would lose the
-// person's own patterns. No release ever wrote another setting here. The error
-// names the line, because the text can be the words the person wants hidden.
+// person's own patterns. No release ever wrote another setting here.
 func (c *RedactionConfig) UnmarshalYAML(node *yaml.Node) error {
 	// Decoding first refuses a section that contains itself, which the walk
 	// below would follow for ever.
@@ -633,38 +633,38 @@ func (c *RedactionConfig) UnmarshalYAML(node *yaml.Node) error {
 	if err := node.Decode((*fields)(c)); err != nil {
 		return err
 	}
-	if line := unknownRedactionSetting(node); line > 0 {
-		return fmt.Errorf("redaction: line %d has a setting Peasant doesn't know", line)
+	if key := unknownRedactionSetting(node); key != nil {
+		return unknownRedactionSettingError(key)
 	}
 	return nil
 }
 
-// unknownRedactionSetting is the line of the first setting the redaction section
-// does not have, or 0. It follows merged sections, whose settings count too.
-func unknownRedactionSetting(node *yaml.Node) int {
+// unknownRedactionSetting is the key of the first setting the redaction section
+// does not have, or nil. It follows merged sections, whose settings count too.
+func unknownRedactionSetting(node *yaml.Node) *yaml.Node {
 	switch node.Kind {
 	case yaml.AliasNode:
 		return unknownRedactionSetting(node.Alias)
 	case yaml.SequenceNode:
 		for _, merged := range node.Content {
-			if line := unknownRedactionSetting(merged); line > 0 {
-				return line
+			if key := unknownRedactionSetting(merged); key != nil {
+				return key
 			}
 		}
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			switch key := node.Content[i]; key.Value {
-			case "level", "custom_patterns":
+			case redactionLevelKey, customPatternsKey:
 			case "<<":
-				if line := unknownRedactionSetting(node.Content[i+1]); line > 0 {
-					return line
+				if inner := unknownRedactionSetting(node.Content[i+1]); inner != nil {
+					return inner
 				}
 			default:
-				return key.Line
+				return key
 			}
 		}
 	}
-	return 0
+	return nil
 }
 
 // SourcesConfig defines which conversation harnesses are enabled and where their
@@ -971,7 +971,7 @@ func CustomPatternsToUserPatterns(patterns []CustomPattern) ([]redact.UserPatter
 				i+1, problem, CategorySecrets, CategoryPII, CategoryPaths, CategoryProject)
 		}
 		if p.Pattern == "" {
-			return nil, fmt.Errorf("config: redaction.custom_patterns: pattern %d has no pattern", i+1)
+			return nil, fmt.Errorf("config: your %s custom pattern doesn't say what to hide. Add a pattern to it", ordinal(i+1))
 		}
 		// Deliberately keep the stdlib parser: the pinned redact executor uses
 		// stdlib regexp, which rejects RE2-only syntax such as \C. regexp.Compile's
@@ -994,6 +994,22 @@ func CustomPatternsToUserPatterns(patterns []CustomPattern) ([]redact.UserPatter
 		})
 	}
 	return out, nil
+}
+
+// ordinal writes a place in a list as a person says it, such as 1st or 12th.
+func ordinal(n int) string {
+	suffix := "th"
+	if n%100 < 11 || n%100 > 13 {
+		switch n % 10 {
+		case 1:
+			suffix = "st"
+		case 2:
+			suffix = "nd"
+		case 3:
+			suffix = "rd"
+		}
+	}
+	return strconv.Itoa(n) + suffix
 }
 
 // validate checks configuration constraints, deferring only selection for browsing.

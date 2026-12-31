@@ -226,7 +226,7 @@ func requireOneDocument(data []byte) error {
 			return yamlError(err)
 		}
 		if count > 0 && document.Content[0].ShortTag() != "!!null" {
-			return errors.New("config: the file has more than one YAML document, and only the first would be used")
+			return fmt.Errorf("config: everything after the --- on line %d would be ignored. Remove that line", document.Line)
 		}
 	}
 }

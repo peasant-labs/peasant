@@ -9,7 +9,7 @@ cases:
     document: |
       [village]
       connected = bluefinch
-    error: "config: the file is not valid TOML, near line 2"
+    error: "config: Peasant can't read the file. There's a typo near line 2"
   - name: wrong-kind-of-value
     document: |
       [import]

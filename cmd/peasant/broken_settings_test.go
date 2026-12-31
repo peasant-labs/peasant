@@ -36,6 +36,7 @@ type brokenSettingsCase struct {
 	Folder   bool     `yaml:"folder"`
 	Absent   bool     `yaml:"absent"`
 	Want     []string `yaml:"want"`
+	WantNot  string   `yaml:"wantNot"`
 }
 
 const brokenSettingsSession = "dddddddd-dddd-4ddd-8ddd-000000000451"
@@ -206,6 +207,9 @@ func (w brokenSettingsWorld) check(t *testing.T, tc brokenSettingsCase, c broken
 		if want = strings.ReplaceAll(want, "{config}", w.config); !strings.Contains(err.Error(), want) {
 			t.Errorf("the error does not say %q:\n%v", want, err)
 		}
+	}
+	if tc.WantNot != "" && strings.Contains(err.Error(), tc.WantNot) {
+		t.Errorf("the error says %q:\n%v", tc.WantNot, err)
 	}
 	if !strings.HasPrefix(err.Error(), c.Says+" There's a mistake") {
 		t.Errorf("the error does not start with %q:\n%v", c.Says, err)

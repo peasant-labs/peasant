@@ -13,12 +13,19 @@ requiredNames:
   - pattern-that-repeats-nothing
   - two-patterns-with-one-id
   - words-in-place-of-the-list
-  - misspelled-list-of-patterns
+  - unknown-setting
   - misspelled-setting-in-a-merged-section
   - section-that-contains-itself
   - patterns-in-a-second-document
   - patterns-after-an-empty-document
   - pattern-without-a-pattern
+  - 1st-pattern-without-a-pattern
+  - 3rd-pattern-without-a-pattern
+  - 4th-pattern-without-a-pattern
+  - 11th-pattern-without-a-pattern
+  - 12th-pattern-without-a-pattern
+  - 13th-pattern-without-a-pattern
+  - 21st-pattern-without-a-pattern
   - unknown-anchor
   - unclosed-quote
   - setting-written-twice
@@ -85,13 +92,13 @@ cases:
       redaction:
         custom_patterns: bluefinch
     error: "config: a setting has the wrong kind of value on line 3"
-  - name: misspelled-list-of-patterns
+  - name: unknown-setting
     document: |
       version: 1
       redaction:
         level: standard
-        bluefinch: [{id: code-name, category: project, pattern: bluefinch}]
-    error: "config: redaction: line 4 has a setting Peasant doesn't know"
+        hide_names: [{id: code-name, category: project, pattern: bluefinch}]
+    error: 'config: "hide_names" on line 4 isn''t a real option. The "redaction" section only has "level" and "custom_patterns"'
   - name: misspelled-setting-in-a-merged-section
     document: |
       version: 1
@@ -100,27 +107,29 @@ cases:
       redaction:
         <<: *shared
         level: standard
-    error: "config: redaction: line 3 has a setting Peasant doesn't know"
+    error: 'config: "custom_pattern" on line 3 isn''t a real option. Did you mean "custom_patterns"?'
   - name: section-that-contains-itself
     document: |
       version: 1
       redaction: &bluefinch
         <<: *bluefinch
-    error: "config: the file is not valid YAML"
+    error: "config: Peasant can't read the file. There's a typo in it"
   - name: patterns-in-a-second-document
     document: |
       version: 1
+      # notes
+
       ---
       redaction:
         custom_patterns: [{id: code-name, category: project, pattern: bluefinch}]
-    error: "config: the file has more than one YAML document, and only the first would be used"
+    error: "config: everything after the --- on line 4 would be ignored. Remove that line"
   - name: patterns-after-an-empty-document
     document: |
       ---
       ---
       redaction:
         custom_patterns: [{id: code-name, category: project, pattern: bluefinch}]
-    error: "config: the file has more than one YAML document, and only the first would be used"
+    error: "config: everything after the --- on line 2 would be ignored. Remove that line"
   - name: pattern-without-a-pattern
     document: |
       version: 1
@@ -128,21 +137,63 @@ cases:
         custom_patterns:
           - {id: ticket, category: project, pattern: ticket}
           - {id: bluefinch, category: project}
-    error: "config: redaction.custom_patterns: pattern 2 has no pattern"
+    error: "config: your 2nd custom pattern doesn't say what to hide. Add a pattern to it"
+  - name: 1st-pattern-without-a-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: bluefinch, category: pii}]
+    error: "config: your 1st custom pattern doesn't say what to hide. Add a pattern to it"
+  - name: 3rd-pattern-without-a-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: p1, category: pii, pattern: x}, {id: p2, category: pii, pattern: x}, {id: bluefinch, category: pii}]
+    error: "config: your 3rd custom pattern doesn't say what to hide. Add a pattern to it"
+  - name: 4th-pattern-without-a-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: p1, category: pii, pattern: x}, {id: p2, category: pii, pattern: x}, {id: p3, category: pii, pattern: x}, {id: bluefinch, category: pii}]
+    error: "config: your 4th custom pattern doesn't say what to hide. Add a pattern to it"
+  - name: 11th-pattern-without-a-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: p1, category: pii, pattern: x}, {id: p2, category: pii, pattern: x}, {id: p3, category: pii, pattern: x}, {id: p4, category: pii, pattern: x}, {id: p5, category: pii, pattern: x}, {id: p6, category: pii, pattern: x}, {id: p7, category: pii, pattern: x}, {id: p8, category: pii, pattern: x}, {id: p9, category: pii, pattern: x}, {id: p10, category: pii, pattern: x}, {id: bluefinch, category: pii}]
+    error: "config: your 11th custom pattern doesn't say what to hide. Add a pattern to it"
+  - name: 12th-pattern-without-a-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: p1, category: pii, pattern: x}, {id: p2, category: pii, pattern: x}, {id: p3, category: pii, pattern: x}, {id: p4, category: pii, pattern: x}, {id: p5, category: pii, pattern: x}, {id: p6, category: pii, pattern: x}, {id: p7, category: pii, pattern: x}, {id: p8, category: pii, pattern: x}, {id: p9, category: pii, pattern: x}, {id: p10, category: pii, pattern: x}, {id: p11, category: pii, pattern: x}, {id: bluefinch, category: pii}]
+    error: "config: your 12th custom pattern doesn't say what to hide. Add a pattern to it"
+  - name: 13th-pattern-without-a-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: p1, category: pii, pattern: x}, {id: p2, category: pii, pattern: x}, {id: p3, category: pii, pattern: x}, {id: p4, category: pii, pattern: x}, {id: p5, category: pii, pattern: x}, {id: p6, category: pii, pattern: x}, {id: p7, category: pii, pattern: x}, {id: p8, category: pii, pattern: x}, {id: p9, category: pii, pattern: x}, {id: p10, category: pii, pattern: x}, {id: p11, category: pii, pattern: x}, {id: p12, category: pii, pattern: x}, {id: bluefinch, category: pii}]
+    error: "config: your 13th custom pattern doesn't say what to hide. Add a pattern to it"
+  - name: 21st-pattern-without-a-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: p1, category: pii, pattern: x}, {id: p2, category: pii, pattern: x}, {id: p3, category: pii, pattern: x}, {id: p4, category: pii, pattern: x}, {id: p5, category: pii, pattern: x}, {id: p6, category: pii, pattern: x}, {id: p7, category: pii, pattern: x}, {id: p8, category: pii, pattern: x}, {id: p9, category: pii, pattern: x}, {id: p10, category: pii, pattern: x}, {id: p11, category: pii, pattern: x}, {id: p12, category: pii, pattern: x}, {id: p13, category: pii, pattern: x}, {id: p14, category: pii, pattern: x}, {id: p15, category: pii, pattern: x}, {id: p16, category: pii, pattern: x}, {id: p17, category: pii, pattern: x}, {id: p18, category: pii, pattern: x}, {id: p19, category: pii, pattern: x}, {id: p20, category: pii, pattern: x}, {id: bluefinch, category: pii}]
+    error: "config: your 21st custom pattern doesn't say what to hide. Add a pattern to it"
   - name: unknown-anchor
     document: |
       version: 1
       redaction:
         custom_patterns:
           - {id: code-name, category: project, pattern: *bluefinch}
-    error: "config: the file is not valid YAML"
+    error: "config: Peasant can't read the file. There's a typo in it"
   - name: unclosed-quote
     document: |
       version: 1
       redaction:
         custom_patterns:
           - {id: code-name, category: project, pattern: "bluefinch}
-    error: "config: the file is not valid YAML, near line 4"
+    error: "config: Peasant can't read the file. There's a typo near line 4"
   - name: setting-written-twice
     document: |
       version: 1

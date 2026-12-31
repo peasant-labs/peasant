@@ -539,7 +539,7 @@ func checkHookSettings(cmd *cobra.Command) error {
 	path := resolveConfigPath(cmd)
 	cfg, cfgErr := loadConfig(path)
 	if cfgErr != nil {
-		return settingsError(config.NothingChanged, path, cfgErr)
+		return settingsError(config.AutomaticUnchanged, path, cfgErr)
 	}
 	if config.RedactionLevelSupported(cfg.Redaction.Level) {
 		return nil

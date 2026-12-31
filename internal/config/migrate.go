@@ -114,7 +114,7 @@ func MigrateTOML(tomlPath, yamlPath string) error {
 func tomlError(err error) error {
 	var parseErr toml.ParseError
 	if errors.As(err, &parseErr) && parseErr.Position.Line > 0 {
-		return fmt.Errorf("config: the file is not valid TOML, near line %d", parseErr.Position.Line)
+		return unreadableFile(parseErr.Position.Line)
 	}
 	problem := "a setting has the wrong kind of value"
 	if rest, named := strings.CutPrefix(err.Error(), "toml: line "); named {

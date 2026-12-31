@@ -57,7 +57,7 @@ func (h *syncHandler) publishConfig() (*config.Config, error) {
 
 // unsupportedLevel is the mistake of a saved level this version cannot apply.
 func unsupportedLevel(level redact.RedactionLevel) error {
-	return fmt.Errorf("redaction.level is %s, which this version can't apply; use %s", level, config.RecommendedRedactionLevel)
+	return fmt.Errorf("redaction level %s isn't available. Use %s", level, config.RecommendedRedactionLevel)
 }
 
 // settingsMistake is the shared error about the settings file, on one line.

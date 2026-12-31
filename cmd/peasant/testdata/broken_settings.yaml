@@ -11,8 +11,8 @@
 #   because it rewrites the session the others read.
 # cases: document is config.yaml. folder puts a folder in its place, which is a
 #   file that cannot be read on every system. absent leaves it out. want is what
-#   the error must say, and none means the command runs. {config} is the path of
-#   config.yaml.
+#   the error must say, and none means the command runs. wantNot is what it must
+#   not say. {config} is the path of config.yaml.
 ownWords: bluefinch
 requiredCommands:
   - redact
@@ -39,8 +39,8 @@ commands:
   - { name: push-from-the-git-hook, asHook: true, wantExit: 3, says: Nothing was published. }
   - { name: push, args: [push, --non-interactive], wantExit: 3, says: Nothing was published. }
   - { name: harvest, args: [harvest, --dry-run], wantExit: 1, says: Nothing was harvested. }
-  - { name: auto, args: [village, auto, --dir, "{repo}"], wantExit: 1, says: Nothing was changed. }
-  - { name: hooks-install, args: [village, hooks, install, --event, post-commit, --dir, "{repo}"], wantExit: 1, says: Nothing was changed. }
+  - { name: auto, args: [village, auto, --dir, "{repo}"], wantExit: 1, says: Automatic publishing wasn't changed. }
+  - { name: hooks-install, args: [village, hooks, install, --event, post-commit, --dir, "{repo}"], wantExit: 1, says: Automatic publishing wasn't changed. }
   - { name: hooks-status, args: [village, hooks, status, --dir, "{repo}"], alwaysRuns: true }
   - { name: hooks-uninstall, args: [village, hooks, uninstall, --event, post-commit, --dir, "{repo}"], alwaysRuns: true }
   - { name: redact, args: [redact, --session, "{session}"], wantExit: 1, says: Nothing was redacted. }
@@ -65,7 +65,7 @@ cases:
           - {id: bluefinch, category: project, pattern: "(bluefinch", replacement: <CODE_NAME>}
     want:
       - "There's a mistake in your settings file:\nredaction.custom_patterns: pattern 2 is not a valid regular expression: missing closing )"
-      - "\n\nFix it in {config}, then try again."
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
   - name: unknown-category
     document: |
       version: 1
@@ -74,7 +74,7 @@ cases:
           - {id: code-name, category: bluefinch, pattern: "bluefinch", replacement: <CODE_NAME>}
     want:
       - "There's a mistake in your settings file:\nredaction.custom_patterns: pattern 1 has an unknown category (use secrets, pii, paths or project)"
-      - "\n\nFix it in {config}, then try again."
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
   - name: duplicate-id
     document: |
       version: 1
@@ -84,7 +84,7 @@ cases:
           - {id: bluefinch, category: project, pattern: "blue-finch", replacement: <CODE_NAME>}
     want:
       - "There's a mistake in your settings file:\nredaction.custom_patterns: patterns 1 and 2 have the same id"
-      - "\n\nFix it in {config}, then try again."
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
   - name: not-yaml
     document: |
       version: 1
@@ -92,8 +92,8 @@ cases:
         custom_patterns:
           - {id: code-name, category: project, pattern: *bluefinch, replacement: <CODE_NAME>}
     want:
-      - "There's a mistake in your settings file:\nthe file is not valid YAML"
-      - "\n\nFix it in {config}, then try again."
+      - "There's a mistake in your settings file:\nPeasant can't read the file. There's a typo in it."
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
   - name: wrong-kind-of-value
     document: |
       version: 1
@@ -101,7 +101,7 @@ cases:
         custom_patterns: bluefinch
     want:
       - "There's a mistake in your settings file:\na setting has the wrong kind of value on line 3"
-      - "\n\nFix it in {config}, then try again."
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
   - name: misspelled-setting
     document: |
       version: 1
@@ -109,8 +109,8 @@ cases:
         custom_pattern:
           - {id: code-name, category: project, pattern: bluefinch}
     want:
-      - "There's a mistake in your settings file:\nredaction: line 3 has a setting Peasant doesn't know"
-      - "\n\nFix it in {config}, then try again."
+      - "There's a mistake in your settings file:\n\"custom_pattern\" on line 3 isn't a real option. Did you mean \"custom_patterns\"?"
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
   - name: second-document
     document: |
       version: 1
@@ -119,8 +119,8 @@ cases:
         custom_patterns:
           - {id: code-name, category: project, pattern: bluefinch}
     want:
-      - "There's a mistake in your settings file:\nthe file has more than one YAML document, and only the first would be used"
-      - "\n\nFix it in {config}, then try again."
+      - "There's a mistake in your settings file:\neverything after the --- on line 2 would be ignored. Remove that line."
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
   - name: pattern-without-a-pattern
     document: |
       version: 1
@@ -129,12 +129,13 @@ cases:
           - {id: ticket, category: project, pattern: "ticket-[0-9]+"}
           - {id: bluefinch, category: project}
     want:
-      - "There's a mistake in your settings file:\nredaction.custom_patterns: pattern 2 has no pattern"
-      - "\n\nFix it in {config}, then try again."
+      - "There's a mistake in your settings file:\nyour 2nd custom pattern doesn't say what to hide. Add a pattern to it."
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
   - name: unreadable-file
     folder: true
+    wantNot: This usually happens
     want:
       - "There's a mistake in your settings file:\n"
-      - "\n\nFix it in {config}, then try again."
+      - "\n\nFix it in {config}, or ask your agent to, then try again."
   - name: no-settings-file
     absent: true

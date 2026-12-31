@@ -34,10 +34,10 @@ func settingsError(outcome, path string, err error) error {
 
 // oldSettingsError stops a command that only reads when the settings are still in
 // a config.toml, which it would have to convert first. It is no mistake.
-type oldSettingsError struct{ path string }
+type oldSettingsError struct{}
 
 func (e *oldSettingsError) Error() string {
-	return fmt.Sprintf("Your settings are still in an old file, %s, and this command can't convert it. Run `peasant config` once, then try again.", discovery.DisplayFolder(e.path))
+	return "Your settings are in an older file that this command can't read. Run `peasant config` once to update it, then try again."
 }
 
 // noSettingsNotice tells a person that a run uses the defaults because there is

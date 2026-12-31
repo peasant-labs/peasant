@@ -256,7 +256,7 @@ func (h *autoPublishHandler) handleInstall(w http.ResponseWriter, r *http.Reques
 	// The hook reads the settings file itself, so a mistake there stops every
 	// upload it runs.
 	cfg := h.config.load()
-	if saved, err := readSettingsFile(config.NothingChanged, h.settingsPath, config.Parse); err != nil {
+	if saved, err := readSettingsFile(config.AutomaticNotSetUp, h.settingsPath, config.Parse); err != nil {
 		writeAPIError(w, http.StatusBadRequest, err.Error(), autoPublishInvalidCode)
 		return
 	} else if saved != nil {

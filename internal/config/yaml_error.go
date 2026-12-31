@@ -15,23 +15,32 @@ import (
 // is returned as it is.
 func yamlError(err error) error {
 	text := err.Error()
-	problem, near := "the file is not valid YAML", ", near line "
 	var typeErr *yaml.TypeError
-	switch {
-	case errors.As(err, &typeErr) && len(typeErr.Errors) > 0:
-		text = typeErr.Errors[0]
-		problem, near = "a setting has the wrong kind of value", " on line "
-	case !strings.HasPrefix(text, "yaml: "):
-		return fmt.Errorf("config: %w", err)
+	if !errors.As(err, &typeErr) || len(typeErr.Errors) == 0 {
+		if !strings.HasPrefix(text, "yaml: ") {
+			return fmt.Errorf("config: %w", err)
+		}
+		line, _ := yamlErrorLine(text)
+		return unreadableFile(line)
 	}
-	line, detail := yamlErrorLine(text)
-	if typeErr != nil && strings.HasPrefix(detail, "mapping key ") {
+	problem := "a setting has the wrong kind of value"
+	line, detail := yamlErrorLine(typeErr.Errors[0])
+	if strings.HasPrefix(detail, "mapping key ") {
 		problem = "a setting is written twice, the second time"
 	}
 	if line > 0 {
-		problem += near + strconv.Itoa(line)
+		problem += " on line " + strconv.Itoa(line)
 	}
 	return errors.New("config: " + problem)
+}
+
+// unreadableFile says that a settings file, YAML or TOML, does not parse. line is
+// 0 when the parser names none.
+func unreadableFile(line int) error {
+	if line == 0 {
+		return errors.New("config: Peasant can't read the file. There's a typo in it")
+	}
+	return fmt.Errorf("config: Peasant can't read the file. There's a typo near line %d", line)
 }
 
 // yamlErrorLine splits "line 3: ..." of a YAML error. The line is 0 when the

@@ -75,11 +75,18 @@ func TestSyncStopsOnBrokenSettings(t *testing.T) {
 				if pushed.Errors != 1 || len(pushed.Sessions) != 1 || len(pushed.Sessions[0].Steps) != 2 || pushed.Sessions[0].Steps[0].Outcome != schema.SyncPushStepFailed || pushed.Sessions[0].Steps[1].Outcome != schema.SyncPushStepNotAttempted {
 					t.Fatalf("publish = %s, want its content step failed and the collective not asked", publish.Body)
 				}
+				help := " This usually happens when you or your agent edited the file by hand. Fix it in " + handler.configPath + ", or ask your agent to, then try again."
+				if tc.Folder {
+					help = " Fix it in " + handler.configPath + ", or ask your agent to, then try again."
+				}
 				for door, said := range map[string]string{
 					"scan":    decodeRefusal(t, scan.Code, scan.Body.Bytes(), http.StatusInternalServerError, schema.SyncRedactionsErrorScanFailed.String()).Error,
 					"publish": pushed.Sessions[0].Error,
 				} {
-					for _, want := range []string{tc.Refused, "Nothing was published. There's a mistake in your settings file: ", ". Fix it in " + handler.configPath + ", then try again."} {
+					if tc.Folder && strings.Contains(said, "This usually happens") {
+						t.Errorf("the %s blames an edit for a file that cannot be read: %s", door, said)
+					}
+					for _, want := range []string{tc.Refused, "Nothing was published. There's a mistake in your settings file: ", help} {
 						if !strings.Contains(said, want) {
 							t.Errorf("the %s does not say %q: %s", door, want, said)
 						}
