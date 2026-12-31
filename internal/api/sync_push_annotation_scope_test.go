@@ -56,7 +56,7 @@ func TestHandleSyncPush_PublishesOnlyTheAnnotationsOfThePublishedSessions(t *tes
 		ContentPreview: &otherPreview,
 	}})
 
-	annotator, err := db.GetAnnotatorIDByName(t.Context(), "outcome-classifier")
+	annotator, err := db.GetAnnotatorIDByName(t.Context(), "human-web")
 	if err != nil {
 		t.Fatal(err)
 	}

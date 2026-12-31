@@ -639,7 +639,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		if !flags.dryRun {
 			pipelineOpts = append(pipelineOpts,
 				ingest.WithAnalyzer(metrics.NewEngineWithModels(db, db)),
-				ingest.WithClassifier(metrics.NewClassifierAnnotator(db, db)),
+				ingest.WithClassifier(metrics.AutomaticAnnotations(db, db)),
 				ingest.WithLogger(db),
 				ingest.WithIndexLogger(db),
 			)

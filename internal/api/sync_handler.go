@@ -1871,7 +1871,7 @@ func (h *syncHandler) newIngestPipeline(progState *ingest.ProgressState, scope *
 		ingest.WithRunLockNoWait(),
 		ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})),
 		ingest.WithAnalyzer(metrics.NewEngineWithModels(db, db)),
-		ingest.WithClassifier(metrics.NewClassifierAnnotator(db, db)),
+		ingest.WithClassifier(metrics.AutomaticAnnotations(db, db)),
 		ingest.WithLogger(db),
 		ingest.WithIndexLogger(db),
 		// Commit detection is part of ingest, not an opt-in harvest flag: the
