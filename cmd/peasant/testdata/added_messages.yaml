@@ -19,6 +19,9 @@ requiredNames:
   - the-published-reading-had-fewer-entries
   - the-published-reading-had-more-entries
   - confirmed-in-the-terminal
+  - typed-to-a-subagent
+  - deleted-with-peasant
+  - deleted-on-the-site
 cases:
   - {name: two-messages, published: [question, first, reply, second, answer], messages: 2, uploads: true}
   - {name: one-message, published: [question, first, reply], messages: 1, uploads: true}
@@ -37,6 +40,11 @@ cases:
   - {name: the-published-reading-had-fewer-entries, published: [question, first, reply], lose: entries-of-the-published-reading, uploads: true}
   - {name: the-published-reading-had-more-entries, published: [question, reply], now: [question, reply, later, answer], lose: none-but-more-entries-of-the-published-reading, uploads: true}
   - {name: confirmed-in-the-terminal, published: [question, first, reply], messages: 1, confirms: true}
+  # Another agent can write what is queued for a subagent.
+  - {name: typed-to-a-subagent, published: [question, first, reply], subagent: true, uploads: true}
+  # A publish after a deletion makes a new transcript.
+  - {name: deleted-with-peasant, published: [question, first, reply], deleted: with-peasant, uploads: true}
+  - {name: deleted-on-the-site, published: [question, first, reply], deleted: on-the-site, uploads: true}
 # The flags that make a push ask before it publishes.
 questions:
   - [--visibility=public]
@@ -49,6 +57,7 @@ wording:
     1: ["1 message was added to the online version.", "you typed it while Claude was still working."]
     2: ["2 messages were added to the online version.", "you typed them while Claude was still working."]
 session: 11111111-1111-4111-8111-111111111111
+subagent: agent-abc123
 unread: '{"kind":"synthetic-unknown"}'
 read: '{"kind":"human"}'
 lines:

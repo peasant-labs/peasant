@@ -35,6 +35,14 @@ const (
 	gainPublishedEntries lostEvidence = "none-but-more-entries-of-the-published-reading"
 )
 
+// deletedWhere is how a case deletes the published transcript.
+type deletedWhere string
+
+const (
+	deletedHere   deletedWhere = "with-peasant"
+	deletedOnline deletedWhere = "on-the-site"
+)
+
 type addedMessagesFixture struct {
 	RequiredNames []string `yaml:"requiredNames"`
 	Cases         []struct {
@@ -44,6 +52,8 @@ type addedMessagesFixture struct {
 		Messages  int          `yaml:"messages"`
 		Uploads   bool         `yaml:"uploads"`
 		Lose      lostEvidence `yaml:"lose"`
+		Subagent  bool         `yaml:"subagent"`
+		Deleted   deletedWhere `yaml:"deleted"`
 		Confirms  bool         `yaml:"confirms"`
 	} `yaml:"cases"`
 	Wording struct {
@@ -52,6 +62,7 @@ type addedMessagesFixture struct {
 	} `yaml:"wording"`
 	Questions [][]string        `yaml:"questions"`
 	Session   string            `yaml:"session"`
+	Subagent  string            `yaml:"subagent"`
 	Unread    string            `yaml:"unread"`
 	Read      string            `yaml:"read"`
 	Lines     map[string]string `yaml:"lines"`
@@ -70,11 +81,16 @@ func TestAnUpdateSaysWhichMessagesWereMissing(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 			run := newAddedMessagesRun(t, fixture)
+			first := "pushed 1 session(s)"
+			if c.Subagent {
+				run.write([]string{"question", "reply"}, "", time.Now().Add(-2*time.Hour))
+				run.session, first = fixture.Subagent, "pushed 2 session(s)"
+			}
 			run.write(c.Published, fixture.Unread, time.Now().Add(-2*time.Hour))
 			run.harvest()
 			// The log of a build that didn't read typed prompts yet.
 			run.sql("UPDATE index_log SET index_version = index_version - 1")
-			if out := run.push(); !strings.Contains(out, "pushed 1 session(s)") || run.adds(out) {
+			if out := run.push(); !strings.Contains(out, first) || run.adds(out) {
 				t.Fatalf("the first publish says:\n%s", out)
 			}
 			run.publishedNow()
@@ -113,18 +129,31 @@ func TestAnUpdateSaysWhichMessagesWereMissing(t *testing.T) {
 				t.Fatalf("unknown lose %q", c.Lose)
 			}
 
+			switch c.Deleted {
+			case "":
+			case deletedHere:
+				run.delete()
+			case deletedOnline:
+				run.village.DeleteTranscript(schema.TranscriptID(run.session))
+				// Only the answer to the publish tells of this deletion.
+				run.requireWording("the publish after a deletion", run.push("--session", run.session), nil)
+				return
+			default:
+				t.Fatalf("unknown deleted %q", c.Deleted)
+			}
+
 			status := schema.SyncStatusSynced
-			if c.Messages > 0 {
+			if c.Messages > 0 || c.Subagent {
 				status = schema.SyncStatusUpdated
 			}
 			run.requireStatus(status)
-			run.requireWording("the dry run", run.push("--dry-run"), fixture.Wording.Ask[c.Messages])
+			run.requireWording("the dry run", run.push("--dry-run", "--session", run.session), fixture.Wording.Ask[c.Messages])
 			var document struct {
 				Sessions []struct {
 					AddedMessages int `json:"added_messages"`
 				} `json:"sessions"`
 			}
-			if out := run.push("--dry-run", "--json"); json.Unmarshal([]byte(out), &document) != nil || len(document.Sessions) != 1 || document.Sessions[0].AddedMessages != c.Messages {
+			if out := run.push("--dry-run", "--json", "--session", run.session); json.Unmarshal([]byte(out), &document) != nil || len(document.Sessions) != 1 || document.Sessions[0].AddedMessages != c.Messages {
 				t.Errorf("the dry run as JSON says %d messages are added, want %d:\n%s", len(document.Sessions), c.Messages, out)
 			}
 			for _, question := range fixture.Questions {
@@ -142,7 +171,7 @@ func TestAnUpdateSaysWhichMessagesWereMissing(t *testing.T) {
 				}
 				return
 			}
-			out := run.push()
+			out := run.push("--session", run.session)
 			if strings.Contains(out, "pushed 1 session(s)") != c.Uploads {
 				t.Errorf("the update uploads: want %v, and it says:\n%s", c.Uploads, out)
 			}
@@ -166,13 +195,15 @@ type addedMessagesRun struct {
 	cfg     string
 	source  string
 	output  string
+	session string
+	village *testutil.CollectiveVillage
 }
 
 func newAddedMessagesRun(t *testing.T, fixture addedMessagesFixture) *addedMessagesRun {
 	t.Helper()
 	dir, source := t.TempDir(), t.TempDir()
-	run := &addedMessagesRun{t: t, fixture: fixture, dir: dir, source: source, output: filepath.Join(dir, "output")}
-	writeTestCredentialsFor(t, dir, testutil.NewCollectiveVillage(t, selectedPushCollectives...).URL())
+	run := &addedMessagesRun{t: t, fixture: fixture, dir: dir, source: source, output: filepath.Join(dir, "output"), session: fixture.Session, village: testutil.NewCollectiveVillage(t, selectedPushCollectives...)}
+	writeTestCredentialsFor(t, dir, run.village.URL())
 	run.cfg = writeCfg(t, dir, "added.yaml", "version: 1\nsources:\n  claude-code:\n    enabled: true\n    paths: ["+source+"]\n  opencode: {enabled: false}\n  cursor: {enabled: false}\n  codex: {enabled: false}\n  strike: {enabled: false}\n  antigravity-cli: {enabled: false}\n  pi: {enabled: false}\noutput:\n  basePath: "+run.output+"\npush:\n  method: all\n  visibility: private\n")
 	return run
 }
@@ -188,11 +219,15 @@ func (r *addedMessagesRun) write(names []string, origin string, at time.Time) {
 		}
 		text.WriteString(line + "\n")
 	}
-	path := filepath.Join(r.source, "-workspace", r.fixture.Session+".jsonl")
+	path, envelope := filepath.Join(r.source, "-workspace", r.fixture.Session+".jsonl"), r.fixture.Envelope
+	if r.session == r.fixture.Subagent {
+		path = filepath.Join(r.source, "-workspace", r.fixture.Session, "subagents", r.session+".jsonl")
+		envelope += `,"agentId":"` + strings.TrimPrefix(r.session, "agent-") + `","isSidechain":true`
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		r.t.Fatal(err)
 	}
-	filled := strings.NewReplacer("@origin@", origin, "@envelope@", r.fixture.Envelope, "@later@", time.Now().UTC().Format(time.RFC3339Nano)).Replace(text.String())
+	filled := strings.NewReplacer("@origin@", origin, "@envelope@", envelope, "@later@", time.Now().UTC().Format(time.RFC3339Nano)).Replace(text.String())
 	if err := os.WriteFile(path, []byte(filled), 0o600); err != nil {
 		r.t.Fatal(err)
 	}
@@ -221,7 +256,7 @@ func (r *addedMessagesRun) push(args ...string) string {
 // ask publishes the session in a terminal and answers the question.
 func (r *addedMessagesRun) ask(answer string, args ...string) runOutcome {
 	r.t.Helper()
-	context, out := (&selectedWorld{dir: r.dir, cfgPath: r.cfg}).push(r.t, append([]string{"--session", r.fixture.Session}, args...), answer, true)
+	context, out := (&selectedWorld{dir: r.dir, cfgPath: r.cfg}).push(r.t, append([]string{"--session", r.session}, args...), answer, true)
 	if out.err != nil {
 		r.t.Fatalf("push %v: %v\n%s", args, out.err, context)
 	}
@@ -238,6 +273,17 @@ func (r *addedMessagesRun) requireQuestion(said runOutcome, want []string) {
 	}
 	if strings.Contains(said.stdout, "typed") {
 		r.t.Errorf("the result repeats what the question said:\n%s", said.stdout)
+	}
+}
+
+// delete deletes the transcript with the command, the way a person confirms it.
+func (r *addedMessagesRun) delete() {
+	r.t.Helper()
+	shown := runVillageCommand(r.t, r.dir, false, strings.NewReader(""), []string{"delete", r.session, "--json"})
+	_, code, _ := strings.Cut(shown.stdout, "--"+deleteConfirmFlag+" ")
+	code, _, _ = strings.Cut(code, `"`)
+	if out := runVillageCommand(r.t, r.dir, false, strings.NewReader(""), []string{"delete", r.session, "--" + deleteConfirmFlag, code}); out.err != nil {
+		r.t.Fatalf("delete: %v\n%s%s%s", out.err, shown.stdout, out.stdout, out.stderr)
 	}
 }
 
@@ -309,6 +355,9 @@ func (r *addedMessagesRun) requireStatus(want schema.SyncStatus) {
 		}
 	}()
 	for _, view := range []string{"", "?view=grouped"} {
+		if view == "" && r.session == r.fixture.Subagent {
+			continue // This list counts a subagent on the row of its parent.
+		}
 		response, err := http.Get("http://" + server.Addr().String() + defaults.RouteSyncSessions.String() + view)
 		if err != nil {
 			r.t.Fatal(err)

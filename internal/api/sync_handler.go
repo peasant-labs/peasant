@@ -161,7 +161,7 @@ func (h *syncHandler) lackingMessages(ctx context.Context, reader any, sessionID
 	if err != nil {
 		return nil
 	}
-	return h.added.Count(ctx, stored, account, output.String(), sessionIDs)
+	return h.added.CountWithSubagents(ctx, stored, account, output.String(), sessionIDs)
 }
 
 func syncUserPatterns(cfg *config.Config) ([]redact.UserPattern, error) {

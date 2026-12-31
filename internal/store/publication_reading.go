@@ -21,6 +21,8 @@ type RereadPublication struct {
 	ReadMs         int64
 	IndexerVersion int
 	IndexFormat    int
+	// Subagent is that another session started this one.
+	Subagent bool
 }
 
 // TranscriptReading is one time a transcript was read into the store.
@@ -36,7 +38,7 @@ type TranscriptReading struct {
 
 // RereadPublications returns the named sessions of a harness that this account
 // published and that were read again since. A publication without a local time
-// is left out.
+// is left out, and so is one that was deleted from this computer.
 func (s *Store) RereadPublications(ctx context.Context, origin, owner string, harness ingest.Harness, sessionIDs []string) (map[string]RereadPublication, error) {
 	out := make(map[string]RereadPublication)
 	if len(sessionIDs) == 0 {
@@ -49,11 +51,11 @@ func (s *Store) RereadPublications(ctx context.Context, origin, owner string, ha
 	defer s.pool.Put(conn)
 	for start := 0; start < len(sessionIDs); start += indexFormatReadBatchSize {
 		batch := sessionIDs[start:min(start+indexFormatReadBatchSize, len(sessionIDs))]
-		query := `SELECT s.session_id, MAX(r.confirmed_at), s.indexed_at, s.index_version, COALESCE(s.index_format_version, 0)
+		query := `SELECT s.session_id, MAX(r.confirmed_at), s.indexed_at, s.index_version, COALESCE(s.index_format_version, 0), s.parent_state <> 'root'
 FROM sessions s
 JOIN session_publications p ON p.session_id = s.session_id
 JOIN local_contribution_receipts r ON r.transcript_id = p.remote_transcript_id AND r.user_id = p.owner_user_id AND r.operation = 'publish'
-WHERE p.village_origin = ? AND p.owner_user_id = ? AND s.model_harness = ? AND s.indexed_at IS NOT NULL
+WHERE p.village_origin = ? AND p.owner_user_id = ? AND p.transcript_url <> '' AND s.model_harness = ? AND s.indexed_at IS NOT NULL
 AND s.session_id IN (` + sqlPlaceholders(len(batch)) + `)
 GROUP BY s.session_id`
 		err := sqlitex.ExecuteTransient(conn, query, &sqlitex.ExecOptions{Args: append([]any{origin, owner, harness.String()}, sessionIDArgs(batch)...), ResultFunc: func(stmt *sqlite.Stmt) error {
@@ -61,7 +63,7 @@ GROUP BY s.session_id`
 			if err != nil {
 				return err
 			}
-			reread := RereadPublication{PublishedMs: published.UnixMilli(), ReadMs: stmt.ColumnInt64(2), IndexerVersion: stmt.ColumnInt(3), IndexFormat: stmt.ColumnInt(4)}
+			reread := RereadPublication{PublishedMs: published.UnixMilli(), ReadMs: stmt.ColumnInt64(2), IndexerVersion: stmt.ColumnInt(3), IndexFormat: stmt.ColumnInt(4), Subagent: stmt.ColumnBool(5)}
 			if reread.ReadMs > reread.PublishedMs {
 				out[stmt.ColumnText(0)] = reread
 			}

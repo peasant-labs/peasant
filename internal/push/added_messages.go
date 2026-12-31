@@ -59,9 +59,20 @@ type addedMessagesKey struct {
 	publication store.RereadPublication
 }
 
-// Count returns how many messages an update adds, for each named session where
-// it adds any.
+// Count returns how many messages of the person an update adds, for each named
+// session where it adds any. The messages typed to a subagent can be another
+// agent's, so a session with a parent has none.
 func (a *AddedMessages) Count(ctx context.Context, reader AddedMessagesReader, account *auth.Credentials, outputDir string, sessionIDs []string) map[string]int {
+	return a.count(ctx, reader, account, outputDir, sessionIDs, false)
+}
+
+// CountWithSubagents is Count for a reader that doesn't say who typed the
+// messages.
+func (a *AddedMessages) CountWithSubagents(ctx context.Context, reader AddedMessagesReader, account *auth.Credentials, outputDir string, sessionIDs []string) map[string]int {
+	return a.count(ctx, reader, account, outputDir, sessionIDs, true)
+}
+
+func (a *AddedMessages) count(ctx context.Context, reader AddedMessagesReader, account *auth.Credentials, outputDir string, sessionIDs []string, subagents bool) map[string]int {
 	counts := make(map[string]int)
 	if account == nil {
 		return counts
@@ -72,7 +83,7 @@ func (a *AddedMessages) Count(ctx context.Context, reader AddedMessagesReader, a
 		return counts
 	}
 	for id, publication := range publications {
-		if !ingest.ClaudeReadsTypedPrompts(publication.IndexerVersion, publication.IndexFormat) {
+		if publication.Subagent && !subagents || !ingest.ClaudeReadsTypedPrompts(publication.IndexerVersion, publication.IndexFormat) {
 			continue
 		}
 		key := addedMessagesKey{session: id, publication: publication}
