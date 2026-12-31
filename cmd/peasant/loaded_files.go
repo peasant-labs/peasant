@@ -54,11 +54,8 @@ func savedFileChoices(ctx context.Context, db *store.Store, sessionID string) (p
 	if err != nil {
 		return push.FileChoices{}, nil
 	}
-	choices, err := db.RedactionChoices(ctx, id, "")
-	if err != nil {
-		return push.FileChoices{}, err
-	}
-	return push.FileChoicesAmong(choices)
+	choices, err := db.RedactionChoices(ctx, id)
+	return push.SavedFileChoices(choices.Set(db.RedactionKey())), err
 }
 
 // askAboutLoadedFiles asks once about the files nobody has decided about in the

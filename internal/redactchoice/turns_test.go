@@ -43,7 +43,7 @@ func entriesOf(list []turnEntry) []schema.SessionEntry {
 	return entries
 }
 
-func TestRedactTurns(t *testing.T) {
+func TestRedactMessages(t *testing.T) {
 	t.Parallel()
 	var fixture struct {
 		Cases []turnCase `yaml:"cases"`
@@ -65,14 +65,21 @@ func TestRedactTurns(t *testing.T) {
 	for _, tc := range fixture.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			got, taken, err := redactchoice.RedactTurns(entriesOf(tc.Entries), tc.Chosen)
+			set := redactchoice.Set{Key: testKey}
+			entries := entriesOf(tc.Entries)
+			for _, chosen := range tc.Chosen {
+				for _, text := range redactchoice.TextsOf(entries[chosen]) {
+					set.Redact = append(set.Redact, testKey.Text(text, true))
+				}
+			}
+			got, err := set.RedactMessages(entries)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if want := entriesOf(tc.Want); !reflect.DeepEqual(got, want) {
 				t.Errorf("the entries are %+v, want %+v", got, want)
 			}
-			earlier, err := taken.RedactCopies(entriesOf(tc.Earlier))
+			earlier, err := set.RedactMessages(entriesOf(tc.Earlier))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -80,7 +87,7 @@ func TestRedactTurns(t *testing.T) {
 				t.Errorf("the earlier part is %+v, want %+v", earlier, want)
 			}
 			for title, want := range tc.Titles {
-				if got := taken.Holds(title); got != want {
+				if got := redactchoice.MadeFrom(title, *tc.Entries[0].Text); got != want {
 					t.Errorf("the title %q was made from a redacted message: %t, want %t", title, got, want)
 				}
 			}

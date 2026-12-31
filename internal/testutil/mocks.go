@@ -1470,6 +1470,9 @@ type StubPublisher struct {
 	// ReceiptVisibility, when set, is the visibility the receipt reports the
 	// transcript at; unset reports private, where new content lands.
 	ReceiptVisibility schema.Visibility
+	// ReceiptTranscriptID, when set, names the transcript in the receipt, for a
+	// test that publishes several sessions from one store.
+	ReceiptTranscriptID schema.TranscriptID
 	// OwnerUpdates records every owner update request, in order.
 	OwnerUpdates []schema.OwnerTranscriptUpdateRequest
 
@@ -1547,6 +1550,10 @@ func (s *StubPublisher) PublishAuthoritative(ctx context.Context, request schema
 	}
 	if s.ReceiptFingerprint != "" {
 		response.RequestOperationFingerprint = s.ReceiptFingerprint
+	}
+	if s.ReceiptTranscriptID != "" {
+		response.TranscriptID = s.ReceiptTranscriptID
+		response.TranscriptURL = "https://village.example/transcripts/" + s.ReceiptTranscriptID.String()
 	}
 	if s.ReceiptVisibility != "" {
 		response.Visibility = s.ReceiptVisibility

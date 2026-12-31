@@ -43,10 +43,13 @@ func ParseImageID(text string) (ImageID, error) {
 // Set is what a person's choices come to for one session. The zero Set changes
 // nothing.
 type Set struct {
-	// Redact holds texts that are redacted wherever they are in the session.
-	Redact []string
-	// LeaveIn holds what a rule matches and what is published as it is. Redact
-	// wins over it, and so do the patterns the person wrote in the settings.
+	// Key made the names in the set.
+	Key Key
+	// Redact holds texts that are redacted wherever they are. It wins over
+	// everything else.
+	Redact []Text
+	// LeaveIn holds what a rule matches and what is published as it is. The
+	// patterns the person wrote in the settings win over it.
 	LeaveIn []LeftIn
 	// Images holds the images to redact, and AllImages redacts every image, one
 	// that comes later included.
@@ -54,9 +57,6 @@ type Set struct {
 	AllImages bool
 	// KeepImages holds the images AllImages does not cover.
 	KeepImages []ImageID
-	// Turns holds the positions of the entries that are redacted whole, and
-	// KeepTurns those an agent suggested to redact and the person leaves in.
-	Turns, KeepTurns []int
 	// Include and LeaveOut name the kinds of files a harness put into the
 	// session, such as its instruction files, that the person decided about.
 	Include, LeaveOut []string
@@ -65,16 +65,27 @@ type Set struct {
 // LeftIn is a text the person left in, and the rule that found it. Another rule
 // that finds the same text later is another question.
 type LeftIn struct {
-	Text string
+	Text
 	// Rule is "" for a text that is left in for every rule of Peasant's own.
 	Rule string
 }
 
-// Leaves reports whether the person left in what rule finds as text.
-func (s Set) Leaves(text, rule string) bool {
-	forms := WrittenForms(text)
+// NoRule stands for the rule of a text that a person left in and that no rule
+// found, such as a suggestion they turned down. It lets nothing through that a
+// rule redacts.
+const NoRule = "none"
+
+// Redacts reports whether the person redacted this very text.
+func (s Set) Redacts(text string, whole bool) bool {
+	name := s.Key.Name(text)
+	return slices.ContainsFunc(s.Redact, func(redacted Text) bool { return redacted.Whole == whole && redacted.Name == name })
+}
+
+// Leaves reports whether the person left in this very text, which rule found.
+func (s Set) Leaves(text, rule string, whole bool) bool {
+	name := s.Key.Name(text)
 	return slices.ContainsFunc(s.LeaveIn, func(left LeftIn) bool {
-		return (left.Rule == rule || left.Rule == "") && slices.Contains(forms, left.Text)
+		return left.Whole == whole && left.Name == name && (left.Rule == rule || left.Rule == "")
 	})
 }
 
@@ -91,7 +102,7 @@ var shippedRules = sync.OnceValue(func() map[string]bool {
 
 // Empty reports whether the set changes nothing.
 func (s Set) Empty() bool {
-	return len(s.Redact)+len(s.LeaveIn)+len(s.Images)+len(s.KeepImages)+len(s.Turns)+len(s.KeepTurns)+len(s.Include)+len(s.LeaveOut) == 0 && !s.AllImages
+	return len(s.Redact)+len(s.LeaveIn)+len(s.Images)+len(s.KeepImages)+len(s.Include)+len(s.LeaveOut) == 0 && !s.AllImages
 }
 
 // Digest names the set: none, or 64 lowercase hex characters. It does not
@@ -106,10 +117,14 @@ func (s Set) Digest(none string) string {
 		values = append(values, name, fmt.Sprint(len(items)))
 		values = append(values, items...)
 	}
-	add("redact", s.Redact)
+	redacted := make([]string, len(s.Redact))
+	for i, one := range s.Redact {
+		redacted[i] = fmt.Sprint(one.Whole, one.Name)
+	}
+	add("redact", redacted)
 	left := make([]string, len(s.LeaveIn))
 	for i, one := range s.LeaveIn {
-		left[i] = fmt.Sprintf("%d:%s%s", len(one.Rule), one.Rule, one.Text)
+		left[i] = fmt.Sprint(one.Whole, one.Name, one.Rule)
 	}
 	add("leave-in", left)
 	names := func(images []ImageID) []string {
@@ -122,18 +137,9 @@ func (s Set) Digest(none string) string {
 	add("images", names(s.Images))
 	add("keep-images", names(s.KeepImages))
 	add("all-images", []string{fmt.Sprint(s.AllImages)})
-	positions := func(turns []int) []string {
-		out := make([]string, len(turns))
-		for i, turn := range turns {
-			out[i] = fmt.Sprint(turn)
-		}
-		return out
-	}
-	add("turns", positions(s.Turns))
-	add("keep-turns", positions(s.KeepTurns))
 	add("include", s.Include)
 	add("leave-out", s.LeaveOut)
-	return findings.DigestOf("peasant/redaction-choices/v1", values...).String()
+	return findings.DigestOf("peasant/redaction-choices/v2", values...).String()
 }
 
 // Rules is the redactor of a publish. It is ingest.TextRedactor.
@@ -171,10 +177,12 @@ type Redactor struct {
 	Rules
 	engine Engine
 	set    Set
-	forms  []string
-	keep   map[string][]LeftIn
-	images map[ImageID]bool
-	kept   map[ImageID]bool
+	// redacted and left look for the texts of the set. left holds only those
+	// that no rule of the engine finds, because the engine names the others.
+	redacted, left *finder
+	leaves         map[findings.Digest][]string
+	images         map[ImageID]bool
+	kept           map[ImageID]bool
 }
 
 // ErrNotApplied says that a published part still holds something the person
@@ -187,18 +195,19 @@ func NewRedactor(base Rules, set Set) (*Redactor, error) {
 	if !ok {
 		return nil, errors.New("apply the redaction choices of a session: the redactor gives no access to its rules; nothing was redacted")
 	}
-	r := &Redactor{Rules: base, engine: engine, set: set, keep: map[string][]LeftIn{}, images: map[ImageID]bool{}, kept: map[ImageID]bool{}}
-	for _, text := range set.Redact {
-		if strings.TrimSpace(text) == "" {
-			return nil, errors.New("apply the redaction choices of a session: a text to redact is blank; nothing was redacted")
+	r := &Redactor{Rules: base, engine: engine, set: set, leaves: map[findings.Digest][]string{}, images: map[ImageID]bool{}, kept: map[ImageID]bool{}}
+	r.redacted = newFinder(set.Key, set.Redact)
+	var left []Text
+	for _, one := range set.LeaveIn {
+		if one.Whole {
+			continue // what the rules take out of a message is another question
 		}
-		r.forms = append(r.forms, WrittenForms(text)...)
+		r.leaves[one.Name] = append(r.leaves[one.Name], one.Rule)
+		if one.Rule != NoRule && OwnPattern(one.Rule) {
+			left = append(left, one.Text)
+		}
 	}
-	slices.SortFunc(r.forms, func(a, b string) int { return len(b) - len(a) })
-	r.forms = slices.Compact(r.forms)
-	for _, left := range set.LeaveIn {
-		r.keep[left.Text] = append(r.keep[left.Text], left)
-	}
+	r.left = newFinder(set.Key, left)
 	for _, image := range set.Images {
 		r.images[image] = true
 	}
@@ -208,47 +217,41 @@ func NewRedactor(base Rules, set Set) (*Redactor, error) {
 	return r, nil
 }
 
-// WrittenForms returns text and how it is written inside a JSON string, and
-// inside a JSON document that is itself a string. A tool's input and output are
-// often such documents.
-func WrittenForms(text string) []string {
-	forms := []string{text}
-	for range 2 {
-		last := forms[len(forms)-1]
-		for _, escapeHTML := range []bool{false, true} {
-			forms = append(forms, jsonForm(last, escapeHTML))
-		}
-	}
-	slices.Sort(forms)
-	return slices.Compact(forms)
-}
-
-// Holds reports whether text holds part, as it is or as it is written inside a
-// JSON string.
-func Holds(text, part string) bool {
-	return part != "" && slices.ContainsFunc(WrittenForms(part), func(form string) bool { return strings.Contains(text, form) })
-}
-
-func jsonForm(text string, escapeHTML bool) string {
-	var out strings.Builder
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(escapeHTML)
-	if encoder.Encode(text) != nil {
-		return text
-	}
-	return strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(out.String(), `"`), "\n"), `"`)
-}
-
 // RedactJSON implements ingest.TextRedactor. A string the choices touch is
 // redacted by itself; the rules read every other one in its document.
 func (r *Redactor) RedactJSON(value any) any {
 	var own []func(any) any
 	stripped := r.takeOut(value, "", nil, &own)
-	redacted := r.Rules.RedactJSON(stripped)
+	redacted := r.withoutRedactedIn("", r.Rules.RedactJSON(stripped))
 	for _, put := range own {
 		redacted = put(redacted)
 	}
 	return redacted
+}
+
+// withoutRedactedIn takes out what the person redacted in the strings the rules
+// have left. They saw the text as the rules leave it, so what they redacted can
+// be there only now.
+func (r *Redactor) withoutRedactedIn(key string, value any) any {
+	if len(r.set.Redact) == 0 {
+		return value
+	}
+	switch v := value.(type) {
+	case string:
+		if structural(key, v) {
+			return v
+		}
+		return r.withoutRedacted(v)
+	case []any:
+		for i := range v {
+			v[i] = r.withoutRedactedIn("", v[i])
+		}
+	case map[string]any:
+		for name := range v {
+			v[name] = r.withoutRedactedIn(name, v[name])
+		}
+	}
+	return value
 }
 
 // RedactMetadata implements ingest.TextRedactor. The paths the rules redact in
@@ -256,25 +259,25 @@ func (r *Redactor) RedactJSON(value any) any {
 // transcript.
 func (r *Redactor) RedactMetadata(meta *schema.UnifiedMetadata) *schema.UnifiedMetadata {
 	redacted := r.Rules.RedactMetadata(meta)
-	if redacted == nil || len(r.forms) == 0 {
+	if redacted == nil || len(r.set.Redact) == 0 {
 		return redacted
 	}
 	for _, text := range []*string{
 		&redacted.CWD, &redacted.Source.FilePath, &redacted.Project.FilePath, &redacted.Project.Name,
 	} {
-		*text = r.replaceForms(*text)
+		*text = r.withoutRedacted(*text)
 	}
-	redacted.HostSlug = schema.HostSlug(r.replaceForms(string(redacted.HostSlug)))
+	redacted.HostSlug = schema.HostSlug(r.withoutRedacted(string(redacted.HostSlug)))
 	for _, text := range []**string{&redacted.Git.Remote, &redacted.Git.Branch, &redacted.Git.Worktree, &redacted.Git.Tracking} {
 		if *text != nil {
-			replaced := r.replaceForms(**text)
+			replaced := r.withoutRedacted(**text)
 			*text = &replaced
 		}
 	}
 	redacted.Diagnostics.Warnings = slices.Clone(redacted.Diagnostics.Warnings)
 	for i := range redacted.Diagnostics.Warnings {
 		warning := &redacted.Diagnostics.Warnings[i]
-		warning.Location, warning.Message = r.replaceForms(warning.Location), r.replaceForms(warning.Message)
+		warning.Location, warning.Message = r.withoutRedacted(warning.Location), r.withoutRedacted(warning.Message)
 	}
 	return redacted
 }
@@ -330,21 +333,27 @@ func (r *Redactor) touches(key, text string) bool {
 	if structural(key, text) {
 		return false
 	}
-	for _, form := range r.forms {
-		if strings.Contains(text, form) {
-			return true
-		}
+	if len(r.redacted.find(text)) > 0 {
+		return true
 	}
-	for kept := range r.keep {
-		if strings.Contains(text, kept) {
-			return true
-		}
+	if len(r.leaves) > 0 && (len(r.left.find(text)) > 0 || slices.ContainsFunc(r.engine.Detect(text), func(match redact.Match) bool { return r.leavesMatch(text, match) })) {
+		return true
 	}
 	if r.set.AllImages || len(r.images) > 0 {
 		_, images := sessionreview.TakeImages(text)
 		return slices.ContainsFunc(images, func(image sessionreview.EncodedImage) bool { return r.redactsImage(image) })
 	}
 	return false
+}
+
+// TakeImages returns text without the data of the images the person redacted.
+func (r *Redactor) TakeImages(text string) string {
+	if !r.set.AllImages && len(r.images) == 0 {
+		return text
+	}
+	return sessionreview.ReplaceImages(text, func(image sessionreview.EncodedImage) (string, bool) {
+		return ImagePlaceholder, r.redactsImage(image)
+	})
 }
 
 func (r *Redactor) redactsImage(image sessionreview.EncodedImage) bool {
@@ -355,14 +364,100 @@ func (r *Redactor) redactsImage(image sessionreview.EncodedImage) bool {
 // Text redacts one text as a publish does.
 func (r *Redactor) Text(text string) string { return r.text(nil, "", text) }
 
+// Reading is a text with what readers do not see of it.
+type Reading struct {
+	text, result string
+	hidden       []span
+	// leftIn are the matches of the rules that the person left in.
+	leftIn []string
+}
+
+// Finds reports whether a text holds something the person redacted, or something
+// they left in that no rule of the engine names.
+func (r *Redactor) Finds(text string) bool {
+	return len(r.redacted.find(text)) > 0 || len(r.left.find(text)) > 0
+}
+
+// Read reads a text as a publish does.
+func (r *Redactor) Read(text string) Reading {
+	text = r.TakeImages(text)
+	matches := r.engine.Detect(text)
+	hidden, _ := r.hidden(text, matches)
+	reading := Reading{text: text, result: r.apply(text, matches), hidden: hidden}
+	// A publish redacts a text more than once, and what is left can match again.
+	for range 3 {
+		again := r.Text(reading.result)
+		if again == reading.result {
+			break
+		}
+		reading.result = again
+	}
+	for _, match := range matches {
+		if r.leavesMatch(text, match) {
+			reading.leftIn = append(reading.leftIn, text[match.Offset:match.Offset+match.Length])
+		}
+	}
+	return reading
+}
+
+// Result returns the text as it is sent.
+func (r Reading) Result() string { return r.result }
+
+// InsideLeftIn reports whether a value is, or is inside, something that a rule
+// would redact in the text and that the person left in.
+func (r Reading) InsideLeftIn(value string) bool {
+	return slices.ContainsFunc(r.leftIn, func(left string) bool { return Holds(left, value) })
+}
+
+// Sight is what readers see of a value in a text.
+type Sight int
+
+const (
+	// NotThere is a value that is not in the text.
+	NotThere Sight = iota
+	// Hidden is one of which readers see nothing.
+	Hidden
+	// InPart is one of which something is redacted.
+	InPart
+	// Seen is one that they see whole.
+	Seen
+)
+
+// Of returns what readers see of a value at the place where they see most of
+// it.
+func (r Reading) Of(value string) (sight Sight) {
+	for _, form := range WrittenForms(value) {
+		for from := 0; form != ""; {
+			at := strings.Index(r.text[from:], form)
+			if at < 0 {
+				break
+			}
+			place := span{from + at, from + at + len(form)}
+			here := Seen
+			for _, hidden := range r.hidden {
+				if hidden.holds(place) {
+					here = Hidden
+					break
+				} else if hidden.touches(place) {
+					here = InPart
+				}
+			}
+			sight = max(sight, here)
+			from = place.start + 1
+		}
+	}
+	if Holds(r.result, value) {
+		return Seen
+	}
+	return min(sight, InPart)
+}
+
 // text redacts one string with the choices applied. object holds the string
 // under key, when it is a member of one.
 func (r *Redactor) text(object map[string]any, key, text string) string {
-	text = sessionreview.ReplaceImages(text, func(image sessionreview.EncodedImage) (string, bool) {
-		return ImagePlaceholder, r.redactsImage(image)
-	})
+	text = r.TakeImages(text)
 	matches := r.engine.Detect(text)
-	if object != nil && len(r.keep[text]) == 0 {
+	if object != nil && !r.leavesText(text) {
 		// Some rules read a value together with the name it is under. Such a
 		// value is redacted as a whole, and no choice is taken inside it.
 		beside := make(map[string]any, len(object))
@@ -375,11 +470,25 @@ func (r *Redactor) text(object map[string]any, key, text string) string {
 		beside[key] = text
 		if whole, ok := r.Rules.RedactJSON(beside).(map[string]any); ok {
 			if withName, ok := whole[key].(string); ok && withName != r.engine.Redact(text, matches) {
-				return r.replaceForms(withName)
+				return r.withoutRedacted(withName)
 			}
 		}
 	}
 	return r.apply(text, matches)
+}
+
+func (r *Redactor) leavesText(text string) bool {
+	return len(r.leaves) > 0 && len(r.leaves[r.set.Key.Name(text)]) > 0
+}
+
+// leavesMatch reports whether the person left in what a rule matches.
+func (r *Redactor) leavesMatch(text string, match redact.Match) bool {
+	if len(r.leaves) == 0 {
+		return false
+	}
+	return slices.ContainsFunc(r.leaves[r.set.Key.Name(text[match.Offset:match.Offset+match.Length])], func(rule string) bool {
+		return rule == match.Rule || rule == "" && !OwnPattern(match.Rule)
+	})
 }
 
 type span struct{ start, end int }
@@ -387,89 +496,104 @@ type span struct{ start, end int }
 func (s span) touches(o span) bool { return s.start < o.end && o.start < s.end }
 func (s span) holds(o span) bool   { return s.start <= o.start && o.end <= s.end }
 
-// apply redacts text with the matches of the rules, without those the person
-// left in, and with the texts the person redacted.
-func (r *Redactor) apply(text string, matches []redact.Match) string {
+func spanOf(match redact.Match) span { return span{match.Offset, match.Offset + match.Length} }
+
+// hidden is the one place that decides what is redacted in a text. It returns
+// the places readers do not see, in order and apart from each other, and the
+// matches of the rules that are applied as they are.
+//
+// What the person redacted, the matches of their own patterns and the other
+// matches are hidden, apart from the matches they left in and what Peasant's own
+// rules find inside those. Two hidden places that overlap are one. A text that
+// was left in and overlaps a hidden place is hidden too, so nobody is left with
+// a part of it: redacting always wins.
+func (r *Redactor) hidden(text string, matches []redact.Match) (places []span, applied []redact.Match) {
 	var left []span
-	leaves := func(match redact.Match) bool {
-		return slices.ContainsFunc(r.keep[text[match.Offset:match.Offset+match.Length]], func(one LeftIn) bool {
-			return one.Rule == match.Rule || one.Rule == "" && !OwnPattern(match.Rule)
-		})
-	}
 	for _, match := range matches {
-		if leaves(match) {
-			left = append(left, span{match.Offset, match.Offset + match.Length})
+		if r.leavesMatch(text, match) {
+			left = append(left, spanOf(match))
 		}
 	}
-	var applied []redact.Match
+	for _, place := range r.left.find(text) {
+		left = append(left, place.at)
+	}
 	end := 0
 	for _, match := range matches {
-		at := span{match.Offset, match.Offset + match.Length}
-		// What Peasant's own rules find inside a text that was left in stays too.
-		// A pattern of the person is applied, unless it is what they left in.
-		inside := !OwnPattern(match.Rule) && slices.ContainsFunc(left, func(l span) bool { return l.holds(at) })
-		if at.start < end || inside || leaves(match) {
+		at := spanOf(match)
+		inside := !OwnPattern(match.Rule) && slices.ContainsFunc(left, func(l span) bool { return l != at && l.holds(at) })
+		if at.start < end || inside || r.leavesMatch(text, match) {
 			continue
 		}
 		end = at.end
 		applied = append(applied, match)
 	}
-	own := r.formSpans(text)
-	// A text the person redacted and a match that overlap become one, so no part
-	// of either is left. A match that holds the text keeps its own marker.
-	for i := 0; i < len(own); i++ {
-		for n := 0; n < len(applied); n++ {
-			at := span{applied[n].Offset, applied[n].Offset + applied[n].Length}
-			if !own[i].touches(at) {
-				continue
+	for _, place := range r.redacted.find(text) {
+		places = append(places, place.at)
+	}
+	for _, match := range applied {
+		places = append(places, spanOf(match))
+	}
+	for places = joined(places); ; {
+		before := len(left)
+		left = slices.DeleteFunc(left, func(l span) bool {
+			hides := slices.ContainsFunc(places, l.touches)
+			if hides {
+				places = append(places, l)
 			}
-			if at.holds(own[i]) {
-				own = slices.Delete(own, i, i+1)
-				i--
-				break
-			}
-			own[i] = span{min(own[i].start, at.start), max(own[i].end, at.end)}
-			applied = slices.Delete(applied, n, n+1)
-			n = -1
+			return hides
+		})
+		places = joined(places)
+		if len(left) == before {
+			break
 		}
 	}
-	own = joined(own)
+	// A match that is a hidden place by itself keeps the marker of its rule.
+	applied = slices.DeleteFunc(applied, func(match redact.Match) bool { return !slices.Contains(places, spanOf(match)) })
+	return places, applied
+}
+
+// apply redacts text with the matches of the rules and the choices.
+func (r *Redactor) apply(text string, matches []redact.Match) string {
+	places, applied := r.hidden(text, matches)
 	var out strings.Builder
 	cursor := 0
-	between := func(to int) {
-		var inside []redact.Match
-		for _, match := range applied {
-			if match.Offset >= cursor && match.Offset+match.Length <= to {
-				match.Offset -= cursor
-				inside = append(inside, match)
-			}
+	for _, at := range places {
+		out.WriteString(text[cursor:at.start])
+		if n := slices.IndexFunc(applied, func(match redact.Match) bool { return spanOf(match) == at }); n >= 0 {
+			match := applied[n]
+			match.Offset = 0
+			out.WriteString(r.engine.Redact(text[at.start:at.end], []redact.Match{match}))
+		} else {
+			out.WriteString(TextPlaceholder)
 		}
-		out.WriteString(r.engine.Redact(text[cursor:to], inside))
-	}
-	for _, at := range own {
-		between(at.start)
-		out.WriteString(TextPlaceholder)
 		cursor = at.end
 	}
-	between(len(text))
+	out.WriteString(text[cursor:])
+	// See withoutRedactedIn.
+	return r.withoutRedacted(out.String())
+}
+
+// replace puts mark in place of the texts the person redacted. It runs no rule.
+func (r *Redactor) replace(text, mark string) string {
+	var out strings.Builder
+	cursor := 0
+	for _, at := range r.redactedIn(text) {
+		out.WriteString(text[cursor:at.start] + mark)
+		cursor = at.end
+	}
+	out.WriteString(text[cursor:])
 	return out.String()
 }
 
-// formSpans returns where text holds something the person redacted.
-func (r *Redactor) formSpans(text string) []span {
-	var found []span
-	for _, form := range r.forms {
-		for from := 0; ; {
-			at := strings.Index(text[from:], form)
-			if at < 0 {
-				break
-			}
-			start := from + at
-			found = append(found, span{start, start + len(form)})
-			from = start + 1
-		}
+func (r *Redactor) withoutRedacted(text string) string { return r.replace(text, TextPlaceholder) }
+
+// redactedIn returns where text holds something the person redacted.
+func (r *Redactor) redactedIn(text string) []span {
+	var places []span
+	for _, place := range r.redacted.find(text) {
+		places = append(places, place.at)
 	}
-	return joined(found)
+	return joined(places)
 }
 
 // joined sorts spans and makes one of each group that overlaps.
@@ -486,32 +610,14 @@ func joined(spans []span) []span {
 	return out
 }
 
-// Mask returns text without the texts a person redacted. It runs no rule.
-func Mask(text string, redacted []string) string {
-	return MaskWith(text, redacted, TextPlaceholder)
-}
-
-// MaskWith is Mask with another mark.
-func MaskWith(text string, redacted []string, mark string) string {
-	r := &Redactor{}
-	for _, chosen := range redacted {
-		r.forms = append(r.forms, WrittenForms(chosen)...)
+// MaskWith returns text with mark in place of each of the given texts, however
+// they are written. It runs no rule.
+func MaskWith(text string, texts []string, mark string) string {
+	named := make([]Text, len(texts))
+	for i, one := range texts {
+		named[i] = Key{}.Text(one, false)
 	}
-	return r.replaceFormsWith(text, mark)
-}
-
-func (r *Redactor) replaceForms(text string) string {
-	return r.replaceFormsWith(text, TextPlaceholder)
-}
-
-func (r *Redactor) replaceFormsWith(text, mark string) string {
-	var out strings.Builder
-	cursor := 0
-	for _, at := range r.formSpans(text) {
-		out.WriteString(text[cursor:at.start] + mark)
-		cursor = at.end
-	}
-	return out.String() + text[cursor:]
+	return (&Redactor{redacted: newFinder(Key{}, named)}).replace(text, mark)
 }
 
 // Verify refuses a published document that still holds a text or an image the
@@ -530,7 +636,7 @@ func (r *Redactor) verify(key string, value any) error {
 		if structural(key, v) {
 			return nil
 		}
-		if len(r.formSpans(v)) > 0 {
+		if len(r.redactedIn(v)) > 0 {
 			return ErrNotApplied
 		}
 		if r.set.AllImages || len(r.images) > 0 {

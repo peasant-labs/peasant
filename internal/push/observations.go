@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/collectiveobservations"
-	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/syncjobs"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/schema"
@@ -37,7 +36,7 @@ func WithJobs(jobs *syncjobs.Push) PipelineOption {
 }
 
 // WithPublicationHold gives a run its PipelineConfig.PublicationHold.
-func WithPublicationHold(hold func(choices redactchoice.Set, publication *Publication) (string, error)) PipelineOption {
+func WithPublicationHold(hold func(source PublicationSource, publication *Publication) (string, error)) PipelineOption {
 	return func(p *Pipeline) { p.runCfg.PublicationHold = hold }
 }
 

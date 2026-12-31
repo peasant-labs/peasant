@@ -139,7 +139,7 @@ func (s *Store) reviewedPublicationInput(ctx context.Context, id ingest.SessionI
 		useOlderGeneration(&input, snapshot)
 	}
 	if withChoices {
-		err = applySavedChoicesOnConn(conn, id, review.GenerationID, &input)
+		err = s.applySavedChoicesOnConn(ctx, conn, id, &input)
 	}
 	return review, input, err
 }
@@ -297,6 +297,8 @@ type ReviewChanges struct {
 	// Changed is true when the reviewed part is not the start of the session any
 	// more, for example because its text was read again and is another one.
 	Changed bool
+	// Active names the copy the session has now.
+	Active string
 }
 
 // ReviewChanges compares the copy under review with the active one.
@@ -320,7 +322,7 @@ func (s *Store) ReviewChanges(ctx context.Context, id ingest.SessionID) (changes
 		return ReviewChanges{Changed: true}, nil
 	}
 	if active == review.GenerationID {
-		return changes, nil
+		return ReviewChanges{Active: active}, nil
 	}
 	reviewedRows, err := rowsGenerationIDOnConn(conn, id, review.GenerationID)
 	if err != nil {
@@ -338,7 +340,7 @@ SELECT EXISTS (SELECT 1 FROM reviewed r WHERE NOT EXISTS (SELECT 1 FROM active a
      AND a.depth = 0 AND a.role IN ('user', 'assistant') AND a.entry_type = 'text')`, &sqlitex.ExecOptions{
 		Args: []any{string(id), reviewedRows, activeRows},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
-			changes = ReviewChanges{Changed: stmt.ColumnInt(0) != 0, NewMessages: stmt.ColumnInt(1)}
+			changes = ReviewChanges{Changed: stmt.ColumnInt(0) != 0, NewMessages: stmt.ColumnInt(1), Active: active}
 			return nil
 		},
 	})
@@ -346,4 +348,15 @@ SELECT EXISTS (SELECT 1 FROM reviewed r WHERE NOT EXISTS (SELECT 1 FROM active a
 		return ReviewChanges{}, fmt.Errorf("store: compare the review of session %s with the session as it is now: %w", id, err)
 	}
 	return changes, nil
+}
+
+// sqlSameEntryText is the condition that two rows of session_entry_bodies hold
+// the same text. The position and the token counts of an entry can change when
+// a session is read again, and its text stays.
+func sqlSameEntryText(a, b string) string {
+	clause := a + `.session_id = ` + b + `.session_id`
+	for _, column := range []string{"entry_type", "role", "content_preview", "tool_input", "tool_output", "extra", "extra_verbatim"} {
+		clause += ` AND ` + a + `.` + column + ` IS ` + b + `.` + column
+	}
+	return clause
 }

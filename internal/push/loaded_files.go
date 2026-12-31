@@ -79,15 +79,6 @@ func SavedFileChoices(saved redactchoice.Set) FileChoices {
 	return FileChoices{Instructions: of(store.ChoiceInstructions), Memory: of(store.ChoiceMemory)}
 }
 
-// FileChoicesAmong is SavedFileChoices for choices as the store returns them.
-func FileChoicesAmong(choices []store.RedactionChoice) (FileChoices, error) {
-	about := slices.DeleteFunc(slices.Clone(choices), func(choice store.RedactionChoice) bool {
-		return choice.Kind != store.ChoiceInstructions && choice.Kind != store.ChoiceMemory
-	})
-	set, err := store.RedactionSetOf(about, nil)
-	return SavedFileChoices(set), err
-}
-
 // LoadedFilePolicy decides which instruction and memory files stay in what
 // leaves this computer. The review, the publish, the dry run, the preview and
 // the export all ask it, so they cannot disagree. Each brings the choices saved
@@ -271,7 +262,7 @@ func (r LoadedFilesResult) onlyByDefault() bool {
 
 // FileChoiceSaver saves what a person chose about a session. *store.Store is one.
 type FileChoiceSaver interface {
-	SaveRedactionChoices(ctx context.Context, id ingest.SessionID, generationID string, chosen, takenBack []store.RedactionChoice, atMs int64) error
+	SaveRedactionChoices(ctx context.Context, id ingest.SessionID, chosen, withdrawn []store.RedactionChoice, atMs int64) error
 }
 
 // WithLoadedFiles gives the run its choices about loaded files, and the place
@@ -347,7 +338,7 @@ func (p *Pipeline) saveFileChoices(ctx context.Context, result *PushResult) erro
 			}
 		}
 		if len(chosen) > 0 {
-			failed = errors.Join(failed, p.fileChoices.SaveRedactionChoices(ctx, ingest.SessionID(session.SessionID), "", chosen, nil, time.Now().UnixMilli()))
+			failed = errors.Join(failed, p.fileChoices.SaveRedactionChoices(ctx, ingest.SessionID(session.SessionID), chosen, nil, time.Now().UnixMilli()))
 		}
 	}
 	return failed

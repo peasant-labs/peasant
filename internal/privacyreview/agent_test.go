@@ -19,8 +19,6 @@ var agentReadingsYAML []byte
 //go:embed testdata/agent_readings.manifest.yaml
 var agentReadingsManifestYAML []byte
 
-const subagentSession = "7b7b7b7b-0000-4000-8000-000000000002"
-
 func TestAgentReading(t *testing.T) {
 	t.Parallel()
 	var fixture struct {
@@ -59,8 +57,7 @@ func TestAgentReading(t *testing.T) {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, tc.Messages)
-			w.saveAs(t, subagentSession, tc.Subagent)
-			w.subagents = []string{subagentSession}
+			w.addSubagent(t, tc.Subagent)
 			if _, err := w.service.Start(t.Context(), reviewedSession); err != nil {
 				t.Fatal(err)
 			}
@@ -74,7 +71,7 @@ func TestAgentReading(t *testing.T) {
 			reading, err := w.service.ForAgent(t.Context(), reviewedSession, string(schema.HarnessCodex))
 			if tc.Refused {
 				after, reviewErr := w.db.SessionReview(t.Context(), reviewedSession)
-				if !errors.Is(err, store.ErrChoiceWithoutEntry) || reviewErr != nil || after != before {
+				if !errors.Is(err, store.ErrRedactionMissing) || reviewErr != nil || after != before {
 					t.Fatalf("the reading ends with %v, and the review went from %+v to %+v, %v", err, before, after, reviewErr)
 				}
 				return

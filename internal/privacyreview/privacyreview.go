@@ -108,25 +108,34 @@ type Item struct {
 	Decision *store.Decision
 	// Always is true when a text is redacted in every transcript.
 	Always bool
+	// OtherSessions counts the other sessions of the review that hold a text the
+	// person redacted here. It is redacted in them too.
+	OtherSessions int
 
 	texts []string
 	turn  bool
-	// lost is the choice an item asks about again.
-	lost *store.RedactionChoice
+	// checked is true for what the check found, and live while it finds it in
+	// what is sent with the choices applied.
+	checked, live bool
+	// added is true for what it finds only with the choices applied.
+	added bool
+	// missing are the redactions a KindMissing item is about.
+	missing []store.RedactionChoice
 }
 
-// KindChangedMessage is an item about a message that held something the person
-// redacted, and that reads differently now. Nothing is published before they
-// answered: redact takes the message out whole, and leave in publishes it as it
-// is now.
-const KindChangedMessage = "changed_message"
+// KindMissing is the item that says that something the person redacted is not
+// where it was. It has no text and no place, because what stands there now can
+// be anything. Nothing is published before the person looked at the session and
+// chose redact, which keeps the redactions and goes on with the session as it is
+// now.
+const KindMissing = "missing"
 
 // Blocks reports whether the item stops a publish by hand while it is
 // undecided.
-func (i Item) Blocks() bool { return i.Decision == nil && (i.Group.Blocks() || i.lost != nil) }
+func (i Item) Blocks() bool { return i.Decision == nil && (i.Group.Blocks() || i.Kind == KindMissing) }
 
 // rule names what found the item, for a choice about it.
-func (i Item) rule() string { return cmp.Or(i.Rule, string(store.ChoiceText)) }
+func (i Item) rule() string { return cmp.Or(i.Rule, redactchoice.NoRule) }
 
 // Image is an image a person can decide about.
 type Image struct {
@@ -150,8 +159,9 @@ type SessionState struct {
 	Changed bool
 
 	review  store.SessionReview
-	choices string
-	keep    loadedfiles.Keep
+	choices store.RedactionChoices
+	set     redactchoice.Set
+	facts   *copyFacts
 }
 
 // Review is what a person looks at.
@@ -184,12 +194,44 @@ func (r Review) Undecided() int {
 	return total
 }
 
-// Lost says that something the person redacted reads differently now, so they
-// have to answer again before anything is published.
-func (r Review) Lost() bool {
+// Missing says that something the person redacted is not where it was, so they
+// have to look again before anything is published.
+func (r Review) Missing() bool {
 	return slices.ContainsFunc(r.Sessions, func(s SessionState) bool {
-		return slices.ContainsFunc(s.Items, func(item Item) bool { return item.lost != nil })
+		return slices.ContainsFunc(s.Items, func(item Item) bool { return item.Kind == KindMissing })
 	})
+}
+
+// countOtherSessions sets OtherSessions on what the person redacted.
+func (r Review) countOtherSessions() {
+	for at, state := range r.Sessions {
+		for i := range state.Items {
+			item := &state.Items[i]
+			redacted := func(text string) bool {
+				return state.set.Redacts(text, item.turn) && !state.redactedElsewhereOnly(text)
+			}
+			if item.Kind == KindMissing || item.Image != nil || !slices.ContainsFunc(item.texts, redacted) {
+				continue
+			}
+			for other, session := range r.Sessions {
+				if other != at && session.facts != nil && slices.ContainsFunc(item.texts, func(text string) bool {
+					return redacted(text) && session.set.Key.First(session.set.Key.Text(text, item.turn), session.facts.texts) != ""
+				}) {
+					item.OtherSessions++
+				}
+			}
+		}
+	}
+}
+
+// redactedElsewhereOnly reports whether a text is redacted here because the
+// person redacted it in another session of the transcript.
+func (s SessionState) redactedElsewhereOnly(text string) bool {
+	name := s.set.Key.Name(text)
+	is := func(choice store.RedactionChoice) bool {
+		return choice.Decision == store.DecisionRedact && choice.Kind != store.ChoiceImage && choice.Text.Name == name
+	}
+	return slices.ContainsFunc(s.choices.Elsewhere, is) && !slices.ContainsFunc(s.choices.Own, is)
 }
 
 // Changed says that something is not what the person looked at.
@@ -209,9 +251,13 @@ var (
 	ErrTextNotFound = errors.New("this text is not in the session")
 	// ErrPasswordAlways refuses to save a possible password in the settings.
 	ErrPasswordAlways = errors.New("a possible password is not saved in the settings, because it would then be readable there; redact it in this session; nothing was changed")
-	// ErrNoPlace says that an item is in no message, so there is nothing a choice
-	// could be about.
-	ErrNoPlace = errors.New("this text is in no message of the session, so nothing can be chosen for it; redact the message it came from; nothing was changed")
+	// ErrRedactionStays refuses to take a redaction back without a decision.
+	ErrRedactionStays = errors.New("this is redacted until you leave it in; nothing was changed")
+	// ErrMissingStays refuses to leave in what is not in the session to be seen.
+	ErrMissingStays = errors.New("the redacted text cannot be shown, so it cannot be left in; look at the session, then keep it redacted; nothing was changed")
+	// ErrRedactedElsewhere refuses to leave in what the person redacted in another
+	// session of the transcript.
+	ErrRedactedElsewhere = errors.New("you redacted this in another session of this transcript, so it is redacted here too; change it there; nothing was changed")
 )
 
 // Store is what a review needs of the store. *store.Store is one.
@@ -223,10 +269,13 @@ type Store interface {
 	SetReviewOutput(ctx context.Context, id ingest.SessionID, policyDigest, choicesDigest, outputDigest string) error
 	DeleteSessionReview(ctx context.Context, id ingest.SessionID) error
 	ReviewChanges(ctx context.Context, id ingest.SessionID) (store.ReviewChanges, error)
-	RedactionChoices(ctx context.Context, id ingest.SessionID, generationID string) ([]store.RedactionChoice, error)
-	SaveRedactionChoices(ctx context.Context, id ingest.SessionID, generationID string, chosen, takenBack []store.RedactionChoice, atMs int64) error
+	RedactionKey() redactchoice.Key
+	RedactionChoices(ctx context.Context, id ingest.SessionID) (store.RedactionChoices, error)
+	MissingRedactions(ctx context.Context, id ingest.SessionID, choices []store.RedactionChoice, entries []schema.SessionEntry) ([]store.RedactionChoice, error)
+	SaveRedactionChoices(ctx context.Context, id ingest.SessionID, chosen, withdrawn []store.RedactionChoice, atMs int64) error
+	NoteRedactionPlaces(ctx context.Context, id ingest.SessionID) error
 	RedactionSuggestions(ctx context.Context, id ingest.SessionID, generationID string) ([]store.RedactionSuggestion, error)
-	HasLostChoices(ctx context.Context, id ingest.SessionID) (bool, error)
+	RedactionMissing(ctx context.Context, id ingest.SessionID) (bool, error)
 	AddRedactionSuggestions(ctx context.Context, all []store.SessionSuggestions, atMs int64) (int, error)
 	SetAgentState(ctx context.Context, id ingest.SessionID, state store.AgentState, agent string) error
 	RedactionFindings(ctx context.Context, id ingest.SessionID, policyDigest string) (map[findings.Digest]findings.Record, error)
@@ -334,6 +383,9 @@ func (s *Service) Start(ctx context.Context, id string) (Review, error) {
 		if _, err := s.db.StartSessionReview(ctx, member, policyDigest, s.nowMs()); err != nil {
 			return Review{}, err
 		}
+		if err := s.db.NoteRedactionPlaces(ctx, member); err != nil {
+			return Review{}, err
+		}
 	}
 	return s.Open(ctx, id)
 }
@@ -364,6 +416,7 @@ func (s *Service) Open(ctx context.Context, id string) (Review, error) {
 		}
 		review.Sessions = append(review.Sessions, state)
 	}
+	review.countOtherSessions()
 	return review, nil
 }
 
@@ -400,26 +453,18 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	if err != nil {
 		return SessionState{}, err
 	}
-	choices, err := s.db.RedactionChoices(ctx, id, review.GenerationID)
+	choices, err := s.db.RedactionChoices(ctx, id)
 	if err != nil {
 		return SessionState{}, err
 	}
-	files, err := push.FileChoicesAmong(choices)
+	set := choices.Set(s.db.RedactionKey())
+	files := push.SavedFileChoices(set)
+	facts, err := s.copyFacts(ctx, id, review, changes.Active, rules, policyDigest, rules.Files.Keep(files))
 	if err != nil {
 		return SessionState{}, err
 	}
-	keep := rules.Files.Keep(files)
-	facts, err := s.copyFacts(ctx, id, review, rules, policyDigest, keep)
-	if err != nil {
-		return SessionState{}, err
-	}
-	// What the person redacted and reads differently now stays saved. It is an
-	// item they have to answer, and until then nothing of the session is
-	// published.
-	lost := store.LostChoices(choices, facts.entries)
-	set, err := store.RedactionSetOf(slices.DeleteFunc(slices.Clone(choices), func(c store.RedactionChoice) bool {
-		return slices.ContainsFunc(lost, func(l store.RedactionChoice) bool { return l.ID == c.ID })
-	}), facts.entries)
+	set = facts.asShown(set)
+	missing, err := s.db.MissingRedactions(ctx, id, choices.Own, facts.saved)
 	if err != nil {
 		return SessionState{}, err
 	}
@@ -430,10 +475,13 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	state := SessionState{
 		ID: string(id), Title: facts.title, AttachedImages: facts.attached, NewMessages: changes.NewMessages,
 		Changed: changes.Changed || review.PolicyDigest != policyDigest,
-		review:  review, choices: set.Digest(store.NoRedactionChoices), keep: keep,
+		review:  review, choices: choices, set: set, facts: facts,
 	}
-	always := alwaysTexts(rules.Policy)
-	if state.Items, err = facts.itemsWith(string(id), set, suggestions, always); err != nil {
+	found, err := facts.findingsWith(string(id), set, s.opts.OwnerEmails)
+	if err != nil {
+		return SessionState{}, err
+	}
+	if state.Items, err = facts.itemsWith(string(id), found, set, suggestions, alwaysTexts(rules.Policy)); err != nil {
 		return SessionState{}, err
 	}
 	published := rules.Files.Result(files, facts.files)
@@ -442,17 +490,10 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 			state.Items[i].Decision, state.Items[i].Reason = fileDecision(published, kind)
 		}
 	}
-	for _, choice := range lost {
-		item := Item{
-			ID: itemID(string(id), GroupAdded, KindChangedMessage, fmt.Sprint(choice.ID)), SessionID: string(id), Group: GroupAdded,
-			Kind: KindChangedMessage, Text: entryText(facts.visible, choice.WasIndex), lost: &choice,
-		}
-		if item.Text != "" {
-			item.Places = []Place{facts.place(choice.WasIndex)}
-		}
-		state.Items = append(state.Items, item)
+	if len(missing) > 0 {
+		state.Items = append(state.Items, Item{ID: itemID(string(id), GroupAdded, KindMissing), SessionID: string(id), Group: GroupAdded, Kind: KindMissing, missing: missing})
 	}
-	for _, choice := range choices {
+	for _, choice := range choices.Own {
 		if choice.Kind == store.ChoiceAllImages {
 			state.AllImages = &choice.Decision
 		}
@@ -475,7 +516,9 @@ type factsKey struct {
 	generation string
 	policy     string
 	fields     string
-	keep       loadedfiles.Keep
+	// active is the copy the session has now. Its title is shown.
+	active string
+	keep   loadedfiles.Keep
 }
 
 // copyFacts is what one saved copy holds under one redaction policy, before any
@@ -483,54 +526,326 @@ type factsKey struct {
 type copyFacts struct {
 	title    string
 	attached int
-	// entries are the recorded ones, in which a saved choice names its place.
-	// visible are the same entries without the loaded files that are left out.
-	entries   []schema.SessionEntry
-	visible   []schema.SessionEntry
-	files     loadedfiles.Found
-	positions map[int]push.TranscriptPosition
-	items     []Item
-	engine    redact.Redactor
+	entries  []schema.SessionEntry
+	// saved are the entries with the loaded files, as the store holds them. The
+	// store looks in them for what the person redacted, whatever they chose about
+	// the files, so a choice names a message as it reads there.
+	saved []schema.SessionEntry
+	files loadedfiles.Found
+	texts []string
+	// input is what the copy was read from, with the saved entries, and details what is sent beside the
+	// entries, before any choice.
+	input   ingest.PublicationInputBundle
+	details schema.AuthoritativePublishRequest
+	// recorded is the published transcript before the rules, and ruled after
+	// them, both without any choice.
+	recorded, ruled any
+	positions       map[int]push.TranscriptPosition
+	items           []Item
+	engine          ingest.TextRedactor
 
-	// What the entries read like with the choices applied, for the last set of
+	// What the copy reads like with the choices applied, for the last set of
 	// choices that was asked about.
-	mu     sync.Mutex
-	chosen string
-	shown  map[int]string
+	mu       sync.Mutex
+	chosen   string
+	readings map[string]redactchoice.Reading
+	found    []Item
+	// titleSent is the title with the choices applied.
+	titleSent string
 }
 
-// shownWith returns what readers see of an entry with the choices applied. It
-// is made with the redactor of a publish, so the two cannot differ.
-func (f *copyFacts) shownWith(redactor *redactchoice.Redactor, set redactchoice.Set) func(index int) string {
+func (f *copyFacts) sentTitle() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if digest := set.Digest(store.NoRedactionChoices); f.shown == nil || f.chosen != digest {
-		f.chosen, f.shown = digest, map[int]string{}
+	return f.titleSent
+}
+
+func newCopyFacts(entries []schema.SessionEntry, positions map[int]push.TranscriptPosition, engine ingest.TextRedactor) *copyFacts {
+	facts := &copyFacts{entries: entries, saved: entries, positions: positions, engine: engine}
+	for _, entry := range entries {
+		facts.texts = append(facts.texts, redactchoice.TextsOf(entry)...)
 	}
-	shown := f.shown
-	return func(index int) string {
-		if slices.Contains(set.Turns, index) {
-			return ""
+	return facts
+}
+
+// asShown returns the set with each choice about a whole message also about the
+// message as it reads without the loaded files.
+func (f *copyFacts) asShown(set redactchoice.Set) redactchoice.Set {
+	set.Redact, set.LeaveIn = slices.Clone(set.Redact), slices.Clone(set.LeaveIn)
+	redact, leaveIn := set.Redact, set.LeaveIn
+	f.eachWithoutFiles(func(shown, saved string) {
+		name, text := set.Key.Name(saved), set.Key.Text(shown, true)
+		for _, one := range redact {
+			if one.Whole && one.Name == name {
+				set.Redact = append(set.Redact, text)
+			}
 		}
-		f.mu.Lock()
-		text, known := shown[index]
-		f.mu.Unlock()
-		if !known {
-			text = redactor.Text(entryTexts(f.visible, index))
-			f.mu.Lock()
-			shown[index] = text
-			f.mu.Unlock()
+		for _, one := range leaveIn {
+			if one.Whole && one.Name == name {
+				set.LeaveIn = append(set.LeaveIn, redactchoice.LeftIn{Text: text, Rule: one.Rule})
+			}
 		}
-		return text
+	})
+	return set
+}
+
+// asSaved returns the texts of whole messages as the store holds them.
+func (f *copyFacts) asSaved(texts []string) []string {
+	texts = slices.Clone(texts)
+	f.eachWithoutFiles(func(shown, saved string) {
+		for i := range texts {
+			if texts[i] == shown {
+				texts[i] = saved
+			}
+		}
+	})
+	return texts
+}
+
+// eachWithoutFiles calls is with every text that reads differently because a
+// loaded file is left out, and with the text the store holds.
+func (f *copyFacts) eachWithoutFiles(is func(shown, saved string)) {
+	for i, entry := range f.entries {
+		saved := redactchoice.TextsOf(f.saved[i])
+		for at, shown := range redactchoice.TextsOf(entry) {
+			if at < len(saved) && shown != saved[at] {
+				is(shown, saved[at])
+			}
+		}
 	}
 }
 
-func (s *Service) copyFacts(ctx context.Context, id ingest.SessionID, review store.SessionReview, rules Rules, policyDigest string, keep loadedfiles.Keep) (*copyFacts, error) {
+// onlyShown reports whether a text is in the session only because a loaded file
+// is left out. A passage over the line in its place is such a text.
+func (f *copyFacts) onlyShown(text string) bool {
+	return !slices.ContainsFunc(f.saved, func(entry schema.SessionEntry) bool {
+		return slices.ContainsFunc(redactchoice.TextsOf(entry), func(saved string) bool { return redactchoice.Holds(saved, text) })
+	})
+}
+
+// with forgets what was read with other choices. It is called with mu held.
+func (f *copyFacts) with(set redactchoice.Set) {
+	if digest := set.Digest(store.NoRedactionChoices); f.readings == nil || f.chosen != digest {
+		f.chosen, f.readings, f.found = digest, map[string]redactchoice.Reading{}, nil
+	}
+}
+
+// readWith returns what readers see of a text with the choices applied. It is
+// made with the redactor of a publish, so the two cannot differ.
+func (f *copyFacts) readWith(redactor *redactchoice.Redactor, set redactchoice.Set) func(text string) redactchoice.Reading {
+	f.mu.Lock()
+	f.with(set)
+	f.mu.Unlock()
+	return func(text string) redactchoice.Reading {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.with(set)
+		reading, known := f.readings[text]
+		if !known {
+			reading = redactor.Read(text)
+			f.readings[text] = reading
+		}
+		return reading
+	}
+}
+
+// findingsWith returns the items of the copy with what the check finds in what is
+// sent with the choices applied. A choice can make something the check knows,
+// such as a password with an address in it that the person left in. Only the
+// messages that a choice changes are checked again, with the redactor of a
+// publish, so the answer is the one a publish gives.
+func (f *copyFacts) findingsWith(session string, set redactchoice.Set, ownerEmails []string) ([]Item, error) {
+	if set.Empty() {
+		return f.items, nil
+	}
+	redactor, err := redactchoice.NewRedactor(f.engine, set)
+	if err != nil {
+		return nil, err
+	}
+	read := f.readWith(redactor, set)
+	f.mu.Lock()
+	known := f.found
+	f.mu.Unlock()
+	if known != nil {
+		return known, nil
+	}
+	changed := f.changedBy(redactor, set)
+	details, err := f.detailsWith(redactor, set)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range f.entries {
+		if !changed[entry.EntryIndex] {
+			continue
+		}
+		for _, text := range []**string{&entry.ContentPreview, &entry.ToolInput, &entry.ToolOutput, &entry.Extra} {
+			if *text != nil {
+				result := read(**text).Result()
+				*text = &result
+			}
+		}
+		details.Entries = append(details.Entries, schema.AuthoritativeSessionEntry(entry))
+	}
+	transcript, err := json.Marshal(f.transcriptWith(redactor, set))
+	if err != nil {
+		return nil, err
+	}
+	check, err := privacycheck.Read(session, &push.Publication{Request: details, Transcript: transcript}, ownerEmails)
+	if err != nil {
+		return nil, err
+	}
+	found := slices.Clone(f.items)
+	for i := range found {
+		found[i].live = found[i].checked && slices.ContainsFunc(found[i].Places, func(place Place) bool { return !changed[place.EntryIndex] })
+	}
+	for _, item := range f.findingsOf(session, check) {
+		if at := sameFinding(found, item); at >= 0 {
+			found[at].addFinding(item)
+			continue
+		}
+		item.added = true
+		found = append(found, item)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.with(set)
+	if f.found = found; details.Quality != nil && details.Quality.TitleGenerated != nil {
+		f.titleSent = *details.Quality.TitleGenerated
+	}
+	return found, nil
+}
+
+// changedBy returns the entries that the choices change, and those of the same
+// tool call: its input and its output are checked together.
+func (f *copyFacts) changedBy(redactor *redactchoice.Redactor, set redactchoice.Set) map[int]bool {
+	changed, calls := map[int]bool{}, map[string]bool{}
+	for _, item := range f.items {
+		// The text of what the check found is one the rules have been over, so what
+		// the person redacted can be in it and not in the message as recorded.
+		if item.Group == GroupRedacted && set.Leaves(item.Text, item.Rule, false) || item.checked && slices.ContainsFunc(item.texts, redactor.Finds) {
+			for _, place := range item.Places {
+				changed[place.EntryIndex] = true
+			}
+		}
+	}
+	for _, entry := range f.entries {
+		texts := redactchoice.TextsOf(entry)
+		if entry.Extra != nil {
+			texts = append(texts, *entry.Extra)
+		}
+		if changed[entry.EntryIndex] || slices.ContainsFunc(texts, redactor.Finds) {
+			changed[entry.EntryIndex] = true
+			if entry.ToolCallID != nil {
+				calls[*entry.ToolCallID] = true
+			}
+		}
+	}
+	for _, entry := range f.entries {
+		if entry.ToolCallID != nil && calls[*entry.ToolCallID] {
+			changed[entry.EntryIndex] = true
+		}
+	}
+	return changed
+}
+
+// addTranscript keeps the published transcript. The rules read its texts apart
+// from the entries, and can leave something in the one that is gone in the other.
+func (f *copyFacts) addTranscript(reviewed *push.ReviewedCopy, rules Rules, published []byte) error {
+	input := reviewed.Input
+	meta := input.Metadata
+	content, err := push.BuildPublishTranscriptContent(reviewed.Detail, &meta, input.Entries, defaults.PublishSchemaVersion, rules.Fields, input.SessionOrigin, input.UnreadParts)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(content)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, &f.recorded); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(published, &f.ruled); err != nil {
+		return err
+	}
+	return nil
+}
+
+// transcriptWith returns the published transcript with the choices applied. The
+// rules read a string again only when a choice is about it.
+func (f *copyFacts) transcriptWith(redactor *redactchoice.Redactor, set redactchoice.Set) any {
+	var leftIn []string
+	for _, item := range f.items {
+		if item.Group == GroupRedacted && set.Leaves(item.Text, item.Rule, false) {
+			leftIn = append(leftIn, item.Text)
+		}
+	}
+	chosen := func(text string) bool {
+		return redactor.Finds(text) || slices.ContainsFunc(leftIn, func(left string) bool { return strings.Contains(text, left) })
+	}
+	var with func(key string, recorded, ruled any) any
+	with = func(key string, recorded, ruled any) any {
+		switch r := recorded.(type) {
+		case string:
+			// What was redacted can be a text that the rules had been over.
+			if after, ok := ruled.(string); chosen(r) || ok && redactor.Finds(after) {
+				if one, ok := redactor.RedactJSON(map[string]any{key: r}).(map[string]any); ok {
+					return one[key]
+				}
+			}
+		case []any:
+			if other, ok := ruled.([]any); ok && len(other) == len(r) {
+				list := make([]any, len(r))
+				for i := range r {
+					list[i] = with(key, r[i], other[i])
+				}
+				return list
+			}
+		case map[string]any:
+			if other, ok := ruled.(map[string]any); ok {
+				object := make(map[string]any, len(other))
+				for name, value := range other {
+					object[name] = with(name, r[name], value)
+				}
+				return object
+			}
+		}
+		return ruled
+	}
+	return with("", f.recorded, f.ruled)
+}
+
+// detailsWith returns what is sent beside the entries with the choices applied.
+func (f *copyFacts) detailsWith(redactor *redactchoice.Redactor, set redactchoice.Set) (details schema.AuthoritativePublishRequest, err error) {
+	raw, err := json.Marshal(f.details)
+	if err != nil {
+		return details, err
+	}
+	var document any
+	if err := json.Unmarshal(raw, &document); err != nil {
+		return details, err
+	}
+	if raw, err = json.Marshal(redactor.RedactJSON(document)); err != nil {
+		return details, err
+	}
+	if err := json.Unmarshal(raw, &details); err != nil {
+		return details, err
+	}
+	if details.Quality != nil && f.input.Quality != nil {
+		input, quality := f.input, *f.input.Quality
+		title := store.TitleWithout(set, input)
+		quality.TitleGenerated, input.Quality, input.Choices = &title, &quality, set
+		title = push.PublicationTitle(push.PublicationSource{Input: input, Redactor: f.engine})
+		details.Quality.TitleGenerated = &title
+	}
+	return details, nil
+}
+
+func (s *Service) copyFacts(ctx context.Context, id ingest.SessionID, review store.SessionReview, active string, rules Rules, policyDigest string, keep loadedfiles.Keep) (*copyFacts, error) {
 	fields, err := json.Marshal(rules.Fields.Resolve())
 	if err != nil {
 		return nil, err
 	}
-	key := factsKey{id, review.GenerationID, policyDigest, string(fields), keep}
+	key := factsKey{id, review.GenerationID, policyDigest, string(fields), active, keep}
 	s.mu.Lock()
 	known := s.facts[key]
 	s.mu.Unlock()
@@ -566,10 +881,8 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 	if err != nil {
 		return nil, err
 	}
-	facts := &copyFacts{
-		entries: slices.Clone(reviewed.Recorded), visible: slices.Clone(reviewed.Input.Entries),
-		files: reviewed.Input.LoadedFiles, positions: reviewed.Positions, engine: engine,
-	}
+	facts := newCopyFacts(slices.Clone(reviewed.Input.Entries), reviewed.Positions, engine)
+	facts.saved, facts.files = slices.Clone(reviewed.Recorded), reviewed.Input.LoadedFiles
 	findingsPolicy, err := rules.Policy.Digest()
 	if err != nil {
 		return nil, err
@@ -588,10 +901,15 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 	if err != nil {
 		return nil, err
 	}
+	facts.input, facts.details = reviewed.Input, publication.Request
+	facts.input.Entries, facts.details.Entries = facts.saved, nil
+	if err := facts.addTranscript(reviewed, rules, publication.Transcript); err != nil {
+		return nil, err
+	}
 	facts.title, facts.attached = session.Title, session.AttachedImages
 	facts.addFiles(string(id))
 	facts.addImages(string(id), session)
-	facts.addFindings(string(id), session)
+	facts.items = append(facts.items, facts.findingsOf(string(id), session)...)
 	facts.items = append(facts.items, redacted...)
 	return facts, nil
 }
@@ -689,15 +1007,15 @@ func (f *copyFacts) addImages(session string, check privacycheck.Session) {
 	}
 }
 
-func (f *copyFacts) addFindings(session string, check privacycheck.Session) {
+func (f *copyFacts) findingsOf(session string, check privacycheck.Session) (items []Item) {
 	for _, finding := range check.Findings {
 		if finding.Advisory {
 			continue
 		}
 		code := privacycheck.DecisionOf(finding)
 		item := Item{
-			SessionID: session, Group: groupOf(code), Kind: string(code), Rule: finding.Rule, Preview: finding.Preview,
-			texts: finding.Texts, turn: len(finding.Texts) == 0,
+			SessionID: session, Group: groupOf(code), Kind: string(code), Rule: finding.Rule, Preview: finding.Preview, texts: finding.Texts,
+			checked: true, live: true,
 		}
 		item.ID = itemID(session, item.Group, finding.Rule, hex.EncodeToString(finding.Value[:]))
 		for _, place := range finding.Places {
@@ -707,11 +1025,37 @@ func (f *copyFacts) addFindings(session string, check privacycheck.Session) {
 		}
 		if len(finding.Texts) > 0 {
 			item.Text = finding.Texts[0]
-		} else if item.turn = len(item.Places) > 0; !item.turn {
+		} else if item = f.wholeMessage(item, item.Places); len(item.texts) == 0 {
 			continue // it is about no text and no message, so nothing can be chosen
 		}
-		f.items = append(f.items, item)
+		if at := sameFinding(items, item); at >= 0 {
+			items[at].addFinding(item)
+			continue
+		}
+		items = append(items, item)
 	}
+	return items
+}
+
+// sameFinding returns the item that asks about the same thing as another one.
+// The check tells two values apart by what is around them, and a person sees the
+// same text twice.
+func sameFinding(items []Item, item Item) int {
+	return slices.IndexFunc(items, func(known Item) bool {
+		shared := func(text string) bool { return slices.Contains(known.texts, text) }
+		return known.ID == item.ID || known.checked && known.Rule == item.Rule && slices.ContainsFunc(item.texts, shared)
+	})
+}
+
+// addFinding adds the places of a finding that asks about the same thing.
+func (i *Item) addFinding(other Item) {
+	i.live, i.Places = true, slices.Clone(i.Places)
+	for _, place := range other.Places {
+		if !slices.ContainsFunc(i.Places, func(p Place) bool { return p.EntryIndex == place.EntryIndex }) {
+			i.Places = append(i.Places, place)
+		}
+	}
+	i.texts = slices.Compact(slices.Sorted(slices.Values(slices.Concat(i.texts, other.texts))))
 }
 
 // redactedItems lists what the rules take out of the entries. The rules read an
@@ -725,7 +1069,7 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 	if err != nil {
 		return nil, err
 	}
-	redacted, err := recorder.RedactEntries(facts.entries, stored)
+	redacted, err := recorder.RedactEntries(facts.saved, stored)
 	if err != nil {
 		return nil, err
 	}
@@ -741,13 +1085,9 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 			return nil, err
 		}
 	}
-	byIndex := make(map[int]schema.SessionEntry, len(facts.entries))
-	for _, entry := range facts.entries {
+	byIndex := make(map[int]schema.SessionEntry, len(facts.saved))
+	for _, entry := range facts.saved {
 		byIndex[entry.EntryIndex] = entry
-	}
-	shown := make(map[int]schema.SessionEntry, len(facts.visible))
-	for _, entry := range facts.visible {
-		shown[entry.EntryIndex] = entry
 	}
 	type value struct{ rule, text string }
 	index := map[value]int{}
@@ -761,7 +1101,7 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 					return nil, fmt.Errorf("list what the rules redact in session %s: a stored finding is outside its text; run `peasant harvest index --force` to read the session again", id)
 				}
 				text := source[finding.Offset : finding.Offset+finding.Length]
-				if !strings.Contains(field.Of(shown[record.EntryIndex]), text) {
+				if !strings.Contains(field.Of(facts.entry(record.EntryIndex)), text) {
 					continue // it was in a loaded file that is left out
 				}
 				key := value{finding.Rule, text}
@@ -794,85 +1134,27 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 
 // itemsWith returns the items with what the person chose, and adds the
 // suggestions and what the person redacted themselves.
-func (f *copyFacts) itemsWith(session string, set redactchoice.Set, suggestions []store.RedactionSuggestion, always map[string]bool) ([]Item, error) {
-	redactor, err := redactchoice.NewRedactor(f.engine, set)
+func (f *copyFacts) itemsWith(session string, found []Item, set redactchoice.Set, suggestions []store.RedactionSuggestion, always map[string]bool) ([]Item, error) {
+	states, err := f.statesWith(set, always)
 	if err != nil {
 		return nil, err
 	}
-	readers := f.shownWith(redactor, set)
-	redacted, leftIn := decision(store.DecisionRedact), decision(store.DecisionLeaveIn)
-	turnState := func(places []Place) *store.Decision {
-		every := func(turns []int) bool {
-			return len(places) > 0 && !slices.ContainsFunc(places, func(p Place) bool { return !slices.Contains(turns, p.EntryIndex) })
-		}
-		switch {
-		case every(set.Turns):
-			return redacted
-		case every(set.KeepTurns):
-			return leftIn
-		}
-		return nil
-	}
-	// The state of a text is what readers see of it, not what was chosen: a
-	// passage around it can be redacted, or a pattern of the person can win over
-	// their choice to leave it in.
-	textState := func(item Item) *store.Decision {
-		if len(item.texts) == 0 {
-			return nil
-		}
-		seen := func(text string) bool {
-			if len(item.Places) == 0 {
-				return redactchoice.Holds(redactor.Text(text), text)
-			}
-			return slices.ContainsFunc(item.Places, func(p Place) bool { return redactchoice.Holds(readers(p.EntryIndex), text) })
-		}
-		if !slices.ContainsFunc(item.texts, seen) {
-			chosen := !slices.ContainsFunc(item.texts, func(text string) bool { return !always[text] && !slices.Contains(set.Redact, text) })
-			if item.Group == GroupRedacted && !chosen && len(set.Turns) == 0 {
-				return nil // the rules redact it by themselves
-			}
-			return redacted
-		}
-		if !slices.ContainsFunc(item.texts, func(text string) bool { return !set.Leaves(text, item.rule()) }) {
-			return leftIn
-		}
-		if state := turnState(item.Places); state != nil && *state == store.DecisionLeaveIn {
-			return leftIn
-		}
-		return nil
-	}
-	imageState := func(id redactchoice.ImageID) *store.Decision {
-		switch {
-		case slices.Contains(set.Images, id) || set.AllImages && !slices.Contains(set.KeepImages, id):
-			return redacted
-		case slices.Contains(set.KeepImages, id):
-			return leftIn
-		}
-		return nil
-	}
-	// shown holds the texts that are an item, in every form they are written in.
-	shown := map[string]bool{}
-	show := func(text string) {
-		for _, form := range redactchoice.WrittenForms(text) {
-			shown[form] = true
-		}
-	}
-	items := make([]Item, 0, len(f.items)+len(suggestions))
-	for _, item := range f.items {
-		if _, ok := loadedKindOf(item.Group); ok {
-			// The settings have a say in these, so state decides them.
-		} else if item.Image != nil {
-			item.Decision = imageState(item.Image.ID)
-		} else if item.turn {
-			item.Decision = turnState(item.Places)
-		} else {
-			item.Decision = textState(item)
-		}
-		item.Always = always[item.Text]
+	// shown holds the names of the texts that are an item.
+	shown := map[findings.Digest]bool{}
+	items := make([]Item, 0, len(found)+len(suggestions))
+	add := func(item Item) {
 		for _, text := range item.texts {
-			show(text)
+			shown[set.Key.Name(text)] = true
 		}
 		items = append(items, item)
+	}
+	for _, item := range found {
+		var is bool
+		if item.Decision, is = states.of(item); !is || item.added && states.insideLeftIn(item) {
+			continue // it is not there, or it is the same question again
+		}
+		item.Always = always[item.Text]
+		add(item)
 	}
 	for _, suggestion := range suggestions {
 		item := Item{
@@ -882,13 +1164,9 @@ func (f *copyFacts) itemsWith(session string, set redactchoice.Set, suggestions 
 		switch suggestion.Kind {
 		case store.SuggestText:
 			item.Text, item.texts = suggestion.Text, []string{suggestion.Text}
-			item.Places = f.placesOf(suggestion.Text)
-			item.Decision, item.Always = textState(item), always[suggestion.Text]
-			show(suggestion.Text)
+			item.Places, item.Always = f.placesOf(suggestion.Text), always[suggestion.Text]
 		case store.SuggestTurn:
-			item.turn, item.Places = true, []Place{f.place(suggestion.EntryIndex)}
-			item.Text = entryText(f.visible, suggestion.EntryIndex)
-			item.Decision = turnState(item.Places)
+			item = f.wholeMessage(item, []Place{f.place(suggestion.EntryIndex)})
 		case store.SuggestImage:
 			item.Image = &Image{ID: suggestion.Image}
 			for _, known := range f.items {
@@ -896,24 +1174,34 @@ func (f *copyFacts) itemsWith(session string, set redactchoice.Set, suggestions 
 					item.Image, item.Places = known.Image, known.Places
 				}
 			}
-			item.Decision = imageState(suggestion.Image)
 		}
-		items = append(items, item)
+		item.Decision, _ = states.of(item)
+		add(item)
 	}
-	for _, text := range set.Redact {
-		if !shown[text] {
-			show(text)
-			items = append(items, Item{
-				ID: itemID(session, GroupAdded, "text", text), SessionID: session, Group: GroupAdded, Kind: string(store.ChoiceText),
-				Text: text, texts: []string{text}, Places: f.placesOf(text), Decision: redacted, Always: always[text], Replacement: redactchoice.TextPlaceholder,
-			})
+	// What the person redacted without being asked. A message is shown whole, and
+	// then its texts are not shown again.
+	own := Item{SessionID: session, Group: GroupAdded, Decision: decision(store.DecisionRedact), Replacement: redactchoice.TextPlaceholder}
+	for _, entry := range f.entries {
+		texts := redactchoice.TextsOf(entry)
+		if len(texts) == 0 || slices.ContainsFunc(texts, func(text string) bool { return !set.Redacts(text, true) }) || f.under(entry, set) {
+			continue
 		}
+		if !slices.ContainsFunc(texts, func(text string) bool { return !shown[set.Key.Name(text)] }) {
+			continue
+		}
+		item := f.wholeMessage(own, []Place{f.place(entry.EntryIndex)})
+		item.ID, item.Kind = itemID(session, GroupAdded, "turn", fmt.Sprint(entry.EntryIndex)), string(store.SuggestTurn)
+		add(item)
 	}
-	for _, turn := range set.Turns {
-		items = append(items, Item{
-			ID: itemID(session, GroupAdded, "turn", fmt.Sprint(turn)), SessionID: session, Group: GroupAdded, Kind: string(store.ChoiceTurn),
-			Text: entryText(f.visible, turn), turn: true, Places: []Place{f.place(turn)}, Decision: redacted, Replacement: redactchoice.TextPlaceholder,
-		})
+	for _, redacted := range set.Redact {
+		text := set.Key.First(redacted, f.texts)
+		if text == "" || shown[redacted.Name] {
+			continue
+		}
+		item := own
+		item.ID, item.Kind = itemID(session, GroupAdded, "text", text), string(store.ChoiceText)
+		item.Text, item.texts, item.turn, item.Places, item.Always = text, []string{text}, redacted.Whole, f.placesOf(text), always[text]
+		add(item)
 	}
 	slices.SortStableFunc(items, func(a, b Item) int {
 		return cmp.Compare(slices.Index(AllGroups, a.Group), slices.Index(AllGroups, b.Group))
@@ -921,39 +1209,164 @@ func (f *copyFacts) itemsWith(session string, set redactchoice.Set, suggestions 
 	return items, nil
 }
 
-func decision(d store.Decision) *store.Decision { return &d }
-
-func entryText(entries []schema.SessionEntry, index int) string {
-	for _, entry := range entries {
-		if entry.EntryIndex != index {
-			continue
-		}
-		for _, field := range store.AllEntryFields {
-			if text := field.Of(entry); text != "" {
-				return text
-			}
-		}
-	}
-	return ""
+// itemStates says what became of an item. It is what readers see of it, and not
+// what was chosen: a passage around it can be redacted, or a pattern of the
+// person can win over their choice to leave it in.
+type itemStates struct {
+	facts  *copyFacts
+	set    redactchoice.Set
+	always map[string]bool
+	read   func(text string) redactchoice.Reading
 }
 
-// entryTexts returns every text of an entry.
-func entryTexts(entries []schema.SessionEntry, index int) string {
-	for _, entry := range entries {
+func (f *copyFacts) statesWith(set redactchoice.Set, always map[string]bool) (itemStates, error) {
+	redactor, err := redactchoice.NewRedactor(f.engine, set)
+	if err != nil {
+		return itemStates{}, err
+	}
+	return itemStates{facts: f, set: set, always: always, read: f.readWith(redactor, set)}, nil
+}
+
+// of returns the state of an item, which is nil while the person has not
+// decided. It returns false for something that is not in the session with the
+// choices applied.
+func (s itemStates) of(item Item) (*store.Decision, bool) {
+	redacted, leftIn := decision(store.DecisionRedact), decision(store.DecisionLeaveIn)
+	if item.Image != nil {
+		switch id := item.Image.ID; {
+		case slices.Contains(s.set.Images, id) || s.set.AllImages && !slices.Contains(s.set.KeepImages, id):
+			return redacted, true
+		case slices.Contains(s.set.KeepImages, id):
+			return leftIn, true
+		}
+		return nil, true
+	}
+	texts := item.texts
+	if len(texts) == 0 {
+		return nil, true
+	}
+	sight, gone := redactchoice.NotThere, false
+	for _, text := range texts {
+		in := []string{text}
+		if !item.turn {
+			in = nil
+			for _, place := range item.Places {
+				in = append(in, redactchoice.TextsOf(s.facts.entry(place.EntryIndex))...)
+			}
+		}
+		for _, where := range in {
+			reading := s.read(where)
+			sight = max(sight, reading.Of(text))
+			gone = gone || reading.Of(where) == redactchoice.Hidden
+		}
+	}
+	every := func(is func(text string) bool) bool {
+		return !slices.ContainsFunc(texts, func(text string) bool { return !is(text) })
+	}
+	visible := item.live || sight == redactchoice.Seen
+	leaves := func(text string) bool { return s.set.Leaves(text, item.rule(), item.turn) }
+	chosen := every(func(text string) bool { return s.always[text] || s.set.Redacts(text, item.turn) })
+	switch {
+	case visible && (item.Group == GroupRedacted || s.insideLeftIn(item) || every(leaves)),
+		// A rule redacts a part of a suggestion that the person turned down.
+		sight == redactchoice.InPart && item.Rule == "" && every(leaves):
+		// The rules redact an item of that group, so readers only see it because
+		// the person left it in, or something around it.
+		return leftIn, true
+	case visible:
+		return nil, true
+	case !chosen && item.Group != GroupRedacted && (sight == redactchoice.InPart || sight == redactchoice.NotThere && !gone):
+		// Another choice changed it. If the check finds something in the rest, that
+		// is an item of its own.
+		return nil, false
+	case item.Group == GroupRedacted && !chosen:
+		return nil, true // the rules redact it by themselves
+	case !chosen && s.seenAnywhere(texts):
+		// The message it is in is redacted, and the text stands in another one,
+		// where the check does not know it for what it is.
+		return nil, true
+	}
+	return redacted, true
+}
+
+// seenAnywhere reports whether readers see one of the texts anywhere in the
+// session or in its title.
+func (s itemStates) seenAnywhere(texts []string) bool {
+	return slices.ContainsFunc(texts, func(text string) bool {
+		return redactchoice.Holds(s.facts.sentTitle(), text) || slices.ContainsFunc(s.facts.texts, func(where string) bool {
+			// Reading a text runs the rules, and most do not hold it.
+			return redactchoice.Holds(where, text) && s.read(where).Of(text) == redactchoice.Seen
+		})
+	})
+}
+
+// insideLeftIn reports whether each text of an item is, or is inside, something
+// that a rule would redact and that the person left in.
+func (s itemStates) insideLeftIn(item Item) bool {
+	inside := func(text string) bool {
+		return slices.ContainsFunc(item.Places, func(place Place) bool {
+			return slices.ContainsFunc(redactchoice.TextsOf(s.facts.entry(place.EntryIndex)), func(where string) bool { return s.read(where).InsideLeftIn(text) })
+		})
+	}
+	return len(item.texts) > 0 && !slices.ContainsFunc(item.texts, func(text string) bool { return !inside(text) })
+}
+
+// wholeMessage makes an item about the entries at the places and what belongs
+// to them.
+func (f *copyFacts) wholeMessage(item Item, places []Place) Item {
+	item.turn, item.Places = true, places
+	for _, entry := range f.entries {
+		if slices.ContainsFunc(places, func(p Place) bool { return f.belongs(entry, p.EntryIndex) }) {
+			item.texts = append(item.texts, redactchoice.TextsOf(entry)...)
+		}
+	}
+	if len(item.texts) > 0 {
+		item.Text = item.texts[0]
+	}
+	return item
+}
+
+// belongs reports whether an entry is the one at index, or a tool call or a
+// result under it.
+func (f *copyFacts) belongs(entry schema.SessionEntry, index int) bool {
+	for range f.entries {
 		if entry.EntryIndex == index {
-			var texts []string
-			for _, field := range store.AllEntryFields {
-				texts = append(texts, field.Of(entry))
-			}
-			return strings.Join(texts, "\n")
+			return true
+		}
+		if entry.ParentIndex == nil {
+			return false
+		}
+		entry = f.entry(*entry.ParentIndex)
+	}
+	return false
+}
+
+// under reports whether the message an entry belongs to is redacted whole.
+func (f *copyFacts) under(entry schema.SessionEntry, set redactchoice.Set) bool {
+	if entry.ParentIndex == nil {
+		return false
+	}
+	texts := redactchoice.TextsOf(f.entry(*entry.ParentIndex))
+	return len(texts) > 0 && !slices.ContainsFunc(texts, func(text string) bool { return !set.Redacts(text, true) })
+}
+
+func (f *copyFacts) entry(index int) schema.SessionEntry {
+	if index >= 0 && index < len(f.entries) && f.entries[index].EntryIndex == index {
+		return f.entries[index]
+	}
+	for _, entry := range f.entries {
+		if entry.EntryIndex == index {
+			return entry
 		}
 	}
-	return ""
+	return schema.SessionEntry{EntryIndex: -1}
 }
+
+func decision(d store.Decision) *store.Decision { return &d }
 
 func (f *copyFacts) placesOf(text string) []Place {
 	var places []Place
-	for _, entry := range f.visible {
+	for _, entry := range f.entries {
 		if slices.ContainsFunc(store.AllEntryFields, func(field store.EntryField) bool {
 			return redactchoice.Holds(field.Of(entry), text)
 		}) {

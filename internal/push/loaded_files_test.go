@@ -128,11 +128,11 @@ func publishLoadedFiles(t *testing.T, db *store.Store, session string, runCfg pu
 	return result.Sessions[0], publisher
 }
 
-// forgetFileChoices takes back what was chosen about the files of a session.
+// forgetFileChoices takes back the choice to include the files of a session.
 func forgetFileChoices(t *testing.T, db *store.Store, session string) {
 	t.Helper()
-	taken := []store.RedactionChoice{{Kind: store.ChoiceInstructions, Decision: store.DecisionRedact}, {Kind: store.ChoiceMemory, Decision: store.DecisionRedact}}
-	if err := db.SaveRedactionChoices(t.Context(), ingest.SessionID(session), "", nil, taken, 1); err != nil {
+	taken := []store.RedactionChoice{{Kind: store.ChoiceInstructions, Decision: store.DecisionLeaveIn}, {Kind: store.ChoiceMemory, Decision: store.DecisionLeaveIn}}
+	if err := db.SaveRedactionChoices(t.Context(), ingest.SessionID(session), nil, taken, 1); err != nil {
 		t.Fatal(err)
 	}
 }

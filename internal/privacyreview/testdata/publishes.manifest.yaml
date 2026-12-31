@@ -15,4 +15,7 @@ requiredNames:
   - automatic_publishing_waits_for_a_changed_text
   - by_hand_a_changed_message_waits
   - automatic_publishing_goes_on_after_the_answer
+  - by_hand_a_rule_and_the_check_find_the_same
+  - by_hand_a_password_with_an_address_left_in_is_held
   - automatic_publishing_follows_a_later_pattern
+  - a_later_message_is_missed_after_it_was_published

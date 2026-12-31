@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -26,7 +27,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/perf"
-	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/syncjobs"
 	"github.com/peasant-labs/peasant/internal/title"
@@ -1114,6 +1114,9 @@ func (p *Pipeline) pushSession(
 	if err == nil {
 		err = ValidatePublicationInput(input)
 	}
+	if errors.Is(err, store.ErrRedactionMissing) {
+		return heldForMissing(sess)
+	}
 	if reason, _ := NotReadyReasonOf(err); reason == NotReadyNoModelReply {
 		// Re-indexing alone cannot clear it; a later model reply in the session
 		// can. So the refusal names no ingest to retry.
@@ -1169,7 +1172,7 @@ func (p *Pipeline) pushSession(
 		}
 		return license, nil
 	}
-	publication, err := buildPublication(ctx, PublicationSource{
+	source := PublicationSource{
 		Input:    input,
 		Detail:   detail,
 		Emit:     emit,
@@ -1177,7 +1180,8 @@ func (p *Pipeline) pushSession(
 		Redactor: p.redactor,
 		Titles:   p.titles,
 		License:  licenseToSend,
-	}, publicationObserver{
+	}
+	publication, err := buildPublication(ctx, source, publicationObserver{
 		stage:    stage.next,
 		redacted: func(elapsed time.Duration) { rec.RecordPhase(perf.PhaseRedact, elapsed) },
 	})
@@ -1236,10 +1240,10 @@ func (p *Pipeline) pushSession(
 		if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
 			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
 		}
-		if reason, err := p.publicationHeldReason(held, input.Choices, publication); err != nil {
+		if reason, err := p.publicationHeldReason(held, source, publication); err != nil {
 			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: err}
 		} else if reason != "" {
-			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason, HeldUndecided: true}
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason, HeldForPerson: true}
 		}
 		return SessionPushResult{
 			SessionID:            sess.SessionID,
@@ -1344,10 +1348,10 @@ func (p *Pipeline) pushSession(
 	if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
 	}
-	if reason, err := p.publicationHeldReason(held, input.Choices, publication); err != nil {
+	if reason, err := p.publicationHeldReason(held, source, publication); err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: err}
 	} else if reason != "" {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason, HeldUndecided: true}
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason, HeldForPerson: true}
 	}
 	var (
 		receipt    schema.AuthoritativePublishResponse
@@ -1494,11 +1498,11 @@ func (p *Pipeline) pushSession(
 
 // publicationHeldReason asks the run's PublicationHold about content that would
 // be sent. Content the village already holds is not sent.
-func (p *Pipeline) publicationHeldReason(held bool, choices redactchoice.Set, publication *Publication) (string, error) {
+func (p *Pipeline) publicationHeldReason(held bool, source PublicationSource, publication *Publication) (string, error) {
 	if held || p.runCfg.PublicationHold == nil {
 		return "", nil
 	}
-	return p.runCfg.PublicationHold(choices, publication)
+	return p.runCfg.PublicationHold(source, publication)
 }
 
 // checkReviewed refuses a publication that is not what the person was shown.
@@ -1622,6 +1626,11 @@ func (p *Pipeline) preflight(ctx context.Context, sessions []ingest.PushSessionR
 			out.valid = append(out.valid, sess)
 			continue
 		}
+		if errors.Is(readErr, store.ErrRedactionMissing) {
+			load.End(perf.OutcomeOK, nil)
+			out.refused = append(out.refused, heldForMissing(sess))
+			continue
+		}
 		load.End(perf.OutcomeFailed, nil)
 		rec.Error(perf.StagePushSessionLoad, fmt.Errorf("transcript entry preflight read failed; repair the local store before retrying"), attrs)
 		if isRunWide(readErr) {
@@ -1638,6 +1647,16 @@ const (
 	entryReadPreflight entryReadStage = iota
 	entryReadPostNegotiation
 )
+
+// heldForMissing is the result of a session in which something the person
+// redacted is not where it was. The store is readable, and reading the session
+// again would not help: only the person can say that the rest may go out.
+func heldForMissing(sess ingest.PushSessionRow) SessionPushResult {
+	return SessionPushResult{
+		SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusHeld, HeldForPerson: true,
+		HeldReason: "something you redacted in it is not there any more or reads differently now, and what stands there instead could say the same; open the session in the Peasant dashboard, review it, and then publish it",
+	}
+}
 
 func entryReadFailure(sess ingest.PushSessionRow, err error, stage entryReadStage) SessionPushResult {
 	when := "before remote capability negotiation, redaction, content construction, or upload"
