@@ -4,7 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"reflect"
-	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -78,8 +78,9 @@ func TestAnnotateListShowsAnnotationsOnMessages(t *testing.T) {
 			}
 			shown := 0
 			for value, message := range c.Shows {
-				line := regexp.MustCompile(`(?m)^\S+ +` + regexp.QuoteMeta(value) + ` .*  ` + regexp.QuoteMeta(message) + `$`)
-				if !line.MatchString(output) {
+				if !slices.ContainsFunc(strings.Split(output, "\n"), func(line string) bool {
+					return strings.Contains(line, "  "+value+" ") && strings.HasSuffix(line, "  "+message)
+				}) {
 					t.Errorf("no line with %q and %q in\n%s", value, message, output)
 				}
 				shown++
