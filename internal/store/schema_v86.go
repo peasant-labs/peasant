@@ -1,5 +1,13 @@
 package store
 
+import (
+	"errors"
+	"fmt"
+
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
+)
+
 // redactedProjectionSchemaVersion is the schema that stores what redaction
 // found in a session, so an unchanged entry is not read by the rules again.
 const redactedProjectionSchemaVersion = 86
@@ -163,3 +171,25 @@ SELECT village_origin, owner_user_id, session_id, remote_transcript_id FROM (
   FROM session_publications)
 WHERE newest = 1;
 `
+
+// ErrUnreleasedSchema says that a store has the current version number and not
+// its tables, because a build that was never released made it.
+var ErrUnreleasedSchema = errors.New("this store was made by a build of Peasant that was never released")
+
+// refuseUnreleasedSchemaOnConn refuses a store that a build made while this
+// migration was still being written. Its version number says that nothing is to
+// be upgraded, and its tables are other ones.
+func refuseUnreleasedSchemaOnConn(conn *sqlite.Conn, dbPath string) error {
+	found := 0
+	err := sqlitex.Execute(conn, `SELECT (SELECT COUNT(*) FROM pragma_table_info('session_redaction_choices') WHERE name = 'entry_index')
+  + (SELECT COUNT(*) FROM pragma_table_info('published_transcripts') WHERE name = 'keep_private')`, &sqlitex.ExecOptions{
+		ResultFunc: func(stmt *sqlite.Stmt) error { found = stmt.ColumnInt(0); return nil },
+	})
+	if err != nil {
+		return fmt.Errorf("store: open %s: read its tables: %w", dbPath, err)
+	}
+	if found != 2 {
+		return fmt.Errorf("store: open %s: %w, and its tables do not fit this version; nothing was changed; put back a copy from before that build, or move this file aside and run `peasant harvest`", dbPath, ErrUnreleasedSchema)
+	}
+	return nil
+}

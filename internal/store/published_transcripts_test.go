@@ -1,7 +1,10 @@
 package store_test
 
 import (
+	"bytes"
 	_ "embed"
+	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -136,5 +139,29 @@ VALUES(?, 'claude-code', 'model', 'host', 'p-1', 1, 2, 3, '/made/up', 'jsonl')`
 				t.Errorf("the published transcripts are %v, want %v", got, c.Want)
 			}
 		})
+	}
+}
+
+// A build that was never released can have left a store with the current version
+// number and other tables. Opening it says so and changes nothing.
+func TestOpenRefusesAnUnreleasedSchema(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "unreleased.db")
+	store.BuildBehindStoreForTest(t, path, store.CurrentSchemaVersion(), func(conn *sqlite.Conn) {
+		v82Exec(t, conn, `DROP TABLE published_transcripts`)
+	})
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(path)
+	if err == nil {
+		db.Close()
+	}
+	if !errors.Is(err, store.ErrUnreleasedSchema) || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("the store of an unreleased build opens with %v", err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the refusal changed the store: %v", err)
 	}
 }
