@@ -417,52 +417,6 @@ func (s SessionState) choicesForItem(item Item) (choices []store.RedactionChoice
 	return choices
 }
 
-// Suggest saves what an agent proposes to redact and returns how many
-// suggestions are new. Nothing is redacted: only the person decides.
-func (s *Service) Suggest(ctx context.Context, sessionID string, agent string, suggestions []store.RedactionSuggestion) (int, error) {
-	id, err := ingest.NewSessionID(sessionID)
-	if err != nil {
-		return 0, err
-	}
-	review, err := s.db.SessionReview(ctx, id)
-	if err != nil {
-		return 0, err
-	}
-	rules, policyDigest, err := s.rules()
-	if err != nil {
-		return 0, err
-	}
-	changes, err := s.db.ReviewChanges(ctx, id)
-	if err != nil {
-		return 0, err
-	}
-	facts, err := s.copyFacts(ctx, id, review, changes.Active, rules, policyDigest)
-	if err != nil {
-		return 0, err
-	}
-	suggestions = slices.Clone(suggestions)
-	for i := range suggestions {
-		suggestions[i].Agent = agent
-		switch suggestion := suggestions[i]; suggestion.Kind {
-		case store.SuggestText:
-			if strings.TrimSpace(suggestion.Text) == "" {
-				return 0, fmt.Errorf("suggestion %d: %w; nothing was saved", i+1, ErrBlankText)
-			}
-			if onlySigns(suggestion.Text) {
-				return 0, fmt.Errorf("suggestion %d: a text to redact needs a letter or a digit; nothing was saved", i+1)
-			}
-			if len(facts.placesOf(suggestion.Text)) == 0 {
-				return 0, fmt.Errorf("suggestion %d: %w; copy the text exactly; nothing was saved", i+1, ErrTextNotFound)
-			}
-		case store.SuggestImage:
-			if !slices.ContainsFunc(facts.items, func(item Item) bool { return item.Image != nil && item.Image.ID == suggestion.Image }) {
-				return 0, fmt.Errorf("suggestion %d: this image is not in the session; nothing was saved", i+1)
-			}
-		}
-	}
-	return s.db.AddRedactionSuggestions(ctx, id, review.GenerationID, suggestions, s.nowMs())
-}
-
 // SetAgent notes where the person's agent is.
 func (s *Service) SetAgent(ctx context.Context, sessionID string, state store.AgentState, agent string) error {
 	id, err := ingest.NewSessionID(sessionID)

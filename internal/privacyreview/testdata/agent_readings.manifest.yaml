@@ -1,0 +1,11 @@
+# Required-name manifest for agent_readings.yaml: deletion protection by NAME.
+requiredNames:
+  - a_password_of_the_session_is_masked_in_the_subagent
+  - a_password_of_the_subagent_is_masked_in_the_session
+  - a_redacted_password_is_redacted_in_the_subagent
+  - a_password_left_in_is_masked
+  - a_missing_redaction_is_not_read
+  - a_missing_redaction_is_not_read_after_a_new_look
+  - one_wrong_suggestion_saves_none_of_any_session
+  - suggestions_for_both_sessions
+  - a_suggestion_of_signs_only_is_refused

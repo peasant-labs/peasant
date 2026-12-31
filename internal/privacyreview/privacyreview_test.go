@@ -304,11 +304,8 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 			t.Fatalf("the answer %+v gives %v", d, err)
 		}
 	case step.Suggest != nil:
-		suggestion := store.RedactionSuggestion{Kind: store.SuggestText, Text: step.Suggest.Text, Reason: step.Suggest.Reason}
-		if step.Suggest.Turn != nil {
-			suggestion.Kind, suggestion.EntryIndex = store.SuggestTurn, *step.Suggest.Turn
-		}
-		if n, err := w.service.Suggest(t.Context(), reviewedSession, string(schema.HarnessCodex), []store.RedactionSuggestion{suggestion}); err != nil || n != 1 {
+		suggestion := privacyreview.AgentSuggestion{Text: step.Suggest.Text, Turn: step.Suggest.Turn, Reason: step.Suggest.Reason}
+		if n, err := w.service.FromAgent(t.Context(), reviewedSession, string(schema.HarnessCodex), []privacyreview.AgentSuggestion{suggestion}); err != nil || n != 1 {
 			t.Fatalf("%d suggestions were saved: %v", n, err)
 		}
 	case step.Grow != nil:

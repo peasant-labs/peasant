@@ -295,7 +295,8 @@ type Store interface {
 	TranscriptSessions(ctx context.Context, id ingest.SessionID) ([]ingest.SessionID, error)
 	NoteRedactionPlaces(ctx context.Context, id ingest.SessionID) error
 	RedactionSuggestions(ctx context.Context, id ingest.SessionID, generationID string) ([]store.RedactionSuggestion, error)
-	AddRedactionSuggestions(ctx context.Context, id ingest.SessionID, generationID string, suggestions []store.RedactionSuggestion, atMs int64) (int, error)
+	RedactionHold(ctx context.Context, id ingest.SessionID) (reason, err error)
+	AddRedactionSuggestions(ctx context.Context, all []store.SessionSuggestions, atMs int64) (int, error)
 	SetAgentState(ctx context.Context, id ingest.SessionID, state store.AgentState, agent string) error
 	RedactionFindings(ctx context.Context, id ingest.SessionID, policyDigest string) (map[findings.Digest]findings.Record, error)
 	StoreRedactedProjection(ctx context.Context, p store.RedactedProjection, records []findings.Record) error
