@@ -16,6 +16,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/schema"
+	schemaroute "github.com/peasant-labs/schema/route"
 )
 
 // VillageCollective is one collective a CollectiveVillage knows.
@@ -26,6 +27,8 @@ type VillageCollective struct {
 	// Member says the signed-in user belongs to it. Village skips a share with
 	// a collective the user is not a member of, without an error.
 	Member bool
+	// DataAccess is who it lets read; members only when empty.
+	DataAccess schema.VillageGroupDataAccess
 	// LinkedGithubOrg is the GitHub organization it links, if any.
 	LinkedGithubOrg *string
 	// Repositories are the "owner/name" GitHub repositories it links.
@@ -126,6 +129,15 @@ type CollectiveVillage struct {
 	pullContentEntered  chan string
 	pullContentInFlight int
 	pullContentPeak     int
+	// described, faults and the older-version switches serve the commands that
+	// take a transcript back (see village_takeback.go).
+	described       map[schema.TranscriptID]VillageTranscriptDetails
+	faults          []*VillageFault
+	leavesSubagents bool
+	namesNoPeople   bool
+	keepsShared     bool
+	onList          func(answered int)
+	lists           int
 	// requests records every request as "METHOD path", in arrival order.
 	requests []string
 }
@@ -602,7 +614,17 @@ func (v *CollectiveVillage) serve(w http.ResponseWriter, r *http.Request) {
 	v.mu.Lock()
 	v.requests = append(v.requests, r.Method+" "+path)
 	v.mu.Unlock()
+	if v.fault(w, r) {
+		return
+	}
+	v.answer(w, r)
+}
+
+func (v *CollectiveVillage) answer(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
 	switch {
+	case r.Method == http.MethodGet && path == schemaroute.VillageListTranscripts.Pattern():
+		v.listTranscripts(w, r)
 	case r.Method == http.MethodGet && path == "/api/v1/collectives/search":
 		v.mu.Lock()
 		rows := []schema.VillageCollectiveSearchResult{}
@@ -710,6 +732,8 @@ func (v *CollectiveVillage) transcript(w http.ResponseWriter, r *http.Request, r
 		}
 		v.mu.Unlock()
 		http.Error(w, `{"error":"this double does not apply owner updates"}`, http.StatusInternalServerError)
+	case r.Method == http.MethodDelete && share == "":
+		v.deleteOwned(w, transcript)
 	case r.Method == http.MethodPost && share == "share":
 		v.share(w, r, transcript)
 	case r.Method == http.MethodDelete && strings.HasPrefix(share, "share/"):
@@ -906,10 +930,14 @@ func (v *CollectiveVillage) readShares(w http.ResponseWriter, transcript schema.
 	switch {
 	case v.public[transcript]:
 		visibility = schema.VillageTranscriptVisibilityPublic
-	case hasLiveShare(shares):
+	case hasLiveShare(shares), v.keepsShared:
 		visibility = schema.VillageTranscriptVisibilityShared
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"transcript": map[string]any{"visibility": visibility}, "shares": rows, "enriched_shares": approved})
+	answer := map[string]any{"transcript": map[string]any{"visibility": visibility, "title": v.titleLocked(transcript)}, "shares": rows, "enriched_shares": approved}
+	if !v.namesNoPeople {
+		answer["owner"] = v.ownerLocked(transcript)
+	}
+	_ = json.NewEncoder(w).Encode(answer)
 }
 
 // readEvents answers the share history of one pair, named by the path
@@ -954,10 +982,13 @@ func (v *CollectiveVillage) listCollectives(w http.ResponseWriter) {
 		if !collective.Member {
 			continue
 		}
+		if collective.DataAccess == "" {
+			collective.DataAccess = schema.VillageGroupDataAccessMembersOnly
+		}
 		groups = append(groups, schema.VillageUserGroup{
 			ID: collective.ID, Name: collective.Name, Creator: villageDoubleCreator,
 			CreatedAt: villageDoubleTime, UpdatedAt: villageDoubleTime,
-			AcceptanceMode: collective.Acceptance, DataAccess: schema.VillageGroupDataAccessMembersOnly,
+			AcceptanceMode: collective.Acceptance, DataAccess: collective.DataAccess,
 			LinkedGithubOrg: collective.LinkedGithubOrg, TranscriptDeletionPolicy: schema.VillageTranscriptDeletionUserChoice,
 			Role: schema.VillageGroupRoleMember, MemberSince: villageDoubleTime, MemberCount: 2,
 		})

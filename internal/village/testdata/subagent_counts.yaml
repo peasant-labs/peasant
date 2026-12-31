@@ -1,0 +1,38 @@
+# Which of an owner's transcripts are subagents of "root", as peasant online
+# counts them. `agent` marks a session the plain list leaves out and counts
+# apart. `filler` adds unrelated transcripts, so the list takes several requests.
+# `drop` removes the transcript from the list after its first answer, so the list
+# changes while it is read.
+requiredNames: [none, one, every_depth, sessions_the_list_leaves_out, sessions_that_name_each_other, a_session_that_names_itself, someone_elses, list_of_several_requests, list_that_changes_once, not_in_the_list]
+cases:
+  - name: none
+    published: [{id: root}, {id: other}]
+  - name: one
+    published: [{id: root}, {id: child, parent: root}]
+    under: [child]
+  - name: every_depth
+    published: [{id: root}, {id: child, parent: root}, {id: second, parent: root}, {id: grandchild, parent: child}, {id: deepest, parent: grandchild}, {id: other}, {id: under-other, parent: other}]
+    under: [child, deepest, grandchild, second]
+  - name: sessions_the_list_leaves_out
+    published: [{id: root}, {id: child, parent: root, agent: true}, {id: grandchild, parent: child}]
+    under: [child, grandchild]
+  - name: sessions_that_name_each_other
+    published: [{id: root, parent: circle}, {id: circle, parent: root}, {id: child, parent: root}, {id: under-circle, parent: circle}]
+    under: [child]
+  - name: a_session_that_names_itself
+    published: [{id: root, parent: root}, {id: child, parent: root}]
+    under: [child]
+  - name: someone_elses
+    published: [{id: root}, {id: child, parent: root, someoneElses: true}]
+  - name: list_of_several_requests
+    filler: 430
+    published: [{id: root}, {id: child, parent: root}, {id: second, parent: root}]
+    under: [child, second]
+  - name: list_that_changes_once
+    filler: 430
+    drop: filler-000
+    published: [{id: root}, {id: child, parent: root}]
+    under: [child]
+  - name: not_in_the_list
+    published: [{id: other}]
+    changed: true
