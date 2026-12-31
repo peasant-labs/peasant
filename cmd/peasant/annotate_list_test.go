@@ -39,7 +39,7 @@ type annotateListMessageFields struct {
 	Index    int    `yaml:"index" json:"index"`
 	EndIndex int    `yaml:"endIndex" json:"endIndex"`
 	Text     string `yaml:"text" json:"text"`
-	Gone     bool   `yaml:"gone" json:"gone"`
+	Deleted  bool   `yaml:"deleted" json:"deleted"`
 }
 
 func loadAnnotateListCases(t *testing.T) []annotateListCase {

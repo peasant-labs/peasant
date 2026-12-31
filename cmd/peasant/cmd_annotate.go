@@ -153,13 +153,13 @@ type listedAnnotation struct {
 	Message *annotatedMessage `json:"message"`
 }
 
-// annotatedMessage is where an annotation is, or was when Gone is set: the
+// annotatedMessage is where an annotation is, or was when Deleted is set: the
 // entries [Index, EndIndex) and the stored text of the first one.
 type annotatedMessage struct {
 	Index    int    `json:"index"`
 	EndIndex int    `json:"endIndex"`
 	Text     string `json:"text"`
-	Gone     bool   `json:"gone"`
+	Deleted  bool   `json:"deleted"`
 }
 
 type annotateListOutput struct {
@@ -181,8 +181,8 @@ func (m *annotatedMessage) String() string {
 	if m.EndIndex-m.Index > 1 {
 		at = fmt.Sprintf("%d to %d", m.Index, m.EndIndex-1)
 	}
-	if m.Gone {
-		at = "gone, was " + at
+	if m.Deleted {
+		at = "deleted (was " + at + ")"
 	}
 	words := oneLine(m.Text)
 	if utf8.RuneCountInString(words) > annotatedMessageMaxRunes {
@@ -223,7 +223,7 @@ func runAnnotateList(cmd *cobra.Command, args []string) error {
 		annotations = append(annotations, listAnnotation(row, nil))
 	}
 	for _, on := range onMessages {
-		annotations = append(annotations, listAnnotation(on.AnnotationRow, &annotatedMessage{Index: on.Index, EndIndex: on.EndIndex, Text: on.Words, Gone: on.Gone}))
+		annotations = append(annotations, listAnnotation(on.AnnotationRow, &annotatedMessage{Index: on.Index, EndIndex: on.EndIndex, Text: on.Words, Deleted: on.Gone}))
 	}
 	slices.SortStableFunc(annotations, func(a, b listedAnnotation) int { return strings.Compare(b.CreatedAt, a.CreatedAt) })
 
