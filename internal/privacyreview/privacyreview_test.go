@@ -287,7 +287,7 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		}
 		if d.Missing || d.Forgotten {
 			kind := map[bool]string{true: privacyreview.KindMissing, false: privacyreview.KindForgotten}[d.Missing]
-			for _, item := range w.open(t).Sessions[0].Items {
+			for _, item := range w.open(t).Sessions[map[bool]int{true: 1}[d.Subagent]].Items {
 				if item.Kind == kind {
 					answer.ItemID = item.ID
 				}
@@ -522,7 +522,7 @@ func TestReview(t *testing.T) {
 					waits = append(waits, sessionNames[id])
 				}
 			}
-			if tc.Want.Approve != approveMissing && !slices.Equal(waits, tc.Want.Waits) {
+			if (tc.Want.Approve != approveMissing || tc.Want.Waits != nil) && !slices.Equal(waits, tc.Want.Waits) {
 				t.Errorf("the sessions %q wait, want %q", waits, tc.Want.Waits)
 			}
 			for text, want := range tc.Want.Places {

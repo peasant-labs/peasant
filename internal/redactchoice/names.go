@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/findings"
+	"github.com/peasant-labs/schema"
 )
 
 // Key turns a text into names that say nothing about it to someone without the
@@ -217,6 +218,20 @@ type Anchor [8]byte
 // IsGuessable reports whether so little is around the place that someone who has
 // the anchor and the key could find it by trying.
 func (a Anchor) IsGuessable() bool { return a[0]&1 == 1 }
+
+// Contents names everything the messages of a session say, so a later reading can
+// tell whether anything else is in them.
+func (k Key) Contents(entries []schema.SessionEntry) Anchor {
+	parts := []string{"contents"}
+	for _, entry := range entries {
+		parts = append(parts, TextsOf(entry)...)
+		if entry.Extra != nil {
+			parts = append(parts, *entry.Extra)
+		}
+	}
+	digest := k.digest(parts...)
+	return Anchor(digest[:8])
+}
 
 // aroundAnchor is how much on each side of a text belongs to its place.
 const aroundAnchor = 32

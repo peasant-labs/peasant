@@ -1625,7 +1625,7 @@ const (
 func heldForMissing(sess ingest.PushSessionRow, forgotten bool) SessionPushResult {
 	reason := "something you redacted in it cannot be found where it was, and what stands there instead could say the same; open the session in the Peasant dashboard, review it, and then publish it"
 	if forgotten {
-		reason = "short texts you redacted in it are not redacted any more, because Peasant does not keep them when a session is pruned; open the session in the Peasant dashboard, redact them again, say that you are done, and then publish it"
+		reason = "short texts you redacted in it or in a session that belongs to it are not redacted any more, because Peasant does not keep them when a session is pruned; open the session in the Peasant dashboard, redact them again, say that you are done, and then publish it"
 	}
 	return SessionPushResult{
 		SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusHeld, HeldForPerson: true, HeldReason: reason,
