@@ -8,10 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
 )
@@ -48,6 +50,8 @@ func TestSyncFollowsTheSettingsFile(t *testing.T) {
 			NothingSent bool     `yaml:"nothingSent"`
 			NotScanned  bool     `yaml:"notScanned"`
 			Refused     bool     `yaml:"refused"`
+			Turn        string   `yaml:"turn"`
+			Held        string   `yaml:"held"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(syncSettingsChangedYAML, &fixture); err != nil {
@@ -57,6 +61,14 @@ func TestSyncFollowsTheSettingsFile(t *testing.T) {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
 			world := newPublishingWorld(t)
+			if tc.Turn != "" {
+				input, err := world.db.LoadPublicationInput(t.Context(), ingest.SessionID(insideSessionID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				input.Entries[0].ContentPreview = &tc.Turn
+				testutil.SeedReadyPublication(t, world.db, &input.Metadata, input.Entries)
+			}
 			cfg := config.BaseConfig()
 			cfg.Output.BasePath = filepath.Join(world.hs.Data, "peasant-sync")
 			handler := world.hs.handler(world.db, cfg)
@@ -118,6 +130,15 @@ func TestSyncFollowsTheSettingsFile(t *testing.T) {
 			var response schema.SyncPushResponse
 			decodeContract(t, answer.Code, answer.Body.Bytes(), &response)
 			uploads := world.village.Publishes()
+			if tc.Held != "" {
+				if len(uploads) != 0 || len(response.Sessions) != 1 || response.Sessions[0].Status != schema.SyncPushSessionHeld || !strings.Contains(answer.Body.String(), tc.Held) {
+					t.Fatalf("the publish of a possible password = %s after %d uploads", answer.Body, len(uploads))
+				}
+				if strings.Contains(answer.Body.String(), "FAKEcanary") {
+					t.Fatalf("the refusal prints the possible password: %s", answer.Body)
+				}
+				return
+			}
 			if tc.NothingSent {
 				if len(uploads) != 0 {
 					t.Fatalf("the publish sent a session the settings leave out: %s", answer.Body)

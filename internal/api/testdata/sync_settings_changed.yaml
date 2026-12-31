@@ -5,7 +5,8 @@
 # sent and notSent are texts in what reached Village, or not. nothingSent is a
 # publish the settings leave the session out of. notScanned is a page kept open
 # over a restart. refused is a publish that waits for a new scan; the test then
-# scans and publishes again.
+# scans and publishes again. turn is what the session says instead of the usual
+# text, and held is why the session is not sent.
 requiredNames:
   - nothing-changed
   - pattern-added-before-the-scan
@@ -15,7 +16,11 @@ requiredNames:
   - details-turned-off-after-the-scan
   - source-left-out-after-the-scan
   - page-kept-open-over-a-restart
+  - an-undecided-possible-password
 cases:
+  - name: an-undecided-possible-password
+    turn: use Bearer FAKEcanaryNOTaTOKEN for the deploy
+    held: 1 possible password is in it, and you have not decided to redact or leave in
   - name: nothing-changed
     scanHides: [synthetic turn]
     sent: [synthetic turn, 'https://github.com/acme/tools.git', '"name":"github.com:acme/tools"']

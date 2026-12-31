@@ -15,7 +15,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/privacyreview"
 	"github.com/peasant-labs/peasant/internal/push"
-	"github.com/peasant-labs/peasant/internal/redactchoice"
+	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
@@ -40,6 +40,7 @@ type publishOutcome string
 const (
 	outcomeSent      publishOutcome = "sent"
 	outcomeLookAgain publishOutcome = "look_again"
+	outcomeChanged   publishOutcome = "changed_message"
 	outcomeHeld      publishOutcome = "held"
 )
 
@@ -101,6 +102,8 @@ func TestPublish(t *testing.T) {
 			publisher, session := w.publish(t, tc.How, options...)
 			outcome := publishOutcome(session.Status.String())
 			switch {
+			case errors.Is(session.Error, store.ErrChoiceWithoutEntry):
+				outcome = outcomeChanged
 			case errors.Is(session.Error, push.ErrNotAsReviewed):
 				outcome = outcomeLookAgain
 			case session.Status == push.PushStatusHeld && session.HeldUndecided && session.HeldReason != "":
@@ -151,10 +154,7 @@ func (w *world) publish(t *testing.T, how publishHow, options ...push.PipelineOp
 	}}
 	run := push.PipelineConfig{FilterSessionIDs: []string{reviewedSession}}
 	if how == publishByHand {
-		run.PublicationHold = func(choices redactchoice.Set, publication *push.Publication) (string, error) {
-			undecided, err := privacyreview.UndecidedPasswords(choices, publication)
-			return map[bool]string{true: "undecided"}[undecided > 0], err
-		}
+		run.PublicationHold = privacyreview.HoldUndecided
 	}
 	cfg := &config.Config{Output: config.OutputConfig{BasePath: "/sync"}, Push: config.PushConfig{Method: config.PushMethodAll, Visibility: config.VisibilityPrivate}}
 	creds := &auth.Credentials{APIKey: "fake", KeyID: "kid-1", UserID: "uid-1", Username: "testuser", VillageURL: "https://village.example.com"}

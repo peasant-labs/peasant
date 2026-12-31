@@ -397,6 +397,24 @@ func (s *Service) approval(ctx context.Context, id string) (string, error) {
 	return findings.DigestOf("peasant/review-approval/v1", parts...).String(), nil
 }
 
+// HoldUndecided says why a publish by hand does not send a publication, or "".
+// Every publish by hand asks it.
+func HoldUndecided(choices redactchoice.Set, publication *push.Publication) (string, error) {
+	undecided, err := UndecidedPasswords(choices, publication)
+	switch {
+	case err != nil || undecided == 0:
+		return "", err
+	case undecided == 1:
+		return "1 possible password is in it, and you have not decided to redact or leave in; " + ListPasswords(string(publication.Metadata.SessionID)), nil
+	}
+	return fmt.Sprintf("%d possible passwords are in it, and you have not decided to redact or leave in; %s", undecided, ListPasswords(string(publication.Metadata.SessionID))), nil
+}
+
+// ListPasswords says how to see where the possible passwords of a session are.
+func ListPasswords(sessionID string) string {
+	return fmt.Sprintf("list with `peasant sessions review --session %s --details`", sessionID)
+}
+
 // UndecidedPasswords counts the possible passwords in a publication that the
 // person did not leave in. One they redacted is not in it any more.
 func UndecidedPasswords(choices redactchoice.Set, publication *push.Publication) (int, error) {

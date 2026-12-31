@@ -180,7 +180,12 @@ possible password you have not decided about. The other sessions are published,
 and the command exits 1. `peasant sessions review --details` lists what was
 found. With `--yes` the session is published, and the command says afterwards
 which session held one. `--yes` is for scripts: an agent must not use it to skip
-the decision. Automatic publishing never holds a session for this.
+the decision. Automatic publishing never holds a session for this. A publish
+from the dashboard or from `peasant kickstart` holds such a session too.
+
+Every publish, automatic publishing included, stops at a session in which
+something you redacted reads differently now. Nothing of it is sent until you
+have reviewed it again and decided.
 
 `village share` has no consent exception and follows the same order, with one
 difference: its refusal exits 3, like the other `village share` stops, and under

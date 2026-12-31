@@ -10,3 +10,9 @@ requiredNames:
   - by_hand_an_image_does_not_hold
   - automatic_publishing_never_waits
   - automatic_publishing_follows_the_choices
+  - by_hand_a_redacted_printed_file_is_sent
+  - automatic_publishing_waits_for_a_changed_message
+  - automatic_publishing_waits_for_a_changed_text
+  - by_hand_a_changed_message_waits
+  - automatic_publishing_goes_on_after_the_answer
+  - automatic_publishing_follows_a_later_pattern
