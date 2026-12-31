@@ -3,6 +3,7 @@ package imageclean
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 
 	regexp "github.com/wasilibs/go-re2"
 )
@@ -18,37 +19,41 @@ const (
 	shortestImage = 64
 	// narrowestLine is the shortest width at which base64 is wrapped in lines.
 	narrowestLine = 40
+	// widestLine is the longest line of a wrapped file that is not an image.
+	// Longer ones are files of their own, one in each line.
+	widestLine = 1000
+	// shortestLastLine is the number from which the last line of a wrapped file
+	// needs no other sign that it belongs to it.
+	shortestLastLine = 16
 	// shortestClaimed is the number from which a value beside an image type is
 	// taken for an image in a format this package does not know. Checksums and
 	// identifiers are shorter.
 	shortestClaimed = 130
+	// smallestDescribed is the number of bytes up to which a damaged image is a
+	// placeholder of one point, with no room for a description.
+	smallestDescribed = 100
+	// readableStart is how much of a value must be plain text to take the whole
+	// for a text.
+	readableStart = 1024
 	// declarationWindow is how far from a value its media type is looked for.
 	declarationWindow = 256
 	sniffCharacters   = 24
 	restDistance      = 100
-	innerWindow       = 128
+	prefixWindow      = 200
 )
 
 var (
 	// dataURL ends a text that is followed by the bytes of an image.
-	dataURL = regexp.MustCompile(`(?i)data:image\\*(?:/|%2F)[^"',\s]{1,100}(?:,|%2C)$`)
+	dataURL = regexp.MustCompile(`(?i)data:image\\*(?:/|%2F)([^"',\s]{1,100})(?:,|%2C)$`)
 	// mediaTypeField is a JSON member that says the value beside it is an image.
-	mediaTypeField = regexp.MustCompile(`(?i)(?:(?:media_?|mime_?|content_?)?type|mime)\\*"\s*:\s*\\*"image\\*/`)
+	mediaTypeField = regexp.MustCompile(`(?i)(?:(?:media_?|mime_?|content_?)?type|mime)\\*"\s*:\s*\\*"image\\*/([a-z0-9.+-]*)`)
 	// mediaTypeName ends a text where the member itself is named after an image
 	// type, as in a notebook.
-	mediaTypeName = regexp.MustCompile(`(?i)"image\\*/[a-z0-9.+-]{1,60}\\*"\s*:\s*(?:\[\s*)?\\*"$`)
-	// bytesField is the name of the JSON member the value belongs to.
-	bytesField = regexp.MustCompile(`(?i)"(?:data|base64|b64_json|bytes|blob|body|content|image|result)\\*"\s*:\s*\\*"$`)
-	// fileName is a name written with the same characters as the base64 behind
-	// it, such as photos/img_ in front of the image. Base64 that starts with
-	// anything else is some other file with an image inside.
-	fileName = regexp.MustCompile(`^[a-z0-9/_-]{0,100}[/_-]$`)
-	// innerImage is the start of an image that is long enough to be recognised
-	// behind such a name. In a camera's file the fifth to eighth characters
-	// hold a length.
-	innerImage = regexp.MustCompile(`iVBORw0KGgoAAAAN|[/_]9j[/_]4AAQSkZJRg|[/_]9j[/_]4[A-Za-z0-9+/_-]{3}RXhpZgAA`)
+	mediaTypeName = regexp.MustCompile(`(?i)"image\\*/([a-z0-9.+-]{1,60})\\*"\s*:\s*(?:\[\s*)?\\*"$`)
+	// bytesField is the name of the JSON member an agent keeps an image in.
+	bytesField = regexp.MustCompile(`(?i)"(?:data|base64|b64_json|bytes|blob)\\*"\s*:\s*\\*"$`)
 	// cutNote is what a tool writes where it cut something out.
-	cutNote = regexp.MustCompile(`(?i)truncated|omitted|elided|skipped|snip|\.\.\.|…|\\u2026`)
+	cutNote = regexp.MustCompile(`(?i)\b(?:truncated|omitted|elided|skipped|snip|snipped|clipped|cut|trimmed|removed|shortened|hidden|more|characters|chars|bytes)\b|\.\.\.|…|\\u2026`)
 )
 
 // letters marks the characters of both base64 alphabets.
@@ -66,7 +71,7 @@ var letters = func() (table [256]bool) {
 // clean is returned as it is, not as a copy.
 func Text(text []byte) []byte {
 	var out []byte
-	copied, cutAt := 0, -1
+	copied, cutAt, runEnd := 0, -1, -1
 	for at := 0; at < len(text); {
 		if !letters[text[at]] {
 			value, size := escaped(text[at:])
@@ -82,34 +87,49 @@ func Text(text []byte) []byte {
 				continue
 			}
 		}
+		// A run that starts where the last one stopped is the middle of a file.
+		middle := at == runEnd
+		if !middle && isLineMark(text, at) {
+			at++
+		}
 		start := at
 		run := readRun(text, start)
 		at = run.end
-		rest := cutAt >= 0 && isRest(text[cutAt:start], run)
+		runEnd = -1
+		if !run.padded {
+			runEnd = run.end
+		}
 		if len(run.characters) < shortestImage {
 			continue
 		}
-		offset, clean := findImage(text, start, run)
-		if clean == nil && rest && !otherFile(decodeStart(run, 0)) {
+		var clean cleaner
+		switch {
+		case cutAt >= 0 && isRest(text[cutAt:start], run):
 			clean = leaveOut
+		case !middle:
+			clean = findImage(text, start, run)
 		}
 		if clean == nil {
 			continue
 		}
-		replacement, changed, whole := cleanRun(run, offset, clean)
-		if cutAt = -1; !whole {
+		replacement, end := cleanRun(run, clean)
+		if cutAt = -1; end == cutShort {
 			cutAt = run.end
+		} else if line := run.lineBehind(text, end); line > 0 {
+			// The image ends with a full line, and what follows is not a part of it.
+			at, runEnd = line, -1
+			run.characters = run.characters[:end/3*4]
+			replacement, _ = cleanRun(run, clean)
 		}
-		if !changed {
+		if replacement == nil {
 			continue
 		}
 		if out == nil {
 			out = make([]byte, 0, len(text)+len(NotPublished))
 		}
 		out = append(out, text[copied:start]...)
-		out = append(out, run.characters[:offset]...)
 		out = append(out, replacement...)
-		copied = run.end
+		copied = at
 	}
 	if out == nil {
 		return text
@@ -135,10 +155,10 @@ func String(text string) string {
 // rest describes cannot be told, so it is not published. A quote in between ends
 // the text the image is in.
 func isRest(gap []byte, run base64Run) bool {
-	if len(run.characters) < shortestImage || len(gap) > restDistance || bytes.IndexByte(gap, '"') >= 0 || onlyHex(run.characters) {
+	if len(gap) > restDistance || bytes.IndexByte(gap, '"') >= 0 || onlyHex(run.characters) {
 		return false
 	}
-	return cutNote.Match(gap)
+	return cutNote.Match(gap) && !otherFile(decodeStart(run.characters, run.url))
 }
 
 // onlyHex reports whether the run is a number in hexadecimal, such as a
@@ -157,6 +177,11 @@ func onlyHex(characters []byte) bool {
 type base64Run struct {
 	characters []byte
 	end        int
+	padded     bool
+	// width is the number of characters in each line, and breaks are the places
+	// where the run goes on in the next line.
+	width  int
+	breaks []lineBreak
 	// url and std say which of the two alphabets the run uses, once a
 	// character has told.
 	url, std bool
@@ -164,28 +189,88 @@ type base64Run struct {
 	joined bool
 }
 
+// lineBreak is where a line ends in the text and the next one starts, and how
+// many characters the run has up to there.
+type lineBreak struct {
+	end, next, characters int
+}
+
+// readRun reads the base64 that starts at start. It goes on in the next line
+// only where the lines are those of one wrapped file: all of the same width,
+// with the same text in front.
 func readRun(text []byte, start int) base64Run {
 	run := base64Run{characters: text[start:start], end: start}
-	width := 0
+	var prefix []byte
 	for {
 		line := run.readLine(text, start)
-		var padded bool
-		if run.end, padded = skipPadding(text, run.end); padded {
+		lineEnd := run.end
+		if run.end, run.padded = skipPadding(text, run.end); run.padded {
 			return run
 		}
-		if width == 0 {
-			width = line
+		first := run.width == 0
+		if first {
+			run.width = line
 		}
-		if line < narrowestLine || line != width {
+		if line < narrowestLine || line != run.width {
 			return run
 		}
-		next := skipLineBreak(text, run.end)
-		if next == run.end || !lineFits(text, next, width) || startsImage(text, next) {
+		if first {
+			prefix = text[lineStart(text, start):start]
+		}
+		next := nextLine(text, run.end, prefix)
+		if next == run.end {
+			return run
+		}
+		width, fits := measureLine(text, next, len(run.characters), run.width+len(prefix))
+		if first {
+			// The text in front of the first line can make it shorter.
+			fits = fits && (width == line || width == line+len(prefix) || run.endsWith(text, next)) && !run.complete()
+			run.width = max(line, width)
+		}
+		if !fits || width > run.width {
 			return run
 		}
 		run.join()
+		run.breaks = append(run.breaks, lineBreak{end: lineEnd, next: next, characters: len(run.characters)})
 		run.end = next
 	}
+}
+
+// complete reports whether the first line of a run is a file of its own: a
+// whole image, or a line too long for a wrapped file of another kind.
+func (run base64Run) complete() bool {
+	clean, ok := sniff(decodeStart(run.characters, run.url))
+	if !ok {
+		return run.width > widestLine
+	}
+	_, end := cleanRun(run, clean)
+	return end != cutShort
+}
+
+// endsWith reports whether the line at next is the second and last one of a
+// small image.
+func (run base64Run) endsWith(text []byte, next int) bool {
+	clean, ok := sniff(decodeStart(run.characters, run.url))
+	if !ok {
+		return false
+	}
+	run.join()
+	run.end = next
+	run.readLine(text, next)
+	_, end := cleanRun(run, clean)
+	return end != cutShort
+}
+
+// lineBehind returns the end of the line an image ends in when it fills that
+// line and what follows is something else: another image, or a single line. It
+// returns 0 when the run is one image.
+func (run base64Run) lineBehind(text []byte, end int) int {
+	for i, line := range run.breaks {
+		if end%3 == 0 && line.characters == end/3*4 && (i == len(run.breaks)-1 || startsImage(text, line.next)) {
+			return line.end
+		}
+	}
+	return 0
 }
 
 // join copies the characters read so far, so that more can be added which do
@@ -319,7 +404,7 @@ func startsImage(text []byte, at int) bool {
 		head = append(head, value)
 		at += size
 	}
-	_, ok := sniff(decodeStart(base64Run{characters: head, url: bytes.ContainsAny(head, "-_")}, 0))
+	_, ok := sniff(decodeStart(head, bytes.ContainsAny(head, "-_")))
 	return ok
 }
 
@@ -365,30 +450,89 @@ func nextString(text []byte, at int) int {
 	return at
 }
 
-// skipLineBreak returns where the next line of wrapped base64 starts, or at when
-// there is none. It passes an indent, the mark of a quoted line, the line number
-// some tools print, and the end of a string in a list of lines.
-func skipLineBreak(text []byte, at int) int {
-	next, broken := at, false
+// lineStart returns where the line that at is in starts, or the string, when
+// something directly behind a quote is asked for. It looks back a short way only.
+func lineStart(text []byte, at int) int {
+	marked := at
+	if at > 0 && isMark(text[at-1]) {
+		marked--
+	}
+	if marked == 0 || text[marked-1] == '"' {
+		return marked
+	}
+	for i := at; i > max(0, at-prefixWindow); i-- {
+		if text[i-1] == '\n' || text[i-1] == 'n' && i > 1 && text[i-2] == '\\' {
+			return i
+		}
+	}
+	if at <= prefixWindow {
+		return 0
+	}
+	return at
+}
+
+func isMark(c byte) bool { return c == '+' || c == '-' }
+
+// isLineMark reports whether the character at at is the mark that a patch puts
+// in front of a changed line. Both marks are characters of base64 too.
+func isLineMark(text []byte, at int) bool {
+	if !isMark(text[at]) {
+		return false
+	}
+	if at > 0 {
+		switch before := text[at-1]; {
+		case before == '\n', before == '"', before == '\t', before == ' ', before == ':', before == '|', before == '\x92':
+			// The last one is the end of the arrow behind a line number.
+		case before == 'n' && at > 1 && text[at-2] == '\\':
+		default:
+			return false
+		}
+	}
+	if startsImage(text, at+1) {
+		return true
+	}
+	end := at
 	for {
-		value, size := character(text, next)
-		newline, indent := value == '\n' || value == '\r', value == ' ' || value == '\t' || value == '>'
-		if !newline && (!broken || !indent) {
+		value, size := character(text, end)
+		if size == 0 || !letters[value] {
 			break
 		}
-		broken = broken || newline
+		end += size
+	}
+	if end-at < narrowestLine {
+		return false
+	}
+	next := nextLine(text, end, nil)
+	return next != end && next < len(text) && text[next] == text[at]
+}
+
+// nextLine returns where the base64 of the next line starts, or at when there
+// is none. prefix is the text in front of the first line. The same text can be
+// in front of the next, such as a mark, or a file's name and a line number.
+func nextLine(text []byte, at int, prefix []byte) int {
+	next := at
+	value, size := character(text, next)
+	if value == '\r' {
+		next += size
+		value, size = character(text, next)
+	}
+	if value == '\n' {
 		next += size
 	}
-	if !broken {
+	if next = nextString(text, next); next == at {
 		return at
 	}
-	if start := nextString(text, next); start != next {
-		return start
+	if behind, ok := skipPrefix(text, next, prefix); ok {
+		return behind
 	}
-	digits := next
-	for digits < len(text) && text[digits] >= '0' && text[digits] <= '9' {
-		digits++
+	if len(prefix) > 0 && (isMark(prefix[0]) || prefix[0] == '>') {
+		if next >= len(text) || text[next] != prefix[0] {
+			return at
+		}
+		return skipIndent(text, next+1)
 	}
+	next = skipIndent(text, next)
+	digits := skipDigits(text, next)
 	if digits == next {
 		return next
 	}
@@ -401,86 +545,135 @@ func skipLineBreak(text []byte, at int) int {
 	return next
 }
 
-// lineFits reports whether the line at at is one more line of base64 that is
-// wrapped at width: not longer, and not the first word of a sentence.
-func lineFits(text []byte, at, width int) bool {
-	count := 0
+// skipPrefix passes the same text as prefix. Numbers and spaces can differ.
+func skipPrefix(text []byte, at int, prefix []byte) (behind int, ok bool) {
+	if len(prefix) == 0 {
+		return at, false
+	}
+	for i := 0; ; {
+		i, at = skipIndent(prefix, i), skipIndent(text, at)
+		if i == len(prefix) {
+			return at, true
+		}
+		if digits := skipDigits(prefix, i); digits != i {
+			end := skipDigits(text, at)
+			if end == at {
+				return at, false
+			}
+			i, at = digits, end
+			continue
+		}
+		if at >= len(text) || text[at] != prefix[i] {
+			return at, false
+		}
+		i, at = i+1, at+1
+	}
+}
+
+func skipIndent(text []byte, at int) int {
 	for {
 		value, size := character(text, at)
-		if size == 0 || !letters[value] {
-			return count > 0 && value != ' '
-		}
-		if count++; count > width {
-			return false
+		if value != ' ' && value != '\t' {
+			return at
 		}
 		at += size
 	}
 }
 
-// findImage returns the cleaner for the image in run and where in the run it
-// starts, or nil when the run is not an image.
-func findImage(text []byte, start int, run base64Run) (offset int, clean cleaner) {
-	decoded := decodeStart(run, 0)
-	if clean, ok := sniff(decoded); ok {
-		return 0, clean
+func skipDigits(text []byte, at int) int {
+	for at < len(text) && text[at] >= '0' && text[at] <= '9' {
+		at++
 	}
-	if otherFile(decoded) {
-		return 0, nil
-	}
-	head := run.characters[:min(len(run.characters), innerWindow)]
-	if at := innerImage.FindIndex(head); at != nil && fileName.Match(head[:at[0]]) {
-		if clean, ok := sniff(decodeStart(run, at[0])); ok {
-			return at[0], clean
-		}
-	}
-	if declaredImage(text, start, run) {
-		return 0, leaveOut
-	}
-	return 0, nil
+	return at
 }
 
-func (run base64Run) encoding() *base64.Encoding {
-	if run.url {
+// measureLine counts the characters of the line at at, up to one more than
+// limit. fits is false when the line does not look like base64 that goes on
+// after the characters read so far, but like a word.
+func measureLine(text []byte, at, before, limit int) (width int, fits bool) {
+	for width <= limit {
+		value, size := character(text, at)
+		if size == 0 || !letters[value] {
+			whole := value == '=' || (before+width)%4 == 0
+			return width, width > 0 && value != ' ' && (width >= shortestLastLine || whole)
+		}
+		width++
+		at += size
+	}
+	return width, true
+}
+
+// findImage returns the cleaner for the image in run, or nil when the run is
+// not an image. Only the first bytes and the text around the run count: other
+// files hold images too, and must stay as they are.
+func findImage(text []byte, start int, run base64Run) cleaner {
+	head := decodeStart(run.characters, run.url)
+	if clean, ok := sniff(head); ok {
+		return clean
+	}
+	if !otherFile(head) && declaredImage(text, start, run) && !readable(run) {
+		return leaveOut
+	}
+	return nil
+}
+
+// readable reports whether the run holds a plain text, such as an SVG or a
+// placeholder in a test. No image format this package does not know is one.
+func readable(run base64Run) bool {
+	characters := run.characters[:min(len(run.characters)/4*4, readableStart)]
+	decoded := make([]byte, base64.RawStdEncoding.DecodedLen(len(characters)))
+	n, err := encodingOf(run.url).Decode(decoded, characters)
+	for _, c := range decoded[:n] {
+		if c < ' ' && c != '\n' && c != '\r' && c != '\t' || c >= 0x7F {
+			return false
+		}
+	}
+	return err == nil
+}
+
+func encodingOf(url bool) *base64.Encoding {
+	if url {
 		return base64.RawURLEncoding
 	}
 	return base64.RawStdEncoding
 }
 
-// decodeStart decodes just enough of the run to tell a format.
-func decodeStart(run base64Run, offset int) []byte {
-	characters := run.characters[offset:]
+// decodeStart decodes just enough characters to tell a format.
+func decodeStart(characters []byte, url bool) []byte {
 	characters = characters[:min(len(characters)/4*4, sniffCharacters)]
 	decoded := make([]byte, base64.RawStdEncoding.DecodedLen(len(characters)))
-	n, _ := run.encoding().Decode(decoded, characters)
+	n, _ := encodingOf(url).Decode(decoded, characters)
 	return decoded[:n]
 }
 
-// cleanRun returns what to write in place of the run from offset on. changed
-// is false when the image has nothing to take out, whole when it stops early or
-// could not be read.
-func cleanRun(run base64Run, offset int, clean cleaner) (replacement []byte, changed, whole bool) {
-	characters := run.characters[offset:]
+// cleanRun returns what to write in place of the run, or nil when the image has
+// nothing to take out. end is the number of bytes the image takes, or cutShort.
+func cleanRun(run base64Run, clean cleaner) (replacement []byte, end int) {
+	characters := run.characters
 	if len(characters)%4 == 1 {
 		// No byte ends here: the text was cut in the middle of one.
 		characters = characters[:len(characters)-1]
 	}
 	decoded := make([]byte, base64.RawStdEncoding.DecodedLen(len(characters)))
-	n, err := run.encoding().Decode(decoded, characters)
+	n, err := encodingOf(run.url).Decode(decoded, characters)
 	if err != nil {
-		return []byte(NotPublished), true, false
+		return []byte(NotPublished), cutShort
 	}
-	cleaned, whole, err := clean(decoded[:n])
+	cleaned, end, err := clean(decoded[:n])
+	if errors.Is(err, errDamaged) && n <= smallestDescribed && checkCutPart(decoded[:n]) == nil {
+		return nil, n
+	}
 	if err != nil {
-		return []byte(NotPublished), true, false
+		return []byte(NotPublished), cutShort
 	}
 	if bytes.Equal(cleaned, decoded[:n]) {
-		return nil, false, whole
+		return nil, end
 	}
 	encoding := base64.StdEncoding
 	if run.url {
 		encoding = base64.URLEncoding
 	}
-	return encoding.AppendEncode(nil, cleaned), true, whole
+	return encoding.AppendEncode(nil, cleaned), end
 }
 
 // declaredImage reports whether the text around a run says that it is an
@@ -489,13 +682,13 @@ func cleanRun(run base64Run, offset int, clean cleaner) (replacement []byte, cha
 func declaredImage(text []byte, start int, run base64Run) bool {
 	end := run.end
 	before := text[max(0, start-declarationWindow):start]
-	if dataURL.Match(before) {
+	if namesPicture(dataURL, before) {
 		return true
 	}
 	if len(run.characters) < shortestClaimed || onlyHex(run.characters) {
 		return false
 	}
-	if mediaTypeName.Match(before) {
+	if namesPicture(mediaTypeName, before) {
 		return true
 	}
 	if !bytesField.Match(before) || end >= len(text) {
@@ -511,5 +704,12 @@ func declaredImage(text []byte, start int, run base64Run) bool {
 	if brace := bytes.IndexAny(after, "{}"); brace >= 0 {
 		after = after[:brace]
 	}
-	return mediaTypeField.Match(before) || mediaTypeField.Match(after)
+	return namesPicture(mediaTypeField, before) || namesPicture(mediaTypeField, after)
+}
+
+// namesPicture reports whether the pattern finds an image type. SVG is a text
+// that draws, like the code around it, and stays as it is.
+func namesPicture(pattern *regexp.Regexp, text []byte) bool {
+	found := pattern.FindSubmatch(text)
+	return found != nil && !bytes.HasPrefix(bytes.ToLower(found[1]), []byte("svg"))
 }

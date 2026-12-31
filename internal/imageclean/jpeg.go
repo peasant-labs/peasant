@@ -38,7 +38,7 @@ var (
 // end marker. Of the application segments it keeps the pixel density without
 // its thumbnail, the Adobe colour transform, the rotation, and the numbers of
 // the colour profile.
-func cleanJPEG(data []byte) ([]byte, bool, error) {
+func cleanJPEG(data []byte) ([]byte, int, error) {
 	profile, usable := jpegProfile(data)
 	out := make([]byte, 0, len(data))
 	out = append(out, 0xFF, markerSOI)
@@ -46,39 +46,39 @@ func cleanJPEG(data []byte) ([]byte, bool, error) {
 	at := 2
 	for {
 		if at >= len(data) {
-			return out, false, nil
+			return out, cutShort, nil
 		}
 		if data[at] != 0xFF {
-			return nil, false, errDamaged
+			return nil, cutShort, errDamaged
 		}
 		start := at
 		for at < len(data) && data[at] == 0xFF {
 			at++
 		}
 		if at >= len(data) {
-			return append(out, data[start:]...), false, nil
+			return append(out, data[start:]...), cutShort, nil
 		}
 		marker := data[at]
 		at++
 		if marker == markerEOI {
-			return append(out, 0xFF, markerEOI), true, nil
+			return append(out, 0xFF, markerEOI), at, nil
 		}
 		described := marker >= markerAPP0 && marker <= markerAPP15 || marker == markerCOM
 		if !described && !jpegPictureMarker(marker) {
-			return nil, false, errDamaged
+			return nil, cutShort, errDamaged
 		}
 		body, next, whole, err := jpegSegment(data, at)
 		if err != nil {
-			return nil, false, err
+			return nil, cutShort, err
 		}
 		if !whole {
 			if described {
-				return out, false, nil
+				return out, cutShort, nil
 			}
 			if err := checkCutPart(data[start:]); err != nil {
-				return nil, false, err
+				return nil, cutShort, err
 			}
-			return append(out, data[start:]...), false, nil
+			return append(out, data[start:]...), cutShort, nil
 		}
 		at = next
 		switch {
@@ -103,7 +103,7 @@ func cleanJPEG(data []byte) ([]byte, bool, error) {
 			// describes the picture and does not draw it.
 		default:
 			if !jpegTableFits(marker, body) {
-				return nil, false, errDamaged
+				return nil, cutShort, errDamaged
 			}
 			out = appendJPEGSegment(out, marker, body)
 			if marker == markerSOS {

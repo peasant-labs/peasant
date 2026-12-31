@@ -24,10 +24,12 @@ var errDamaged = errors.New("image does not follow its format")
 // errUnknownFormat says this package has no reader for the format.
 var errUnknownFormat = errors.New("image format is not known")
 
-// cleaner rebuilds one image. An image that was cut short, as in a preview, is
-// rebuilt up to the cut, and whole is false. The result shares no memory with
-// the input.
-type cleaner func(data []byte) (out []byte, whole bool, err error)
+// cleaner rebuilds one image. end is the number of bytes the image takes. An
+// image that was cut short, as in a preview, is rebuilt up to the cut, and end
+// is cutShort. The result shares no memory with the input.
+type cleaner func(data []byte) (out []byte, end int, err error)
+
+const cutShort = -1
 
 var (
 	jpegMagic = []byte{0xFF, markerSOI, 0xFF}
@@ -87,6 +89,9 @@ func sniff(data []byte) (cleaner, bool) {
 	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
 		return cleanWebP, true
 	}
+	if plainImage(data) {
+		return leaveAsIs, true
+	}
 	for _, magic := range otherImageMagic {
 		if bytes.HasPrefix(data, magic) {
 			return leaveOut, true
@@ -102,8 +107,21 @@ func sniff(data []byte) (cleaner, bool) {
 	return nil, false
 }
 
+// plainImage reports whether data starts like an icon, a cursor or a bitmap.
+func plainImage(data []byte) bool {
+	const iconEntry, reserved = 6, 9
+	if len(data) >= iconEntry && data[0] == 0 && data[1] == 0 && (data[2] == 1 || data[2] == 2) && data[3] == 0 && data[5] == 0 {
+		return data[4] > 0 && len(data) > reserved && data[reserved] == 0
+	}
+	return len(data) >= 10 && bytes.HasPrefix(data, []byte("BM")) && bytes.Equal(data[6:10], make([]byte, 4))
+}
+
 // leaveOut is the cleaner of the formats this package cannot read.
-func leaveOut([]byte) ([]byte, bool, error) { return nil, false, errUnknownFormat }
+func leaveOut([]byte) ([]byte, int, error) { return nil, cutShort, errUnknownFormat }
+
+// leaveAsIs is the cleaner of the formats that have no place for descriptive
+// data. An icon can hold a whole PNG, which can have some.
+func leaveAsIs(data []byte) ([]byte, int, error) { return data, len(data), checkCutPart(data) }
 
 // Image returns the image without its descriptive data. An image that has none
 // comes back with the same bytes.

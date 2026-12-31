@@ -35,9 +35,7 @@ requiredNames:
   - webp_damaged_length
   - heic_is_left_out
   - tiff_is_left_out
-  - svg_data_url_is_left_out
   - heic_declared_beside_the_data
-  - unknown_declared_beside_the_data
   - json_field
   - json_escaped_slashes
   - json_in_json
@@ -46,17 +44,29 @@ requiredNames:
   - numbered_lines
   - address_alphabet
   - percent_escapes
-  - behind_a_name
   - two_in_one_text
   - middle_left_out_by_the_tool
   - behind_an_escaped_letter
   - inside_a_pdf_is_untouched
-  - inside_an_archive_is_untouched
   - notebook_lines
   - notebook_lines_in_json
-  - unknown_in_a_notebook
   - quoted_lines
   - one_in_each_line
+  - svg_data_url_stays
+  - svg_declared_beside_the_data_stays
+  - heic_in_a_notebook
+  - photo_in_an_svg
+  - pdf_lines
+  - removed_pdf_lines
+  - added_pdf_lines
+  - pdf_strings
+  - added_lines
+  - removed_lines
+  - patch_strings
+  - found_lines
+  - folded_address
+  - full_last_line
+  - clipped
 cases:
   - {name: jpeg_with_everything, format: jpeg, details: [place, camera, author, comment, profile, thumbnail, trailing, xmp], want: cleaned}
   - {name: jpeg_with_nothing, format: jpeg, want: same}
@@ -86,9 +96,7 @@ cases:
   - {name: webp_damaged_length, format: webp, details: [place], damage: length, want: left_out}
   - {name: heic_is_left_out, format: heic, want: left_out}
   - {name: tiff_is_left_out, format: tiff, want: left_out}
-  - {name: svg_data_url_is_left_out, format: svg, written: data_url, want: left_out}
   - {name: heic_declared_beside_the_data, format: heic, written: json_field, want: left_out}
-  - {name: unknown_declared_beside_the_data, format: svg, written: json_field, want: left_out}
   - {name: json_field, format: jpeg, details: [place], written: json_field, want: cleaned}
   - {name: json_escaped_slashes, format: jpeg, details: [place], written: json_escaped_slashes, want: cleaned}
   - {name: json_in_json, format: jpeg, details: [place], written: json_in_json, want: cleaned}
@@ -97,14 +105,26 @@ cases:
   - {name: numbered_lines, format: jpeg, details: [place], written: numbered, want: cleaned}
   - {name: address_alphabet, format: jpeg, details: [place], written: url_alphabet, want: cleaned}
   - {name: percent_escapes, format: jpeg, details: [place], written: percent, want: cleaned}
-  - {name: behind_a_name, format: png, details: [author], written: behind_a_name, want: cleaned}
   - {name: two_in_one_text, format: jpeg, details: [place], written: twice, want: cleaned}
   - {name: middle_left_out_by_the_tool, format: png, details: [author], written: middle_missing, want: rest_left_out}
   - {name: behind_an_escaped_letter, format: jpeg, details: [place], written: behind_an_escape, want: cleaned}
   - {name: inside_a_pdf_is_untouched, format: jpeg, details: [place, author], written: in_pdf, want: same}
-  - {name: inside_an_archive_is_untouched, format: jpeg, details: [place, author], written: in_archive, want: same}
   - {name: notebook_lines, format: png, details: [author], written: notebook, want: cleaned}
   - {name: notebook_lines_in_json, format: jpeg, details: [place, author], written: notebook_in_json, want: cleaned}
-  - {name: unknown_in_a_notebook, format: svg, written: notebook_declared, want: left_out}
   - {name: quoted_lines, format: jpeg, details: [place, author], written: quoted_lines, want: cleaned}
   - {name: one_in_each_line, format: png, details: [author], written: one_in_each_line, want: cleaned}
+  - {name: svg_data_url_stays, format: svg, written: data_url, want: same}
+  - {name: svg_declared_beside_the_data_stays, format: svg, written: json_field, want: same}
+  - {name: heic_in_a_notebook, format: heic, written: notebook_declared, want: left_out}
+  - {name: photo_in_an_svg, format: jpeg, details: [place, author], written: in_an_svg, want: cleaned}
+  - {name: pdf_lines, format: jpeg, details: [place, author], written: in_pdf_at_a_line_start, want: same}
+  - {name: removed_pdf_lines, format: jpeg, details: [place, author], written: in_removed_pdf_lines, want: same}
+  - {name: added_pdf_lines, format: png, details: [author], written: in_added_pdf_lines, want: same}
+  - {name: pdf_strings, format: jpeg, details: [place, author], written: in_pdf_strings, want: same}
+  - {name: added_lines, format: jpeg, details: [place, author], written: added_lines, want: cleaned}
+  - {name: removed_lines, format: png, details: [author], written: removed_lines, want: cleaned}
+  - {name: patch_strings, format: jpeg, details: [place, author], written: patch_strings, want: cleaned}
+  - {name: found_lines, format: jpeg, details: [place, author], written: found_lines, want: cleaned}
+  - {name: folded_address, format: jpeg, details: [place, author], written: folded, want: cleaned}
+  - {name: full_last_line, format: jpeg, details: [place, author], written: full_last_line, want: cleaned}
+  - {name: clipped, format: png, details: [author], written: clipped, want: rest_left_out}

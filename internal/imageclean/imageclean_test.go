@@ -116,10 +116,12 @@ func damageLength(data []byte) []byte {
 	return out
 }
 
-func wrapLines(text string, number bool) string {
+func wrapLines(text string, number bool) string { return wrapLinesAt(text, 76, number) }
+
+func wrapLinesAt(text string, width int, number bool) string {
 	var out strings.Builder
 	for line := 1; len(text) > 0; line++ {
-		size := min(76, len(text))
+		size := min(width, len(text))
 		if number {
 			fmt.Fprintf(&out, "%6d→", line)
 		}
@@ -127,6 +129,20 @@ func wrapLines(text string, number bool) string {
 		text = text[size:]
 	}
 	return out.String()
+}
+
+func prefixLines(text, prefix string) string {
+	lines := strings.TrimSpace(wrapLines(text, false))
+	return prefix + strings.ReplaceAll(lines, "\n", "\n"+prefix) + "\n"
+}
+
+// pdfLines writes a file that holds a photo, in lines. The photo starts where a
+// line starts.
+func pdfLines(photo []byte, prefix string) string {
+	const lineBytes = 57
+	head := append([]byte("%PDF-1.7\n"), bytes.Repeat([]byte("1 0 obj \xFB\xFF"), 40)...)
+	head = head[:len(head)/lineBytes*lineBytes]
+	return prefixLines(base64.StdEncoding.EncodeToString(slices.Concat(head, photo, []byte("\n%%EOF, with more pages in between"))), prefix)
 }
 
 // notebookLines writes a text as notebooks do: a list with a string for each line.
@@ -176,15 +192,44 @@ func (c imageCase) write(t testing.TB, data []byte) string {
 		return "https://example.com/?image=" + url.QueryEscape(encoded) + "&x=1"
 	case "behind_an_escape":
 		return `{"text":"\u2026` + encoded + `\u2026"}`
-	case "behind_a_name":
-		return "picture/" + encoded + "."
 	case "middle_missing":
 		// The start holds the picture up to the gap, the end holds the rest.
 		return encoded[:80] + "…120 tokens truncated…" + encoded[1001:]
 	case "in_pdf":
 		return jsonText(t, map[string]string{"data": base64.StdEncoding.EncodeToString(slices.Concat([]byte("%PDF-1.7\n1 0 obj\nstream\n"), data, []byte("\nendstream\n%%EOF, and five more pages behind it")))})
-	case "in_archive":
-		return "file:\n" + wrapLines(base64.StdEncoding.EncodeToString(slices.Concat([]byte("PK\x03\x04word/media/image1.jpeg"), data, []byte("PK\x01\x02 the rest of the document"))), false)
+	case "in_pdf_at_a_line_start":
+		return "file:\n" + pdfLines(data, "") + "done"
+	case "in_removed_pdf_lines":
+		return jsonText(t, "@@ -1,9 +0,0 @@\n"+pdfLines(data, "-"))
+	case "in_added_pdf_lines":
+		return "@@ -0,0 +1,9 @@\n" + pdfLines(data, "+")
+	case "in_pdf_strings":
+		return jsonText(t, strings.Split(strings.TrimSpace(pdfLines(data, "")), "\n"))
+	case "in_an_svg":
+		return `<svg xmlns="http://www.w3.org/2000/svg"><image href="data:` + c.Format.MediaType() + `;base64,` + encoded + `"/></svg>`
+	case "added_lines":
+		return jsonText(t, "@@ -0,0 +1,9 @@\n"+prefixLines(encoded, "+")+" the next line\n")
+	case "removed_lines":
+		return "@@ -1,9 +0,0 @@\n" + prefixLines(encoded, "-") + " the next line\n"
+	case "patch_strings":
+		return jsonText(t, strings.Split(strings.TrimSpace(prefixLines(encoded, "+")), "\n"))
+	case "found_lines":
+		var out strings.Builder
+		for i, line := range strings.Split(strings.TrimSpace(wrapLines(encoded, false)), "\n") {
+			fmt.Fprintf(&out, "photo.b64:%d:%s\n", i+1, line)
+		}
+		return out.String()
+	case "folded":
+		// The first line has the address in front, and all lines are as long.
+		address := "data:" + c.Format.MediaType() + ";base64,"
+		return address + encoded[:80-len(address)] + "\n" + wrapLinesAt(encoded[80-len(address):], 80, false)
+	case "full_last_line":
+		// A JPEG can have any number of fill bytes in front of its end mark.
+		end := len(data) - 2
+		full := slices.Concat(data[:end], bytes.Repeat([]byte{0xFF}, 57-len(data)%57), data[end:])
+		return "base64 -d <<END\n" + wrapLines(base64.StdEncoding.EncodeToString(full), false) + "ENDE\n"
+	case "clipped":
+		return encoded[:80] + " [clipped] " + encoded[1001:]
 	case "notebook":
 		return `{"image/png": ` + notebookLines(t, encoded) + `, "text/plain": ["<Figure>"]}`
 	case "notebook_in_json":
@@ -215,7 +260,7 @@ func written(t testing.TB, text string) [][]byte {
 	t.Helper()
 	var out [][]byte
 	for _, run := range longRun.FindAllString(escapes.ReplaceAllString(text, " "), -1) {
-		run = strings.TrimPrefix(run, "picture/")
+		run = strings.TrimLeft(run, "+-") // the mark of a changed line
 		encoding := base64.StdEncoding
 		if strings.ContainsAny(run, "-_") {
 			encoding = base64.URLEncoding
@@ -303,8 +348,12 @@ func TestText(t *testing.T) {
 					t.Fatalf("the image was not left out:\n%.300s", after)
 				}
 			case outcomeRestOut:
-				start, rest, _ := strings.Cut(before, "…120 tokens truncated…")
-				if after != start+"…120 tokens truncated…"+imageclean.NotPublished || rest == "" {
+				note := "…120 tokens truncated…"
+				if c.Written == "clipped" {
+					note = " [clipped] "
+				}
+				start, rest, _ := strings.Cut(before, note)
+				if after != start+note+imageclean.NotPublished || rest == "" {
 					t.Fatalf("the rest of the image was not left out:\n%.300s", after)
 				}
 			case outcomeCleaned:
@@ -313,6 +362,9 @@ func TestText(t *testing.T) {
 				}
 				if c.Cut > 0 && !longRun.MatchString(after) {
 					return // the cut was in front of the picture
+				}
+				if c.Written == "full_last_line" && !strings.HasSuffix(after, "ENDE\n") {
+					t.Fatalf("the line behind the image is gone:\n%.300s", after)
 				}
 				images := written(t, after)
 				want := 1

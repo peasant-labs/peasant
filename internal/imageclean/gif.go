@@ -13,38 +13,38 @@ const (
 
 // cleanGIF keeps the frames, their timing and the repeat count, and ends the
 // file at the end mark. Comments and other applications' data are left out.
-func cleanGIF(data []byte) ([]byte, bool, error) {
+func cleanGIF(data []byte) ([]byte, int, error) {
 	if len(data) < gifHeaderSize {
-		return append([]byte(nil), data...), false, nil
+		return append([]byte(nil), data...), cutShort, nil
 	}
 	at := gifHeaderSize + gifColours(data[10])
 	if at >= len(data) {
-		return append([]byte(nil), data...), false, nil
+		return append([]byte(nil), data...), cutShort, nil
 	}
 	out := append(make([]byte, 0, len(data)), data[:at]...)
 	for at < len(data) {
 		start := at
 		switch data[at] {
 		case gifTrailer:
-			return append(out, gifTrailer), true, nil
+			return append(out, gifTrailer), at + 1, nil
 		case gifImage:
 			if at+10 > len(data) {
-				return append(out, data[start:]...), false, nil
+				return append(out, data[start:]...), cutShort, nil
 			}
 			at += 10 + gifColours(data[at+9]) + 1
 			end, whole := gifBlocks(data, at)
 			if !whole {
-				return append(out, data[start:]...), false, nil
+				return append(out, data[start:]...), cutShort, nil
 			}
 			out, at = append(out, data[start:end]...), end
 		case gifExtension:
 			if at+2 > len(data) {
-				return out, false, nil
+				return out, cutShort, nil
 			}
 			kind := data[at+1]
 			end, whole := gifBlocks(data, at+2)
 			if !whole {
-				return out, false, nil
+				return out, cutShort, nil
 			}
 			block := data[start:end]
 			switch {
@@ -53,10 +53,10 @@ func cleanGIF(data []byte) ([]byte, bool, error) {
 			}
 			at = end
 		default:
-			return nil, false, errDamaged
+			return nil, cutShort, errDamaged
 		}
 	}
-	return out, false, nil
+	return out, cutShort, nil
 }
 
 // gifColours is the size of the colour table a flags byte announces.

@@ -12,10 +12,10 @@ const (
 
 // cleanWebP keeps the picture, its transparency and its frames, and ends the
 // file where the container says it ends.
-func cleanWebP(data []byte) ([]byte, bool, error) {
+func cleanWebP(data []byte) ([]byte, int, error) {
 	size := uint64(binary.LittleEndian.Uint32(data[4:])) + 8
 	if size < webpHeaderSize {
-		return nil, false, errDamaged
+		return nil, cutShort, errDamaged
 	}
 	cut := size > uint64(len(data))
 	if !cut {
@@ -28,18 +28,18 @@ func cleanWebP(data []byte) ([]byte, bool, error) {
 	for at := webpHeaderSize; at < len(data); {
 		if at+8 > len(data) {
 			if !cut {
-				return nil, false, errDamaged
+				return nil, cutShort, errDamaged
 			}
 			break
 		}
 		name, length := string(data[at:at+4]), uint64(binary.LittleEndian.Uint32(data[at+4:]))
 		if uint64(at)+8+length > uint64(len(data)) {
 			if !cut {
-				return nil, false, errDamaged
+				return nil, cutShort, errDamaged
 			}
 			if webpPicture(name) || name == "ANMF" {
 				if err := checkCutPart(data[at+8:]); err != nil {
-					return nil, false, err
+					return nil, cutShort, err
 				}
 				out = append(out, data[at:]...)
 			}
@@ -53,7 +53,7 @@ func cleanWebP(data []byte) ([]byte, bool, error) {
 		case again && (name == "ICCP" || name == "EXIF"):
 		case name == "VP8X":
 			if length != 10 {
-				return nil, false, errDamaged
+				return nil, cutShort, errDamaged
 			}
 			flagsAt = len(out) + 8
 			out = appendWebPChunk(out, name, body)
@@ -62,7 +62,7 @@ func cleanWebP(data []byte) ([]byte, bool, error) {
 		case name == "ANMF":
 			frame, err := webpFrame(body)
 			if err != nil {
-				return nil, false, err
+				return nil, cutShort, err
 			}
 			out = appendWebPChunk(out, name, frame)
 		case name == "ICCP":
@@ -84,14 +84,16 @@ func cleanWebP(data []byte) ([]byte, bool, error) {
 	if flagsAt >= 0 {
 		out[flagsAt] = out[flagsAt]&^(webpFlagXMP|webpFlagExif|webpFlagProfile) | kept
 	}
+	end := len(data)
 	if cut {
 		// The container still says how long the whole file was.
 		size -= uint64(len(data) - len(out))
+		end = cutShort
 	} else {
 		size = uint64(len(out))
 	}
 	binary.LittleEndian.PutUint32(out[4:], uint32(size-8))
-	return out, !cut, nil
+	return out, end, nil
 }
 
 func webpPicture(name string) bool {

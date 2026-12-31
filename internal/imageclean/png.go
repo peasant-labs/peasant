@@ -29,28 +29,28 @@ var pngLengths = map[string]int{
 
 // cleanPNG keeps the chunks that draw the picture and ends the file at the end
 // chunk.
-func cleanPNG(data []byte) ([]byte, bool, error) {
+func cleanPNG(data []byte) ([]byte, int, error) {
 	out := make([]byte, 0, len(data))
 	out = append(out, pngMagic...)
 	at := len(pngMagic)
 	seen := map[string]bool{}
 	for at < len(data) {
 		if at+8 > len(data) {
-			return append(out, data[at:]...), false, nil
+			return append(out, data[at:]...), cutShort, nil
 		}
 		length, name := binary.BigEndian.Uint32(data[at:]), string(data[at+4:at+8])
 		if length > math.MaxInt32 || !pngName(name) {
-			return nil, false, errDamaged
+			return nil, cutShort, errDamaged
 		}
 		body := data[at+8:]
 		if uint64(length)+4 > uint64(len(body)) {
 			if !pngPicture[name] {
-				return out, false, nil
+				return out, cutShort, nil
 			}
 			if err := checkCutPart(body); err != nil {
-				return nil, false, err
+				return nil, cutShort, err
 			}
-			return append(out, data[at:]...), false, nil
+			return append(out, data[at:]...), cutShort, nil
 		}
 		end := at + pngChunkFrame + int(length)
 		// A viewer uses the first of these. The others are not worth reading.
@@ -59,11 +59,11 @@ func cleanPNG(data []byte) ([]byte, bool, error) {
 		body = body[:length]
 		switch {
 		case name == "IHDR" && length != 13, name == "PLTE" && length > 768, name == "IEND" && length != 0:
-			return nil, false, errDamaged
+			return nil, cutShort, errDamaged
 		case pngPicture[name]:
 			out = append(out, data[at:end]...)
 			if name == "IEND" {
-				return out, true, nil
+				return out, end, nil
 			}
 		case again && (name == pngExifChunk || name == pngProfileChunk):
 		case name == pngExifChunk:
@@ -80,11 +80,11 @@ func cleanPNG(data []byte) ([]byte, bool, error) {
 			}
 		case name[0] >= 'A' && name[0] <= 'Z':
 			// A capital says the picture cannot be drawn without it.
-			return nil, false, errDamaged
+			return nil, cutShort, errDamaged
 		}
 		at = end
 	}
-	return out, false, nil
+	return out, cutShort, nil
 }
 
 func pngName(name string) bool {
