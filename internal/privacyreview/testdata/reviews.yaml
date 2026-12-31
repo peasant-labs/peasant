@@ -429,3 +429,20 @@ cases:
       - look: true
       - result: true
     want: { approve: ok, sent: ["again"], notSent: ["123abcDEF"] }
+
+  - name: a_password_that_only_the_transcript_shows
+    messages: [{ role: user, text: "AWS_SECRET_ACCESS_KEY=/home/rosa/abcDEF1234567890https://rosa:hunter2pw@example.org/x" }]
+    steps:
+      - decide: { item: redacted, part: /home/rosa, choose: leave_in }
+      - decide: { item: redacted, part: hunter2pw@example, choose: leave_in }
+      - result: true
+    want: { approve: undecided, open: { possible_passwords: 1 } }
+
+  - name: a_password_that_only_the_transcript_shows_is_redacted
+    messages: [{ role: user, text: "AWS_SECRET_ACCESS_KEY=/home/rosa/abcDEF1234567890https://rosa:hunter2pw@example.org/x" }]
+    steps:
+      - decide: { item: redacted, part: /home/rosa, choose: leave_in }
+      - decide: { item: redacted, part: hunter2pw@example, choose: leave_in }
+      - decide: { item: possible_passwords, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: [abcDEF1234567890] }
