@@ -2,6 +2,7 @@ package loadedfiles
 
 import (
 	"encoding/json"
+	"path"
 	"slices"
 	"strings"
 
@@ -31,6 +32,23 @@ const (
 // contextKinds are the kinds whose text Claude Code writes itself, and into which
 // it can put the files.
 var contextKinds = []string{"prompt_snapshot", "session_context"}
+
+// copyKinds are the kinds in which Claude Code writes the text of a file into the
+// session by itself: when a file it read has changed, and when a person mentions
+// or selects one. What the agent does with a tool is not among them.
+var copyKinds = []string{"already_read_file", "edited_text_file", "file", "selected_lines_in_ide"}
+
+// The folders Claude Code loads instruction and memory files from, beside the
+// files it loads by their name.
+const (
+	claudeProjects    = "/.claude/projects/"
+	claudeMemory      = "/memory/"
+	claudeAgentMemory = "/.claude/agent-memory"
+	claudeRules       = "/.claude/rules/"
+	memoryIndexName   = "MEMORY.md"
+	memoryHeadingLine = "## " + memoryIndexName
+	memoryIsEmpty     = "Your " + memoryIndexName + " is currently empty."
+)
 
 // instructionFileKinds are the kinds Claude Code gives instruction files. A
 // memory file has a kind that ends in "Mem", such as AutoMem.
@@ -80,14 +98,17 @@ func isAttachment(entry schema.SessionEntry) bool {
 
 // leaveOutOfAttachment handles one attachment line. What stays of it is written
 // anew from the fields known here, so a field that repeats the text goes too.
-func leaveOutOfAttachment(entry *schema.SessionEntry, keep Keep, found *Found) {
+func leaveOutOfAttachment(entry *schema.SessionEntry, keep Keep, loaded map[string]Kind, found *Found) {
 	kind, attachment, line := readAttachment(*entry.Extra)
 	var (
 		files []file
 		stay  []json.RawMessage
 	)
 	known := slices.Contains(knownAttachmentKinds, kind)
-	if known {
+	copied, isCopy := copiedFile(kind, attachment, loaded)
+	if isCopy {
+		files = []file{copied}
+	} else if known {
 		if files = filesWithin(kind, line); len(files) == 0 {
 			return
 		}
@@ -107,7 +128,7 @@ func leaveOutOfAttachment(entry *schema.SessionEntry, keep Keep, found *Found) {
 		found.add(files...)
 		return
 	}
-	if known {
+	if known && !isCopy {
 		// The files are inside one text, so it goes as a whole.
 		found.addText(files)
 		out.add(files...)
@@ -136,6 +157,58 @@ func readAttachment(extra string) (kind string, attachment, line map[string]json
 	return text(attachment["type"]), attachment, line
 }
 
+// claudeLoaded returns the files that Claude Code says it loaded.
+func claudeLoaded(entries []schema.SessionEntry) map[string]Kind {
+	loaded := map[string]Kind{}
+	for _, entry := range entries {
+		if entry.Harness != schema.HarnessClaudeCode || !isAttachment(entry) {
+			continue
+		}
+		if kind, attachment, _ := readAttachment(*entry.Extra); !slices.Contains(knownAttachmentKinds, kind) {
+			files, _ := attachedFiles(kind, attachment, Keep{})
+			for _, one := range files {
+				loaded[one.path] = one.kind
+			}
+		}
+	}
+	return loaded
+}
+
+// copiedFile returns the loaded file of which a line holds a copy. The line names
+// the file, so its path tells.
+func copiedFile(kind string, attachment map[string]json.RawMessage, loaded map[string]Kind) (copied file, is bool) {
+	if !slices.Contains(copyKinds, kind) {
+		return file{}, false
+	}
+	copied.path = text(attachment["filename"])
+	if copied.kind, is = loaded[copied.path]; is {
+		return copied, true
+	}
+	copied.kind, is = kindOfPath(copied.path)
+	return copied, is
+}
+
+func kindOfPath(name string) (kind Kind, is bool) {
+	name = strings.ReplaceAll(name, `\`, "/")
+	_, project, inProject := strings.Cut(name, claudeProjects)
+	switch {
+	case inProject && strings.Contains(project, claudeMemory), strings.Contains(name, claudeAgentMemory):
+		return Memory, true
+	case strings.Contains(name, claudeRules), slices.Contains(shownNames, path.Base(name)):
+		return Instructions, true
+	}
+	return unknownKind, false
+}
+
+// memoryIndex returns the memory file a system prompt holds under its heading.
+func memoryIndex(prompt string) []file {
+	_, below, found := strings.Cut("\n"+prompt, "\n"+memoryHeadingLine+"\n")
+	if below = strings.TrimSpace(below); !found || below == "" || strings.HasPrefix(below, memoryIsEmpty) {
+		return nil
+	}
+	return []file{{path: memoryIndexName, kind: Memory}}
+}
+
 // filesWithin returns the files inside a line of a kind that usually holds none.
 // Claude Code gives them a field of their own, and writes them into the text of
 // the context and of the system prompt as it does into a reminder.
@@ -147,6 +220,7 @@ func filesWithin(kind string, line map[string]json.RawMessage) []file {
 		case string:
 			if slices.Contains(contextKinds, kind) {
 				files = append(files, reminderFiles(value)...)
+				files = append(files, memoryIndex(value)...)
 			}
 		case []any:
 			for _, inner := range value {

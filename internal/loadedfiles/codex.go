@@ -28,20 +28,24 @@ const (
 	codexMemoryPath   = "memory_summary.md"
 )
 
+// agentsState is what Codex records of the AGENTS.md files it loaded. Codex joins
+// them into one text.
 type agentsState struct {
 	Directory string `json:"directory"`
 	Text      string `json:"text"`
 }
 
 func leaveOutOfCodex(entries []schema.SessionEntry, keep Keep, found *Found) {
-	states := map[int]map[string]json.RawMessage{}
+	states := map[int]any{}
 	var recorded []agentsState
 	for i, entry := range entries {
 		if entry.Harness != schema.HarnessCodex || entry.PartType == nil || *entry.PartType != worldStatePart || entry.Extra == nil {
 			continue
 		}
-		var state map[string]json.RawMessage
-		if json.Unmarshal([]byte(*entry.Extra), &state) != nil {
+		decoder := json.NewDecoder(strings.NewReader(*entry.Extra))
+		decoder.UseNumber()
+		var state any
+		if decoder.Decode(&state) != nil {
 			continue
 		}
 		states[i] = state
@@ -61,16 +65,16 @@ func leaveOutOfCodex(entries []schema.SessionEntry, keep Keep, found *Found) {
 		}
 	}
 	for _, state := range recorded {
-		found.add(agentsFile(state.Directory))
+		if !placed || state != (agentsState{}) {
+			found.add(agentsFile(state.Directory))
+		}
 		found.Unplaced = found.Unplaced || !placed
 	}
 	if keep.Instructions {
 		return
 	}
 	for i, state := range states {
-		if len(agentsStates(state)) > 0 {
-			entries[i].Extra = document(withoutAgents(state))
-		}
+		entries[i].Extra = document(withoutAgents(state))
 	}
 }
 
@@ -99,7 +103,10 @@ func codexFrames(entry schema.SessionEntry, recorded []agentsState) []codexFrame
 	start := strings.TrimLeft(message, " \t\r\n")
 	if strings.HasPrefix(start, agentsHeading) && strings.Contains(start, agentsOpen) {
 		heading, _, _ := strings.Cut(start, "\n")
-		directory, _ := strings.CutPrefix(heading, agentsHeadingFor)
+		directory, named := strings.CutPrefix(heading, agentsHeadingFor)
+		if !named {
+			directory = ""
+		}
 		return []codexFrame{{agentsFile(directory), block(start, agentsOpen, agentsClose)}}
 	}
 	if strings.HasPrefix(start, olderAgentsOpen) {
@@ -136,41 +143,69 @@ func agentsFile(directory string) file {
 	return file{path: strings.TrimSpace(directory) + "/" + agentsName, kind: Instructions}
 }
 
-// agentsStates returns what a state line records of AGENTS.md, at any depth.
-func agentsStates(state map[string]json.RawMessage) []agentsState {
-	var states []agentsState
-	for _, name := range sortedKeys(state) {
-		if name == agentsStateField {
-			var recorded agentsState
-			var off bool
-			switch err := json.Unmarshal(state[name], &recorded); {
-			case err == nil && recorded != (agentsState{}):
-				states = append(states, recorded)
-			case err != nil && json.Unmarshal(state[name], &off) != nil:
-				states = append(states, agentsState{Text: text(state[name])})
+// agentsStates returns what a state line records of AGENTS.md, at any depth. A
+// record in a form this build does not know has no folder and no text.
+func agentsStates(state any) (states []agentsState) {
+	eachMember(state, func(name string, value any) {
+		if name != agentsStateField {
+			states = append(states, agentsStates(value)...)
+			return
+		}
+		switch value := value.(type) {
+		case nil, bool:
+			return // nothing is loaded
+		case string:
+			if value != "" {
+				states = append(states, agentsState{Text: value})
 			}
-			continue
+		case map[string]any:
+			if len(value) > 0 {
+				var recorded agentsState
+				if written := document(value); written != nil {
+					// A field of another type stays empty.
+					_ = json.Unmarshal([]byte(*written), &recorded)
+				}
+				states = append(states, recorded)
+			}
+		default:
+			states = append(states, agentsState{})
 		}
-		var inner map[string]json.RawMessage
-		if json.Unmarshal(state[name], &inner) == nil && inner != nil {
-			states = append(states, agentsStates(inner)...)
-		}
-	}
+	})
 	return states
 }
 
-func withoutAgents(state map[string]json.RawMessage) map[string]any {
-	rest := make(map[string]any, len(state))
-	for name, value := range state {
-		if name == agentsStateField {
-			continue
+// withoutAgents returns a state line without what it records of AGENTS.md, in
+// whatever form.
+func withoutAgents(state any) any {
+	switch state := state.(type) {
+	case map[string]any:
+		rest := make(map[string]any, len(state))
+		eachMember(state, func(name string, value any) {
+			if name != agentsStateField {
+				rest[name] = withoutAgents(value)
+			}
+		})
+		return rest
+	case []any:
+		rest := make([]any, len(state))
+		for i, value := range state {
+			rest[i] = withoutAgents(value)
 		}
-		var inner map[string]json.RawMessage
-		if json.Unmarshal(value, &inner) == nil && inner != nil {
-			rest[name] = withoutAgents(inner)
-			continue
-		}
-		rest[name] = value
+		return rest
 	}
-	return rest
+	return state
+}
+
+// eachMember calls is with the members of an object, or of each object in a list.
+func eachMember(state any, is func(name string, value any)) {
+	switch state := state.(type) {
+	case map[string]any:
+		for _, name := range sortedKeys(state) {
+			is(name, state[name])
+		}
+	case []any:
+		for _, value := range state {
+			eachMember(value, is)
+		}
+	}
 }

@@ -241,12 +241,13 @@ func (f Found) line() string {
 // are not changed.
 func LeaveOut(entries []schema.SessionEntry, keep Keep) ([]schema.SessionEntry, Found) {
 	out := slices.Clone(entries)
+	loaded := claudeLoaded(entries)
 	var found Found
 	for i := range out {
 		switch out[i].Harness {
 		case schema.HarnessClaudeCode:
 			if isAttachment(out[i]) {
-				leaveOutOfAttachment(&out[i], keep, &found)
+				leaveOutOfAttachment(&out[i], keep, loaded, &found)
 			} else {
 				leaveOutOfReminder(&out[i], keep, &found)
 			}
@@ -362,7 +363,27 @@ func blockEnd(text, opening, closing string) (end int, closed bool) {
 	if end == 0 {
 		end = last
 	}
+	if end == 0 {
+		end = lastEndOfLine(text, closing)
+	}
 	return end, end > 0
+}
+
+// lastEndOfLine returns where the last closing tag is that ends a line, or the
+// last one of all. A file without a line break at its end is followed by the tag
+// on the same line.
+func lastEndOfLine(text, closing string) int {
+	end, at := 0, 0
+	for line := range strings.Lines(text) {
+		if written := strings.TrimRight(line, " \t\r\n"); strings.HasSuffix(written, closing) {
+			end = at + len(written)
+		}
+		at += len(line)
+	}
+	if last := strings.LastIndex(text, closing); end == 0 && last >= 0 {
+		return last + len(closing)
+	}
+	return end
 }
 
 func text(raw json.RawMessage) string {
