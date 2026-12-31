@@ -5,7 +5,7 @@
 # refused is the request peasant online refuses and body its answer. shows is
 # text stdout, stderr and the error hold together; hides is text a person must
 # not see; json is text the --json document holds, and log the error log.
-requiredNames: [push_one_session, push_one_session_json, push_without_words, push_a_page_of_html, share_step, share_step_json, share_before_anything, pull, pull_without_words, collective_names]
+requiredNames: [push_one_session, push_one_session_json, push_without_words, push_a_page_of_html, push_a_page_of_html_json, share_step, share_step_json, share_step_html_json, share_before_anything, pull, pull_without_words, collective_names]
 cases:
   - name: push_one_session
     refused: {method: POST, path: /api/v1/transcripts/publish, status: 409, body: &tooLarge '{"error":"This transcript is too large to publish (212 MB), and the limit is 128 MB. Nothing was uploaded.","code":"transcript_too_large"}'}
@@ -31,7 +31,12 @@ cases:
     exit: 1
     shows: ["peasant online returned 413: no error text"]
     hides: ["<html>"]
-    log: ["peasant online returned 413: no error text"]
+    log: ['peasant online returned 413: no error text (the answer began: "413 Request Entity Too Large")']
+  - name: push_a_page_of_html_json
+    refused: {method: POST, path: /api/v1/transcripts/publish, status: 413, body: "<html><h1>413 Request Entity Too Large</h1></html>"}
+    args: [push, --yes, --force, --json, --session, "{ready}"]
+    exit: 1
+    json: ['no error text (the answer began: \"413 Request Entity Too Large\")']
   - name: share_step
     refused: {method: POST, path: "/api/v1/transcripts/{public}/share", status: 403, body: &closed '{"error":"This collective is closed for now.","code":"collective_closed"}'}
     args: [share, "{public}", --collective, research, --yes]
@@ -43,6 +48,11 @@ cases:
     args: [share, "{public}", --collective, research, --yes, --json]
     exit: 1
     json: ["403 (collective_closed)", "This collective is closed for now."]
+  - name: share_step_html_json
+    refused: {method: POST, path: "/api/v1/transcripts/{public}/share", status: 502, body: "<html><h1>502 Bad Gateway</h1></html>"}
+    args: [share, "{public}", --collective, research, --yes, --json]
+    exit: 1
+    json: ['answered 502 for', '(the answer began: \"502 Bad Gateway\")']
   - name: share_before_anything
     refused: {method: GET, path: /api/v1/collectives, status: 403, body: '{"error":"Your account is paused. Write to support to open it again."}'}
     args: [share, "{public}", --collective, research, --yes]

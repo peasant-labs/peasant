@@ -2028,7 +2028,7 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 			js.RequiredCapabilities = append(js.RequiredCapabilities, string(capability))
 		}
 		if sr.Error != nil {
-			js.Error = sr.Error.Error()
+			js.Error = village.ForLog(sr.Error)
 		}
 		out.Sessions = append(out.Sessions, js)
 	}
@@ -2200,12 +2200,12 @@ func writePushErrorLog(result *push.PushResult, counts pushCounts, annSummary *p
 				if _, notReady := push.NotReadyReasonOf(sr.Error); notReady && counts.fromPlan {
 					label = "not sent (not ready): "
 				}
-				fmt.Fprintf(&b, "%s/%s\t%s%s\n", sr.HostSlug, sr.SessionID, label, sr.Error.Error())
+				fmt.Fprintf(&b, "%s/%s\t%s%s\n", sr.HostSlug, sr.SessionID, label, village.ForLog(sr.Error))
 			}
 		}
 	}
 	if annErr != nil {
-		fmt.Fprintf(&b, "\nannotations error: %v\n", annErr)
+		fmt.Fprintf(&b, "\nannotations error: %s\n", village.ForLog(annErr))
 	}
 
 	if err := os.WriteFile(path, []byte(b.String()), defaults.PrivateFilePerm); err != nil {

@@ -27,6 +27,8 @@ func TestRefusalsForPeopleAndForTheLog(t *testing.T) {
 			Repeat int    `yaml:"repeat"`
 			People string `yaml:"people"`
 			Log    string `yaml:"log"`
+			// Excerpt is what the log adds about an answer without error text.
+			Excerpt string `yaml:"excerpt"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(refusalsYAML, &fixture); err != nil {
@@ -40,11 +42,22 @@ func TestRefusalsForPeopleAndForTheLog(t *testing.T) {
 				words := strings.Repeat("very ", c.Repeat)
 				body = strings.Replace(body, "REPEAT", words, 1)
 				c.Log = "do the thing: peasant online returned 409: This is " + words + "refused."
+				if c.Body == "REPEAT" {
+					c.Log = "do the thing: peasant online returned 409: no error text"
+					c.Excerpt = words[:200] + "..."
+				}
 				c.People = c.Log
 			}
 			err := village.RefusedForTest("do the thing: ", http.StatusConflict, []byte(body))
 			if err.Error() != c.Log {
 				t.Errorf("log = %q, want %q", err.Error(), c.Log)
+			}
+			kept := c.Log
+			if c.Excerpt != "" {
+				kept += fmt.Sprintf(" (the answer began: %q)", c.Excerpt)
+			}
+			if got := village.ForLog(err); got != kept {
+				t.Errorf("for the log = %q, want %q", got, kept)
 			}
 			if got := village.ForPeople(fmt.Errorf("upload: %w", err)); got != c.People && got != "upload: "+c.People {
 				t.Errorf("for people = %q, want %q", got, c.People)

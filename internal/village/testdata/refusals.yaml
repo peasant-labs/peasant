@@ -1,7 +1,7 @@
 # What a person reads, and what the log and --json keep, when peasant online
-# refuses a request with this body. `people` is the text for a person and `log`
-# the text of the error; both use the operation "do the thing: " and status 409.
-requiredNames: [sentence, sentence_with_code, several_sentences, label, operator_message, no_error, html_page, empty_body, code_that_is_no_code, control_characters, sentence_on_two_lines, too_long_for_a_person, one_word]
+# refuses a request with this body. `people` is the text for a person, `log` the
+# text of the error, and `excerpt` what the log and --json add to it. They use the operation "do the thing: " and status 409.
+requiredNames: [sentence, sentence_with_code, several_sentences, label, operator_message, no_error, html_page, empty_body, code_that_is_no_code, control_characters, sentence_on_two_lines, too_long_for_a_person, one_word, code_that_is_a_number, code_that_is_an_object, code_that_is_null, reversed_text, long_page]
 cases:
   - name: sentence
     body: '{"error":"This transcript is too large to publish (212 MB), and the limit is 128 MB."}'
@@ -27,10 +27,12 @@ cases:
     body: '{"message":"This is not where the words belong."}'
     people: &none "do the thing: peasant online returned 409: no error text"
     log: *none
+    excerpt: '{"message":"This is not where the words belong."}'
   - name: html_page
-    body: "<html><body>Bad gateway.</body></html>"
+    body: "<html><title>502</title><body class='x'>Bad \n gateway.\e[2J</body></html>"
     people: *none
     log: *none
+    excerpt: "502 Bad gateway.[2J"
   - name: empty_body
     body: ""
     people: *none
@@ -56,3 +58,24 @@ cases:
     body: '{"error":"Forbidden."}'
     people: &word "do the thing: peasant online returned 409: Forbidden."
     log: *word
+  - name: code_that_is_a_number
+    body: '{"error":"You cannot share here.","code":4031}'
+    people: You cannot share here.
+    log: "do the thing: peasant online returned 409 (4031): You cannot share here."
+  - name: code_that_is_an_object
+    body: '{"error":"You cannot share here.","code":{"a":1}}'
+    people: You cannot share here.
+    log: &uncoded "do the thing: peasant online returned 409: You cannot share here."
+  - name: code_that_is_null
+    body: '{"error":"You cannot share here.","code":null}'
+    people: You cannot share here.
+    log: *uncoded
+  - name: reversed_text
+    body: '{"error":"You cannot \u202e\u2066share\u200b here."}'
+    people: You cannot share here.
+    log: *uncoded
+  - name: long_page
+    repeat: 300
+    body: "REPEAT"
+    people: ""
+    log: ""

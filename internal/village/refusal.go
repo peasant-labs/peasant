@@ -24,35 +24,70 @@ const noRefusalWords = "no error text"
 
 var refusalCodePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
+// maxExcerpt bounds, in characters, what the log keeps of an answer that has no
+// error text.
+const maxExcerpt = 200
+
 // refusalWords is what a refused request's body says: Village's own words, and
 // the machine-readable code beside them on the routes that send one.
 type refusalWords struct {
 	text string
 	code string
+	// excerpt is the start of an answer that has no error text, such as a
+	// proxy's page. It is for the log and --json, never for a person.
+	excerpt string
 }
 
-// readRefusal reads the {"error": ..., "code": ...} envelope of a refusal.
+// readRefusal reads the {"error": ..., "code": ...} envelope of a refusal. A
+// code that is not a text is no reason to lose the words beside it.
 func readRefusal(raw []byte) refusalWords {
 	var envelope struct {
-		Error string `json:"error"`
-		Code  string `json:"code"`
+		Error json.RawMessage `json:"error"`
+		Code  json.RawMessage `json:"code"`
 	}
-	if json.Unmarshal(raw, &envelope) != nil {
-		return refusalWords{text: noRefusalWords}
-	}
-	words := refusalWords{text: strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && r != '\n' && r != '\t' {
-			return -1 // an answer must not drive the terminal
+	var text, code string
+	if json.Unmarshal(raw, &envelope) == nil {
+		_ = json.Unmarshal(envelope.Error, &text)
+		var number json.Number
+		if json.Unmarshal(envelope.Code, &code) != nil && json.Unmarshal(envelope.Code, &number) == nil {
+			code = number.String()
 		}
-		return r
-	}, envelope.Error))}
-	if words.text == "" {
-		words.text = noRefusalWords
 	}
-	if refusalCodePattern.MatchString(envelope.Code) {
-		words.code = envelope.Code
+	words := refusalWords{text: strings.TrimSpace(plainText(text))}
+	if words.text == "" {
+		words.text, words.excerpt = noRefusalWords, excerptOf(raw)
+	}
+	if refusalCodePattern.MatchString(code) {
+		words.code = code
 	}
 	return words
+}
+
+// plainText drops what would drive a terminal or change the order in which text
+// reads: control characters except the line break and the tab, and Unicode
+// format characters such as a right-to-left override.
+func plainText(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return -1
+		}
+		return r
+	}, text)
+}
+
+var markupPattern = regexp.MustCompile(`(?s)<[^>]*>`)
+
+// excerptOf is the start of raw as one plain line, without markup.
+func excerptOf(raw []byte) string {
+	text := markupPattern.ReplaceAllString(strings.ToValidUTF8(string(raw), ""), " ")
+	line := []rune(strings.Join(strings.Fields(plainText(text)), " "))
+	if len(line) > maxExcerpt {
+		return string(line[:maxExcerpt]) + "..."
+	}
+	return string(line)
 }
 
 // status renders the HTTP status and the code, when there is one.
@@ -90,11 +125,13 @@ func sentenceForPeople(text string) string {
 type refusalError struct {
 	message  string
 	sentence string
+	excerpt  string
 	cause    error
 }
 
 func (e *refusalError) Error() string    { return e.message }
 func (e *refusalError) Sentence() string { return e.sentence }
+func (e *refusalError) Excerpt() string  { return e.excerpt }
 func (e *refusalError) Unwrap() error    { return e.cause }
 
 // refused is the error of one refused request. operation leads the message,
@@ -104,19 +141,23 @@ func refused(operation string, statusCode int, raw []byte) error {
 	return &refusalError{
 		message:  fmt.Sprintf("%speasant online returned %s: %s", operation, words.status(statusCode), words.text),
 		sentence: sentenceForPeople(words.text),
+		excerpt:  words.excerpt,
 	}
 }
 
 // explained is a refusal this package explains itself, as cause does. Village's
 // own sentence for people still wins over the explanation.
 func explained(cause error, raw []byte) error {
-	return &refusalError{message: cause.Error(), sentence: sentenceForPeople(readRefusal(raw).text), cause: cause}
+	words := readRefusal(raw)
+	return &refusalError{message: cause.Error(), sentence: sentenceForPeople(words.text), excerpt: words.excerpt, cause: cause}
 }
 
-// spoken is an error that may carry a sentence Village wrote for people.
+// spoken is an error that may carry a sentence Village wrote for people, or the
+// start of an answer that has none.
 type spoken interface {
 	error
 	Sentence() string
+	Excerpt() string
 }
 
 var (
@@ -132,6 +173,16 @@ func RefusalSentence(err error) string {
 		return refusal.Sentence()
 	}
 	return ""
+}
+
+// ForLog is err as the log and --json keep it: its whole text, and the start of
+// the answer when that had no error text.
+func ForLog(err error) string {
+	var refusal spoken
+	if errors.As(err, &refusal) && refusal.Excerpt() != "" {
+		return fmt.Sprintf("%s (the answer began: %q)", err, refusal.Excerpt())
+	}
+	return err.Error()
 }
 
 // ForPeople is err as a person should read it: Village's own sentence when it
@@ -184,7 +235,7 @@ func RefusalsFrom(ctx context.Context) *Refusals {
 }
 
 func (r *Refusals) note(refusal *StatusError) {
-	if r == nil || refusal.Sentence() == "" {
+	if r == nil || (refusal.Sentence() == "" && refusal.Excerpt() == "") {
 		return
 	}
 	r.mu.Lock()
@@ -211,11 +262,33 @@ func (r *Refusals) ForPeople(text string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, refusal := range r.seen {
+		if refusal.Sentence() == "" {
+			continue
+		}
 		text = strings.ReplaceAll(text, refusal.Error(), refusal.Sentence())
 		for _, lead := range refusalLeads {
 			if text == lead+refusal.Sentence() {
 				return refusal.Sentence()
 			}
+		}
+	}
+	return text
+}
+
+// ForLog is text with the start of every remembered answer that had no error
+// text, as ForLog of the error itself gives it.
+func (r *Refusals) ForLog(text string) string {
+	if r == nil {
+		return text
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	replaced := map[string]bool{}
+	for _, refusal := range r.seen {
+		plain := refusal.Error()
+		if refusal.Excerpt() != "" && !replaced[plain] {
+			replaced[plain] = true
+			text = strings.ReplaceAll(text, plain, ForLog(refusal))
 		}
 	}
 	return text

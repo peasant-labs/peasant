@@ -305,6 +305,11 @@ func runVillageShare(cmd *cobra.Command, deps pushCommandDependencies, opts vill
 		doc.Refusal = stopped.Error()
 	}
 	if opts.jsonOutput {
+		for _, entry := range doc.Transcripts {
+			for i := range entry.Steps {
+				entry.Steps[i].Reason = village.RefusalsFrom(ctx).ForLog(entry.Steps[i].Reason)
+			}
+		}
 		if err := clicontract.WriteJSON(cmd.OutOrStdout(), doc); err != nil {
 			return err
 		}

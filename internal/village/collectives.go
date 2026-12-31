@@ -65,6 +65,8 @@ type StatusError struct {
 	StatusCode int
 	Message    string
 	Code       string
+
+	excerpt string
 }
 
 func (e *StatusError) Error() string {
@@ -75,11 +77,14 @@ func (e *StatusError) Error() string {
 // Sentence is Message when Village wrote it for people, and "" otherwise.
 func (e *StatusError) Sentence() string { return sentenceForPeople(e.Message) }
 
+// Excerpt is the start of an answer that had no error text.
+func (e *StatusError) Excerpt() string { return e.excerpt }
+
 // statusError is the error of one refused request, remembered for the command
 // that made it (see Refusals).
 func statusError(ctx context.Context, operation, path string, statusCode int, raw []byte) *StatusError {
 	words := readRefusal(raw)
-	refusal := &StatusError{Operation: operation, Path: path, StatusCode: statusCode, Message: words.text, Code: words.code}
+	refusal := &StatusError{Operation: operation, Path: path, StatusCode: statusCode, Message: words.text, Code: words.code, excerpt: words.excerpt}
 	RefusalsFrom(ctx).note(refusal)
 	return refusal
 }
@@ -313,6 +318,8 @@ func (c *VillageClient) readCollectiveJSON(ctx context.Context, operation, path 
 	return nil
 }
 
+// sendChange sends one change. It follows no redirect: a client that follows
+// one turns a DELETE into a GET, and the page it finds would read as success.
 func (c *VillageClient) sendChange(ctx context.Context, method, operation, path string, body []byte) error {
 	var reader io.Reader
 	if body != nil {
@@ -326,7 +333,9 @@ func (c *VillageClient) sendChange(ctx context.Context, method, operation, path 
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.httpClient.Do(req)
+	client := *c.httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("%s: reach peasant online: %w", operation, err)
 	}
