@@ -203,9 +203,9 @@ func deletePlan(name string, doc deleteDocument) string {
 	switch count := *doc.Subagents; count {
 	case 0:
 	case 1:
-		lines = append(lines, "This also deletes its 1 subagent transcript. If it stays online, you will be told.")
+		lines = append(lines, "This also deletes its 1 subagent transcript.")
 	default:
-		lines = append(lines, fmt.Sprintf("This also deletes its %d subagent transcripts. If any of them stay online, you will be told which.", count))
+		lines = append(lines, fmt.Sprintf("This also deletes its %d subagent transcripts.", count))
 	}
 	lines = append(lines, "The copy on this computer stays. "+copiesStay)
 	return "  " + strings.Join(lines, "\n  ") + "\n"

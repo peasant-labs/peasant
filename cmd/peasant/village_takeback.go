@@ -70,6 +70,27 @@ func transcriptName(title string, id schema.TranscriptID) string {
 	return quoted(title)
 }
 
+// namedTranscript is a transcript in a sentence that also names a collective,
+// where a bare title could be either.
+func namedTranscript(title string, id schema.TranscriptID) string {
+	if strings.TrimSpace(title) == "" {
+		return "transcript " + id.String()
+	}
+	return "transcript " + quoted(title)
+}
+
+// namedCollective is one or more collectives in a sentence.
+func namedCollective(names ...string) string {
+	in := make([]string, 0, len(names))
+	for _, name := range names {
+		in = append(in, quoted(name))
+	}
+	if len(in) == 1 {
+		return "the collective " + in[0]
+	}
+	return "the collectives " + inWords(in)
+}
+
 // accessShare is one collective that holds a transcript, or holds it for its
 // owners' approval.
 type accessShare struct {
@@ -110,35 +131,34 @@ func policiesOf(collectives []schema.VillageUserCollective) collectivePolicies {
 func readersOf(access village.TranscriptAccess, policies collectivePolicies) string {
 	switch access.Visibility {
 	case schema.VillageTranscriptVisibilityPublic:
-		return "It is public: anyone can find and read it."
+		return "It is still public: anyone with the link can read it. To stop that, make it private on peasant online."
 	case schema.VillageTranscriptVisibilityPrivate:
 		return "Only you can read it."
 	}
 	var members, waiting, others []string
 	for _, share := range liveShares(access) {
-		name := escapeSnippetControls(share.Name)
 		if share.Status == schema.VillageShareStatusPending {
-			waiting = append(waiting, name)
+			waiting = append(waiting, share.Name)
 			continue
 		}
 		switch policies[share.ID] {
 		case schema.VillageGroupDataAccessMembersOnly:
-			members = append(members, name)
+			members = append(members, share.Name)
 		case schema.VillageGroupDataAccessContributors:
-			others = append(others, fmt.Sprintf("The members of %s, and everyone who publishes to it, can read it.", name))
+			others = append(others, fmt.Sprintf("The members of %s, and everyone who publishes to it, can read it.", namedCollective(share.Name)))
 		case schema.VillageGroupDataAccessPublic:
-			others = append(others, fmt.Sprintf("%s is a public collective, so anyone may be able to read it.", name))
+			others = append(others, fmt.Sprintf("The collective %s is public, so anyone may be able to read it.", quoted(share.Name)))
 		default:
-			others = append(others, fmt.Sprintf("The people who can read %s can read it.", name))
+			others = append(others, fmt.Sprintf("The people who can read %s can read it.", namedCollective(share.Name)))
 		}
 	}
 	var lines []string
 	if len(members) > 0 {
-		lines = append(lines, fmt.Sprintf("The members of %s can read it.", inWords(members)))
+		lines = append(lines, fmt.Sprintf("The members of %s can read it.", namedCollective(members...)))
 	}
 	lines = append(lines, others...)
 	if len(waiting) > 0 {
-		lines = append(lines, fmt.Sprintf("The owners of %s can read it, to review it.", inWords(waiting)))
+		lines = append(lines, fmt.Sprintf("The owners of %s can read it, to review it.", namedCollective(waiting...)))
 	}
 	if len(lines) == 0 {
 		return "No collective holds it, so only you can read it."

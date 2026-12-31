@@ -24,9 +24,6 @@ import (
 const (
 	unshareAllFlag  = "all-collectives"
 	nothingUnshared = "Nothing was unshared."
-	// stillPublic is said when a public transcript left a collective, because
-	// "no longer shared" would otherwise sound like nobody can read it.
-	stillPublic = "It is still public: anyone can find and read it. To stop that, make it private on peasant online."
 )
 
 type villageUnshareOptions struct {
@@ -375,11 +372,7 @@ func (u *unsharer) unshare(ctx context.Context, target shareTarget, before villa
 	}
 	entry.Visibility, entry.Collectives, entry.Readers = after.Visibility, liveShares(after), readersOf(after, policies)
 	entry.settle()
-	took := entry.took()
-	if took && after.Visibility == schema.VillageTranscriptVisibilityPublic {
-		entry.Readers = stillPublic
-	}
-	u.changed = u.changed || took
+	u.changed = u.changed || entry.took()
 	return entry
 }
 
@@ -444,10 +437,10 @@ func unshareFailures(doc unshareDocument) int {
 
 func printUnshareDocument(stdout, stderr io.Writer, doc unshareDocument) {
 	for _, entry := range doc.Transcripts {
-		name := transcriptName(entry.Title, entry.TranscriptID)
+		name := namedTranscript(entry.Title, entry.TranscriptID)
 		var out, never []string
 		for _, step := range entry.Steps {
-			collective := escapeSnippetControls(entry.names[*step.CollectiveID])
+			collective := entry.names[*step.CollectiveID]
 			switch step.Outcome {
 			case schema.SyncPushStepSucceeded:
 				out = append(out, collective)
@@ -456,23 +449,23 @@ func printUnshareDocument(stdout, stderr io.Writer, doc unshareDocument) {
 			}
 		}
 		if len(out) > 0 {
-			fmt.Fprintf(stdout, "%s is no longer shared with %s.\n", name, inWords(out))
+			fmt.Fprintf(stdout, "The %s is no longer shared with %s.\n", name, namedCollective(out...))
 		}
 		if len(never) > 0 {
-			fmt.Fprintf(stdout, "%s was not shared with %s, so nothing changed there.\n", name, inWords(never))
+			fmt.Fprintf(stdout, "The %s was not shared with %s, so nothing changed there.\n", name, namedCollective(never...))
 		}
 		if len(entry.Steps) == 0 {
-			fmt.Fprintf(stdout, "%s is not shared with any collective, so nothing changed.\n", name)
+			fmt.Fprintf(stdout, "The %s is not shared with any collective, so nothing changed.\n", name)
 		}
 		for _, step := range entry.Steps {
 			if step.Outcome != schema.SyncPushStepFailed {
 				continue
 			}
-			line := "%s is still shared with %s. %s\n"
+			line := "The %s is still shared with %s. %s\n"
 			if entry.Readers == "" && step.Reason != unshareNotTried {
-				line = "It is not known whether %s was taken out of %s. %s\n"
+				line = "It is not known whether the %s was taken out of %s. %s\n"
 			}
-			fmt.Fprintf(stderr, line, name, escapeSnippetControls(entry.names[*step.CollectiveID]), step.Reason)
+			fmt.Fprintf(stderr, line, name, namedCollective(entry.names[*step.CollectiveID]), step.Reason)
 		}
 		if entry.Readers == "" {
 			if entry.Error != nil {

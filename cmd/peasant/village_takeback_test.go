@@ -265,7 +265,7 @@ func TestVillageUnshareBySession(t *testing.T) {
 	if want := "Session " + unpublished + " was not published from this computer with this login. Give the transcript's id or page address instead.\n"; out.stderr != want {
 		t.Errorf("stderr = %q, want %q", out.stderr, want)
 	}
-	if out.err == nil || exitCodeFor(out.err) != defaults.ExitFailure || !strings.Contains(out.stdout, "is no longer shared with research.\nOnly you can read it.\n") {
+	if out.err == nil || exitCodeFor(out.err) != defaults.ExitFailure || !strings.Contains(out.stdout, "is no longer shared with the collective \"research\".\nOnly you can read it.\n") {
 		t.Errorf("err = %v, stdout:\n%s", out.err, out.stdout)
 	}
 	if held := w.village.Audience(published); len(held) != 0 {
