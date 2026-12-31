@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -175,67 +174,73 @@ func withoutClaudeBookkeeping(transcript []byte) []byte {
 	return kept
 }
 
-// claudePrivateKeys name the account a session ran with. What is kept of an
-// unread line or of a control record can be exported and published, so it never
-// holds them.
+// claudePrivateKeys name the account a session ran with. A control record can be
+// exported and published, so it never holds them.
 func claudePrivateKeys() []string {
 	return []string{"account", "credential", "accountUuid", "organizationUuid", "ownerAccountUuid", "ownerOrganizationUuid"}
 }
 
-// claudeUnreadPayload is what is kept of a line this build does not read: of a
-// bookkeeping line its kind and its conversation content, of any other line
-// everything but the account. The saved transcript still holds the whole line.
-func claudeUnreadPayload(recordType string, raw []byte) ([]byte, error) {
-	if isClaudeBookkeepingRecord(recordType) {
-		var line claudeUnreadContent
-		if err := json.Unmarshal(raw, &line); err != nil {
-			return nil, err
-		}
-		var message claudeUnreadMessage
-		if len(line.Message) > 0 && json.Unmarshal(line.Message, &message) == nil {
-			line.Message, _ = json.Marshal(message)
-		}
-		raw, _ = json.Marshal(line)
-	}
-	named := func(key string) bool { return bytes.Contains(raw, []byte(`"`+key+`"`)) }
-	if !slices.ContainsFunc(claudePrivateKeys(), named) {
-		return raw, nil
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var line any
-	if err := decoder.Decode(&line); err != nil {
+// claudeUnreadPayload is what is kept of a line this build does not read. It can
+// be exported and published, and nothing says what an unknown field holds, so
+// only its kind, the id of the line and the conversation in it are kept. The
+// saved transcript has the whole line.
+func claudeUnreadPayload(raw []byte) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
-	deleteKeysAtEveryDepth(line, claudePrivateKeys())
-	return json.Marshal(line)
-}
-
-// claudeUnreadContent is the part of a bookkeeping line that can hold
-// conversation, and claudeUnreadMessage the part of its message.
-type claudeUnreadContent struct {
-	Type    string          `json:"type"`
-	Content json.RawMessage `json:"content,omitempty"`
-	Message json.RawMessage `json:"message,omitempty"`
-}
-
-type claudeUnreadMessage struct {
-	Role    json.RawMessage `json:"role,omitempty"`
-	Content json.RawMessage `json:"content,omitempty"`
-}
-
-func deleteKeysAtEveryDepth(value any, keys []string) {
-	switch value := value.(type) {
-	case map[string]any:
-		maps.DeleteFunc(value, func(key string, _ any) bool { return slices.Contains(keys, key) })
-		for _, nested := range value {
-			deleteKeysAtEveryDepth(nested, keys)
-		}
-	case []any:
-		for _, nested := range value {
-			deleteKeysAtEveryDepth(nested, keys)
+	kept := keepClaudeFields(fields, "type", "subtype", "uuid", "summary")
+	for _, name := range []string{"content", "result"} {
+		if value, ok := claudeUnreadContent(fields[name]); ok {
+			kept[name] = value
 		}
 	}
+	var message map[string]json.RawMessage
+	if json.Unmarshal(fields["message"], &message) == nil && message != nil {
+		keptMessage := keepClaudeFields(message, "role")
+		if value, ok := claudeUnreadContent(message["content"]); ok {
+			keptMessage["content"] = value
+		}
+		kept["message"], _ = json.Marshal(keptMessage)
+	}
+	return json.Marshal(kept)
+}
+
+// keepClaudeFields returns the named fields whose value is a text.
+func keepClaudeFields(fields map[string]json.RawMessage, names ...string) map[string]json.RawMessage {
+	kept := make(map[string]json.RawMessage, len(names))
+	for _, name := range names {
+		var text string
+		if len(fields[name]) > 0 && json.Unmarshal(fields[name], &text) == nil {
+			kept[name] = fields[name]
+		}
+	}
+	return kept
+}
+
+// claudeUnreadContent returns the conversation in a content value: a text, or
+// blocks with the fields this build knows. It reports false for anything else.
+func claudeUnreadContent(raw json.RawMessage) (json.RawMessage, bool) {
+	var text string
+	if len(raw) == 0 || json.Unmarshal(raw, &text) == nil {
+		return raw, len(raw) > 0
+	}
+	var blocks []map[string]json.RawMessage
+	if json.Unmarshal(raw, &blocks) != nil {
+		return nil, false
+	}
+	for i, block := range blocks {
+		kept := keepClaudeFields(block, "type", "text", "thinking", "id", "name", "tool_use_id")
+		if value, ok := claudeUnreadContent(block["content"]); ok {
+			kept["content"] = value
+		}
+		if input := block["input"]; len(input) > 0 {
+			kept["input"] = input
+		}
+		blocks[i] = kept
+	}
+	encoded, err := json.Marshal(blocks)
+	return encoded, err == nil
 }
 
 // claudeRecordNeedsSidechainMarker reports whether a record that names its agent

@@ -56,8 +56,8 @@ cases:
     harness: claude-code
     source: |
       {"type":"user","message":{"role":"user","content":"before"}}
-      {"type":"future_record","message":42,"payload":"PAYLOAD"}
-      {"type":"future_record","payload":"PAYLOAD"}
+      {"type":"future_record","message":42,"content":"PAYLOAD"}
+      {"type":"future_record","message":{"role":"user","content":"PAYLOAD"}}
       {"type":"assistant","message":{"role":"assistant","content":"after"}}
     positions: [2, 3]
     pointers: ["", ""]

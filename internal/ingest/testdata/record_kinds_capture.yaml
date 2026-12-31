@@ -16,7 +16,7 @@ cases:
       {"type":"unmapped-record-xyz","message":{"role":"user","content":"hello"}}
     want_kind: unmapped-record-xyz
     want_namespace: record
-    want_payload: '{"type":"unmapped-record-xyz","message":{"role":"user","content":"hello"}}'
+    want_payload: '{"message":{"content":"hello","role":"user"},"type":"unmapped-record-xyz"}'
     want_record_index: 0
     want_position: 0
   - name: codex retains unmapped envelope kind

@@ -112,7 +112,7 @@ func prepareUnknownJSONL(harness Harness, raw []byte, line int, traversal *unkno
 	if unknown {
 		if harness == HarnessClaudeCode {
 			var err error
-			if raw, err = claudeUnreadPayload(kind, raw); err != nil {
+			if raw, err = claudeUnreadPayload(raw); err != nil {
 				return nil, nil, false, err
 			}
 		}

@@ -37,6 +37,10 @@ cases:
   - name: claude-record-traversal
     payload_prefix: " \t"
     payload_suffix: "\t "
+    # Only the conversation in a Claude Code line is kept, and its values exactly.
+    payload: '{ "type" : "future", "integer":42, "uuid":"entry-x", "content":[{"type":"tool_use","other":true,"input":{ "integer":9007199254740993, "decimal":1.2300e+06, "zero":-0, "padding":"BODY", "embedded":"{\"\\u0067hp_SECRET_BODY\":\"\\u0067hp_SECRET_BODY\"}" }}] }'
+    stored: '{"content":[{"input":{"integer":9007199254740993,"decimal":1.2300e+06,"zero":-0,"padding":"BODY","embedded":"{\"\\u0067hp_SECRET_BODY\":\"\\u0067hp_SECRET_BODY\"}"},"type":"tool_use"}],"type":"future","uuid":"entry-x"}'
+    expected: '{"content":[{"input":{"integer":9007199254740993,"decimal":1.2300e+06,"zero":-0,"padding":"BODY","embedded":"{\"\\u003cGITHUB_PAT\\u003e\":\"\\u003cGITHUB_PAT\\u003e\"}"},"type":"tool_use"}],"type":"future","uuid":"entry-x"}'
     namespace: record
     harness: claude-code
     source: |

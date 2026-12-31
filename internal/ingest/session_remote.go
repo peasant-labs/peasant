@@ -3,7 +3,6 @@ package ingest
 import (
 	"cmp"
 	"context"
-	"os"
 )
 
 // sessionRemoteEvidence is everything that can say which git remote a session
@@ -14,11 +13,12 @@ type sessionRemoteEvidence struct {
 	// StoredRemote is the remote an earlier import stored for the session. It
 	// counts only when StoredKnown is set: the session is stored and its source
 	// has not changed since, which is what KnownSessionIndex.Reusable reports.
-	// It also stands in for a git that names none when StoredGone is set: the
-	// folder the session ran in is not there any more.
+	// It also stands in for a git that names none when KeepsStored says so: git
+	// cannot answer for the folder the session ran in, and the harness names no
+	// other project folder.
 	StoredRemote string
 	StoredKnown  bool
-	StoredGone   bool
+	KeepsStored  func() bool
 	// Recorded is the branch the session's transcript recorded, and Explicit the
 	// remote the harness's own recording names (DiscoveredSession.RecordedRemote).
 	Recorded string
@@ -40,10 +40,18 @@ func SessionRemoteFor(ctx context.Context, git GitResolver, session DiscoveredSe
 	return resolveSessionRemote(ctx, git, sessionRemoteEvidence{
 		StoredRemote: record.GitRemote,
 		StoredKnown:  stored,
-		StoredGone:   record.GitRemote != "" && folderGone(os.Stat, cmp.Or(directory, record.WorkingDirectory())),
-		Recorded:     session.Branch,
-		Explicit:     session.RecordedRemote,
-		Directory:    directory,
+		KeepsStored: func() bool {
+			files := &OSFileSystem{}
+			if folderAnswers(ctx, files, git, cmp.Or(directory, record.WorkingDirectory())) {
+				return false
+			}
+			project := session.ProjectWorktree
+			moved := project != record.CanonicalCwd && folderAnswers(ctx, files, git, project)
+			return !moved || folderHasRemote(ctx, git, project, record.GitRemote)
+		},
+		Recorded:  session.Branch,
+		Explicit:  session.RecordedRemote,
+		Directory: directory,
 	})
 }
 
@@ -58,8 +66,8 @@ func SessionRemoteFor(ctx context.Context, git GitResolver, session DiscoveredSe
 //     branch) the checkout's upstream. The extractors store the answer of the
 //     same function over the same inputs, so the remote a session is listed
 //     under before its import is the remote the import stores;
-//  3. the remote the store holds, when git names none because the folder the
-//     session ran in is gone. The import keeps that remote too
+//  3. the remote the store holds, when git names none because it cannot answer
+//     for the folder the session ran in. The import keeps that remote too
 //     (keepStoredProject).
 //
 // A stored session is not asked about again: the earlier import already looked
@@ -74,7 +82,7 @@ func resolveSessionRemote(ctx context.Context, git GitResolver, evidence session
 		return evidence.StoredRemote
 	}
 	remote := ResolveGitRemoteURL(ctx, git, evidence.Directory, evidence.Recorded, evidence.Explicit)
-	if remote == "" && evidence.StoredGone {
+	if remote == "" && evidence.StoredRemote != "" && evidence.KeepsStored != nil && evidence.KeepsStored() {
 		return evidence.StoredRemote
 	}
 	return remote

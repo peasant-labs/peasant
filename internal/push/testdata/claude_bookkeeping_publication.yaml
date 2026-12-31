@@ -3,7 +3,9 @@
 # Peasant knows leaves the session complete, also when its fields have types a
 # conversation line never gives them. A line it doesn't know, or a known
 # kind that carries conversation content, marks the session partial. The line
-# stays in the saved transcript either way and is never uploaded.
+# stays in the saved transcript either way and is never uploaded. Beside that
+# transcript, only the conversation in a line that marks the session partial is
+# kept: nothing says what its other fields hold.
 # An api-request-blob line repeats a message the conversation lines already
 # hold, so its message doesn't count as unread content.
 # A queue line repeats a prompt that `delivery` then holds, so it is
@@ -40,6 +42,7 @@ requiredNames:
   - a-route-line-with-a-message-keeps-only-the-content
   - an-owner-line-with-content-keeps-only-the-content
   - an-unknown-line-does-not-keep-the-account
+  - an-unknown-line-with-objects-for-text-does-not-keep-the-account
   - a-queued-prompt-that-was-delivered
   - a-queued-prompt-that-was-delivered-without-generations
   - a-queued-prompt-that-was-delivered-as-an-attachment
@@ -63,7 +66,7 @@ cases:
     line: *known
   - name: an-unknown-line-is-partial
     managed: true
-    line: &unknown '{"type":"future-record","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":"bookkeeping-marker"}]}'
+    line: &unknown '{"type":"future-record","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":"unread-private"}],"content":"bookkeeping-marker"}'
     partial: true
   - name: an-unknown-line-is-partial-without-generations
     line: *unknown
@@ -140,7 +143,11 @@ cases:
     partial: true
   - name: an-unknown-line-does-not-keep-the-account
     managed: true
-    line: '{"type":"future-record","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","account":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private","ownerAccountUuid":"unread-private","ownerOrganizationUuid":"unread-private","records":[{"synthetic":"bookkeeping-marker","account":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private","ownerAccountUuid":"unread-private","ownerOrganizationUuid":"unread-private"}]}'
+    line: '{"type":"future-record","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","account":"unread-private","Account":"unread-private","ACCOUNT":"unread-private","account_uuid":"unread-private","accountId":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private","\u0061ccountName":"unread-private","oauthAccount":{"emailAddress":"unread-private"},"Content":"unread-private","records":[{"account":"unread-private","Account":"unread-private","ACCOUNT":"unread-private","account_uuid":"unread-private","accountId":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private"}],"message":{"role":"user","account":"unread-private","Account":"unread-private","ACCOUNT":"unread-private","account_uuid":"unread-private","accountId":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private","content":[{"type":"text","text":"bookkeeping-marker","account":"unread-private","Account":"unread-private","ACCOUNT":"unread-private","account_uuid":"unread-private","accountId":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private","source":{"account":"unread-private"}},{"type":"tool_result","tool_use_id":"call-1","account":"unread-private","Account":"unread-private","ACCOUNT":"unread-private","account_uuid":"unread-private","accountId":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private","content":[{"type":"text","text":"synthetic result","account":"unread-private","Account":"unread-private","ACCOUNT":"unread-private","account_uuid":"unread-private","accountId":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private"}]}]}}'
+    partial: true
+  - name: an-unknown-line-with-objects-for-text-does-not-keep-the-account
+    managed: true
+    line: '{"type":"future-record","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","summary":{"account":"unread-private"},"result":{"account":"unread-private"},"content":[{"type":"text","text":"bookkeeping-marker"}],"message":{"content":{"account":"unread-private"}}}'
     partial: true
   - name: a-queued-prompt-that-was-delivered
     managed: true
