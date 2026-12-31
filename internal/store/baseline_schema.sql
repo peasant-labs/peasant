@@ -1095,21 +1095,16 @@ CREATE TABLE session_redacted_projections (
 ) STRICT;
 
 CREATE TABLE session_redaction_choices (
-  choice_id    INTEGER PRIMARY KEY,
-  session_id   TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-  kind         TEXT NOT NULL CHECK(kind IN ('text','finding','turn','image','all_images','instructions','memory')),
+  session_id   TEXT NOT NULL,
+  kind         TEXT NOT NULL CHECK(kind IN ('text','message','image','all_images','instructions','memory')),
+  name         BLOB NOT NULL CHECK(length(name) = CASE WHEN kind IN ('text','message','image') THEN 32 ELSE 0 END),
+  rule         TEXT NOT NULL,
   decision     TEXT NOT NULL CHECK(decision IN ('redact','leave_in')),
-  body_id      INTEGER REFERENCES session_entry_bodies(body_id) ON DELETE SET NULL,
-  entry_index  INTEGER,
-  finding_id   TEXT,
-  text         TEXT,
-  image_id     TEXT CHECK(image_id IS NULL OR length(image_id) = 64),
+  forms        BLOB NOT NULL CHECK((length(forms) > 0) = (kind IN ('text','message'))),
+  seen         BLOB NOT NULL,
   chosen_at_ms INTEGER NOT NULL CHECK(chosen_at_ms >= 0),
-  CHECK((kind = 'text') = (text IS NOT NULL)),
-  CHECK((kind = 'finding') = (finding_id IS NOT NULL)),
-  CHECK((kind = 'image') = (image_id IS NOT NULL)),
-  CHECK(body_id IS NULL OR kind IN ('finding','turn')),
-  CHECK(entry_index IS NULL OR kind IN ('text','finding','turn'))
+  PRIMARY KEY (session_id, kind, name, rule),
+  CHECK(rule = '' OR decision = 'leave_in')
 ) STRICT;
 
 CREATE TABLE session_redaction_findings (
@@ -1386,10 +1381,6 @@ CREATE INDEX idx_pulled_annotations_local_session ON pulled_annotations(local_se
 
 CREATE INDEX idx_pulled_annotations_transcript ON pulled_annotations(village_host, transcript_id);
 
-CREATE INDEX idx_redaction_choices_body ON session_redaction_choices(body_id) WHERE body_id IS NOT NULL;
-
-CREATE INDEX idx_redaction_choices_session ON session_redaction_choices(session_id);
-
 CREATE INDEX idx_redaction_suggestions_body ON session_redaction_suggestions(body_id) WHERE body_id IS NOT NULL;
 
 CREATE INDEX idx_redaction_suggestions_session ON session_redaction_suggestions(session_id);
@@ -1554,20 +1545,6 @@ END;
 CREATE TRIGGER session_entry_bodies_immutable BEFORE UPDATE ON session_entry_bodies
 BEGIN
   SELECT RAISE(ABORT, 'session_entry_bodies rows are immutable; insert a new entry instead');
-END;
-
-CREATE TRIGGER session_entry_bodies_keep_choices BEFORE DELETE ON session_entry_bodies
-WHEN EXISTS (SELECT 1 FROM session_redaction_choices WHERE body_id = old.body_id)
-BEGIN
-  UPDATE session_redaction_choices SET entry_index = old.entry_index, body_id = (
-    SELECT n.body_id FROM session_entry_bodies n
-    WHERE n.body_id <> old.body_id AND n.session_id = old.session_id
-      AND n.entry_type IS old.entry_type AND n.role IS old.role
-      AND n.content_preview IS old.content_preview AND n.tool_input IS old.tool_input AND n.tool_output IS old.tool_output
-      AND n.extra IS old.extra AND n.extra_verbatim IS old.extra_verbatim
-    ORDER BY abs(n.entry_index - old.entry_index) LIMIT 1)
-  WHERE body_id = old.body_id;
-  DELETE FROM session_redaction_choices WHERE decision = 'leave_in' AND kind IN ('finding','turn') AND body_id IS NULL AND session_id = old.session_id;
 END;
 
 CREATE TRIGGER session_generations_immutable BEFORE UPDATE ON session_generations

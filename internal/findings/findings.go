@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/peasant-labs/redact"
@@ -68,20 +67,6 @@ type Finding struct {
 // when the session grows and when the findings are made again.
 func (f Finding) ID(field string) string {
 	return fmt.Sprintf("%s:%d:%d:%s", field, f.Offset, f.Length, f.Rule)
-}
-
-// ParseID reads what ID returned: the string the finding is in, and where.
-func ParseID(id string) (field string, at Span, rule string, err error) {
-	parts := strings.SplitN(id, ":", 4)
-	if len(parts) == 4 {
-		var offsetErr, lengthErr error
-		at.Offset, offsetErr = strconv.Atoi(parts[1])
-		at.Length, lengthErr = strconv.Atoi(parts[2])
-		if offsetErr == nil && lengthErr == nil && at.Offset >= 0 && at.Length > 0 && parts[0] != "" && parts[3] != "" {
-			return parts[0], at, parts[3], nil
-		}
-	}
-	return "", Span{}, "", fmt.Errorf("%w: a finding is named by its string, offset, length and rule", ErrInvalid)
 }
 
 // ErrInvalid says that a list of findings cannot belong to the string or the

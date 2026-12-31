@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
@@ -61,7 +63,20 @@ func (s PublicationAttemptStage) Validate() error {
 	return nil
 }
 
-func (s *Store) SavePublication(ctx context.Context, record PublicationRecord) (err error) {
+func (s *Store) SavePublication(ctx context.Context, record PublicationRecord) error {
+	if err := s.savePublication(ctx, record); err != nil {
+		return err
+	}
+	// What was published is noted as the state that later ones are compared with.
+	// The publish has happened, so a failure here does not undo its receipt: an
+	// older note only makes a later publish ask the person sooner.
+	if err := s.NoteRedactionPlaces(ctx, ingest.SessionID(record.SessionID)); err != nil {
+		slog.WarnContext(ctx, "note what is redacted in a published session", "session_id", record.SessionID, "error", err)
+	}
+	return nil
+}
+
+func (s *Store) savePublication(ctx context.Context, record PublicationRecord) (err error) {
 	if err := record.Receipt.Validate(); err != nil {
 		return fmt.Errorf("save publication receipt: authoritative receipt is invalid and local applied state was not changed: %w", err)
 	}

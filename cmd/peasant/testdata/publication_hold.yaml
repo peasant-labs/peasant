@@ -4,7 +4,7 @@ cases:
     text: "use Bearer FAKEcanaryNOTaTOKEN for the deploy"
     args: []
     sent: false
-    err: "1 session was not published because of a possible password"
+    err: "1 session was not published, because you have to decide something first"
     says:
       - "1 possible password is in it, and you have not decided to redact or leave in"
       - "peasant sessions review --session abab1212-abab-4bab-8bab-abababababab --details"
@@ -29,3 +29,12 @@ cases:
     sent: false
     err: ""
     says: []
+  - name: a_missing_redaction_is_held
+    text: "fix the parser"
+    missing: "Rosa Example"
+    args: ["--yes"]
+    sent: false
+    err: "1 session was not published, because you have to decide something first"
+    says:
+      - "village push: session abab1212-abab-4bab-8bab-abababababab was not published: something you redacted in it is not there any more or reads differently now"
+      - "open the session in the Peasant dashboard, review it, and then publish it"

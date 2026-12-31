@@ -15,7 +15,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/privacyreview"
 	"github.com/peasant-labs/peasant/internal/push"
-	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
@@ -40,8 +39,9 @@ type publishOutcome string
 const (
 	outcomeSent      publishOutcome = "sent"
 	outcomeLookAgain publishOutcome = "look_again"
-	outcomeChanged   publishOutcome = "changed_message"
-	outcomeHeld      publishOutcome = "held"
+	// outcomeMissing holds a session in which a redaction is missing.
+	outcomeMissing publishOutcome = "missing"
+	outcomeHeld    publishOutcome = "held"
 )
 
 type publishCase struct {
@@ -99,15 +99,15 @@ func TestPublish(t *testing.T) {
 			for _, step := range tc.After {
 				w.run(t, step)
 			}
-			publisher, session := w.publish(t, tc.How, options...)
+			publisher, session := w.publish(t, tc.How, reviewedSession, options...)
 			outcome := publishOutcome(session.Status.String())
 			switch {
-			case errors.Is(session.Error, store.ErrChoiceWithoutEntry):
-				outcome = outcomeChanged
 			case errors.Is(session.Error, push.ErrNotAsReviewed):
 				outcome = outcomeLookAgain
-			case session.Status == push.PushStatusHeld && session.HeldUndecided && session.HeldReason != "":
+			case session.Status == push.PushStatusHeld && session.HeldForPerson && strings.Contains(session.HeldReason, "possible password"):
 				outcome = outcomeHeld
+			case session.Status == push.PushStatusHeld && session.HeldForPerson && strings.Contains(session.HeldReason, "something you redacted"):
+				outcome = outcomeMissing
 			case session.Status == push.PushStatusNew:
 				outcome = outcomeSent
 			}
@@ -139,7 +139,7 @@ func TestPublish(t *testing.T) {
 	}
 }
 
-func (w *world) publish(t *testing.T, how publishHow, options ...push.PipelineOption) (*testutil.StubPublisher, push.SessionPushResult) {
+func (w *world) publish(t *testing.T, how publishHow, id string, options ...push.PipelineOption) (*testutil.StubPublisher, push.SessionPushResult) {
 	t.Helper()
 	patterns, err := config.CustomPatternsToUserPatterns(w.config(t).Redaction.CustomPatterns)
 	if err != nil {
@@ -149,10 +149,10 @@ func (w *world) publish(t *testing.T, how publishHow, options ...push.PipelineOp
 	if err != nil {
 		t.Fatal(err)
 	}
-	publisher := &testutil.StubPublisher{StatusCode: 201, SchemaVersionResp: &schema.SchemaVersionResponse{
+	publisher := &testutil.StubPublisher{StatusCode: 201, ReceiptTranscriptID: schema.TranscriptID(id), SchemaVersionResp: &schema.SchemaVersionResponse{
 		MinPushContractVersion: "0.0.1", PushContractVersion: defaults.PublishSchemaVersion, ContentCapabilities: schema.AllContentCapabilities,
 	}}
-	run := push.PipelineConfig{FilterSessionIDs: []string{reviewedSession}}
+	run := push.PipelineConfig{FilterSessionIDs: []string{id}}
 	if how == publishByHand {
 		run.PublicationHold = privacyreview.HoldUndecided
 	}

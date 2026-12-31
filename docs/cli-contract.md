@@ -183,9 +183,9 @@ which session held one. `--yes` is for scripts: an agent must not use it to skip
 the decision. Automatic publishing never holds a session for this. A publish
 from the dashboard or from `peasant kickstart` holds such a session too.
 
-Every publish, automatic publishing included, stops at a session in which
-something you redacted reads differently now. Nothing of it is sent until you
-have reviewed it again and decided.
+Every publish, automatic publishing included, holds a session in which
+something you redacted is not there any more or reads differently now. It says
+so, and nothing of the session is sent until you have reviewed it again.
 
 `village share` has no consent exception and follows the same order, with one
 difference: its refusal exits 3, like the other `village share` stops, and under

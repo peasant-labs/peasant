@@ -3,3 +3,4 @@ requiredNames:
   - answered_beforehand_is_sent
   - by_hand_without_a_password_is_sent
   - a_preview_does_not_fail
+  - a_missing_redaction_is_held

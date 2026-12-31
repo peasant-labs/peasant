@@ -58,7 +58,7 @@ func (p *Pipeline) loadInput(ctx context.Context, sessionID string, selection in
 		return LoadPublicationInputSelected(ctx, p.store, sessionID, selection)
 	}
 	reviewed, err := LoadReviewedCopy(ctx, p.reviewedCopies, sessionID, true)
-	if errors.Is(err, store.ErrNoReview) || errors.Is(err, store.ErrChoiceWithoutEntry) {
+	if errors.Is(err, store.ErrNoReview) || errors.Is(err, store.ErrRedactionMissing) {
 		return ingest.PublicationInputBundle{}, nil, ErrNotAsReviewed
 	}
 	if err != nil {

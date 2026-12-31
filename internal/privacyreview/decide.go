@@ -13,7 +13,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/privacycheck"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/redactchoice"
-	"github.com/peasant-labs/peasant/internal/sessionreview"
 	"github.com/peasant-labs/peasant/internal/store"
 )
 
@@ -43,11 +42,11 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 	if err != nil {
 		return Review{}, err
 	}
-	rules, before, err := s.rules()
+	_, before, err := s.rules()
 	if err != nil {
 		return Review{}, err
 	}
-	type change struct{ chosen, takenBack []store.RedactionChoice }
+	type change struct{ chosen, withdrawn []store.RedactionChoice }
 	changes := map[string]*change{}
 	var always []string
 	for _, answer := range answers {
@@ -59,11 +58,10 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 			return Review{}, ErrNoItem
 		}
 		state := review.Sessions[at]
-		facts, err := s.copyFacts(ctx, ingest.SessionID(state.ID), state.review, rules, before)
-		if err != nil {
-			return Review{}, err
+		if state.facts == nil {
+			return Review{}, ErrNoItem // it came after the review started
 		}
-		chosen, takenBack, err := facts.choicesFor(state, answer)
+		chosen, withdrawn, err := state.choicesFor(answer)
 		if err != nil {
 			return Review{}, err
 		}
@@ -76,7 +74,7 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 				item := state.Items[slices.IndexFunc(state.Items, func(item Item) bool { return item.ID == answer.ItemID })]
 				texts = item.texts
 			}
-			if slices.ContainsFunc(texts, facts.holdsPassword) {
+			if slices.ContainsFunc(texts, state.facts.holdsPassword) {
 				return Review{}, ErrPasswordAlways
 			}
 			if len(texts) == 0 || texts[0] == "" || s.opts.SaveAlways == nil {
@@ -88,7 +86,7 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 			changes[state.ID] = &change{}
 		}
 		changes[state.ID].chosen = append(changes[state.ID].chosen, chosen...)
-		changes[state.ID].takenBack = append(changes[state.ID].takenBack, takenBack...)
+		changes[state.ID].withdrawn = append(changes[state.ID].withdrawn, withdrawn...)
 	}
 	for _, text := range always {
 		if err := s.opts.SaveAlways(ctx, text); err != nil {
@@ -97,7 +95,7 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 	}
 	for _, state := range review.Sessions {
 		if change := changes[state.ID]; change != nil {
-			if err := s.db.SaveRedactionChoices(ctx, ingest.SessionID(state.ID), state.review.GenerationID, change.chosen, change.takenBack, s.nowMs()); err != nil {
+			if err := s.db.SaveRedactionChoices(ctx, ingest.SessionID(state.ID), change.chosen, change.withdrawn, s.nowMs()); err != nil {
 				return Review{}, err
 			}
 		}
@@ -126,150 +124,144 @@ func (f *copyFacts) holdsPassword(text string) bool {
 	})
 }
 
-// choicesFor turns an answer into what is saved, and into the earlier answers
-// about the same thing, which it replaces.
-func (f *copyFacts) choicesFor(state SessionState, answer Answer) (chosen, takenBack []store.RedactionChoice, err error) {
+// choicesFor turns an answer into what is saved, and into the earlier choices to
+// leave something in that it withdraws.
+func (s SessionState) choicesFor(answer Answer) (chosen, withdrawn []store.RedactionChoice, err error) {
+	choices, err := s.choicesAbout(answer)
+	if err != nil {
+		return nil, nil, err
+	}
+	is := func(list []store.RedactionChoice, choice store.RedactionChoice) bool {
+		return slices.ContainsFunc(list, func(c store.RedactionChoice) bool { return c.Decision == store.DecisionRedact && c.SameThing(choice) })
+	}
+	redact := answer.Decision != nil && *answer.Decision == store.DecisionRedact
+	for i := range choices {
+		choice := &choices[i]
+		if !redact && is(s.choices.Elsewhere, *choice) {
+			return nil, nil, ErrRedactedElsewhere
+		}
+		if answer.Decision == nil {
+			if is(s.choices.Own, *choice) {
+				return nil, nil, ErrRedactionStays
+			}
+			choice.Decision = store.DecisionLeaveIn
+			continue
+		}
+		if choice.Decision = *answer.Decision; redact {
+			choice.Rule = ""
+		}
+	}
+	if answer.Decision == nil {
+		return nil, choices, nil
+	}
+	store.NoteSeen(s.set.Key, choices, s.facts.entries)
+	item := slices.IndexFunc(s.Items, func(item Item) bool { return item.Kind == KindMissing })
+	if item < 0 || s.Items[item].ID == answer.ItemID {
+		return choices, nil, nil
+	}
+	// Something is missing, and this answer is about something else. A place that
+	// is gone stays gone until the person answers that.
+	for i := range choices {
+		for _, missing := range s.Items[item].missing {
+			if redact && missing.Kind == choices[i].Kind && missing.SameThing(choices[i]) {
+				choices[i].Seen = missing.Seen
+			}
+		}
+	}
+	return choices, nil, nil
+}
+
+// choicesAbout returns the choices an answer is about, without the decision.
+func (s SessionState) choicesAbout(answer Answer) ([]store.RedactionChoice, error) {
 	switch {
 	case answer.ItemID != "":
-		at := slices.IndexFunc(state.Items, func(item Item) bool { return item.ID == answer.ItemID })
+		at := slices.IndexFunc(s.Items, func(item Item) bool { return item.ID == answer.ItemID })
 		if at < 0 {
-			return nil, nil, ErrNoItem
+			return nil, ErrNoItem
 		}
-		return f.choicesForItem(state.Items[at], answer.Decision)
+		item := s.Items[at]
+		if item.Kind == KindMissing {
+			if answer.Decision == nil || *answer.Decision != store.DecisionRedact {
+				return nil, ErrMissingStays
+			}
+			return slices.Clone(item.missing), nil
+		}
+		return s.choicesForItem(item), nil
 	case answer.Text != "":
 		if strings.TrimSpace(answer.Text) == "" {
-			return nil, nil, ErrBlankText
+			return nil, ErrBlankText
 		}
-		for _, item := range state.Items {
-			if item.Group == GroupPasswords && slices.Contains(item.texts, answer.Text) {
-				return f.choicesForItem(item, answer.Decision)
+		var choices []store.RedactionChoice
+		if len(s.facts.placesOf(answer.Text)) > 0 {
+			choices = append(choices, s.text(answer.Text, ""))
+		}
+		// The same text can be an item, and then the answer is about that too.
+		for _, item := range s.Items {
+			if !item.turn && slices.Contains(item.texts, answer.Text) {
+				choices = append(choices, s.choicesForItem(item)...)
 			}
 		}
-		places := f.placesOf(answer.Text)
-		if len(places) == 0 {
-			return nil, nil, ErrTextNotFound
+		if len(choices) == 0 {
+			return nil, ErrTextNotFound
 		}
-		return f.choicesForItem(Item{Text: answer.Text, texts: []string{answer.Text}, Places: places}, answer.Decision)
+		return choices, nil
 	case answer.Turn != nil:
-		item := Item{turn: true}
-		for index, at := range f.positions {
+		var places []Place
+		for index, at := range s.facts.positions {
 			// A tool call is inside its turn, so the message itself is enough.
 			if at.Turn == *answer.Turn && at.ToolCallID == "" {
-				item.Places = append(item.Places, f.place(index))
+				places = append(places, s.facts.place(index))
 			}
 		}
-		if len(item.Places) == 0 {
-			return nil, nil, ErrNoItem
+		item := s.facts.wholeMessage(Item{}, places)
+		if len(item.texts) == 0 {
+			return nil, ErrNoItem
 		}
-		return f.choicesForItem(item, answer.Decision)
+		return s.choicesForItem(item), nil
 	case slices.Contains([]store.ChoiceKind{store.ChoiceAllImages, store.ChoiceInstructions, store.ChoiceMemory}, answer.All):
+		choices := []store.RedactionChoice{{Kind: answer.All}}
 		if answer.All == store.ChoiceAllImages {
-			// An answer about every image replaces the answers about single ones.
-			for _, item := range f.items {
+			// It is an answer about each of the images there are now. One that comes
+			// later is only covered by a choice to redact them.
+			for _, item := range s.facts.items {
 				if item.Image != nil {
-					takenBack = append(takenBack, store.RedactionChoice{Kind: store.ChoiceImage, Decision: store.DecisionRedact, Image: item.Image.ID})
+					choices = append(choices, store.RedactionChoice{Kind: store.ChoiceImage, Image: item.Image.ID})
 				}
 			}
 		}
-		chosen, own := one(store.RedactionChoice{Kind: answer.All}, answer.Decision)
-		return chosen, append(takenBack, own...), nil
+		return choices, nil
 	}
-	return nil, nil, ErrNoItem
+	return nil, ErrNoItem
 }
 
-func one(choice store.RedactionChoice, decision *store.Decision) (chosen, takenBack []store.RedactionChoice) {
-	if decision == nil {
-		choice.Decision = store.DecisionRedact
-		return nil, []store.RedactionChoice{choice}
-	}
-	choice.Decision = *decision
-	return []store.RedactionChoice{choice}, nil
+func (s SessionState) text(text, rule string) store.RedactionChoice {
+	return store.RedactionChoice{Kind: store.ChoiceText, Text: s.set.Key.Text(text, false), Rule: rule}
 }
 
-func (f *copyFacts) choicesForItem(item Item, decision *store.Decision) (chosen, takenBack []store.RedactionChoice, err error) {
-	add := func(choice store.RedactionChoice, decision *store.Decision) {
-		c, b := one(choice, decision)
-		chosen, takenBack = append(chosen, c...), append(takenBack, b...)
+func (s SessionState) choicesForItem(item Item) (choices []store.RedactionChoice) {
+	if item.Image != nil {
+		return []store.RedactionChoice{{Kind: store.ChoiceImage, Image: item.Image.ID}}
 	}
-	switch {
-	case item.lost != nil:
-		if decision == nil {
-			return nil, nil, nil // it is not answered yet
-		}
-		takenBack = append(takenBack, *item.lost)
-		if *decision == store.DecisionRedact {
-			for _, place := range item.Places {
-				chosen = append(chosen, store.RedactionChoice{Kind: store.ChoiceTurn, Decision: *decision, EntryIndex: place.EntryIndex})
-			}
-		}
-	case item.Image != nil:
-		add(store.RedactionChoice{Kind: store.ChoiceImage, Image: item.Image.ID}, decision)
-	case item.turn:
-		for _, place := range item.Places {
-			add(store.RedactionChoice{Kind: store.ChoiceTurn, EntryIndex: place.EntryIndex}, decision)
-		}
-	default:
-		wholeMessage := false
+	whole := item.turn
+	if !whole {
 		for _, text := range item.texts {
-			findingID, entryIndex, found := f.locate(item, text)
-			finding := store.RedactionChoice{Kind: store.ChoiceFinding, FindingID: findingID, EntryIndex: entryIndex}
-			written := store.RedactionChoice{Kind: store.ChoiceText, Text: text, EntryIndex: store.NoEntryIndex}
-			if found {
-				written.EntryIndex = entryIndex
+			if len(item.Places) > 0 && len(s.facts.placesOf(text)) == 0 {
+				// It does not read like this in any message, for example because the
+				// rules took a part of it out, so the answer is about the messages too.
+				whole = true
 			}
-			password := item.Group == GroupPasswords || f.holdsPassword(text)
-			if password && !found {
-				// It does not read like this in any message, for example because
-				// the rules took a part of it out.
-				wholeMessage = true
-				continue
-			}
-			// An answer replaces every earlier one about the same text.
-			add(written, nil)
-			if found {
-				add(finding, nil)
-			}
-			redacts := decision != nil && *decision == store.DecisionRedact
-			switch {
-			case decision == nil, redacts && item.Group == GroupRedacted:
-				// The rules redact it by themselves.
-			case found && (password || !redacts):
-				// The place is saved and not the text. That is the only way for a
-				// possible password.
-				add(finding, decision)
-			default:
-				add(written, decision)
-			}
+			choices = append(choices, s.text(text, item.rule()))
 		}
-		if wholeMessage && len(item.Places) == 0 {
-			return nil, nil, ErrNoPlace
-		}
-		if wholeMessage {
-			for _, place := range item.Places {
-				add(store.RedactionChoice{Kind: store.ChoiceTurn, EntryIndex: place.EntryIndex}, decision)
-			}
+		if whole {
+			item = s.facts.wholeMessage(Item{}, item.Places)
 		}
 	}
-	return chosen, takenBack, nil
-}
-
-// locate names the first place of a text as a finding in a stored entry.
-func (f *copyFacts) locate(item Item, text string) (findingID string, entryIndex int, ok bool) {
-	for _, place := range item.Places {
-		for _, entry := range f.entries {
-			if entry.EntryIndex != place.EntryIndex {
-				continue
-			}
-			for _, field := range store.AllEntryFields {
-				for _, form := range redactchoice.WrittenForms(text) {
-					if at := strings.Index(field.Of(entry), form); at >= 0 {
-						return findings.Finding{Span: findings.Span{Offset: at, Length: len(form)}, Rule: item.rule()}.ID(string(field)), entry.EntryIndex, true
-					}
-				}
-			}
+	if whole {
+		for _, text := range item.texts {
+			choices = append(choices, store.RedactionChoice{Kind: store.ChoiceMessage, Text: s.set.Key.Text(text, true)})
 		}
 	}
-	return "", 0, false
+	return choices
 }
 
 // Suggest saves what an agent proposes to redact and returns how many
@@ -287,7 +279,11 @@ func (s *Service) Suggest(ctx context.Context, sessionID string, agent string, s
 	if err != nil {
 		return 0, err
 	}
-	facts, err := s.copyFacts(ctx, id, review, rules, policyDigest)
+	changes, err := s.db.ReviewChanges(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	facts, err := s.copyFacts(ctx, id, review, changes.Active, rules, policyDigest)
 	if err != nil {
 		return 0, err
 	}
@@ -349,7 +345,7 @@ func (s *Service) Result(ctx context.Context, id string) (Result, error) {
 		if err != nil {
 			return Result{}, err
 		}
-		if err := s.db.SetReviewOutput(ctx, ingest.SessionID(state.ID), policyDigest, state.choices, output); err != nil {
+		if err := s.db.SetReviewOutput(ctx, ingest.SessionID(state.ID), policyDigest, state.set.Digest(store.NoRedactionChoices), output); err != nil {
 			return Result{}, err
 		}
 		result.Sessions = append(result.Sessions, publication)
@@ -398,9 +394,9 @@ func (s *Service) approval(ctx context.Context, id string) (string, error) {
 }
 
 // HoldUndecided says why a publish by hand does not send a publication, or "".
-// Every publish by hand asks it.
-func HoldUndecided(choices redactchoice.Set, publication *push.Publication) (string, error) {
-	undecided, err := UndecidedPasswords(choices, publication)
+// It is a push.PipelineConfig.PublicationHold.
+func HoldUndecided(source push.PublicationSource, publication *push.Publication) (string, error) {
+	undecided, err := UndecidedPasswords(source, publication)
 	switch {
 	case err != nil || undecided == 0:
 		return "", err
@@ -416,22 +412,24 @@ func ListPasswords(sessionID string) string {
 }
 
 // UndecidedPasswords counts the possible passwords in a publication that the
-// person did not leave in. One they redacted is not in it any more.
-func UndecidedPasswords(choices redactchoice.Set, publication *push.Publication) (int, error) {
-	check, err := privacycheck.Read(string(publication.Metadata.SessionID), publication, nil)
+// person did not leave in. It asks what a review asks, about the same items.
+func UndecidedPasswords(source push.PublicationSource, publication *push.Publication) (int, error) {
+	id := string(publication.Metadata.SessionID)
+	check, err := privacycheck.Read(id, publication, nil)
+	if err != nil {
+		return 0, err
+	}
+	facts := newCopyFacts(source.Input.Entries, nil, source.Redactor)
+	states, err := facts.statesWith(source.Input.Choices, nil)
 	if err != nil {
 		return 0, err
 	}
 	undecided := 0
-	for _, finding := range check.Findings {
-		if finding.Advisory || !groupOf(privacycheck.DecisionOf(finding)).Blocks() {
+	for _, item := range facts.findingsOf(id, check) {
+		if !item.Group.Blocks() {
 			continue
 		}
-		missing := slices.ContainsFunc(finding.Texts, func(text string) bool { return !choices.Leaves(text, finding.Rule) })
-		if len(finding.Texts) == 0 {
-			missing = slices.ContainsFunc(finding.Places, func(place sessionreview.Place) bool { return !slices.Contains(choices.KeepTurns, place.EntryIndex) })
-		}
-		if missing {
+		if decision, there := states.of(item); there && decision == nil {
 			undecided++
 		}
 	}
@@ -453,8 +451,8 @@ func (s *Service) Approve(ctx context.Context, id, approval string) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	if review.Lost() {
-		return nil, store.ErrChoiceWithoutEntry
+	if review.Missing() {
+		return nil, store.ErrRedactionMissing
 	}
 	current, err := s.approval(ctx, id)
 	if err != nil {
@@ -465,7 +463,7 @@ func (s *Service) Approve(ctx context.Context, id, approval string) (map[string]
 	}
 	outputs := make(map[string]string, len(review.Sessions))
 	for _, state := range review.Sessions {
-		if state.choices != state.review.ChoicesDigest {
+		if state.set.Digest(store.NoRedactionChoices) != state.review.ChoicesDigest {
 			return nil, push.ErrNotAsReviewed
 		}
 		outputs[state.ID] = state.review.OutputDigest

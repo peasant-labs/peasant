@@ -8,7 +8,6 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/privacyreview"
 	"github.com/peasant-labs/peasant/internal/push"
-	"github.com/peasant-labs/peasant/internal/redactchoice"
 )
 
 // undecidedPasswords looks for possible passwords that nobody has decided about
@@ -24,16 +23,16 @@ type undecidedPasswords struct {
 
 // check is a push.PipelineConfig.PublicationHold. It returns why the session is
 // not sent, or "".
-func (u *undecidedPasswords) check(choices redactchoice.Set, publication *push.Publication) (string, error) {
+func (u *undecidedPasswords) check(source push.PublicationSource, publication *push.Publication) (string, error) {
 	if !u.answered {
-		reason, err := privacyreview.HoldUndecided(choices, publication)
+		reason, err := privacyreview.HoldUndecided(source, publication)
 		if reason != "" {
 			reason += ", or publish as it is with --yes. An agent must not use --yes: the decision is yours"
 		}
 		return reason, err
 	}
 	// A failure to look does not stop a push that was answered.
-	if undecided, err := privacyreview.UndecidedPasswords(choices, publication); err == nil && undecided > 0 {
+	if undecided, err := privacyreview.UndecidedPasswords(source, publication); err == nil && undecided > 0 {
 		u.mu.Lock()
 		defer u.mu.Unlock()
 		if u.found == nil {
@@ -61,12 +60,12 @@ func possiblePasswords(n int) string {
 	return fmt.Sprintf("%d possible passwords", n)
 }
 
-// undecidedSessionsError makes a push that kept a session back for a possible
-// password end as a failure, so a script does not take it for published.
-func undecidedSessionsError(result *push.PushResult) error {
+// heldSessionsError makes a push that kept a session back until the person
+// decides end as a failure, so a script does not take it for published.
+func heldSessionsError(result *push.PushResult) error {
 	held := 0
 	for _, session := range result.Sessions {
-		if session.HeldUndecided {
+		if session.HeldForPerson {
 			held++
 		}
 	}
@@ -74,7 +73,7 @@ func undecidedSessionsError(result *push.PushResult) error {
 	case 0:
 		return nil
 	case 1:
-		return errors.New("village push: 1 session was not published because of a possible password")
+		return errors.New("village push: 1 session was not published, because you have to decide something first")
 	}
-	return fmt.Errorf("village push: %d sessions were not published because of possible passwords", held)
+	return fmt.Errorf("village push: %d sessions were not published, because you have to decide something first", held)
 }

@@ -21,7 +21,17 @@ deferredBegins:
     function: Store.RedactionChoices
     begin: sqlitex.Save
     mode: read-only
-    reason: reads the saved choices and the entries they are about in one snapshot
+    reason: reads the saved choices of a session and of its transcript in one snapshot
+  - file: apply_choices.go
+    function: Store.MissingRedactions
+    begin: sqlitex.Save
+    mode: read-only
+    reason: compares the noted places with the session in one snapshot
+  - file: apply_choices.go
+    function: Store.redactedNowOnConn
+    begin: sqlitex.Save
+    mode: read-only
+    reason: reads the choices to redact and the session they are about in one snapshot
   - file: redaction_choices.go
     function: Store.RedactionSuggestions
     begin: sqlitex.Save
