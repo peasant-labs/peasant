@@ -91,4 +91,4 @@ cases:
     wantWarning: false
     wantIndexLog: true
     wantStructuredLog: false
-    wantReport: "updated 1 session in TIME.\nsee them with `peasant web start`."
+    wantReport: "updated 1 session in TIME.\nsee them with `peasant web start`.\nbefore you publish one, check it with `peasant sessions review --session <id>`."

@@ -1,0 +1,4 @@
+Privacy check: print the whole build log
+Can't be published: it is too large, 74.4 MiB, and the limit is 64 MiB
+Session            7a7a7a7a-0000-4000-8000-00000000000a
+Not checked        anything in it

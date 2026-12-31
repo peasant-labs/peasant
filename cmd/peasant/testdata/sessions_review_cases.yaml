@@ -13,6 +13,10 @@
 #   wantKinds to its finding kinds in order. wantReason maps a session to text
 #   its reason must hold. wantErr is text the error must hold. wantWarnings are
 #   the ids in the document's warnings. wantStderrEmpty asserts no warning line.
+#   width is the width of the terminal, and 0 is no terminal.
+# {{png N}} and {{jpeg N}} in an output stand for the base64 form of N made-up
+#   bytes. An attached entry is an image attached to the entry before it. A seed
+#   with title gets the title a harvest computes.
 #
 # Session ids:
 #   A 7a7a7a7a-0000-4000-8000-00000000000a   B 7b7b7b7b-0000-4000-8000-00000000000b
@@ -57,6 +61,32 @@ bodies:
     - { role: user, text: "mail andré@univ.example.edu about this" }
     - { role: user, text: "https://docs.google.com/document/d/FAKE-canary-document-id/edit?usp=sharing" }
     - { role: tool, output: "Bearer FAKEcanaryNOTaTOKEN" }
+
+  small_task:
+    - { role: user, text: "fix the empty line bug in the parser, and mail first@example.org the result" }
+    - { role: assistant, text: "read /Users/fakeperson/parser/parse.go, and the parser now handles an empty line" }
+  page_shots:
+    - { role: user, text: "the menu on the shop page is cut off, sign in and look" }
+    - { role: user, attached: true }
+    - { role: assistant, toolCallId: call-1, tool: browser_screenshot, toolInput: '{}' }
+    - { role: tool, toolCallId: call-1, output: '[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"{{png 420000}}"}}]' }
+    - { role: assistant, text: "signing in as buyer@example.org from /Users/fakeperson/shop" }
+    - { role: tool, output: "signing_key: FAKE-canary-value-not-real-0123456789-abcd" }
+    - { role: assistant, toolCallId: call-2, tool: browser_screenshot, toolInput: '{}' }
+    - { role: tool, toolCallId: call-2, output: '[{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"{{jpeg 180000}}"}}]' }
+    - { role: tool, output: "retry with signing_key: FAKE-canary-value-not-real-0123456789-abcd and Bearer FAKEcanaryNOTaTOKEN" }
+    - { role: assistant, toolCallId: call-3, tool: browser_screenshot, toolInput: '{}' }
+    - { role: tool, toolCallId: call-3, output: '[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"{{png 390000}}"}}]' }
+    - { role: tool, output: "HEAD is now at 3514f651c0ffee1234567890abcdef1234567890" }
+    - { role: assistant, text: "the menu fits the page now" }
+  huge:
+    - { role: user, text: "print the whole build log" }
+    - { role: tool, padOutput: 72000000, output: "end" }
+    - { role: assistant, text: "that is all of it" }
+  helper:
+    - { role: user, text: "check the footer links" }
+    - { role: tool, output: "https://docs.google.com/document/d/FAKE-canary-document-id/edit?usp=sharing" }
+    - { role: assistant, text: "all the links work" }
 
 cases:
   - name: clean_session
@@ -256,3 +286,69 @@ cases:
       - args: [--session, 7a7a7a7a-0000-4000-8000-00000000000a, --json]
         wantExit: 4
         wantUnchanged: true
+
+  # What a person sees, at a normal and at a narrow width. The owner reviews
+  # these files as the design of the output.
+  - name: view_nothing_found
+    seeds:
+      - { id: 7a7a7a7a-0000-4000-8000-00000000000a, body: small_task, title: true }
+    runs:
+      - args: [--session, 7a7a7a7a-0000-4000-8000-00000000000a]
+        width: 80
+        wantExit: 0
+        goldenFile: privacy_check_clean_80.txt
+      - args: [--session, 7a7a7a7a-0000-4000-8000-00000000000a]
+        width: 44
+        wantExit: 0
+        goldenFile: privacy_check_clean_44.txt
+
+  - name: view_images_and_secrets
+    seeds:
+      - { id: 7a7a7a7a-0000-4000-8000-00000000000a, body: page_shots, title: true }
+    runs:
+      - args: [--session, 7a7a7a7a-0000-4000-8000-00000000000a]
+        width: 80
+        wantExit: 4
+        goldenFile: privacy_check_images_80.txt
+      - args: [--session, 7a7a7a7a-0000-4000-8000-00000000000a]
+        width: 44
+        wantExit: 4
+        goldenFile: privacy_check_images_44.txt
+      - args: [--session, 7a7a7a7a-0000-4000-8000-00000000000a, --details]
+        width: 80
+        wantExit: 4
+        goldenFile: privacy_check_images_details_80.txt
+      - args: [--session, 7a7a7a7a-0000-4000-8000-00000000000a, --json]
+        wantExit: 4
+        goldenFile: privacy_check_images.json
+
+  - name: view_too_large
+    seeds:
+      - { id: 7a7a7a7a-0000-4000-8000-00000000000a, body: huge, title: true }
+    runs:
+      - args: [--session, 7a7a7a7a-0000-4000-8000-00000000000a]
+        width: 80
+        wantExit: 1
+        goldenFile: privacy_check_too_large_80.txt
+      - args: [--session, 7a7a7a7a-0000-4000-8000-00000000000a]
+        width: 44
+        wantExit: 1
+        goldenFile: privacy_check_too_large_44.txt
+
+  - name: view_subagents
+    seeds:
+      - { id: 7a7a7a7a-0000-4000-8000-00000000000a, body: small_task, title: true }
+      - { id: 7d7d7d7d-0000-4000-8000-00000000000d, body: helper, parent: 7a7a7a7a-0000-4000-8000-00000000000a }
+    runs:
+      - args: [--session, 7a7a7a7a-0000-4000-8000-00000000000a]
+        width: 80
+        wantExit: 4
+        goldenFile: privacy_check_subagents_80.txt
+      - args: [--session, 7a7a7a7a-0000-4000-8000-00000000000a]
+        width: 44
+        wantExit: 4
+        goldenFile: privacy_check_subagents_44.txt
+      - args: [--session, 7a7a7a7a-0000-4000-8000-00000000000a, --details]
+        width: 80
+        wantExit: 4
+        goldenFile: privacy_check_subagents_details_80.txt

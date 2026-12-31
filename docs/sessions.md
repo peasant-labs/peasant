@@ -261,16 +261,32 @@ files on disk.
 
 ## `peasant sessions review`
 
-Redaction removes what its rules know. `sessions review` looks for what is left
-in sessions you name, before you publish them. It reads each session, runs your
-configured redactor on it in memory, and scans the result. It writes nothing,
-and it does not stop a publish on its own.
+Before you publish a session, `sessions review` shows three things: what Peasant
+hides for you, what needs your decision, and what nobody checked. It builds the
+same two parts `village push` uploads, tool results and provider fields included,
+and reads those. It writes and sends nothing, and it does not stop a publish on
+its own.
 
 ```bash
 peasant sessions review --session <id>
+peasant sessions review --session <id> --details
 peasant sessions review --session <id> --owner-email you@example.org
 peasant sessions list --json --limit 20 | peasant sessions review --sessions-from - --json
 ```
+
+- **Hidden for you** counts the different values redaction replaced. The same
+  address in forty turns is one item.
+- **Your call** counts what is published unless you act: images that tools
+  returned, and the findings below. `--details` lists each one with its turns.
+- **Stays here** counts the images you attached to messages. They are not
+  published. An image a tool returned is, inside the tool's result.
+- **Not checked** is always there. No rule finds names, places, faces or private
+  talk, or reads the text in an image. Identifiers and a provider's encrypted
+  data are not searched, and an encoded file that is not an image, such as a PDF,
+  is not listed.
+
+A session that cannot be published says so first, for example when it is over the
+64 MiB publishing limit.
 
 | kind | what it found |
 |---|---|
@@ -320,18 +336,26 @@ makes the review exit 4. Every other finding blocks and carries
 allowlisted. The summary's `findings` counts every
 finding and its `advisory` counts the advisory ones.
 
+Encoded image data is an image and never a finding. The same value in many turns
+is one finding, and all hits of one advisory rule in a session are one finding.
+
 A finding shows a masked preview, such as `secret_key=**** (len 32-63)`, and
 never the matched text. An address keeps only its top-level domain
 (`***@***.de`), and a link on a tenant host only the host's fixed suffix
-(`****.sharepoint.com/:w:/****`). Text output is one line per finding,
-`<session> entry <n> <role> <kind> <preview>`, with ` (advisory)` after an
-advisory one, then a total.
+(`****.sharepoint.com/:w:/****`). A title that holds a finding is not shown.
+
+In the `--json` document, `findings` and `images` carry a stable `code`, the first
+turn in `entryIndex`, up to 20 turns in `entryIndexes`, and the number of places
+in `count`. `entryIndex` is -1 for text in no turn, and `part` then says where it
+is: `details` or `earlier_history`. `decisions` counts the open items by `code`,
+`hidden` counts what redaction replaced, `reasonCode` says why a session cannot be
+published, and `next` is the command to run next.
 
 Each session gets a status. `clean` means it was read in full and nothing
-blocking was found; it can still list advisory findings. `findings` means it
+blocking was found; it can still list advisory findings and images. `findings` means it
 has at least one blocking finding. `error` means it could not
-be reviewed, and `reason` says why: a session stored only as a bounded preview
-is an error, never clean. A session's subagent sessions are reviewed with it, as
+be checked or cannot be published, and `reason` says why: a session stored only as
+a bounded preview is an error, never clean. A session's subagent sessions are reviewed with it, as
 `village push` sends them with it, so its status covers them. A finding's
 `sessionId` names the session it is in, and `subagents` counts the subagent
 sessions reviewed.

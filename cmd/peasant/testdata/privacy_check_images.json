@@ -1,0 +1,169 @@
+{
+  "level": "standard",
+  "ruleSetVersion": "RULE_SET_VERSION",
+  "summary": {
+    "sessions": 1,
+    "clean": 0,
+    "withFindings": 1,
+    "errors": 0,
+    "findings": 4,
+    "advisory": 2,
+    "images": 3
+  },
+  "sessions": [
+    {
+      "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
+      "title": "the menu on the shop page is cut off, sign in and look",
+      "titleWithheld": false,
+      "status": "findings",
+      "publishable": true,
+      "reason": "",
+      "reasonCode": "",
+      "subagents": 0,
+      "subagentIds": [],
+      "hidden": {
+        "items": 2,
+        "kinds": [
+          {
+            "code": "paths",
+            "category": "PATH",
+            "items": 1
+          },
+          {
+            "code": "emails",
+            "category": "PII",
+            "items": 1
+          }
+        ]
+      },
+      "decisions": [
+        {
+          "code": "image_from_tool",
+          "items": 3,
+          "approxBytes": 990000
+        },
+        {
+          "code": "possible_credential",
+          "items": 2
+        }
+      ],
+      "findings": [
+        {
+          "kind": "credential_assignment",
+          "code": "possible_credential",
+          "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
+          "role": "tool",
+          "rule": "credential_name_value",
+          "preview": "signing_key=**** (len 32-63)",
+          "advisory": false,
+          "part": "transcript",
+          "entryIndex": 5,
+          "entryIndexes": [
+            5,
+            8
+          ],
+          "count": 2
+        },
+        {
+          "kind": "redaction_residue",
+          "code": "possible_credential",
+          "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
+          "role": "tool",
+          "rule": "residue_bearer_token",
+          "preview": "residue_bearer_token: ****",
+          "advisory": false,
+          "part": "transcript",
+          "entryIndex": 8,
+          "entryIndexes": [
+            8
+          ],
+          "count": 1
+        },
+        {
+          "kind": "redaction_residue",
+          "code": "routine_match",
+          "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
+          "role": "tool",
+          "rule": "residue_base64_long",
+          "preview": "residue_base64_long: ****",
+          "advisory": true,
+          "part": "transcript",
+          "entryIndex": 11,
+          "entryIndexes": [
+            11
+          ],
+          "count": 1
+        },
+        {
+          "kind": "redaction_residue",
+          "code": "routine_match",
+          "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
+          "role": "tool",
+          "rule": "residue_hex_long",
+          "preview": "residue_hex_long: ****",
+          "advisory": true,
+          "part": "transcript",
+          "entryIndex": 11,
+          "entryIndexes": [
+            11
+          ],
+          "count": 1
+        }
+      ],
+      "images": [
+        {
+          "code": "image_from_tool",
+          "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
+          "tool": "browser_screenshot",
+          "toolCallId": "call-1",
+          "mediaType": "image/png",
+          "approxBytes": 420000,
+          "part": "transcript",
+          "entryIndex": 3,
+          "entryIndexes": [
+            3
+          ],
+          "count": 1
+        },
+        {
+          "code": "image_from_tool",
+          "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
+          "tool": "browser_screenshot",
+          "toolCallId": "call-2",
+          "mediaType": "image/jpeg",
+          "approxBytes": 180000,
+          "part": "transcript",
+          "entryIndex": 7,
+          "entryIndexes": [
+            7
+          ],
+          "count": 1
+        },
+        {
+          "code": "image_from_tool",
+          "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
+          "tool": "browser_screenshot",
+          "toolCallId": "call-3",
+          "mediaType": "image/png",
+          "approxBytes": 390000,
+          "part": "transcript",
+          "entryIndex": 10,
+          "entryIndexes": [
+            10
+          ],
+          "count": 1
+        }
+      ],
+      "imagesKeptLocal": 1,
+      "notChecked": [
+        "names",
+        "places",
+        "faces",
+        "private_talk",
+        "text_in_images"
+      ],
+      "next": "peasant export sessions --session 7a7a7a7a-0000-4000-8000-00000000000a --stdout"
+    }
+  ],
+  "warnings": []
+}

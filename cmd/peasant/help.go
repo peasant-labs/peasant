@@ -179,6 +179,8 @@ func villagePushHelp() helpScreen {
 				{"--visibility <who>", "private or public"},
 			}},
 			{"check first", []helpRow{
+				{"peasant sessions review --session <id>", ""},
+				{"", "see what is hidden, and what you should look at"},
 				{"--dry-run", "show what would be published; send nothing"},
 				{"--json", "output for scripts"},
 			}},

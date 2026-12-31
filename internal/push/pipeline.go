@@ -1086,12 +1086,6 @@ func (p *Pipeline) pushSession(
 	// mayBeOnline is that Village may hold what this call sent.
 	mayBeOnline := false
 	defer func() { sr.MayBeOnline = mayBeOnline && sr.Status == PushStatusError }()
-	// A pass over a large session takes a while and cannot be interrupted, so an
-	// ended run or a stopped session is noticed between the passes.
-	ended := func() bool { return ctx.Err() != nil }
-	endedResult := func() SessionPushResult {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("prepare the session for publication: %w; nothing was sent", ctx.Err())}
-	}
 	input, detail, err := p.readPublicationInput(ctx, sess)
 	rec.Count(perf.CounterPushDBReads, 1, perf.UnitCount, nil)
 	if err == nil {
@@ -1112,91 +1106,11 @@ func (p *Pipeline) pushSession(
 			Error:     err,
 		}
 	}
-	meta := input.Metadata
-
-	// 1b. Safety-net redaction: re-redact metadata before upload.
-	// This catches sessions ingested before redaction was added or with minimal level.
-	// p.redactor is guaranteed non-nil: NewPipeline refuses to construct a
-	// Pipeline without one.
-	//
-	// Coarse redaction stages share the recorder with combined redaction metrics.
-	stage.next(perf.StagePushSessionRedact)
-	redactStart := time.Now()
-	redacted := p.redactor.RedactMetadata(&meta)
-	rec.RecordPhase(perf.PhaseRedact, time.Since(redactStart))
-	meta = *redacted
-	if ended() {
-		return endedResult()
-	}
-
-	stage.next(perf.StagePushSessionLoad)
-
-	metrics := input.Quality
-	entries := input.Entries
-	// 3b. Redact them ONCE, here, before anything can attach them to a request.
-	//
-	// The entries are the transcript's text: contentPreview, toolInput and
-	// toolOutput are what was recorded. They reach the wire TWICE - through the
-	// transcript part below, and through PublishRequest.Entries in the metadata
-	// part - and only the transcript part was ever redacted, so a publish carried
-	// the recorded text verbatim in the part beside it. Redacting at the point
-	// they are READ rather than at each point they are USED is what makes that
-	// unrepeatable: a consumer added later cannot get the unredacted ones,
-	// because after this line they do not exist.
-	//
-	// Like the coherent bundle read, redaction fails closed. A
-	// redaction that cannot be completed must stop the session, not publish what
-	// it failed to redact.
-	//
-	// WHY THIS STAYS, even though both published parts now redact themselves as
-	// assembled documents and so cover the entries twice over.
-	//
-	// It defends what document-level redaction cannot: a consumer of `entries`
-	// that is not one of those parts, or a part somebody forgets to redact. Both
-	// observed leaks were exactly that - transcript text reaching the wire
-	// through a route whose author was not thinking about redaction. Document
-	// redaction fixes a route once it exists; this makes the unredacted values
-	// unavailable to write the route with in the first place.
-	//
-	// The guarantee is scoped to THIS FUNCTION after this rebind: `entries` is
-	// re-bound here, so nothing below can reach the unredacted slice. It is not a
-	// module-wide property and an earlier version of this comment implied it was.
-	//
-	// No measurement is quoted here on purpose. This comment used to say deleting
-	// the call was green across the whole module. That was true when measured and
-	// FALSE by the end of the same round, because the fail-closed guard added
-	// afterwards reads this call - and the sentence went stale in the exact way
-	// the sentences this work spent two rounds correcting did. The decision is
-	// durable; a measurement of the suite at one moment is not, so the suite is
-	// where it now lives: suppressing this call fails
-	// TestPipeline_RedactionFailureStopsTheSessionInsteadOfPublishing, which
-	// re-runs on every change instead of aging in a comment.
-	stage.next(perf.StagePushSessionRedact)
-	entries, entriesErr := RedactEntries(p.redactor, entries)
-	if entriesErr != nil {
-		return SessionPushResult{
-			SessionID: sess.SessionID,
-			HostSlug:  sess.HostSlug,
-			Status:    PushStatusError,
-			Error:     entriesErr,
-		}
-	}
-	if ended() {
-		return endedResult()
-	}
-
-	stage.next(perf.StagePushPayloadBuild)
-
-	// The committed input already pairs current metadata with its hydrated
-	// detail. Apply publication consent without re-reading the active generation.
-	content, err := BuildPublishTranscriptContent(detail, &meta, entries, emit, p.cfg.Push.Fields, input.SessionOrigin, input.UnreadParts)
-	if err != nil {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("build structured content: %w: %w", ErrInvalidPublishBody, err)}
-	}
-	if ended() {
-		return endedResult()
-	}
-
+	var (
+		projectHash     schema.ProjectHash
+		previous        *store.PublicationRecord
+		publishedBefore bool
+	)
 	// 4c. An update sends no license unless the caller asked for one. Village
 	// then keeps the license the transcript has; a configured default is a
 	// choice for new publications, not an instruction to relicense published
@@ -1208,61 +1122,44 @@ func (p *Pipeline) pushSession(
 	// can re-attribute a session to a new project while the village keeps the
 	// same transcript. A receipt from another village or account does not
 	// count: there this upload is a first publication.
-	projectHash, hashErr := schema.NewProjectHash(string(input.ReceiptProjectHash))
-	if hashErr != nil {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("publish authoritative session: local project identity is invalid: %w", hashErr)}
-	}
-	previous, err := p.store.Publication(ctx, p.creds.VillageURL, p.creds.UserID, projectHash, sess.SessionID)
-	if err != nil {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("compare authoritative publication receipt before upload: %w", err)}
-	}
-	publishedBefore := previous != nil
-	if !publishedBefore {
-		if publishedBefore, err = p.store.PublishedToVillage(ctx, p.creds.VillageURL, p.creds.UserID, sess.SessionID); err != nil {
-			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("compare authoritative publication receipt before upload: %w", err)}
+	licenseToSend := func() (schema.License, error) {
+		var hashErr error
+		projectHash, hashErr = schema.NewProjectHash(string(input.ReceiptProjectHash))
+		if hashErr != nil {
+			return "", fmt.Errorf("publish authoritative session: local project identity is invalid: %w", hashErr)
 		}
+		var err error
+		previous, err = p.store.Publication(ctx, p.creds.VillageURL, p.creds.UserID, projectHash, sess.SessionID)
+		if err != nil {
+			return "", fmt.Errorf("compare authoritative publication receipt before upload: %w", err)
+		}
+		publishedBefore = previous != nil
+		if !publishedBefore {
+			if publishedBefore, err = p.store.PublishedToVillage(ctx, p.creds.VillageURL, p.creds.UserID, sess.SessionID); err != nil {
+				return "", fmt.Errorf("compare authoritative publication receipt before upload: %w", err)
+			}
+		}
+		if publishedBefore && !p.changesLicense() {
+			return "", nil
+		}
+		return license, nil
 	}
-	if publishedBefore && !p.changesLicense() {
-		license = ""
-	}
-
-	// 5. Map metadata to publishRequest JSON.
-	publishJSON, err := MapMetadata(MapOptions{
-		Meta:          &meta,
-		Metrics:       metrics,
-		Entries:       entries,
-		Associations:  input.Associations,
-		License:       license,
-		Fields:        p.cfg.Push.Fields.Resolve(),
-		TitlePipeline: p.titles,
-		// The metadata part is redacted as an assembled DOCUMENT, the way the
-		// transcript part always has been. Per-source redaction historically
-		// missed user-derived quality fields attached from the store. MapMetadata
-		// first canonicalizes the title, then applies whole-document rules to it
-		// and every other assembled field.
+	publication, err := buildPublication(ctx, PublicationSource{
+		Input:    input,
+		Detail:   detail,
+		Emit:     emit,
+		Fields:   p.cfg.Push.Fields,
 		Redactor: p.redactor,
+		Titles:   p.titles,
+		License:  licenseToSend,
+	}, publicationObserver{
+		stage:    stage.next,
+		redacted: func(elapsed time.Duration) { rec.RecordPhase(perf.PhaseRedact, elapsed) },
 	})
 	if err != nil {
-		return SessionPushResult{
-			SessionID: sess.SessionID,
-			HostSlug:  sess.HostSlug,
-			Status:    PushStatusError,
-			Error:     fmt.Errorf("map metadata: %w", err),
-		}
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: err}
 	}
-	if ended() {
-		return endedResult()
-	}
-
-	// 4b. Client-side schema pre-flight. Validate the mapped
-	// PublishRequest body against the SAME generated publish-request schema the
-	// village vendors + enforces, so a body missing the required model object /
-	// model.harness / model.model is rejected HERE — before any upload — with an
-	// actionable error, rather than incurring a doomed round-trip that the village
-	// answers with a 422. The village remains the authority; this is pre-flight.
-	// (Single current contract version; the multi-version compatibility matrix is
-	// contract.) This is part of the shared pre-flight both real-push and --dry-run
-	// run, so a dry-run surfaces the same rejection.
+	meta, scan, request, transcriptBytes := publication.Metadata, publication.Scan, publication.Request, publication.Transcript
 
 	// Build human-readable title for this session (needed by both the dry-run
 	// forecast and the real result).
@@ -1271,28 +1168,6 @@ func (p *Pipeline) pushSession(
 		string(meta.ModelHarness),
 		time.UnixMilli(meta.Timestamp.Start).UTC().Format("2006-01-02"),
 	)
-	// Derive the receiver capabilities this durable payload requires BEFORE
-	// anything can be uploaded. The scan is local (no network) and validates the
-	// exact content that will be uploaded; it neither consults nor caches any
-	// receiver's support, so it can never refuse for a receiver it did not query.
-	scan, err := ScanPublication(content)
-	if err != nil {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("session %s: %w: %w", sess.SessionID, ErrInvalidPublishBody, err)}
-	}
-	if ended() {
-		return endedResult()
-	}
-	transcriptBytes, err := marshalBuiltTranscriptContent(content, p.redactor)
-	if err != nil {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("build structured content: %w", err)}
-	}
-	if ended() {
-		return endedResult()
-	}
-	request, err := buildAuthoritativeRequest(publishJSON, transcriptBytes)
-	if err != nil {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("session %s: %w: %w", sess.SessionID, ErrInvalidPublishBody, err)}
-	}
 
 	// 5. DRY-RUN DIVERGENCE. Everything above — read metadata, the metadata/model
 	// guards, redaction, mapping, the client-side schema validation, and the

@@ -38,6 +38,8 @@ type detectorWant struct {
 	Rule     string `yaml:"rule"`
 	Preview  string `yaml:"preview"`
 	Advisory bool   `yaml:"advisory"`
+	// Entries lists every entry the value is in. Absent means Entry alone.
+	Entries []int `yaml:"entries"`
 }
 
 type detectorCase struct {
@@ -125,12 +127,41 @@ func entriesOf(c detectorCase) []schema.SessionEntry {
 	return entries
 }
 
+// reviewRedacted reads entries the way a check does: after redaction.
+func reviewRedacted(t *testing.T, entries []schema.SessionEntry, opts sessionreview.Options) *sessionreview.Reviewer {
+	t.Helper()
+	r := standardRedactor(t)
+	redacted := func(text *string) *string {
+		if text == nil {
+			return nil
+		}
+		out := r.RedactText(*text)
+		return &out
+	}
+	for i := range entries {
+		entries[i].ContentPreview = redacted(entries[i].ContentPreview)
+		entries[i].ToolInput = redacted(entries[i].ToolInput)
+		entries[i].ToolOutput = redacted(entries[i].ToolOutput)
+	}
+	reviewer := sessionreview.NewReviewer(opts)
+	reviewer.Entries(entries)
+	return reviewer
+}
+
+func entryIndexes(places []sessionreview.Place) []int {
+	indexes := make([]int, len(places))
+	for i, place := range places {
+		indexes[i] = place.EntryIndex
+	}
+	return indexes
+}
+
 func TestReviewDetectors(t *testing.T) {
 	t.Parallel()
 	for _, tc := range loadDetectorsFixture(t).Cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			got := sessionreview.Review(entriesOf(tc), standardRedactor(t), sessionreview.Options{OwnerEmails: tc.OwnerEmails})
+			got := reviewRedacted(t, entriesOf(tc), sessionreview.Options{OwnerEmails: tc.OwnerEmails}).Findings()
 			if tc.Name == "preview_max_length" {
 				if len(got) != len(tc.Entries) {
 					t.Fatalf("findings = %+v, want one per entry", got)
@@ -150,13 +181,13 @@ func TestReviewDetectors(t *testing.T) {
 			}
 			for i, want := range tc.Want {
 				finding := got[i]
-				wanted := sessionreview.Finding{
-					Kind: sessionreview.FindingKind(want.Kind), EntryIndex: want.Entry,
-					Role: schema.Role(want.Role), Rule: want.Rule, Preview: want.Preview,
-					Advisory: want.Advisory,
+				wantEntries := want.Entries
+				if wantEntries == nil {
+					wantEntries = []int{want.Entry}
 				}
-				if finding != wanted {
-					t.Errorf("finding %d = %+v, want %+v", i, finding, wanted)
+				if string(finding.Kind) != want.Kind || finding.Rule != want.Rule || finding.Preview != want.Preview || finding.Advisory != want.Advisory ||
+					string(finding.Places[0].Role) != want.Role || !slices.Equal(entryIndexes(finding.Places), wantEntries) {
+					t.Errorf("finding %d = %+v, want %+v", i, finding, want)
 				}
 			}
 		})
