@@ -299,6 +299,37 @@ func split(files []file, keep Keep) (out Found) {
 	return out
 }
 
+// blockEnd returns where the block at the start of a text ends. A harness writes
+// the closing tag alone on its line, so a tag among the words of a person ends
+// nothing. A file can hold both tags itself: a pair inside the block belongs to
+// it, and so does everything up to a closing tag that nothing after the block
+// opens.
+func blockEnd(text, opening, closing string) (end int, closed bool) {
+	depth, at, last := 0, 0, 0
+	for line := range strings.Lines(text) {
+		written := strings.TrimRight(line, " \t\r\n")
+		switch {
+		case written == closing:
+			last = at + len(written)
+			if depth--; depth <= 0 {
+				depth, end = 0, last
+			}
+		case !strings.HasPrefix(written, opening):
+		case end > 0 && depth == 0:
+			return end, true
+		case !strings.HasSuffix(written, closing):
+			depth++
+		case at == 0:
+			end = len(written)
+		}
+		at += len(line)
+	}
+	if end == 0 {
+		end = last
+	}
+	return end, end > 0
+}
+
 func text(raw json.RawMessage) string {
 	var value string
 	if json.Unmarshal(raw, &value) != nil {

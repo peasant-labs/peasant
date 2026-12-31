@@ -100,14 +100,14 @@ func codexFrames(entry schema.SessionEntry, recorded []agentsState) []codexFrame
 	if strings.HasPrefix(start, agentsHeading) && strings.Contains(start, agentsOpen) {
 		heading, _, _ := strings.Cut(start, "\n")
 		directory, _ := strings.CutPrefix(heading, agentsHeadingFor)
-		return []codexFrame{{agentsFile(directory), throughLast(start, agentsClose)}}
+		return []codexFrame{{agentsFile(directory), block(start, agentsOpen, agentsClose)}}
 	}
 	if strings.HasPrefix(start, olderAgentsOpen) {
-		return []codexFrame{{agentsFile(""), throughLast(start, olderAgentsClose)}}
+		return []codexFrame{{agentsFile(""), block(start, olderAgentsOpen, olderAgentsClose)}}
 	}
 	if summary := strings.Index(message, memorySummaryOpen); summary >= 0 && entry.Role == schema.RoleSystem {
 		if heading := strings.LastIndex(message[:summary], memoryHeading); heading >= 0 {
-			return []codexFrame{{file{path: codexMemoryPath, kind: Memory}, throughLast(message[heading:], memorySummaryEnd)}}
+			return []codexFrame{{file{path: codexMemoryPath, kind: Memory}, block(message[heading:], memorySummaryOpen, memorySummaryEnd)}}
 		}
 	}
 	if origin != schema.ContentOriginHarnessContext {
@@ -123,11 +123,11 @@ func codexFrames(entry schema.SessionEntry, recorded []agentsState) []codexFrame
 	return nil
 }
 
-// throughLast returns the text up to the end of the last closing tag, or all of
-// it when nothing closes it. A file can hold the closing tag itself.
-func throughLast(text, closing string) string {
-	if at := strings.LastIndex(text, closing); at >= 0 {
-		return text[:at+len(closing)]
+// block returns the block at the start of the text, or all of the text when
+// nothing says where the block ends.
+func block(text, opening, closing string) string {
+	if end, closed := blockEnd(text, opening, closing); closed {
+		return text[:end]
 	}
 	return text
 }

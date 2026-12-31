@@ -19,11 +19,23 @@ requiredNames:
   - claude file opened by the agent and pasted by the person
   - claude line of a kind nobody knows
   - claude instructions line in a new form
+  - claude line without a kind
+  - claude line in plain text
+  - claude context that holds the files
+  - claude context that holds the files in a new form
+  - claude system prompt that holds the files
+  - claude older reminder before words that name its tag
+  - claude older reminder around a file that holds the tags
+  - claude older reminder that nothing closes
+  - claude older reminder after the words of a person
+  - claude reminder pasted between the words of a person
+  - claude older reminder after words with a pasted one
   - claude copy of a request
   - claude copy of a request in a managed store
   - codex agents file
   - codex agents file in a managed store
   - codex older agents file
+  - codex older agents file before words that name its tag
   - codex memory
   - codex memory in a managed store
   - codex agents file in a frame nobody knows
@@ -159,6 +171,121 @@ cases:
     instructions: 1
     line: instructions left out (1 file)
     stays: [tidy the desk, the desk is tidy]
+  - name: claude line without a kind
+    harness: claude-code
+    session: 11111111-1111-4111-8111-111111111111
+    files:
+      -workspace/11111111-1111-4111-8111-111111111111.jsonl: |
+        {"type":"user","uuid":"u1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"tidy the desk"}}
+        {"type":"attachment","uuid":"a1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:01Z","attachment":{"text":"secret-instruction one of secret-name"},"rendered":[{"content":"secret-instruction one"}]}
+        {"type":"assistant","uuid":"r1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:04Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"the desk is tidy"}],"usage":{"input_tokens":5,"output_tokens":3}}}
+    unknown: [unnamed]
+    line: attachment
+    stays: [tidy the desk, the desk is tidy]
+  - name: claude line in plain text
+    harness: claude-code
+    session: 11111111-1111-4111-8111-111111111111
+    files:
+      -workspace/11111111-1111-4111-8111-111111111111.jsonl: |
+        {"type":"user","uuid":"u1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"tidy the desk"}}
+        {"type":"attachment","uuid":"a1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:01Z","attachment":"secret-instruction one of secret-name"}
+        {"type":"assistant","uuid":"r1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:04Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"the desk is tidy"}],"usage":{"input_tokens":5,"output_tokens":3}}}
+    unknown: [unnamed]
+    line: attachment
+    stays: [tidy the desk, the desk is tidy]
+  - name: claude context that holds the files
+    harness: claude-code
+    session: 11111111-1111-4111-8111-111111111111
+    files:
+      -workspace/11111111-1111-4111-8111-111111111111.jsonl: |
+        {"type":"user","uuid":"u1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"tidy the desk"}}
+        {"type":"attachment","uuid":"a1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:01Z","attachment":{"type":"session_context","context":{"claudeMd":"# claudeMd\nCodebase and user instructions are shown below.\n\nContents of /home/secret-name/.claude/CLAUDE.md (user's private global instructions for all projects):\n\nsecret-instruction one\n\nContents of /home/secret-name/memory/MEMORY.md (user's auto-memory, persists across conversations):\n\nsecret-memory one\n","gitStatus":"clean"}},"rendered":[{"content":"<system-reminder>\nAs you answer the user's questions, you can use the following context:\n# claudeMd\nCodebase and user instructions are shown below.\n\nContents of /home/secret-name/.claude/CLAUDE.md (user's private global instructions for all projects):\n\nsecret-instruction one\n\nContents of /home/secret-name/memory/MEMORY.md (user's auto-memory, persists across conversations):\n\nsecret-memory one\n</system-reminder>"}]}
+        {"type":"assistant","uuid":"r1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:04Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"the desk is tidy"}],"usage":{"input_tokens":5,"output_tokens":3}}}
+    instructions: 1
+    memory: 1
+    line: instructions and memory left out (CLAUDE.md, 1 memory file)
+    stays: [tidy the desk, the desk is tidy]
+  - name: claude context that holds the files in a new form
+    harness: claude-code
+    session: 11111111-1111-4111-8111-111111111111
+    files:
+      -workspace/11111111-1111-4111-8111-111111111111.jsonl: |
+        {"type":"user","uuid":"u1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"tidy the desk"}}
+        {"type":"attachment","uuid":"a1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:01Z","attachment":{"type":"session_context","context":{"claudeMd":[{"body":"secret-instruction one of secret-name"}]}}}
+        {"type":"assistant","uuid":"r1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:04Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"the desk is tidy"}],"usage":{"input_tokens":5,"output_tokens":3}}}
+    instructions: 1
+    line: instructions left out (1 file)
+    stays: [tidy the desk, the desk is tidy]
+  - name: claude system prompt that holds the files
+    harness: claude-code
+    session: 11111111-1111-4111-8111-111111111111
+    files:
+      -workspace/11111111-1111-4111-8111-111111111111.jsonl: |
+        {"type":"user","uuid":"u1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"tidy the desk"}}
+        {"type":"attachment","uuid":"a1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:01Z","attachment":{"type":"prompt_snapshot","systemPrompt":["You are an agent.","<system-reminder>\n# claudeMd\nCodebase and user instructions are shown below.\n\nContents of /home/secret-name/.claude/CLAUDE.md (user's private global instructions for all projects):\n\nsecret-instruction one\n\nContents of /home/secret-name/memory/MEMORY.md (user's auto-memory, persists across conversations):\n\nsecret-memory one\n</system-reminder>"],"tools":[]}}
+        {"type":"assistant","uuid":"r1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:04Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"the desk is tidy"}],"usage":{"input_tokens":5,"output_tokens":3}}}
+    instructions: 1
+    memory: 1
+    line: instructions and memory left out (CLAUDE.md, 1 memory file)
+    stays: [tidy the desk, the desk is tidy]
+  - name: claude older reminder before words that name its tag
+    harness: claude-code
+    session: 11111111-1111-4111-8111-111111111111
+    files:
+      -workspace/11111111-1111-4111-8111-111111111111.jsonl: |
+        {"type":"user","uuid":"u1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>\nContents of /workspace/CLAUDE.md (project instructions, checked into the codebase):\n\nsecret-instruction one\n</system-reminder>"},{"type":"text","text":"why does </system-reminder> end it?\nand tidy the desk"}]}}
+        {"type":"assistant","uuid":"r1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:04Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"the desk is tidy"}],"usage":{"input_tokens":5,"output_tokens":3}}}
+    instructions: 1
+    line: instructions left out (CLAUDE.md)
+    stays: ["why does </system-reminder> end it?", and tidy the desk, the desk is tidy]
+  - name: claude older reminder around a file that holds the tags
+    harness: claude-code
+    session: 11111111-1111-4111-8111-111111111111
+    files:
+      -workspace/11111111-1111-4111-8111-111111111111.jsonl: |
+        {"type":"user","uuid":"u1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>\nContents of /workspace/CLAUDE.md (project instructions, checked into the codebase):\n\nsecret-instruction one\n<system-reminder>\nsecret-instruction two\n</system-reminder>\nsecret-instruction three\n<system-reminder>\nsecret-instruction four\n</system-reminder>\nsecret-instruction five\n</system-reminder>"},{"type":"text","text":"tidy the desk"}]}}
+        {"type":"assistant","uuid":"r1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:04Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"the desk is tidy"}],"usage":{"input_tokens":5,"output_tokens":3}}}
+    instructions: 1
+    line: instructions left out (CLAUDE.md)
+    stays: [tidy the desk, the desk is tidy]
+  - name: claude older reminder that nothing closes
+    harness: claude-code
+    session: 11111111-1111-4111-8111-111111111111
+    files:
+      -workspace/11111111-1111-4111-8111-111111111111.jsonl: |
+        {"type":"user","uuid":"u1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"<system-reminder>\nContents of /workspace/CLAUDE.md (project instructions, checked into the codebase):\n\nsecret-instruction one"}}
+        {"type":"assistant","uuid":"r1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:04Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"the desk is tidy"}],"usage":{"input_tokens":5,"output_tokens":3}}}
+    instructions: 1
+    line: instructions left out (CLAUDE.md)
+    stays: [the desk is tidy]
+  - name: claude older reminder after the words of a person
+    harness: claude-code
+    session: 11111111-1111-4111-8111-111111111111
+    files:
+      -workspace/11111111-1111-4111-8111-111111111111.jsonl: |
+        {"type":"user","uuid":"u1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":[{"type":"text","text":"tidy the desk"},{"type":"text","text":"<system-reminder>\nthe desk is oak\n</system-reminder>"},{"type":"text","text":"<system-reminder>\nContents of /workspace/CLAUDE.md (project instructions, checked into the codebase):\n\nsecret-instruction one\n</system-reminder>"}]}}
+        {"type":"assistant","uuid":"r1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:04Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"the desk is tidy"}],"usage":{"input_tokens":5,"output_tokens":3}}}
+    instructions: 1
+    line: instructions left out (CLAUDE.md)
+    stays: [tidy the desk, the desk is oak, the desk is tidy]
+  - name: claude reminder pasted between the words of a person
+    harness: claude-code
+    session: 11111111-1111-4111-8111-111111111111
+    files:
+      -workspace/11111111-1111-4111-8111-111111111111.jsonl: |
+        {"type":"user","uuid":"u1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"what is this?\n<system-reminder>\nContents of /workspace/CLAUDE.md (project instructions, checked into the codebase):\n\npasted-by-the-person\n</system-reminder>\nand tidy the desk"}}
+        {"type":"assistant","uuid":"r1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:04Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"the desk is tidy"}],"usage":{"input_tokens":5,"output_tokens":3}}}
+    stays: ["what is this?", pasted-by-the-person, and tidy the desk, the desk is tidy]
+  - name: claude older reminder after words with a pasted one
+    harness: claude-code
+    session: 11111111-1111-4111-8111-111111111111
+    files:
+      -workspace/11111111-1111-4111-8111-111111111111.jsonl: |
+        {"type":"user","uuid":"u1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"what is this?\n<system-reminder>\nContents of /workspace/CLAUDE.md (project instructions, checked into the codebase):\n\npasted-by-the-person\n</system-reminder>\nand tidy the desk\n<system-reminder>\nContents of /workspace/CLAUDE.md (project instructions, checked into the codebase):\n\nsecret-instruction one\n</system-reminder>"}}
+        {"type":"assistant","uuid":"r1","sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace","timestamp":"2026-01-01T00:00:04Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-6","content":[{"type":"text","text":"the desk is tidy"}],"usage":{"input_tokens":5,"output_tokens":3}}}
+    instructions: 1
+    line: instructions left out (CLAUDE.md)
+    stays: ["what is this?", pasted-by-the-person, and tidy the desk, the desk is tidy]
   - name: claude copy of a request
     harness: claude-code
     session: 11111111-1111-4111-8111-111111111111
@@ -207,6 +334,18 @@ cases:
     instructions: 2
     line: more instructions left out (AGENTS.md)
     stays: [tidy the desk, the desk is tidy]
+  - name: codex older agents file before words that name its tag
+    harness: codex
+    session: 01a2cb90-d170-77f2-bdda-9036b9e677a7
+    files:
+      2026/01/01/rollout-2026-01-01T00-00-00-01a2cb90-d170-77f2-bdda-9036b9e677a7.jsonl: |
+        {"timestamp":"2026-01-01T00:00:00.000Z","type":"session_meta","payload":{"id":"01a2cb90-d170-77f2-bdda-9036b9e677a7","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/workspace","originator":"codex_cli_rs","cli_version":"0.40.0","source":"cli"}}
+        {"timestamp":"2026-01-01T00:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /home/secret-name/work\n\n<INSTRUCTIONS>\nsecret-instruction one\n</INSTRUCTIONS>"},{"type":"input_text","text":"why does </INSTRUCTIONS> end it?\nand tidy the desk"}]}}
+        {"timestamp":"2026-01-01T00:00:03.000Z","type":"turn_context","payload":{"cwd":"/workspace","model":"gpt-5"}}
+        {"timestamp":"2026-01-01T00:00:04.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"the desk is tidy"}]}}
+    instructions: 1
+    line: instructions left out (AGENTS.md)
+    stays: ["why does </INSTRUCTIONS> end it?", and tidy the desk, the desk is tidy]
   - name: codex memory
     harness: codex
     session: 01a2cb90-d170-77f2-bdda-9036b9e677a7

@@ -22,15 +22,21 @@ const (
 	reminderOpen          = "<system-reminder>"
 	reminderClose         = "</system-reminder>"
 	reminderFileOpen      = "Contents of "
-	reminderFilesHeading  = "# claudeMd"
+	reminderFilesHeading  = "# " + instructionsField
 	reminderMemoryMeaning = "memory"
+	instructionsField     = "claudeMd"
+	blank                 = " \t\r\n"
 )
+
+// contextKinds are the kinds whose text Claude Code writes itself, and into which
+// it can put the files.
+var contextKinds = []string{"prompt_snapshot", "session_context"}
 
 // instructionFileKinds are the kinds Claude Code gives instruction files. A
 // memory file has a kind that ends in "Mem", such as AutoMem.
 var instructionFileKinds = []string{"User", "Project", "Local", "Managed"}
 
-// knownAttachmentKinds are the attachment kinds that hold no loaded file. A kind
+// knownAttachmentKinds are the attachment kinds that are not made for loaded files. A kind
 // that is not among them may be a new form of the files, so its content does not
 // leave this computer until somebody looks at it and adds it here.
 var knownAttachmentKinds = []string{
@@ -75,25 +81,22 @@ func isAttachment(entry schema.SessionEntry) bool {
 // leaveOutOfAttachment handles one attachment line. What stays of it is written
 // anew from the fields known here, so a field that repeats the text goes too.
 func leaveOutOfAttachment(entry *schema.SessionEntry, keep Keep, found *Found) {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(*entry.Extra), &fields) != nil {
-		return
+	kind, attachment, line := readAttachment(*entry.Extra)
+	var (
+		files []file
+		stay  []json.RawMessage
+	)
+	known := slices.Contains(knownAttachmentKinds, kind)
+	if known {
+		if files = filesWithin(kind, line); len(files) == 0 {
+			return
+		}
+	} else {
+		files, stay = attachedFiles(kind, attachment, keep)
 	}
-	var attachment map[string]json.RawMessage
-	if json.Unmarshal(fields[attachmentPart], &attachment) != nil || attachment == nil {
-		attachment = fields
-	}
-	kind := text(attachment["type"])
-	if kind == "" {
-		kind = text(fields["attachmentType"])
-	}
-	if kind == "" || slices.Contains(knownAttachmentKinds, kind) {
-		return
-	}
-	rest := claudeAttachment{Type: kind}
-	files, stay := attachedFiles(kind, attachment, keep)
+	rest := claudeAttachment{Type: shownKind(kind)}
 	if files == nil {
-		found.unknown(shownKind(kind))
+		found.unknown(rest.Type)
 		if !keep.all() {
 			entry.Extra = document(claudeLine{Attachment: rest})
 		}
@@ -104,9 +107,74 @@ func leaveOutOfAttachment(entry *schema.SessionEntry, keep Keep, found *Found) {
 	if len(out.files) == 0 {
 		return
 	}
+	if known {
+		// The files are inside one text, so it goes as a whole.
+		out.add(files...)
+	}
 	rest.Files = stay
 	entry.Extra = document(claudeLine{Attachment: rest})
 	replace(entry, out)
+}
+
+// readAttachment returns the kind of an attachment line, its attachment and the
+// whole line. The line itself is the attachment when it names none. An attachment
+// that is not an object has no kind, whatever stands beside it.
+func readAttachment(extra string) (kind string, attachment, line map[string]json.RawMessage) {
+	if json.Unmarshal([]byte(extra), &line) != nil || line == nil {
+		return "", nil, nil
+	}
+	raw, nested := line[attachmentPart]
+	if !nested {
+		return text(line["attachmentType"]), line, line
+	}
+	if json.Unmarshal(raw, &attachment) != nil || attachment == nil {
+		return "", nil, line
+	}
+	return text(attachment["type"]), attachment, line
+}
+
+// filesWithin returns the files inside a line of a kind that usually holds none.
+// Claude Code gives them a field of their own, and writes them into the text of
+// the context and of the system prompt as it does into a reminder.
+func filesWithin(kind string, line map[string]json.RawMessage) []file {
+	var files []file
+	var look func(value any)
+	look = func(value any) {
+		switch value := value.(type) {
+		case string:
+			if slices.Contains(contextKinds, kind) {
+				files = append(files, reminderFiles(value)...)
+			}
+		case []any:
+			for _, inner := range value {
+				look(inner)
+			}
+		case map[string]any:
+			for name, inner := range value {
+				if name != instructionsField || inner == nil || inner == "" {
+					look(inner)
+					continue
+				}
+				written, _ := inner.(string)
+				named := reminderFiles(written)
+				if len(named) == 0 {
+					named = []file{{path: instructionsField, kind: unknownKind}}
+				}
+				files = append(files, named...)
+			}
+		}
+	}
+	for name, raw := range line {
+		var value any
+		if json.Unmarshal(raw, &value) == nil {
+			look(map[string]any{name: value})
+		}
+	}
+	// The name of the field says less than the files found in another place.
+	if named := slices.DeleteFunc(slices.Clone(files), func(f file) bool { return f.kind == unknownKind }); len(named) > 0 {
+		return named
+	}
+	return files
 }
 
 // attachedFiles returns the files an attachment holds and the ones among them
@@ -171,62 +239,87 @@ func shownKind(kind string) string {
 	odd := func(r rune) bool {
 		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-'
 	}
-	if len(kind) > maxShownKindLength || strings.ContainsFunc(kind, odd) {
+	if kind == "" || len(kind) > maxShownKindLength || strings.ContainsFunc(kind, odd) {
 		return "unnamed"
 	}
 	return kind
 }
 
-// leaveOutOfReminder handles a message that starts with system reminders. Older
-// versions of Claude Code put the files there, before the words of the person,
-// which stay.
+// leaveOutOfReminder handles a message that starts or ends with system reminders.
+// Older versions of Claude Code put the files there, beside the words of the
+// person, which stay. A reminder between those words was pasted.
 func leaveOutOfReminder(entry *schema.SessionEntry, keep Keep, found *Found) {
-	if entry.ContentPreview == nil || entry.Role != schema.RoleUser && entry.Role != schema.RoleSystem {
+	if entry.ContentPreview == nil || entry.Role != schema.RoleUser && entry.Role != schema.RoleSystem || !strings.Contains(*entry.ContentPreview, reminderOpen) {
 		return
 	}
-	rest := strings.TrimLeft(*entry.ContentPreview, " \t\r\n")
-	var kept []string
+	before, words := cutReminders(strings.TrimLeft(*entry.ContentPreview, blank))
+	words, after := cutLastReminders(words)
 	changed := false
-	for strings.HasPrefix(rest, reminderOpen) {
-		reminder, after, closed := cutReminder(rest)
-		if !closed {
-			break
+	leaveOut := func(reminders []string) {
+		for i, reminder := range reminders {
+			files := reminderFiles(reminder)
+			found.add(files...)
+			if out := split(files, keep); len(out.files) > 0 {
+				// One reminder is one text, so it goes as a whole.
+				all := Found{}
+				all.add(files...)
+				reminders[i], changed = all.line(), true
+			}
 		}
-		rest = strings.TrimLeft(after, " \t\r\n")
-		files := reminderFiles(reminder)
-		found.add(files...)
-		if out := split(files, keep); len(out.files) > 0 {
-			// One reminder is one text, so it goes as a whole.
-			all := Found{}
-			all.add(files...)
-			reminder, changed = all.line(), true
-		}
-		kept = append(kept, reminder)
 	}
+	leaveOut(before)
+	leaveOut(after)
 	if !changed {
 		return
 	}
-	if rest != "" {
-		kept = append(kept, rest)
+	parts := before
+	if words != "" {
+		parts = append(parts, words)
 	}
-	entry.ContentPreview = new(strings.Join(kept, "\n\n"))
+	entry.ContentPreview = new(strings.Join(append(parts, after...), "\n\n"))
 }
 
-// cutReminder cuts the first reminder off. A file can hold the closing tag
-// itself, so a second closing tag that no reminder opens still belongs to it.
-func cutReminder(message string) (reminder, after string, closed bool) {
-	end := strings.Index(message, reminderClose)
-	if end < 0 {
-		return "", "", false
-	}
-	end += len(reminderClose)
-	for {
-		next := strings.Index(message[end:], reminderClose)
-		opens := strings.Index(message[end:], reminderOpen)
-		if next < 0 || opens >= 0 && opens < next {
-			return message[:end], message[end:], true
+// cutReminders cuts the reminders off the start of a message.
+func cutReminders(message string) (reminders []string, rest string) {
+	rest = message
+	for strings.HasPrefix(rest, reminderOpen) {
+		end, closed := blockEnd(rest, reminderOpen, reminderClose)
+		if !closed {
+			if len(reminderFiles(rest)) == 0 {
+				break
+			}
+			// The files go, also when nothing says where they end.
+			end = len(rest)
 		}
-		end += next + len(reminderClose)
+		reminders = append(reminders, rest[:end])
+		rest = strings.TrimLeft(rest[end:], blank)
+	}
+	return reminders, rest
+}
+
+// cutLastReminders cuts the reminders off the end of a message when they hold
+// files.
+func cutLastReminders(message string) (rest string, reminders []string) {
+	if !strings.HasSuffix(strings.TrimRight(message, blank), "\n"+reminderClose) {
+		return message, nil
+	}
+	for start := 0; ; {
+		next := strings.Index(message[start:], "\n"+reminderOpen)
+		if next < 0 {
+			return message, nil
+		}
+		start += next + 1
+		last, after := cutReminders(message[start:])
+		if after == "" {
+			if slices.ContainsFunc(last, func(reminder string) bool { return len(reminderFiles(reminder)) > 0 }) {
+				return strings.TrimRight(message[:start], blank), last
+			}
+			return message, nil
+		}
+		// Words follow this one, so it is among them. Look behind it.
+		if len(last) > 0 {
+			start = len(message) - len(after) - 1
+		}
 	}
 }
 
@@ -251,7 +344,7 @@ func reminderFiles(reminder string) []file {
 		}
 		files = append(files, file{path: named, kind: kind})
 	}
-	if len(files) == 0 && strings.Contains(reminder, "\n"+reminderFilesHeading+"\n") {
+	if len(files) == 0 && strings.Contains("\n"+reminder, "\n"+reminderFilesHeading+"\n") {
 		return []file{{path: reminderFilesHeading, kind: unknownKind}}
 	}
 	return files

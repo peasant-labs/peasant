@@ -443,3 +443,59 @@ func TestAPublishedTranscriptChangesOnlyWhenAPersonUpdatesIt(t *testing.T) {
 		})
 	}
 }
+
+// TestFilesInEarlierHistoryAreLeftOut publishes a session whose earlier history
+// holds the files, and nothing else does.
+func TestFilesInEarlierHistoryAreLeftOut(t *testing.T) {
+	t.Parallel()
+	for _, c := range loadLoadedFilesCases(t) {
+		if c.Name != "claude older reminder before the words of a person" {
+			continue
+		}
+		message := claudeUserMessage(t, c)
+		db := ppeOpenStore(t)
+		built := ppeBuild(t, publishedProvenanceEnvelopeCase{Name: "earlier", Path: "snapshot", Stats: "positive", CaptureCount: "mirrored", Entries: "provenance", Earlier: "one"})
+		partition := &built.generation.Generation.Earlier[0].Content
+		partition.NativeMetadata = nil // it is the metadata of another harness
+		earlier := &partition.Entries[0]
+		earlier.ContentPreview = &message
+		built.blobs[earlier.SourceEntryRef] = []byte(message)
+		storetest.SeedGenerationPublication(t, db, built.meta, built.generation, built.blobs)
+
+		session, publisher := publishLoadedFiles(t, db, string(ppeSessionID), push.PipelineConfig{}, push.LoadedFilePolicy{})
+		body := publisher.Calls[0].TranscriptBody
+		requireNoPrivateText(t, "the uploaded transcript", body)
+		requireNoPrivateText(t, "the uploaded metadata", publisher.Calls[0].MetadataJSON)
+		if !bytes.Contains(body, []byte(c.Line)) || !bytes.Contains(body, []byte("tidy the desk")) {
+			t.Errorf("the earlier history does not say %q beside the words of the person:\n%s", c.Line, body)
+		}
+		if found := session.LoadedFiles.Found.Count(loadedfiles.Instructions); found != 1 {
+			t.Errorf("the publish found %d instruction files, want 1", found)
+		}
+	}
+}
+
+// claudeUserMessage is the first message of a case, as one text.
+func claudeUserMessage(t *testing.T, c loadedFilesCase) string {
+	t.Helper()
+	for _, text := range c.Files {
+		var line struct {
+			Message struct {
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"message"`
+		}
+		first, _, _ := strings.Cut(text, "\n")
+		if err := json.Unmarshal([]byte(first), &line); err != nil {
+			t.Fatal(err)
+		}
+		var blocks []string
+		for _, block := range line.Message.Content {
+			blocks = append(blocks, block.Text)
+		}
+		return strings.Join(blocks, "\n")
+	}
+	t.Fatal("the case has no file")
+	return ""
+}
