@@ -11,6 +11,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/schema"
 )
@@ -74,6 +75,9 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 				item := state.Items[slices.IndexFunc(state.Items, func(item Item) bool { return item.ID == answer.ItemID })]
 				texts = item.texts
 			}
+			if slices.ContainsFunc(texts, facts.holdsPassword) {
+				return Review{}, ErrPasswordAlways
+			}
 			if len(texts) == 0 || texts[0] == "" || s.opts.SaveAlways == nil {
 				return Review{}, errors.New("this item has no text to redact in every transcript; nothing was changed")
 			}
@@ -113,6 +117,14 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 	return s.Open(ctx, id)
 }
 
+// holdsPassword reports whether a text is or holds a possible password of the
+// session.
+func (f *copyFacts) holdsPassword(text string) bool {
+	return slices.ContainsFunc(f.items, func(item Item) bool {
+		return item.Group == GroupPasswords && slices.ContainsFunc(item.texts, func(password string) bool { return redactchoice.Holds(text, password) })
+	})
+}
+
 // choicesFor turns an answer into what is saved, and into the earlier answers
 // about the same thing, which it replaces.
 func (f *copyFacts) choicesFor(state SessionState, answer Answer) (chosen, takenBack []store.RedactionChoice, err error) {
@@ -126,6 +138,11 @@ func (f *copyFacts) choicesFor(state SessionState, answer Answer) (chosen, taken
 	case answer.Text != "":
 		if strings.TrimSpace(answer.Text) == "" {
 			return nil, nil, ErrBlankText
+		}
+		for _, item := range state.Items {
+			if item.Group == GroupPasswords && slices.Contains(item.texts, answer.Text) {
+				return f.choicesForItem(item, answer.Decision)
+			}
 		}
 		places := f.placesOf(answer.Text)
 		if len(places) == 0 {
@@ -174,6 +191,16 @@ func (f *copyFacts) choicesForItem(item Item, decision *store.Decision) (chosen,
 		chosen, takenBack = append(chosen, c...), append(takenBack, b...)
 	}
 	switch {
+	case item.lost != nil:
+		if decision == nil {
+			return nil, nil, nil // it is not answered yet
+		}
+		takenBack = append(takenBack, *item.lost)
+		if *decision == store.DecisionRedact {
+			for _, place := range item.Places {
+				chosen = append(chosen, store.RedactionChoice{Kind: store.ChoiceTurn, Decision: *decision, EntryIndex: place.EntryIndex})
+			}
+		}
 	case item.Image != nil:
 		add(store.RedactionChoice{Kind: store.ChoiceImage, Image: item.Image.ID}, decision)
 	case item.turn:
@@ -181,28 +208,44 @@ func (f *copyFacts) choicesForItem(item Item, decision *store.Decision) (chosen,
 			add(store.RedactionChoice{Kind: store.ChoiceTurn, EntryIndex: place.EntryIndex}, decision)
 		}
 	default:
+		wholeMessage := false
 		for _, text := range item.texts {
-			// The answer to leave a text in is about the place it was found at and
-			// goes when that text goes. Without such a place the text itself is kept.
 			findingID, entryIndex, found := f.locate(item, text)
 			finding := store.RedactionChoice{Kind: store.ChoiceFinding, FindingID: findingID, EntryIndex: entryIndex}
-			written := store.RedactionChoice{Kind: store.ChoiceText, Text: text}
+			written := store.RedactionChoice{Kind: store.ChoiceText, Text: text, EntryIndex: store.NoEntryIndex}
+			if found {
+				written.EntryIndex = entryIndex
+			}
+			password := item.Group == GroupPasswords || f.holdsPassword(text)
+			if password && !found {
+				// It does not read like this in any message, for example because
+				// the rules took a part of it out.
+				wholeMessage = true
+				continue
+			}
+			// An answer replaces every earlier one about the same text.
+			add(written, nil)
+			if found {
+				add(finding, nil)
+			}
 			redacts := decision != nil && *decision == store.DecisionRedact
 			switch {
-			case decision == nil || redacts && item.Group == GroupRedacted:
+			case decision == nil, redacts && item.Group == GroupRedacted:
 				// The rules redact it by themselves.
-				add(written, nil)
-				if found {
-					add(finding, nil)
-				}
-			case redacts || !found:
-				add(written, decision)
-				if found {
-					add(finding, nil)
-				}
-			default:
+			case found && (password || !redacts):
+				// The place is saved and not the text. That is the only way for a
+				// possible password.
 				add(finding, decision)
-				add(written, nil)
+			default:
+				add(written, decision)
+			}
+		}
+		if wholeMessage && len(item.Places) == 0 {
+			return nil, nil, ErrNoPlace
+		}
+		if wholeMessage {
+			for _, place := range item.Places {
+				add(store.RedactionChoice{Kind: store.ChoiceTurn, EntryIndex: place.EntryIndex}, decision)
 			}
 		}
 	}
@@ -211,18 +254,16 @@ func (f *copyFacts) choicesForItem(item Item, decision *store.Decision) (chosen,
 
 // locate names the first place of a text as a finding in a stored entry.
 func (f *copyFacts) locate(item Item, text string) (findingID string, entryIndex int, ok bool) {
-	rule := item.Rule
-	if rule == "" {
-		rule = string(store.ChoiceText)
-	}
 	for _, place := range item.Places {
 		for _, entry := range f.entries {
 			if entry.EntryIndex != place.EntryIndex {
 				continue
 			}
 			for _, field := range store.AllEntryFields {
-				if at := strings.Index(field.Of(entry), text); at >= 0 {
-					return findings.Finding{Span: findings.Span{Offset: at, Length: len(text)}, Rule: rule}.ID(string(field)), entry.EntryIndex, true
+				for _, form := range redactchoice.WrittenForms(text) {
+					if at := strings.Index(field.Of(entry), form); at >= 0 {
+						return findings.Finding{Span: findings.Span{Offset: at, Length: len(form)}, Rule: item.rule()}.ID(string(field)), entry.EntryIndex, true
+					}
 				}
 			}
 		}
@@ -368,6 +409,9 @@ func (s *Service) Approve(ctx context.Context, id, approval string) ([]schema.Se
 	}
 	if err != nil {
 		return nil, err
+	}
+	if review.Lost() {
+		return nil, store.ErrChoiceWithoutEntry
 	}
 	current, err := s.approval(ctx, id)
 	if err != nil {

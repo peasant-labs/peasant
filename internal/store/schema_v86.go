@@ -26,8 +26,12 @@ const redactedProjectionSchemaVersion = 86
 // entry's text. When that row is deleted and the session holds the same text in
 // another row, as after it is read again, the trigger moves the choice there.
 // Without such a row a choice to leave something in is deleted, so it is asked
-// again, and a redacted turn stays without an entry, so a publish can refuse
-// instead of forgetting it.
+// again. A choice to redact always stays: without its entry, or when no entry
+// holds its text any more, it stops every publish of the session until the
+// person answers again, and entry_index says where the entry was. It is NULL for
+// a text that was in no entry when it was chosen, such as one in the title. The
+// text of a possible password is never kept: a choice
+// about one names its place in the entry.
 //
 // session_redaction_suggestions holds what an agent proposed. Nothing that is
 // published depends on it.
@@ -82,6 +86,7 @@ CREATE TABLE IF NOT EXISTS session_redaction_choices (
   kind         TEXT NOT NULL CHECK(kind IN ('text','finding','turn','image','all_images','instructions','memory')),
   decision     TEXT NOT NULL CHECK(decision IN ('redact','leave_in')),
   body_id      INTEGER REFERENCES session_entry_bodies(body_id) ON DELETE SET NULL,
+  entry_index  INTEGER,
   finding_id   TEXT,
   text         TEXT,
   image_id     TEXT CHECK(image_id IS NULL OR length(image_id) = 64),
@@ -89,7 +94,8 @@ CREATE TABLE IF NOT EXISTS session_redaction_choices (
   CHECK((kind = 'text') = (text IS NOT NULL)),
   CHECK((kind = 'finding') = (finding_id IS NOT NULL)),
   CHECK((kind = 'image') = (image_id IS NOT NULL)),
-  CHECK(body_id IS NULL OR kind IN ('finding','turn'))
+  CHECK(body_id IS NULL OR kind IN ('finding','turn')),
+  CHECK(entry_index IS NULL OR kind IN ('text','finding','turn'))
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_redaction_choices_session ON session_redaction_choices(session_id);
@@ -129,7 +135,7 @@ CREATE TABLE IF NOT EXISTS session_reviews (
 CREATE TRIGGER IF NOT EXISTS session_entry_bodies_keep_choices BEFORE DELETE ON session_entry_bodies
 WHEN EXISTS (SELECT 1 FROM session_redaction_choices WHERE body_id = old.body_id)
 BEGIN
-  UPDATE session_redaction_choices SET body_id = (
+  UPDATE session_redaction_choices SET entry_index = old.entry_index, body_id = (
     SELECT n.body_id FROM session_entry_bodies n
     WHERE n.body_id <> old.body_id AND n.session_id = old.session_id
       AND n.entry_type IS old.entry_type AND n.role IS old.role
@@ -137,7 +143,7 @@ BEGIN
       AND n.extra IS old.extra AND n.extra_verbatim IS old.extra_verbatim
     ORDER BY abs(n.entry_index - old.entry_index) LIMIT 1)
   WHERE body_id = old.body_id;
-  DELETE FROM session_redaction_choices WHERE kind = 'finding' AND body_id IS NULL AND session_id = old.session_id;
+  DELETE FROM session_redaction_choices WHERE decision = 'leave_in' AND kind IN ('finding','turn') AND body_id IS NULL AND session_id = old.session_id;
 END;
 
 CREATE TABLE IF NOT EXISTS published_transcripts (
