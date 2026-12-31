@@ -10,7 +10,7 @@ import SettingsPageClient from './SettingsPageClient';
 import { SettingKeyRow } from '@/components/settings/SettingKeyRow';
 import { isInsideMaskedElement } from '@/lib/feedback/masking';
 import { MaskCategory, MaskMode } from '@/lib/feedback/types';
-import { SETTING_GROUP_OF, SETTINGS_SECTIONS, groupOf, sectionOfGroup, settingsSection, type SettingsSectionId } from '@/lib/settings/catalog';
+import { SETTING_GROUP_OF, SETTINGS_SECTIONS, copyOf, groupOf, sectionOfGroup, settingsSection, type SettingsSectionId } from '@/lib/settings/catalog';
 import { SETTING_ROW_STATES } from '@/lib/ft-ui';
 import {
   loadInstallCases,
@@ -101,6 +101,12 @@ function villageGroup(id: string, name: string) {  return {
     transcript_deletion_policy: 'user_choice',
     updated_at: '2026-01-01T00:00:00Z',
   };
+}
+
+/** Answers the write of a case as the case lists it. */
+function serveWrite({ answer: listed }: ReturnType<typeof loadSettingWrites>[number]) {
+  if (!listed || 'hold' in listed) return;
+  serve('PATCH', '/api/v1/settings', () => answer(listed.status, listed.body));
 }
 
 function withRules(rules: AutoPublishRule[]): LocalSettingsResponse {
@@ -253,9 +259,8 @@ describe('settings page writes', () => {
     let release: () => void = () => {};
     if (testCase.answer && 'hold' in testCase.answer) {
       serve('PATCH', '/api/v1/settings', () => new Promise<Answer>((resolve) => { release = () => resolve(answer(500, { error: 'released' })); }));
-    } else if (testCase.answer) {
-      const { status, body } = testCase.answer;
-      serve('PATCH', '/api/v1/settings', () => answer(status, body));
+    } else {
+      serveWrite(testCase);
     }
     await mountPage(sectionOfKey(testCase.key));
     const row = rowOf(testCase.key);
@@ -858,5 +863,19 @@ describe('SettingKeyRow non-text masking fail-safe', () => {
     expect(_choiceElement).toBeTruthy();
     expect(_inferredBooleanElement).toBeTruthy();
     expect(_inferredChoiceElement).toBeTruthy();
+  });
+
+  it('names both choices about the files an agent loads, and says when an earlier review is stale', async () => {
+    const write = loadSettingWrites().find((candidate) => candidate.key === 'push.memoryFiles')!;
+    mountServer({ settings: loadSettingsResponse() });
+    serveWrite(write);
+    const onReviewStale = vi.fn();
+    render(<SettingsPageClient section="redaction" onReviewStale={onReviewStale} />);
+    const menu = within(await waitFor(() => rowOf('push.memoryFiles'))).getByRole('combobox', { name: copyOf('push.memoryFiles').label });
+    expect(within(menu).getAllByRole('option').map((option) => option.textContent)).toEqual(['ask me each time', 'always include', 'always leave out']);
+    expect(within(rowOf('push.instructionFiles')).getByRole('combobox', { name: copyOf('push.instructionFiles').label })).toHaveValue('');
+    expect(onReviewStale).not.toHaveBeenCalled();
+    fireEvent.change(menu, { target: { value: write.input.select } });
+    await waitFor(() => expect(onReviewStale).toHaveBeenCalledTimes(1));
   });
 });

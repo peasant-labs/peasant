@@ -74,6 +74,8 @@ export const SETTING_GROUP_OF: Readonly<Record<string, SettingsGroupId>> = {
 
   'redaction.level': 'redaction',
   'redaction.custom_patterns': 'redaction',
+  'push.instructionFiles': 'redaction',
+  'push.memoryFiles': 'redaction',
 
   'selection.mode': 'projects',
   'selection.autoIngestNewBranches': 'projects',
@@ -148,6 +150,9 @@ export interface KeyCopy {
   options?: Readonly<Record<string, string>>;
 }
 
+/** The words for the menu of the files an agent loads on its own. */
+const LOADED_FILE_OPTIONS = { '': 'ask me each time', include: 'always include', 'leave-out': 'always leave out' };
+
 export const KEY_COPY: Readonly<Record<string, KeyCopy>> = {
   'push.sharePreference': {
     label: 'publishing plan',
@@ -161,6 +166,16 @@ export const KEY_COPY: Readonly<Record<string, KeyCopy>> = {
   'redaction.level': {
     label: 'level',
     help: 'hides secrets, pii, paths and project details. applies to every publish, by hand or automatic.',
+  },
+  'push.instructionFiles': {
+    label: 'instruction files',
+    help: 'files your agent loads by itself, such as CLAUDE.md. the terminal asks when you publish. where nobody can be asked, they are left out.',
+    options: LOADED_FILE_OPTIONS,
+  },
+  'push.memoryFiles': {
+    label: 'memory files',
+    help: 'notes your agent keeps between sessions. asked the same way, as a choice of its own.',
+    options: LOADED_FILE_OPTIONS,
   },
   'selection.mode': {
     label: 'index sessions from',
