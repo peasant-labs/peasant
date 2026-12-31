@@ -22,7 +22,7 @@ const (
 	AgentWaiting  AgentState = "waiting"
 	AgentReading  AgentState = "reading"
 	AgentDone     AgentState = "done"
-	AgentStopped  AgentState = "stopped"
+	AgentStopped  AgentState = "not_waiting"
 )
 
 // AllAgentStates is the closed set of agent states.

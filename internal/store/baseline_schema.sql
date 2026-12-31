@@ -1156,7 +1156,7 @@ CREATE TABLE session_reviews (
   choices_digest TEXT NOT NULL CHECK(choices_digest IN ('','none') OR length(choices_digest) = 64),
   output_digest  TEXT NOT NULL CHECK(length(output_digest) IN (0,64)),
   reviewed_at_ms INTEGER NOT NULL CHECK(reviewed_at_ms >= 0),
-  agent_state    TEXT NOT NULL CHECK(agent_state IN ('not_asked','waiting','reading','done','stopped')),
+  agent_state    TEXT NOT NULL CHECK(agent_state IN ('not_asked','waiting','reading','done','not_waiting')),
   agent          TEXT NOT NULL,
   FOREIGN KEY (session_id, generation_id)
     REFERENCES session_generations(session_id, generation_id) ON DELETE CASCADE
