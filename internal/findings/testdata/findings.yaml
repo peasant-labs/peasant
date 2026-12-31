@@ -1,0 +1,110 @@
+# Cases for applying, composing and storing redaction findings. Every value is
+# synthetic. A finding is {offset, length, rule, literals, captures}, and a
+# capture is [offset, length].
+
+apply:
+  - name: replaces-in-order
+    source: mail a@example.test or b@example.test
+    findings:
+      - {offset: 5, length: 14, rule: email, literals: [<EMAIL>]}
+      - {offset: 23, length: 14, rule: email, literals: [<EMAIL>]}
+    want: mail <EMAIL> or <EMAIL>
+  - name: skips-a-finding-under-another
+    source: key=abcdef
+    findings:
+      - {offset: 0, length: 10, rule: wide, literals: [<WIDE>]}
+      - {offset: 4, length: 6, rule: narrow, literals: [<NARROW>]}
+    want: <WIDE>
+  - name: a-finding-left-out-shows-the-one-below
+    source: key=abcdef
+    findings:
+      - {offset: 0, length: 10, rule: wide, literals: [<WIDE>]}
+      - {offset: 4, length: 6, rule: narrow, literals: [<NARROW>]}
+    leaveOut: [0]
+    want: key=<NARROW>
+  - name: every-finding-left-out-gives-the-source
+    source: key=abcdef
+    findings:
+      - {offset: 0, length: 10, rule: wide, literals: [<WIDE>]}
+      - {offset: 4, length: 6, rule: narrow, literals: [<NARROW>]}
+    leaveOut: [0, 1]
+    want: key=abcdef
+  - name: a-finding-a-person-adds-can-come-last
+    source: call Example Person at a@example.test
+    findings:
+      - {offset: 23, length: 14, rule: email, literals: [<EMAIL>]}
+      - {offset: 5, length: 14, rule: chosen, literals: [<HIDDEN>]}
+    want: call <HIDDEN> at <EMAIL>
+  - name: copies-a-captured-range-from-the-source
+    source: ticket ABC-123 done
+    findings:
+      - {offset: 0, length: 14, rule: ticket, literals: ["ref ", "-<N>"], captures: [[7, 3]]}
+    want: ref ABC-<N> done
+  - name: refuses-a-range-past-the-end
+    source: short
+    findings:
+      - {offset: 3, length: 5, rule: email, literals: [<EMAIL>]}
+    wantError: outside a string of 5 bytes
+  - name: refuses-a-capture-past-the-end
+    source: short
+    findings:
+      - {offset: 0, length: 2, rule: email, literals: ["", ""], captures: [[4, 9]]}
+    wantError: outside a string of 5 bytes
+  - name: refuses-a-replacement-of-the-wrong-shape
+    source: short
+    findings:
+      - {offset: 0, length: 2, rule: email, literals: [<EMAIL>], captures: [[0, 1]]}
+    wantError: 1 literals for 1 captures
+
+# Applying the composed list to the source gives what applying first, and then
+# second to its result, gives. want is that text.
+compose:
+  - name: second-pass-rewrites-a-placeholder
+    source: /home/example/dev
+    first:
+      - {offset: 0, length: 13, rule: path, literals: ["", <U>], captures: [[0, 6]]}
+    second:
+      - {offset: 0, length: 9, rule: path, literals: ["", <USER>], captures: [[0, 6]]}
+    want: /home/<USER>/dev
+  - name: second-pass-starts-inside-a-placeholder
+    source: x secret y
+    first:
+      - {offset: 2, length: 6, rule: secret, literals: [<SECRET>]}
+    second:
+      - {offset: 9, length: 3, rule: tail, literals: [<TAIL>]}
+    want: x <SECRET<TAIL>
+  - name: second-pass-covers-two-findings
+    source: a=one b=two c
+    first:
+      - {offset: 2, length: 3, rule: value, literals: [<1>]}
+      - {offset: 8, length: 3, rule: value, literals: [<2>]}
+    second:
+      - {offset: 0, length: 11, rule: line, literals: ["[", "]"], captures: [[2, 9]]}
+    want: "[<1> b=<2>] c"
+  - name: second-pass-beside-a-finding
+    source: a=one b=two c
+    first:
+      - {offset: 2, length: 3, rule: value, literals: [<1>]}
+    second:
+      - {offset: 8, length: 3, rule: value, literals: [<2>]}
+    want: a=<1> b=<2> c
+  - name: second-pass-after-a-removed-text
+    source: a=one b
+    first:
+      - {offset: 2, length: 3, rule: value, literals: [""]}
+    second:
+      - {offset: 2, length: 2, rule: tail, literals: [<TAIL>]}
+    want: a=<TAIL>
+
+# A document Decode refuses.
+refusedDocuments:
+  - {name: a-field-for-the-matched-text, document: '{"schemaVersion":1,"rules":[{"id":"email","category":"pii","replacement":["<EMAIL>"],"matchedText":"findings-sentinel"}],"fields":[{"name":"toolOutput","findings":[[0,4,0]]}]}', wantError: no other field}
+  - {name: another-version, document: '{"schemaVersion":2}', wantError: has version 2}
+  - {name: a-rule-index-past-the-table, document: '{"schemaVersion":1,"fields":[{"name":"toolOutput","findings":[[0,4,0]]}]}', wantError: not a position}
+  - {name: a-negative-position, document: '{"schemaVersion":1,"rules":[{"id":"email","category":"pii","replacement":["<EMAIL>"]}],"fields":[{"name":"toolOutput","findings":[[-1,4,0]]}]}', wantError: not a position}
+  - {name: half-a-capture, document: '{"schemaVersion":1,"rules":[{"id":"email","category":"pii","replacement":["<EMAIL>"]}],"fields":[{"name":"toolOutput","findings":[[0,4,0,1]]}]}', wantError: not a position}
+  - {name: an-unknown-category, document: '{"schemaVersion":1,"rules":[{"id":"email","category":"findings-sentinel","replacement":["<EMAIL>"]}],"fields":[{"name":"toolOutput","findings":[[0,4,0]]}]}', wantError: no known category}
+  - {name: a-rule-nothing-uses, document: '{"schemaVersion":1,"rules":[{"id":"email","category":"pii","replacement":["<EMAIL>"]}]}', wantError: not in the form Encode writes}
+  - {name: findings-of-an-uncovered-entry, document: '{"schemaVersion":1,"rules":[{"id":"email","category":"pii","replacement":["<EMAIL>"]}],"fields":[{"name":"toolOutput","findings":[[0,4,0]]}],"uncovered":true}', wantError: an entry that findings cannot express}
+  - {name: text-after-the-document, document: '{"schemaVersion":1,"uncovered":true} "findings-sentinel"', wantError: not in the form Encode writes}
+  - {name: not-json, document: 'findings-sentinel', wantError: not JSON}
