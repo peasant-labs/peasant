@@ -117,7 +117,7 @@ func (s *choiceStore) save(t *testing.T, chosen, withdrawn []store.RedactionChoi
 	t.Helper()
 	_, entries := s.entries(t)
 	store.NoteSeen(s.RedactionKey(), chosen, entries)
-	if err := s.SaveRedactionChoices(t.Context(), s.id, chosen, withdrawn, 5); err != nil {
+	if err := s.SaveRedactionChoices(t.Context(), []store.SessionChoices{{SessionID: s.id, Chosen: chosen, Withdrawn: withdrawn}}, 5); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -138,7 +138,7 @@ func (s *choiceStore) choices(t *testing.T) []store.RedactionChoice {
 func withoutPlaces(choices []store.RedactionChoice) []store.RedactionChoice {
 	out := slices.Clone(choices)
 	for i := range out {
-		out[i].Seen = nil
+		out[i].Seen, out[i].ChosenAtMs = nil, 0
 	}
 	slices.SortFunc(out, func(a, b store.RedactionChoice) int {
 		return strings.Compare(fmt.Sprintf("%+v", a), fmt.Sprintf("%+v", b))
@@ -217,7 +217,7 @@ func runChoiceWithdrawn(t *testing.T, s *choiceStore) {
 	choices := s.everyKind(t)
 	s.save(t, choices, nil)
 	for _, choice := range slices.Clone(choices) {
-		err := s.SaveRedactionChoices(t.Context(), s.id, nil, []store.RedactionChoice{choice}, 6)
+		err := s.SaveRedactionChoices(t.Context(), []store.SessionChoices{{SessionID: s.id, Chosen: nil, Withdrawn: []store.RedactionChoice{choice}}}, 6)
 		if (err != nil) != (choice.Decision == store.DecisionRedact) {
 			t.Errorf("withdrawing %s %s gives %v", choice.Decision, choice.Kind, err)
 		}
@@ -246,7 +246,7 @@ func runChoiceRefused(t *testing.T, s *choiceStore) {
 		{Kind: "other", Decision: store.DecisionRedact},
 		{Kind: store.ChoiceMemory, Decision: "other"},
 	} {
-		if err := s.SaveRedactionChoices(t.Context(), s.id, []store.RedactionChoice{complete, choice}, nil, 5); err == nil {
+		if err := s.SaveRedactionChoices(t.Context(), []store.SessionChoices{{SessionID: s.id, Chosen: []store.RedactionChoice{complete, choice}, Withdrawn: nil}}, 5); err == nil {
 			t.Errorf("%+v was saved", choice)
 		}
 		if left := s.choices(t); len(left) != 0 {
@@ -514,9 +514,32 @@ func runChoicesOutlivePrune(t *testing.T, s *choiceStore) {
 		}
 	}
 	s.requireNoForeignKeyDamage(t)
-	s.requireChoices(t, want)
+	// Of a text that can be guessed no digest stays, only that there was a
+	// redaction. The person is asked, and then redacts it again.
+	guessable := func(choice store.RedactionChoice) bool { return choice.Text.IsGuessable() }
+	short := s.text("the example service", store.DecisionRedact, "")
+	if !guessable(short) || !slices.ContainsFunc(want, guessable) || slices.ContainsFunc(want, func(c store.RedactionChoice) bool { return c.Kind == store.ChoiceMessage && guessable(c) }) {
+		t.Fatal("the case needs a text that can be guessed and a message that cannot")
+	}
+	var forgotten []store.RedactionChoice
+	kept := slices.DeleteFunc(s.choices(t), func(choice store.RedactionChoice) bool {
+		if choice.Text.IsForgotten() {
+			forgotten = append(forgotten, choice)
+		}
+		return choice.Text.IsForgotten()
+	})
+	want = slices.DeleteFunc(want, guessable)
+	if !reflect.DeepEqual(kept, withoutPlaces(want)) || len(forgotten) != 1 {
+		t.Fatalf("after a prune there are %d forgotten redactions and\n%+v\nwant 1 and\n%+v", len(forgotten), kept, withoutPlaces(want))
+	}
 	s.revision = capturePublication(t, s.Store, s.entry)
 	s.activate(t, s.fixture, projectionSecond, 1, 0, choicePerson)
+	s.requireMissing(t, true)
+	s.save(t, []store.RedactionChoice{short}, forgotten)
+	// Nothing stands around the message that was redacted whole, so its place was
+	// forgotten too. The person keeps it redacted.
+	s.requireMissing(t, true)
+	s.save(t, want, nil)
 	s.requireMissing(t, false)
 	if _, detail := s.publication(t); strings.Contains(detail, "the example service") || !strings.Contains(detail, choicePerson) {
 		t.Error("the choices do not count when the session is read again")

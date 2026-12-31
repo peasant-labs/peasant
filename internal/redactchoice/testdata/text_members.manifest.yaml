@@ -1,0 +1,32 @@
+# The members of a published document that hold a text of the session. Every
+# other string member has to be in the closed list of contract members.
+requiredNames:
+  - agentName
+  - args
+  - arguments
+  - authorEmail
+  - authorName
+  - branch
+  - content
+  - contentPreview
+  - extra
+  - filePath
+  - gitBranch
+  - gitRemote
+  - location
+  - message
+  - name
+  - payload
+  - project
+  - remediation
+  - remote
+  - repository
+  - result
+  - text
+  - titleGenerated
+  - toolInput
+  - toolNamesCsv
+  - toolOutput
+  - tracking
+  - workingDirectory
+  - worktree
