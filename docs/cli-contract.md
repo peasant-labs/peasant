@@ -252,7 +252,7 @@ Verdicts: `will_publish`, `will_update`, `unchanged`, `held`, `excluded`,
 `outside_repository`, `harness_mismatch`, `branch_selection_excluded`,
 `needs_ingest`, `cohort_not_ready`, `latest_attempt_kept`,
 `unchanged_content`, `transcript_is_public`, `no_metrics`, `no_model_reply`,
-`too_large_to_publish`.
+`too_large_to_publish`, `transcript_deleted`, `parent_transcript_deleted`.
 Both sets are closed. `needs_ingest` names the forced harvest that re-indexes
 the session; `no_model_reply` is a session that has not reached a model (it
 holds no assistant reply yet, only setup or local commands), so its source
@@ -261,6 +261,12 @@ can add one, which the next harvest records; a harvest alone cannot.
 `too_large_to_publish` is a session whose transcript entries or content
 document is larger than the 64 MiB publication redaction input cap; its detail
 names the document's size and the cap, and no harvest can clear it.
+`transcript_deleted` is a `held` session whose transcript you deleted from
+peasant online, and `parent_transcript_deleted` is a `held` subagent session of
+one. A `--sessions-from` list leaves both out; `--session` publishes the
+session again as a new, private transcript, with its subagent sessions. A push
+that names no session carries the same two codes in the `left_out` key of the
+session's entry in `sessions`, whose `status` is `held`.
 
 With a plan, the counts are the tally of the plan and nothing else. Every
 entry, each subagent session included, adds one to exactly one count, so the
