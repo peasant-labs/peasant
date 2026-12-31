@@ -1,0 +1,61 @@
+# Saving a text that is redacted in every transcript. before is the settings
+# file, texts are saved in order, and after is the file then. want lists the
+# exact texts the settings hold.
+cases:
+  - name: an_empty_file
+    before: ""
+    texts: ["Rosa Example"]
+    after: |
+      redaction:
+          custom_patterns:
+              - id: always-1
+                category: pii
+                pattern: Rosa Example
+                replacement: '[redacted]'
+    want: ["Rosa Example"]
+  - name: comments_and_other_settings_stay
+    before: |
+      # mine
+      redaction:
+        # keep this
+        level: standard
+        custom_patterns:
+          - id: ticket
+            category: project
+            pattern: 'T-[0-9]+' # ours
+            replacement: <TICKET>
+    texts: ["a.b*c (d)"]
+    after: |
+      # mine
+      redaction:
+          # keep this
+          level: standard
+          custom_patterns:
+              - id: ticket
+                category: project
+                pattern: 'T-[0-9]+' # ours
+                replacement: <TICKET>
+              - id: always-1
+                category: pii
+                pattern: a\.b\*c \(d\)
+                replacement: '[redacted]'
+    want: ["a.b*c (d)"]
+  - name: a_text_is_saved_once
+    before: ""
+    texts: ["Rosa", "Rosa", "the mill"]
+    after: |
+      redaction:
+          custom_patterns:
+              - id: always-1
+                category: pii
+                pattern: Rosa
+                replacement: '[redacted]'
+              - id: always-2
+                category: pii
+                pattern: the mill
+                replacement: '[redacted]'
+    want: ["Rosa", "the mill"]
+  - name: a_blank_text_is_refused
+    before: "# mine\n"
+    refused: "  "
+    after: "# mine\n"
