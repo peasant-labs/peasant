@@ -22,7 +22,7 @@ func TestFlakeVendorsTheWholeModuleGraph(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read flake.nix: %v", err)
 	}
-	block, err := nixAttrSetBody(stripNixComments(string(data)), "package = pkgs.buildGoModule {")
+	block, err := nixAttrSetBody(stripNixComments(string(data)), "package = buildGoModule {")
 	if err != nil {
 		t.Fatalf("flake.nix: %v", err)
 	}
@@ -32,7 +32,7 @@ func TestFlakeVendorsTheWholeModuleGraph(t *testing.T) {
 		t.Errorf("the flake's package derivation assigns proxyVendor %d times, %d of them to true; want exactly one proxyVendor = true;\n"+
 			"  what: buildGoModule vendors with `go mod vendor`, which copies only imported packages.\n"+
 			"  why:  a new first-party import then drifts vendorHash with no go.mod or go.sum change.\n"+
-			"  fix:  set proxyVendor = true; on `package = pkgs.buildGoModule { ... }` and recompute vendorHash.", len(assignments), len(enabled))
+			"  fix:  set proxyVendor = true; on `package = buildGoModule { ... }` and recompute vendorHash.", len(assignments), len(enabled))
 	}
 }
 
