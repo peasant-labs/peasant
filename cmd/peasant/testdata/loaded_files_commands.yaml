@@ -1,0 +1,76 @@
+# The commands beside village push, over one session in which the agent loaded a
+# CLAUDE.md ("secret-instruction") and two memory files ("secret-memory"). The
+# review session has a made-up key in a file an older agent loaded.
+requiredNames:
+  - export leaves the files out and says so
+  - export includes one kind by its flag
+  - export includes both by the settings
+  - export with a json document
+  - export to stdout keeps stdout clean
+  - unredacted export leaves the files out too
+  - export refuses another value
+  - data of an unknown kind is left out and named
+  - data of an unknown kind is included with both flags
+  - review of what is published
+  - review with the files included
+cases:
+  - name: export leaves the files out and says so
+    args: [export, sessions, --session, "{session}"]
+    holds: [tidy the desk, "instructions and memory left out (CLAUDE.md, 2 memory files)"]
+    misses: [secret-instruction, secret-memory]
+    stderr:
+      - "Left out: CLAUDE.md, 2 memory files"
+      - "To change that: peasant export sessions --session {session} --instructions include --memory include"
+  - name: export includes one kind by its flag
+    args: [export, sessions, --session, "{session}", --instructions, include]
+    holds: [tidy the desk]
+    misses: [secret-memory]
+    stderr: ["Left out: 2 memory files", "Included: CLAUDE.md", "--instructions leave-out --memory include"]
+  - name: export includes both by the settings
+    settings: "  instructionFiles: include\n  memoryFiles: include\n"
+    args: [export, sessions, --session, "{session}"]
+    holds: [tidy the desk]
+    misses: [left out]
+    stderr: ["Included: CLAUDE.md, 2 memory files"]
+  - name: export with a json document
+    args: [export, sessions, --session, "{session}", --json]
+    holds: ['"decided_by": "nobody"', '"files": "CLAUDE.md"', '"change": "peasant export sessions --session {session} --memory include"']
+    misses: [secret-instruction, secret-memory]
+  - name: export to stdout keeps stdout clean
+    args: [export, sessions, --session, "{session}", --stdout]
+    stdoutIsJSON: true
+    holds: [tidy the desk]
+    misses: ["To change that", secret-instruction, secret-memory]
+    stderr: ["Left out: CLAUDE.md, 2 memory files"]
+  - name: unredacted export leaves the files out too
+    args: [export, sessions, --session, "{session}", --unredacted]
+    holds: [tidy the desk]
+    misses: [secret-instruction, secret-memory]
+    stderr: ["Left out: CLAUDE.md, 2 memory files"]
+  - name: export refuses another value
+    args: [export, sessions, --session, "{session}", --memory, "yes"]
+    error: '--memory must be "include" or "leave-out", not "yes"; nothing was exported'
+  - name: data of an unknown kind is left out and named
+    kind: loaded_unknown
+    args: [export, sessions, --session, "{session}"]
+    holds: [tidy the desk]
+    misses: [secret-instruction]
+    stderr:
+      - "Left out: data from your agent that peasant doesn't know (guidance_v9). It could hold such files."
+      - "To include it: peasant export sessions --session {session} --instructions include --memory include"
+  - name: data of an unknown kind is included with both flags
+    kind: loaded_unknown
+    args: [export, sessions, --session, "{session}", --instructions, include, --memory, include]
+    holds: [tidy the desk]
+    stderrMisses: [Left out]
+  - name: review of what is published
+    kind: loaded_key
+    args: [sessions, review, --session, "{session}", --json]
+    holds: ['"status": "clean"']
+    misses: ['"status": "findings"']
+  - name: review with the files included
+    kind: loaded_key
+    settings: "  instructionFiles: include\n"
+    args: [sessions, review, --session, "{session}", --json]
+    holds: ['"status": "findings"']
+    error: any

@@ -37,6 +37,10 @@ itself, such as a closed pipe, can leave a partial document, and it also exits
 1, so treat stdout as a transcript only when the command exits 0. --stdout
 cannot be combined with --sessions-from, --output-dir, or --json.
 
+The instruction and memory files your agent loaded by itself, such as CLAUDE.md,
+are left out unless you include them with --instructions include or --memory
+include, or in the settings. The stored session keeps them.
+
 Peasant hides keys and passwords, emails and phone numbers, and your username
 in file paths, the way it does when you publish. People's names, project names
 and git links stay. --unredacted writes the full text instead.
@@ -49,8 +53,10 @@ peasant export sessions [flags]
 
 ```
   -h, --help                   help for sessions
+      --instructions string    include or leave-out: the instruction files your agent loaded, such as CLAUDE.md and AGENTS.md
       --json                   Print one JSON document of the exported sessions and warnings on stdout
       --last-good              Export the last-good full transcript when a newer incomplete attempt is kept beside it. Without it such a session is refused rather than exporting the incomplete attempt; the store resolves the last-good authority server-side, so no session or generation identifier is accepted
+      --memory string          include or leave-out: the memory files your agent loaded
       --output-dir string      Directory to write exported session JSON files (default ".")
       --session string         Single session ID to export
       --sessions-from string   Read session ids from a file, or from standard input when the value is -. Accepts one id per line, a JSON array of ids, the JSON array that a --json listing prints, or a sessions review --json document, which gives only its clean sessions

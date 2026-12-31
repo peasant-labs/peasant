@@ -14,6 +14,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/gitops"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/sessionreview"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/transcript"
@@ -155,7 +156,11 @@ failed, 1 at least one could not be reviewed.`,
 			if email := deps.gitEmail(ctx); email != "" {
 				opts.OwnerEmails = append(slices.Clone(ownerEmails), email)
 			}
-			run, err := newSessionsReview(ctx, db, built.Redactor, opts)
+			files, err := loadedFilePolicy(cmd, built.Config)
+			if err != nil {
+				return fmt.Errorf("sessions review: %w; nothing was reviewed", err)
+			}
+			run, err := newSessionsReview(ctx, db, built.Redactor, opts, files)
 			if err != nil {
 				return err
 			}
@@ -250,6 +255,7 @@ func openReviewStore(cmd *cobra.Command, cfg *config.Config) (*store.Store, erro
 type reviewStore interface {
 	childSessionReader
 	ingest.FullSessionEntryReader
+	ingest.PublicationInputReader
 	AllSessionIDs(context.Context) ([]string, error)
 }
 
@@ -261,11 +267,14 @@ type sessionsReview struct {
 	db       reviewStore
 	redactor redact.Redactor
 	opts     sessionreview.Options
+	// leaveOut takes out the instruction and memory files a publish leaves out,
+	// so the review reports what is published.
+	leaveOut push.LeaveOutFunc
 	known    map[string]bool
 	reviewed map[string]sessionReviewRow
 }
 
-func newSessionsReview(ctx context.Context, db reviewStore, r redact.Redactor, opts sessionreview.Options) (*sessionsReview, error) {
+func newSessionsReview(ctx context.Context, db reviewStore, r redact.Redactor, opts sessionreview.Options, files push.LoadedFilePolicy) (*sessionsReview, error) {
 	ids, err := db.AllSessionIDs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the stored sessions: %w", err)
@@ -274,7 +283,7 @@ func newSessionsReview(ctx context.Context, db reviewStore, r redact.Redactor, o
 	for _, id := range ids {
 		known[id] = true
 	}
-	return &sessionsReview{db: db, redactor: r, opts: opts, known: known, reviewed: map[string]sessionReviewRow{}}, nil
+	return &sessionsReview{db: db, redactor: r, opts: opts, leaveOut: files.LeaveOut(ctx, db), known: known, reviewed: map[string]sessionReviewRow{}}, nil
 }
 
 // reviewTree reviews a session and every subagent session that travels with
@@ -343,7 +352,7 @@ func (r *sessionsReview) readAndScan(ctx context.Context, id string) sessionRevi
 		return failed(reviewReasonUnreadable)
 	}
 	row := sessionReviewRow{SessionID: id, Status: clicontract.ReviewClean}
-	for _, finding := range sessionreview.Review(entries, r.redactor, r.opts) {
+	for _, finding := range sessionreview.Review(r.leaveOut(id, entries), r.redactor, r.opts) {
 		row.Findings = append(row.Findings, sessionReviewFinding{
 			Kind: finding.Kind, SessionID: id, EntryIndex: finding.EntryIndex,
 			Role: finding.Role, Rule: finding.Rule, Preview: finding.Preview,

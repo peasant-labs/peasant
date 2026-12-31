@@ -21,6 +21,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/export"
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/loadedfiles"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
@@ -713,6 +714,10 @@ itself, such as a closed pipe, can leave a partial document, and it also exits
 1, so treat stdout as a transcript only when the command exits 0. --stdout
 cannot be combined with --sessions-from, --output-dir, or --json.
 
+The instruction and memory files your agent loaded by itself, such as CLAUDE.md,
+are left out unless you include them with --instructions include or --memory
+include, or in the settings. The stored session keeps them.
+
 ` + exportRedactionHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if toStdout {
@@ -753,6 +758,11 @@ cannot be combined with --sessions-from, --output-dir, or --json.
 			}
 			ctx := cmd.Context()
 			fs := &ingest.OSFileSystem{}
+			filePolicy, err := loadedFilePolicy(cmd, cfg)
+			if err != nil {
+				return fmt.Errorf("export sessions: %w; nothing was exported", err)
+			}
+			var files loadedFilesReport
 
 			warnings := clicontract.NewCollector(cmd.ErrOrStderr(), jsonOutput)
 			refusals := map[string]int{}
@@ -775,6 +785,8 @@ cannot be combined with --sessions-from, --output-dir, or --json.
 				if lastGood {
 					opts.Selection = ingest.SessionReadSelection{LastGood: true}
 				}
+				var found loadedfiles.Found
+				opts.Keep, opts.Found = filePolicy.Keep(sid), &found
 				exported, exportErr := exportSessionTranscript(ctx, db, fs, sid, opts, cfg.Output.BasePath)
 				if exportErr != nil {
 					refuse(sid, exportRefusalReason(exportErr), exportErr.Error())
@@ -785,6 +797,8 @@ cannot be combined with --sessions-from, --output-dir, or --json.
 					}
 					continue
 				}
+
+				sessionFiles := filePolicy.Result(sid, found)
 
 				data, marshalErr := json.MarshalIndent(exported, "", "  ")
 				if marshalErr != nil {
@@ -800,6 +814,7 @@ cannot be combined with --sessions-from, --output-dir, or --json.
 						continue
 					}
 					succeeded++
+					files.add(sid, sessionFiles)
 					continue
 				}
 
@@ -824,12 +839,16 @@ cannot be combined with --sessions-from, --output-dir, or --json.
 				if !jsonOutput {
 					fmt.Fprintf(cmd.OutOrStdout(), "exported %s -> %s (%d turns)\n", sid, outPath, shownTurns)
 				}
-				exportedSessions = append(exportedSessions, exportedSession{SessionID: sid, Path: outPath, Turns: shownTurns})
+				exportedSessions = append(exportedSessions, exportedSession{SessionID: sid, Path: outPath, Turns: shownTurns, LoadedFiles: jsonLoadedFilesOf(sid, sessionFiles, exportCommand), UnknownAgentData: found.UnknownKinds, LoadedFilesNotFound: found.Unplaced})
+				files.add(sid, sessionFiles)
 				succeeded++
 			}
 
 			if succeeded > 0 {
 				redaction.notice()
+				if !jsonOutput {
+					files.print(cmd.ErrOrStderr(), exportCommand, false)
+				}
 			}
 			// A bulk run ends with one summary line on stderr, so the refusals
 			// and their reasons are visible without reading every warning.
@@ -883,9 +902,13 @@ cannot be combined with --sessions-from, --output-dir, or --json.
 	cmd.Flags().BoolVar(&toStdout, "stdout", false, "Write the one --session transcript JSON document to stdout instead of a file; nothing else is written to stdout")
 	cmd.Flags().BoolVar(&lastGood, "last-good", false, "Export the last-good full transcript when a newer incomplete attempt is kept beside it. Without it such a session is refused rather than exporting the incomplete attempt; the store resolves the last-good authority server-side, so no session or generation identifier is accepted")
 	registerUnredacted(cmd)
+	registerLoadedFileFlags(cmd)
 
 	return cmd
 }
+
+// exportCommand is the command a message about the files of an export names.
+const exportCommand = "peasant export sessions"
 
 // validateExportStdout refuses --stdout unless it names exactly one session
 // through --session and asks for no file or summary document.
@@ -923,6 +946,11 @@ type exportedSession struct {
 	SessionID string `json:"session_id"`
 	Path      string `json:"path"`
 	Turns     int    `json:"turns"`
+	// LoadedFiles, UnknownAgentData and LoadedFilesNotFound say the same as in
+	// the document of a push.
+	LoadedFiles         []jsonLoadedFiles `json:"loaded_files,omitempty"`
+	UnknownAgentData    []string          `json:"unknown_agent_data,omitempty"`
+	LoadedFilesNotFound bool              `json:"loaded_files_not_found,omitempty"`
 }
 
 // exportSessionsDocument is the export sessions --json document.

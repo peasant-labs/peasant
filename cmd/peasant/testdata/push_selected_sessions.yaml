@@ -6,7 +6,8 @@
 # owner) and two collectives both named twin. Then it runs the production
 # push once per entry in runs, in order, against that one world.
 #
-# seeds: kind ready | needs_ingest | latest_attempt; where repo (default) or
+# seeds: kind ready | needs_ingest | latest_attempt | loaded_files (the agent
+#   loaded CLAUDE.md and two memory files) | loaded_instructions (only the first); where repo (default) or
 #   other; parent makes a subagent session; published publishes the session
 #   before the runs; public then makes its transcript public on the double.
 # selectedOnly: the saved selection (mode selected) admits only these.
@@ -760,3 +761,69 @@ cases:
           - { id: 0b0b0b0b-0000-4000-8000-00000000000b, verdict: will_publish }
           - { id: 0a0a0a0a-0000-4000-8000-00000000000a, verdict: will_publish }
         wantOutputOmits: [session_refused]
+
+  - name: loaded_files_asked_and_kept
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+    runs:
+      - args: [--visibility, private, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        tty: true
+        stdin: "instructions\n"
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains:
+          - "Your agent loaded files that you may want to keep private: CLAUDE.md, 2 memory files."
+          - "Publish them too? none, instructions, memory or all [none] "
+          - "Left out: 2 memory files"
+          - "Included: CLAUDE.md"
+          - " village push --session 0a0a0a0a-0000-4000-8000-00000000000a --instructions leave-out --memory include"
+        wantFileContains:
+          peasant/loaded-files.yaml: ["instructions: include", "memory: leave-out"]
+      # Asked once: a later run keeps the choice.
+      - args: [--json, --yes, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantStdoutJSON: true
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ['"decided_by": "saved_choice"', '"files": "CLAUDE.md"', '"files": "2 memory files"']
+        wantOutputOmits: [Publish them too]
+
+  - name: loaded_files_no_answer_leaves_them_out
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_instructions }
+    runs:
+      - args: [--visibility, private, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        tty: true
+        stdin: "\n"
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Publish it too? [y/N] ", "Left out: CLAUDE.md"]
+
+  - name: loaded_files_nobody_to_ask
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+    runs:
+      - args: [--dry-run, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: []
+        wantOutputContains: ["Dry run: would be left out unless you include them: CLAUDE.md, 2 memory files"]
+        wantOutputOmits: [Publish them too]
+      - args: [--quiet, --yes, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["left out: CLAUDE.md, 2 memory files"]
+        wantOutputOmits: [Publish them too]
+
+  - name: loaded_files_flags_decide
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+    runs:
+      - args: [--json, --yes, --instructions, leave-out, --memory, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        tty: true
+        wantStdoutJSON: true
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ['"decided_by": "this_run"', '--instructions include"', '--memory leave-out"']
+
+  - name: loaded_files_flag_value_refused
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+    runs:
+      - args: [--yes, --memory, maybe, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantExit: 3
+        wantNoWrites: true
+        wantPublished: []
+        wantErrContains: ['--memory must be "include" or "leave-out", not "maybe"', nothing was published]
