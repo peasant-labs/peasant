@@ -51,3 +51,9 @@ failures:
     siteFailsEach: true
     says: "the transcript was published, but not its annotations. publish again to retry.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues"
     saysAgain: "the annotations weren't published. publish again to retry.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues"
+# The message of a person's annotation changed in the session file. It is left out,
+# the others are published, and the command and the hook say so. The dashboard
+# has no place to say it, and must not call the publish a failure.
+lost:
+  doors: [cli, hook, web]
+  says: "1 annotation was not published, because the message it belongs to is no longer in the transcript. for example, the message might have been deleted.\nto see it, run `peasant annotate list SESSION`."

@@ -4,8 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -68,11 +67,7 @@ func AnnotationFailure(err error, published int, logFile string) string {
 	if stopped, ok := errors.AsType[*AnnotationsNotPublished](err); ok {
 		return says + stopped.advice
 	}
-	says += "publish again to retry.\nif this keeps happening, "
-	if logFile != "" {
-		says += "see `" + HomePath(logFile) + "`, or "
-	}
-	return says + "report it at github.com/peasant-labs/peasant/issues"
+	return says + "publish again to retry.\n" + IfThisKeepsHappening(logFile)
 }
 
 // PublishedOf counts the sessions in ids that result sent.
@@ -88,13 +83,42 @@ func (r *PushResult) PublishedOf(ids map[string]bool) int {
 	return count
 }
 
-// HomePath shortens the home folder in a text that people read or pass on.
-func HomePath(text string) string {
-	home, err := os.UserHomeDir()
-	if err != nil || len(home) < 2 {
-		return text
+// lostAnnotationSessions is how many sessions the text about lost annotations
+// names.
+const lostAnnotationSessions = 3
+
+// LostAnnotationsNotice is what a person reads about annotations that were not
+// published because their message is gone, or empty when there are none.
+func LostAnnotationsNotice(lost []LostAnnotation) string {
+	var sessions []string
+	for _, annotation := range lost {
+		if !slices.Contains(sessions, annotation.SessionID) {
+			sessions = append(sessions, annotation.SessionID)
+		}
 	}
-	return strings.ReplaceAll(text, home+string(filepath.Separator), "~"+string(filepath.Separator))
+	if len(lost) == 0 {
+		return ""
+	}
+	session := "<session-id>"
+	if len(sessions) == 1 {
+		session = sessions[0]
+	}
+	says, it := "1 annotation was not published, because the message it belongs to is no longer in the transcript. for example, the message might have been deleted.", "it"
+	if len(lost) > 1 {
+		says, it = fmt.Sprintf("%d annotations were not published, because the messages they belong to are no longer in the transcript. for example, the messages might have been deleted.", len(lost)), "them"
+	}
+	says += fmt.Sprintf("\nto see %[1]s, run `peasant annotate list %[2]s`.", it, session)
+	if len(sessions) == 1 {
+		return says
+	}
+	says += "\n" + strings.Join(sessions[:min(len(sessions), lostAnnotationSessions)], "\n")
+	switch more := len(sessions) - lostAnnotationSessions; {
+	case more == 1:
+		says += "\nand 1 more session"
+	case more > 1:
+		says += fmt.Sprintf("\nand %d more sessions", more)
+	}
+	return says
 }
 
 // AnnotationPushError is a failed push with the sessions whose annotations it

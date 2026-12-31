@@ -149,6 +149,15 @@ refusals:
   - {name: no_record, noRecord: true, says: the caller gave no redactor or no record}
   - {name: broken_redactor, brokenRedactor: true, says: annotations were not published, names: true}
   - {name: broken_redactor_dry_run, brokenRedactor: true, dryRun: true, says: annotations were not published, names: true}
+# Annotations whose message is gone, by the session of each.
+requiredLostNotices: [none, one, two_in_one_session, two_sessions, four_sessions, five_sessions]
+lostNotices:
+  - {name: none, sessions: [], says: ""}
+  - {name: one, sessions: [session-1], says: "1 annotation was not published, because the message it belongs to is no longer in the transcript. for example, the message might have been deleted.\nto see it, run `peasant annotate list session-1`."}
+  - {name: two_in_one_session, sessions: [session-1, session-1], says: "2 annotations were not published, because the messages they belong to are no longer in the transcript. for example, the messages might have been deleted.\nto see them, run `peasant annotate list session-1`."}
+  - {name: two_sessions, sessions: [session-1, session-2], says: "2 annotations were not published, because the messages they belong to are no longer in the transcript. for example, the messages might have been deleted.\nto see them, run `peasant annotate list <session-id>`.\nsession-1\nsession-2"}
+  - {name: four_sessions, sessions: [session-1, session-2, session-2, session-3, session-4], says: "5 annotations were not published, because the messages they belong to are no longer in the transcript. for example, the messages might have been deleted.\nto see them, run `peasant annotate list <session-id>`.\nsession-1\nsession-2\nsession-3\nand 1 more session"}
+  - {name: five_sessions, sessions: [session-1, session-2, session-3, session-4, session-5], says: "5 annotations were not published, because the messages they belong to are no longer in the transcript. for example, the messages might have been deleted.\nto see them, run `peasant annotate list <session-id>`.\nsession-1\nsession-2\nsession-3\nand 2 more sessions"}
 # What a person reads. `reason` is why the annotations stayed: a pattern, a file
 # that may not be opened, or anything else. `published` is how many of their
 # transcripts this publish sent, and `log` whether it wrote a log.

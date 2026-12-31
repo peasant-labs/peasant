@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"io"
@@ -14,6 +15,8 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
@@ -48,6 +51,10 @@ type annotationDoorsFixture struct {
 		SaysAgain     string         `yaml:"saysAgain"`
 		Cause         string         `yaml:"cause"`
 	} `yaml:"failures"`
+	Lost struct {
+		Doors []audienceDoor `yaml:"doors"`
+		Says  string         `yaml:"says"`
+	} `yaml:"lost"`
 }
 
 func loadAnnotationDoorsFixture(t *testing.T) annotationDoorsFixture {
@@ -331,6 +338,76 @@ func TestAnnotationsThatWereNotPublishedAreReported(t *testing.T) {
 					t.Errorf("--json has no cause:\n%s", said)
 				}
 			})
+		}
+	}
+}
+
+// TestAnnotationThatLostItsMessageIsReported publishes a session after the
+// message of one annotation changed.
+func TestAnnotationThatLostItsMessageIsReported(t *testing.T) {
+	t.Parallel()
+	fixture := loadAnnotationDoorsFixture(t)
+	for _, door := range fixture.Lost.Doors {
+		t.Run(string(door), func(t *testing.T) {
+			t.Parallel()
+			village, doors := seedAnnotationDoors(t, fixture, annotationDoorsPattern)
+			annotator, err := doors.db.GetAnnotatorIDByName(t.Context(), "human-web")
+			if err != nil {
+				t.Fatal(err)
+			}
+			evidence, err := doors.db.GetAnnotationTypeID(t.Context(), "quality.resolution_evidence")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := doors.db.CreateEntryAnnotation(t.Context(), ingest.EntryAnnotationParams{
+				SessionID: audienceSessionID, EntryIndex: 1, EndIndex: 2, AnnotatorID: annotator, AnnotationTypeID: evidence, Value: "present",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			seedEntryCarrying(t, doors.dir, audienceSessionID, "a session about owls")
+			for _, flags := range [][]string{{"--dry-run"}, nil} {
+				if door != audienceDoorCLI && flags != nil {
+					continue
+				}
+				if flags != nil {
+					// The helper wants a result line, which a dry run has not.
+					root, output := buildRootCommand(), &bytes.Buffer{}
+					root.SetOut(output)
+					root.SetErr(output)
+					root.SetArgs([]string{"--config", doors.cfgPath, "--config-dir", doors.dir, "--data-dir", doors.dir, "--state-dir", doors.dir, "village", "push", "--non-interactive", "--dry-run"})
+					if err := root.Execute(); err != nil || !strings.Contains(output.String(), "1 annotation was not published") {
+						t.Errorf("the dry run says, err %v:\n%s", err, output)
+					}
+					continue
+				}
+				failed, said := doors.run(t, audienceRun{Door: door, Flags: flags})
+				says := strings.ReplaceAll(fixture.Lost.Says, "SESSION", audienceSessionID)
+				if want := map[bool]int{false: 1, true: 0}[door == audienceDoorWeb]; failed || strings.Count(said, says) != want {
+					t.Errorf("failed = %v, %d times the line expected in\n%s", failed, want, said)
+				}
+			}
+			held, _ := village.snapshot()
+			if want := slices.Sorted(slices.Values(fixture.Published)); !slices.Equal(held, want) {
+				t.Errorf("the site holds %q, want %q", held, want)
+			}
+			if door == audienceDoorCLI {
+				if _, said := doors.run(t, audienceRun{Door: door, Flags: []string{"--json"}}); !strings.Contains(said, `"lost": [`) {
+					t.Errorf("--json does not name it:\n%s", said)
+				}
+			}
+		})
+	}
+}
+
+// TestDryRunNeverSaysPublished gives the words for a dry run that stops at the
+// annotations of a session it would publish.
+func TestDryRunNeverSaysPublished(t *testing.T) {
+	t.Parallel()
+	result := &push.PushResult{Sessions: []push.SessionPushResult{{SessionID: audienceSessionID, Status: push.PushStatusNew}}}
+	for dryRun, want := range map[bool]string{true: "the annotations weren't published. ", false: "the transcript was published, but not its annotations. "} {
+		err := explainAnnotationFailure(&push.AnnotationPushError{Sessions: map[string]bool{audienceSessionID: true}}, result, "", dryRun)
+		if !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("dry run %v says %q, want %q first", dryRun, err, want)
 		}
 	}
 }

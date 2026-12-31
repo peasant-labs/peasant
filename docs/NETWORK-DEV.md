@@ -106,6 +106,10 @@ annotation that cannot be redacted stops the whole call before any request, also
 **Not sent.** `metadata.session_scope` holds a folder path. `PushAnnotationsSelected()` never
 sends it, does not count it, and retracts a copy while Village's manifest lists one.
 
+A person's annotation whose message is no longer in the transcript is not sent either. The
+summary names it in `Lost`, and the others are sent. A published copy of its current form
+stays, and its older forms, such as the unredacted one, are retracted.
+
 **Content hash.** `contentHash` is computed over the redacted form, because Village stores and
 lists annotations by the hash it is sent and never computes one. Each push retracts, in the
 same request that sends the new form:

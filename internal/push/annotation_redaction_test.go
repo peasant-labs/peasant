@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -168,6 +169,12 @@ type annotationRedactionFixture struct {
 		Says           string `yaml:"says"`
 		Names          bool   `yaml:"names"`
 	} `yaml:"refusals"`
+	RequiredLostNotices []string `yaml:"requiredLostNotices"`
+	LostNotices         []struct {
+		Name     string   `yaml:"name"`
+		Sessions []string `yaml:"sessions"`
+		Says     string   `yaml:"says"`
+	} `yaml:"lostNotices"`
 	RequiredFailures []string `yaml:"requiredFailures"`
 	Failures         []struct {
 		Name      string        `yaml:"name"`
@@ -202,6 +209,11 @@ func loadAnnotationRedactionFixture(t *testing.T) annotationRedactionFixture {
 		names = append(names, c.Name)
 	}
 	requireAnnotationCases(t, "annotation failures", fixture.RequiredFailures, names)
+	names = nil
+	for _, c := range fixture.LostNotices {
+		names = append(names, c.Name)
+	}
+	requireAnnotationCases(t, "lost annotation notices", fixture.RequiredLostNotices, names)
 	return fixture
 }
 
@@ -283,6 +295,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 	type step struct {
 		Active       []string `yaml:"active"`
 		Retired      []string `yaml:"retired"`
+		Lost         []string `yaml:"lost"`
 		Patterns     []string `yaml:"patterns"`
 		Only         []string `yaml:"only"`
 		OldVersion   bool     `yaml:"oldVersion"`
@@ -356,7 +369,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 			computers := t.TempDir()
 			for number, s := range c.Steps {
 				stateDir := filepath.Join(computers, "computer-"+s.Computer)
-				rows := &stubAnnotationStore{rows: rowsNamed(t, s.Active, c.Copies, s.Turn), superseded: rowsNamed(t, s.Retired, c.Copies, s.Turn)}
+				rows := &stubAnnotationStore{rows: rowsNamed(t, s.Active, c.Copies, s.Turn), superseded: rowsNamed(t, s.Retired, c.Copies, s.Turn), lost: rowsNamed(t, s.Lost, c.Copies, s.Turn)}
 				site.manifestDown, site.failAfter, site.uploads = s.ManifestDown, s.FailAfter, 0
 				site.refuse = s.Refuse
 				if s.OldVersion {
@@ -376,6 +389,10 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 					if (err != nil) != (s.FailAfter > 0 || s.Refuse) {
 						t.Fatalf("step %d: %v", number+1, err)
 					}
+					if summary != nil && len(summary.Lost) != len(s.Lost) {
+						t.Errorf("step %d reports %+v as lost", number+1, summary.Lost)
+					}
+					assertCopiesBeforeSearches(t, stateDir)
 					if kept, _ := filepath.Glob(filepath.Join(stateDir, "*.damaged-*")); s.Damage != "" && len(kept) == 0 {
 						t.Errorf("step %d kept no damaged file", number+1)
 					}
@@ -541,6 +558,40 @@ func TestAnnotationFailure(t *testing.T) {
 		}
 		if got, want := push.AnnotationFailure(err, c.Published, logFile), strings.Replace(c.Says, "RECORD", record, 1); got != want {
 			t.Errorf("%s:\n got %s\nwant %s", c.Name, got, want)
+		}
+	}
+}
+
+// assertCopiesBeforeSearches reads the lines of the last write. A write that
+// stops in between must not say that a search is done and lose what it found.
+func assertCopiesBeforeSearches(t *testing.T, stateDir string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(stateDir, "sent-annotations.jsonl"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each write starts with an empty line.
+	writes := strings.Split(string(raw), "\n\n")
+	last := writes[len(writes)-1]
+	if search := strings.Index(last, "searchedFor"); search >= 0 && strings.LastIndex(last, "contentHash") > search {
+		t.Errorf("a finished search is recorded before a copy:\n%s", last)
+	}
+}
+
+// TestLostAnnotationsNotice pins the words about annotations whose message is
+// gone.
+func TestLostAnnotationsNotice(t *testing.T) {
+	t.Parallel()
+	for _, c := range loadAnnotationRedactionFixture(t).LostNotices {
+		var lost []push.LostAnnotation
+		for i, session := range c.Sessions {
+			lost = append(lost, push.LostAnnotation{ID: fmt.Sprint(i), SessionID: session})
+		}
+		if got := push.LostAnnotationsNotice(lost); got != c.Says {
+			t.Errorf("%s:\n got %s\nwant %s", c.Name, got, c.Says)
 		}
 	}
 }

@@ -40,16 +40,16 @@ func (s *Store) ReadAnnotationPushSnapshot(ctx context.Context, selection ingest
 	if err := s.validateIndexFormatIDsOnConn(conn, coordinateSessions); err != nil {
 		return snapshot, err
 	}
-	unresolved, err := listUnresolvedAnnotationTargetAnchorsOnConn(conn, "", pushedTypeOrigins)
+	lost, err := listAnnotationPushRowsOnConn(conn, sqlListLostAnnotations, "selected annotations whose message is gone")
 	if err != nil {
 		return snapshot, err
 	}
-	for _, row := range unresolved {
-		if selection.IncludesUnresolvedAnchor(row) {
-			snapshot.Unresolved = append(snapshot.Unresolved, row)
+	for _, row := range lost {
+		if selection.IncludesLost(row) {
+			snapshot.Lost = append(snapshot.Lost, row)
 		}
 	}
-	if len(snapshot.Unresolved) > 0 || !includeRetractions {
+	if !includeRetractions {
 		return snapshot, nil
 	}
 	retired, err := listAnnotationPushRowsOnConn(conn, sqlListSupersededAnnotations, "selected annotation retractions")

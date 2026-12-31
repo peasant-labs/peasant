@@ -1414,14 +1414,16 @@ type AnnotationQueryStore interface {
 // I/O, and must not attempt a second Store read while the snapshot is held.
 type AnnotationReadSelection interface {
 	IncludesAnnotation(AnnotationPushRow) bool
-	IncludesUnresolvedAnchor(AnnotationTargetAnchorRow) bool
+	IncludesLost(AnnotationPushRow) bool
 	IncludesRetraction(AnnotationPushRow) bool
 }
 
 // AnnotationPushSnapshot is local read state, not a public wire payload.
 type AnnotationPushSnapshot struct {
 	Annotations []AnnotationPushRow
-	Unresolved  []AnnotationTargetAnchorRow
+	// Lost are the annotations of people whose message is no longer in the
+	// transcript. Each has the last entries it was on.
+	Lost        []AnnotationPushRow
 	Retractions []AnnotationPushRow
 }
 

@@ -304,6 +304,13 @@ ORDER BY v.created_at DESC`
   AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
   AND COALESCE(ata.state, 'resolved') = 'resolved'` + annotationPushRowQueryTail
 
+	// sqlListLostAnnotations returns the ones of people whose message is no
+	// longer in the transcript.
+	sqlListLostAnnotations = annotationPushRowBase + `
+  AND v.superseded_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
+  AND ata.state = 'unresolved'` + annotationPushRowQueryTail
+
 	// sqlListSupersededAnnotations returns system-origin retraction candidates.
 	// Rows come from annotations superseded by another annotation, or active
 	// classifier annotations whose repaired entry target became superseded. The

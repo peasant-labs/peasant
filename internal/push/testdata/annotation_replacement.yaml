@@ -38,6 +38,10 @@ requiredNames:
   - damaged_record_before_a_pattern_change
   - damaged_copy_before_a_pattern_change
   - both_damaged_with_a_raw_copy_on_another_turn
+  - lost_one_does_not_stop_the_others
+  - lost_one_leaves_no_raw_copy
+  - lost_one_keeps_its_published_copy
+  - lost_one_keeps_no_older_form
   - session_scope_is_retracted_and_never_sent
   - session_scope_on_a_site_that_dropped_it
   - session_scope_without_a_manifest
@@ -50,6 +54,22 @@ annotations:
   plain: all tests pass
   session_scope: /Users/dana/code/demo/src
 cases:
+  # `lost` are annotations of people whose message is gone. They are not sent.
+  - name: lost_one_does_not_stop_the_others
+    steps:
+      - {active: [plain], lost: [mail_old], site: [all tests pass]}
+  - name: lost_one_leaves_no_raw_copy
+    steps:
+      - {active: [scope, plain], oldVersion: true, turn: 3, site: [worked in /Users/dana/code/demo, all tests pass]}
+      - {active: [plain], lost: [scope], turn: 3, site: [all tests pass]}
+  - name: lost_one_keeps_its_published_copy
+    steps:
+      - {active: [scope, plain], turn: 3, site: [worked in /Users/<USER>/code/demo, all tests pass]}
+      - {active: [bird], lost: [scope, plain], turn: 3, site: [worked in /Users/<USER>/code/demo, all tests pass, the bluefinch release]}
+  - name: lost_one_keeps_no_older_form
+    steps:
+      - {active: [bird], patterns: [bluefinch], turn: 3, site: [the <OWN> release]}
+      - {lost: [bird], patterns: [release], turn: 3, site: []}
   - name: damaged_record_before_a_pattern_change
     steps:
       - {active: [bird], patterns: [bluefinch], site: [the <OWN> release]}
