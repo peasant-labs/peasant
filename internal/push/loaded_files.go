@@ -53,6 +53,14 @@ func (c FileChoices) of(kind loadedfiles.Kind) config.LoadedFileChoice {
 	return c.Instructions
 }
 
+func (c *FileChoices) set(kind loadedfiles.Kind, choice config.LoadedFileChoice) {
+	if kind == loadedfiles.Memory {
+		c.Memory = choice
+		return
+	}
+	c.Instructions = choice
+}
+
 // FileChoicesFor returns the choices that give a decision.
 func FileChoicesFor(keep loadedfiles.Keep) FileChoices {
 	choice := func(included bool) config.LoadedFileChoice {
@@ -203,10 +211,8 @@ type LoadedFilesOfKind struct {
 	Included bool
 	Decided  FileDecider
 	// Reason is set when the files go although the choice about their kind
-	// includes them. Decided is then about the kind that takes them out, and
-	// ChosenBy says who chose to include them.
-	Reason   FileReason
-	ChosenBy FileDecider
+	// includes them. Decided is then about the kind that takes them out.
+	Reason FileReason
 }
 
 // LoadedFilesResult is what a run did with the loaded files of one session.
@@ -217,6 +223,8 @@ type LoadedFilesResult struct {
 	// decided about. The transcript did not change since, so this run did not
 	// send it again.
 	StillPublished bool
+	// answered is what the person said about this session when asked.
+	answered FileChoices
 }
 
 // Result says what the decision does to the files a session holds.
@@ -229,12 +237,17 @@ func (p LoadedFilePolicy) Result(saved FileChoices, found loadedfiles.Found) Loa
 	result := LoadedFilesResult{Found: found}
 	parts := found.Split(keep)
 	for i, kind := range loadedFileKinds {
-		_, by := p.Decide(saved, kind)
+		included, by := p.Decide(saved, kind)
+		// A person who includes what they were shown has not said anything about
+		// files that this session does not have yet.
+		if asked := p.Now.of(kind) == config.LoadedFileAsk && by == DecidedNow; asked && (!included || found.Count(kind) > 0) {
+			result.answered.set(kind, p.Answer.of(kind))
+		}
 		_, other := p.Decide(saved, loadedFileKinds[1-i])
 		for _, part := range []LoadedFilesOfKind{
 			{Files: parts.LeftOut, Decided: by},
-			{Files: parts.SameText, Decided: other, Reason: ReasonSameText, ChosenBy: by},
-			{Files: parts.Unclear, Decided: other, Reason: ReasonUnclear, ChosenBy: by},
+			{Files: parts.SameText, Decided: other, Reason: ReasonSameText},
+			{Files: parts.Unclear, Decided: other, Reason: ReasonUnclear},
 			{Files: parts.Stays, Decided: by, Included: true},
 		} {
 			part.Kind, part.Files = kind, part.Files.Only(kind)
@@ -311,35 +324,32 @@ func (p *Pipeline) stillPublishedWithFiles(ctx context.Context, sess ingest.Push
 	return forecast.Status == PushStatusSkipped
 }
 
-// saveFileChoices saves what the person chose in this run about the files of
-// each session, for its later updates and for a review.
-func (p *Pipeline) saveFileChoices(ctx context.Context, result *PushResult) error {
-	if p.runCfg.DryRun || p.fileChoices == nil {
+// saveAnswers saves what the person said when asked, for later updates of each
+// session and for a review.
+func (p *Pipeline) saveAnswers(ctx context.Context, result *PushResult) (failed error) {
+	for _, session := range result.Sessions {
+		failed = errors.Join(failed, p.saveFileChoices(ctx, session.LoadedFiles.answered, session.SessionID))
+	}
+	return failed
+}
+
+// saveFileChoices saves choices for sessions, about files they do not have yet
+// too. A run that is stopped still saves them: the person has said it.
+func (p *Pipeline) saveFileChoices(ctx context.Context, choices FileChoices, sessionIDs ...string) (failed error) {
+	var chosen []store.RedactionChoice
+	for _, kind := range loadedFileKinds {
+		switch choices.of(kind) {
+		case config.LoadedFileInclude:
+			chosen = append(chosen, store.RedactionChoice{Kind: choiceKindOf(kind), Decision: store.DecisionLeaveIn})
+		case config.LoadedFileLeaveOut:
+			chosen = append(chosen, store.RedactionChoice{Kind: choiceKindOf(kind), Decision: store.DecisionRedact})
+		}
+	}
+	if p.runCfg.DryRun || p.fileChoices == nil || len(chosen) == 0 {
 		return nil
 	}
-	var failed error
-	for _, session := range result.Sessions {
-		if session.Status == PushStatusError {
-			continue
-		}
-		var chosen []store.RedactionChoice
-		for _, kind := range session.LoadedFiles.Kinds {
-			choice := store.RedactionChoice{Kind: choiceKindOf(kind.Kind), Decision: store.DecisionRedact}
-			by := kind.Decided
-			if kind.Reason != "" {
-				by = kind.ChosenBy
-			}
-			if kind.Included || kind.Reason != "" {
-				choice.Decision = store.DecisionLeaveIn
-			}
-			known := slices.ContainsFunc(chosen, func(c store.RedactionChoice) bool { return c.Kind == choice.Kind })
-			if by == DecidedNow && !known {
-				chosen = append(chosen, choice)
-			}
-		}
-		if len(chosen) > 0 {
-			failed = errors.Join(failed, p.fileChoices.SaveRedactionChoices(ctx, ingest.SessionID(session.SessionID), chosen, nil, time.Now().UnixMilli()))
-		}
+	for _, id := range sessionIDs {
+		failed = errors.Join(failed, p.fileChoices.SaveRedactionChoices(context.WithoutCancel(ctx), ingest.SessionID(id), chosen, nil, time.Now().UnixMilli()))
 	}
 	return failed
 }

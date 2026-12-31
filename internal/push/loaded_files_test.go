@@ -300,6 +300,9 @@ func TestInstructionsAndMemoryAreSeparateChoices(t *testing.T) {
 	}
 }
 
+//go:embed testdata/loaded_file_saves.yaml
+var loadedFileSavesYAML []byte
+
 //go:embed testdata/loaded_file_policy.yaml
 var loadedFilePolicyYAML []byte
 
@@ -519,7 +522,7 @@ func TestFilesInOneTextAreLeftOutTogether(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 			db := harvestLoadedFiles(t, c)
-			session, publisher := publishLoadedFiles(t, db, c.Session, push.PipelineConfig{}, push.LoadedFilePolicy{Now: push.FileChoices{Instructions: config.LoadedFileInclude}})
+			session, publisher := publishLoadedFiles(t, db, c.Session, push.PipelineConfig{}, push.LoadedFilePolicy{Answer: push.FileChoices{Instructions: config.LoadedFileInclude, Memory: config.LoadedFileLeaveOut}})
 			requireNoPrivateText(t, "the uploaded transcript", publisher.Calls[0].TranscriptBody)
 			requireNoPrivateText(t, "the uploaded metadata", publisher.Calls[0].MetadataJSON)
 			reasons := map[loadedfiles.Kind]push.FileReason{}
@@ -533,6 +536,7 @@ func TestFilesInOneTextAreLeftOutTogether(t *testing.T) {
 			if !maps.Equal(reasons, want) {
 				t.Errorf("the run gives the reasons %v, want %v", reasons, want)
 			}
+			requireSavedFileChoices(t, db, c.Session, push.FileChoices{Instructions: config.LoadedFileInclude, Memory: config.LoadedFileLeaveOut})
 		})
 	}
 }
@@ -560,5 +564,72 @@ func TestARedactionDoesNotBringAFileIntoTheTitle(t *testing.T) {
 		if bytes.Contains(sent, []byte("Rosa Example")) || !bytes.Contains(sent, []byte("the desk is tidy")) {
 			t.Error("the upload holds the redacted text, or lost the rest of its message")
 		}
+	}
+}
+
+func requireSavedFileChoices(t *testing.T, db *store.Store, session string, want push.FileChoices) {
+	t.Helper()
+	choices, err := db.RedactionChoices(t.Context(), ingest.SessionID(session))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := push.SavedFileChoices(choices.Set(db.RedactionKey())); got != want {
+		t.Errorf("the choices saved are %+v, want %+v", got, want)
+	}
+}
+
+// TestAChoiceIsSavedForFilesThatComeLater publishes a session without memory
+// files.
+func TestAChoiceIsSavedForFilesThatComeLater(t *testing.T) {
+	t.Parallel()
+	type choices struct {
+		Instructions config.LoadedFileChoice `yaml:"instructions"`
+		Memory       config.LoadedFileChoice `yaml:"memory"`
+	}
+	var fixture struct {
+		RequiredNames []string `yaml:"requiredNames"`
+		Cases         []struct {
+			Name    string  `yaml:"name"`
+			Now     choices `yaml:"now"`
+			Answer  choices `yaml:"answer"`
+			Setting choices `yaml:"setting"`
+			Saves   choices `yaml:"saves"`
+		} `yaml:"cases"`
+	}
+	if err := testutil.DecodeNamedFixtureYAML(loadedFileSavesYAML, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	sessions := loadLoadedFilesCases(t)
+	at := slices.IndexFunc(sessions, func(c loadedFilesCase) bool { return c.Name == "codex older agents file" })
+	if at < 0 {
+		t.Fatal("no session with an instruction file only")
+	}
+	for _, c := range fixture.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			db := harvestLoadedFiles(t, sessions[at])
+			policy := push.LoadedFilePolicy{Now: push.FileChoices(c.Now), Answer: push.FileChoices(c.Answer), Setting: push.FileChoices(c.Setting)}
+			publishLoadedFiles(t, db, sessions[at].Session, push.PipelineConfig{}, policy)
+			requireSavedFileChoices(t, db, sessions[at].Session, push.FileChoices(c.Saves))
+		})
+	}
+}
+
+// TestATitleThatOnlyStartsLikeTheFileIsMadeAgain has a title that an earlier
+// version made, which cleaned the text another way.
+func TestATitleThatOnlyStartsLikeTheFileIsMadeAgain(t *testing.T) {
+	t.Parallel()
+	entry := func(text string) schema.SessionEntry {
+		return schema.SessionEntry{Harness: schema.HarnessCodex, Role: schema.RoleUser, ContentPreview: &text}
+	}
+	stored := "# AGENTS.md instructions for the folder work: secret-instruction"
+	input := ingest.PublicationInputBundle{
+		Quality: &schema.QualityMetrics{TitleGenerated: &stored},
+		Entries: []schema.SessionEntry{entry("# AGENTS.md instructions for /home/secret-name/work\n\n<INSTRUCTIONS>\nsecret-instruction one\n</INSTRUCTIONS>"), entry("tidy the desk")},
+	}
+	input.Metadata.ModelHarness, input.Metadata.Project.FilePath = schema.HarnessCodex, "/workspace"
+	left, _ := loadedfiles.LeaveOut(input.Entries, loadedfiles.Keep{})
+	if title := push.TitleWithoutFiles(input.Choices, input, left); title != "tidy the desk" {
+		t.Errorf("the title is %q, want it made from the words of the person", title)
 	}
 }

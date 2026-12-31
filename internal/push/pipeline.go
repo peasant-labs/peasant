@@ -291,6 +291,11 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 	}
 
 	result = &PushResult{BaseCandidateCount: baseCount}
+	// What the person says with a flag is saved before anything is sent, so a
+	// later run knows it also when this one fails.
+	for _, sess := range sessions {
+		result.LoadedFileChoicesError = errors.Join(result.LoadedFileChoicesError, p.saveFileChoices(ctx, p.files.Now, sess.SessionID))
+	}
 
 	concurrency := p.runCfg.Concurrency
 	if concurrency <= 0 {
@@ -418,7 +423,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 		})
 	}
 	_ = g.Wait()
-	result.LoadedFileChoicesError = p.saveFileChoices(ctx, result)
+	result.LoadedFileChoicesError = errors.Join(result.LoadedFileChoicesError, p.saveAnswers(ctx, result))
 
 	if abortErr != nil {
 		rec.Error(perf.StagePushRun, fmt.Errorf("push stopped after repeated connection failures; check network access before retrying"), nil)

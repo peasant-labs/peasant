@@ -58,4 +58,5 @@ requiredNames:
   - loaded_agents_file_not_found
   - loaded_files_in_one_text_go_together
   - loaded_file_of_no_named_kind
+  - loaded_files_choice_is_kept_when_the_publish_fails
   - loaded_files_flag_value_refused

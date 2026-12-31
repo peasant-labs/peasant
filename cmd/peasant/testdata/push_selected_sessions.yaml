@@ -953,6 +953,18 @@ cases:
         wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
         wantOutputContains: ["Included as you chose before: CLAUDE.md"]
 
+  - name: loaded_files_choice_is_kept_when_the_publish_fails
+    configLines: "  memoryFiles: include\n"
+    refusePublish: [0a0a0a0a-0000-4000-8000-00000000000a]
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+    runs:
+      - args: [--yes, --memory, leave-out, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantExit: 1
+        wantPublished: []
+      - args: [--dry-run, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Dry run: would be left out as you chose before: 2 memory files"]
+
   - name: loaded_files_flag_value_refused
     seeds:
       - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
