@@ -10,9 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -38,6 +40,8 @@ type message struct {
 	Call   string      `yaml:"call"`
 	Input  string      `yaml:"input"`
 	Output string      `yaml:"output"`
+	// Extra is what the agent program recorded beside the text.
+	Extra string `yaml:"extra"`
 }
 
 type reviewStep struct {
@@ -61,16 +65,18 @@ type reviewStep struct {
 		Turn   *int   `yaml:"turn"`
 		Reason string `yaml:"reason"`
 	} `yaml:"suggest"`
-	Grow          []message `yaml:"grow"`
-	Change        []message `yaml:"change"`
-	Setting       string    `yaml:"setting"`
-	DropSettings  bool      `yaml:"dropSettings"`
-	Files         string    `yaml:"files"`
-	Prune         bool      `yaml:"prune"`
-	PruneSubagent bool      `yaml:"pruneSubagent"`
-	Publish       bool      `yaml:"publish"`
-	Look          bool      `yaml:"look"`
-	Result        bool      `yaml:"result"`
+	Grow         []message `yaml:"grow"`
+	Change       []message `yaml:"change"`
+	Setting      string    `yaml:"setting"`
+	DropSettings bool      `yaml:"dropSettings"`
+	Files        string    `yaml:"files"`
+	Prune        bool      `yaml:"prune"`
+	// ChangeSubagent replaces the messages of the subagent session.
+	ChangeSubagent []message `yaml:"changeSubagent"`
+	PruneSubagent  bool      `yaml:"pruneSubagent"`
+	Publish        bool      `yaml:"publish"`
+	Look           bool      `yaml:"look"`
+	Result         bool      `yaml:"result"`
 }
 
 const takeBack = "take_back"
@@ -86,8 +92,12 @@ const (
 )
 
 type reviewCase struct {
-	Name     string       `yaml:"name"`
-	Messages []message    `yaml:"messages"`
+	Name     string    `yaml:"name"`
+	Messages []message `yaml:"messages"`
+	// Subagent are the messages of a subagent session, which is reviewed with the
+	// session unless Alone is set.
+	Subagent []message    `yaml:"subagent"`
+	Alone    bool         `yaml:"alone"`
 	Steps    []reviewStep `yaml:"steps"`
 	// FirstApproval publishes with the first approval instead of the last one.
 	FirstApproval bool `yaml:"firstApproval"`
@@ -105,6 +115,11 @@ type reviewCase struct {
 			State  string `yaml:"state"`
 			Reason string `yaml:"reason"`
 		} `yaml:"files"`
+		// Waits names the sessions of which automatic publishing sends nothing
+		// before the person looked: main and subagent.
+		Waits []string `yaml:"waits"`
+		// Places are the entries in which the review asks about a text.
+		Places map[string][]int `yaml:"places"`
 		// Everywhere lists the items that the review says are redacted in every
 		// transcript.
 		Everywhere []string `yaml:"everywhere"`
@@ -211,7 +226,7 @@ func (w *world) saveAs(t *testing.T, id schema.SessionID, messages []message) {
 	}
 	for _, m := range messages {
 		parent := len(entries)
-		entries = append(entries, schema.SessionEntry{EntryType: schema.EntryTypeText, Role: m.Role, ContentPreview: text(m.Text)})
+		entries = append(entries, schema.SessionEntry{EntryType: schema.EntryTypeText, Role: m.Role, ContentPreview: text(m.Text), Extra: text(m.Extra)})
 		if m.Tool == "" {
 			continue
 		}
@@ -322,6 +337,8 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		if _, session := w.publish(t, publishAutomatic, reviewedSession); session.Status != push.PushStatusNew {
 			t.Fatalf("the publish ends as %s, %v", session.Status, session.Error)
 		}
+	case step.ChangeSubagent != nil:
+		w.saveAs(t, subagentSession, step.ChangeSubagent)
 	case step.PruneSubagent:
 		if pruned, err := w.db.PruneSessions(t.Context(), []ingest.SessionID{subagentSession}); err != nil || pruned.Deleted != 1 {
 			t.Fatalf("pruned %+v: %v", pruned, err)
@@ -358,6 +375,8 @@ func (w *world) requireNoPassword(t *testing.T) {
 	}
 }
 
+var sessionNames = map[schema.SessionID]string{reviewedSession: "main", subagentSession: "subagent"}
+
 func (w *world) sweep(t *testing.T) {
 	t.Helper()
 	if _, err := w.db.SweepSession(t.Context(), reviewedSession); err != nil {
@@ -372,11 +391,59 @@ func (w *world) sends(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, err := json.Marshal(result.Sessions[0].Request)
-	if err != nil {
-		t.Fatal(err)
+	var sent strings.Builder
+	for _, publication := range result.Sessions {
+		request, err := json.Marshal(publication.Request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent.Write(publication.Transcript)
+		sent.Write(request)
 	}
-	return string(result.Sessions[0].Transcript) + string(request)
+	return sent.String()
+}
+
+// says reports whether a text holds part as it is, or after its escapes are
+// undone any number of times. It is made apart from the code under test.
+func says(text, part string) bool {
+	if json.Valid([]byte(text)) {
+		return strings.Contains(plain(text), plain(part)) // the n of \n is no letter
+	}
+	return strings.Contains(text, part) || strings.Contains(plain(text), plain(part))
+}
+
+// plain undoes the escapes of a text.
+func plain(text string) string {
+	for range 8 {
+		var out strings.Builder
+		for i := 0; i < len(text); i++ {
+			if text[i] == '\\' && i+1 < len(text) {
+				if at := strings.IndexByte(`"\/bfnrt`, text[i+1]); at >= 0 {
+					out.WriteByte("\"\\/\b\f\n\r\t"[at])
+					i++
+					continue
+				}
+				if text[i+1] == 'u' && i+6 <= len(text) {
+					if unit, err := strconv.ParseUint(text[i+2:i+6], 16, 32); err == nil {
+						char := rune(unit)
+						if i += 5; utf16.IsSurrogate(char) && i+7 <= len(text) && text[i+1:i+3] == `\u` {
+							if low, err := strconv.ParseUint(text[i+3:i+7], 16, 32); err == nil {
+								char, i = utf16.DecodeRune(char, rune(low)), i+6
+							}
+						}
+						out.WriteRune(char)
+						continue
+					}
+				}
+			}
+			out.WriteByte(text[i])
+		}
+		if out.String() == text {
+			break
+		}
+		text = out.String()
+	}
+	return text
 }
 
 func TestReview(t *testing.T) {
@@ -385,6 +452,12 @@ func TestReview(t *testing.T) {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, tc.Messages)
+			if tc.Subagent != nil {
+				w.addSubagent(t, tc.Subagent)
+			}
+			if tc.Alone {
+				w.subagents = nil
+			}
 			if _, err := w.service.Start(t.Context(), reviewedSession); err != nil {
 				t.Fatal(err)
 			}
@@ -408,7 +481,7 @@ func TestReview(t *testing.T) {
 				t.Errorf("%d new messages, want %d", got, tc.Want.NewMessages)
 			}
 			outputs, err := w.service.Approve(t.Context(), reviewedSession, given)
-			got := map[bool]approval{true: approveOK, false: approval(fmt.Sprint(err))}[err == nil && len(outputs[reviewedSession]) == 64]
+			got := map[bool]approval{true: approveOK, false: approval(fmt.Sprint(err))}[err == nil && len(outputs) == 1+len(w.subagents) && len(outputs[reviewedSession]) == 64]
 			switch {
 			case errors.Is(err, push.ErrNotAsReviewed):
 				got = approveLookAgain
@@ -442,6 +515,31 @@ func TestReview(t *testing.T) {
 				}
 				if got != want {
 					t.Errorf("the review says %s about %q, want %s", got, text, want)
+				}
+			}
+			var waits []string
+			for _, id := range slices.Sorted(maps.Keys(sessionNames)) {
+				if id == subagentSession && tc.Subagent == nil {
+					continue
+				}
+				if _, _, err := push.LoadPublicationInput(t.Context(), w.db, string(id)); errors.Is(err, store.ErrRedactionMissing) {
+					waits = append(waits, sessionNames[id])
+				}
+			}
+			if tc.Want.Approve != approveMissing && !slices.Equal(waits, tc.Want.Waits) {
+				t.Errorf("the sessions %q wait, want %q", waits, tc.Want.Waits)
+			}
+			for text, want := range tc.Want.Places {
+				var got []int
+				for _, item := range review.Sessions[0].Items {
+					if item.Text == text && item.Decision == nil && item.Group != privacyreview.GroupRedacted {
+						for _, place := range item.Places {
+							got = append(got, place.EntryIndex)
+						}
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("the review asks about %q in the entries %v, want %v", text, got, want)
 				}
 			}
 			w.requireNoPassword(t)
@@ -478,7 +576,7 @@ func TestReview(t *testing.T) {
 				}
 			}
 			for _, text := range tc.Want.NotSent {
-				if strings.Contains(sent, testutil.FillImages(text)) {
+				if says(sent, testutil.FillImages(text)) {
 					t.Errorf("%q is in what would be sent", text)
 				}
 			}

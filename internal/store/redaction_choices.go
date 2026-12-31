@@ -64,6 +64,8 @@ type RedactionChoice struct {
 	// Seen is where something that is redacted was when the person last looked or
 	// published. A publish is refused when one of these places is gone.
 	Seen []redactchoice.Anchor
+	// ChosenAtMs is when the person chose it. Saving a choice sets it.
+	ChosenAtMs int64
 }
 
 // RedactionChoices are the choices that count in one session.
@@ -73,9 +75,9 @@ type RedactionChoices struct {
 	// Elsewhere is what they redacted in another session of the same transcript:
 	// the main session or one of its subagent sessions.
 	Elsewhere []RedactionChoice
-	// Files is what counts about the files the agent loaded, wherever in the
-	// transcript the person said it.
-	Files []RedactionChoice
+	// files is what the person said about the files the agent loaded, here and
+	// elsewhere in the transcript.
+	files []fileChoice
 }
 
 // name is the key of a choice within its session and kind.
@@ -121,59 +123,147 @@ func (c RedactionChoice) validate() error {
 	return nil
 }
 
-// SaveRedactionChoices writes choices, all or none. A choice to redact stays
-// until the person leaves that very text or image in. withdrawn are earlier
-// choices to leave something in that they take back; it is asked again.
-func (s *Store) SaveRedactionChoices(ctx context.Context, id ingest.SessionID, chosen, withdrawn []RedactionChoice, atMs int64) (txnErr error) {
-	for _, choice := range slices.Concat(withdrawn, chosen) {
-		if err := choice.validate(); err != nil {
-			return err
+// SessionChoices is what a person decided about one session.
+type SessionChoices struct {
+	SessionID ingest.SessionID
+	Chosen    []RedactionChoice
+	// Withdrawn are earlier choices to leave something in that are taken back, so
+	// that it is asked again.
+	Withdrawn []RedactionChoice
+}
+
+// SaveRedactionChoices writes what a person decided, all or none. A choice to
+// redact stays until the person leaves that very text or image in, and that ends
+// it in every session of the transcript.
+func (s *Store) SaveRedactionChoices(ctx context.Context, decided []SessionChoices, atMs int64) (txnErr error) {
+	for _, one := range decided {
+		for _, choice := range slices.Concat(one.Withdrawn, one.Chosen) {
+			if err := choice.validate(); err != nil {
+				return err
+			}
 		}
-	}
-	if slices.ContainsFunc(withdrawn, func(c RedactionChoice) bool { return c.Decision == DecisionRedact }) {
-		return errors.New("store: a choice to redact is not taken back; only leaving the text in ends it; nothing was written")
+		if slices.ContainsFunc(one.Withdrawn, func(c RedactionChoice) bool { return c.Decision == DecisionRedact && !c.Text.IsForgotten() }) {
+			return errors.New("store: a choice to redact is not taken back; only leaving the text in ends it; nothing was written")
+		}
 	}
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
-		return fmt.Errorf("store: take connection to save the redaction choices of session %s: %w; nothing was written", id, err)
+		return fmt.Errorf("store: take connection to save redaction choices: %w; nothing was written", err)
 	}
 	defer s.pool.Put(conn)
-	endFn, err := beginWrite(conn, "save the redaction choices of session "+id.String())
+	endFn, err := beginWrite(conn, "save redaction choices")
 	if err != nil {
 		return err
 	}
 	defer endFn(&txnErr)
-	write := func(query string, args ...any) error {
-		if err := sqlitex.Execute(conn, query, &sqlitex.ExecOptions{Args: append([]any{string(id)}, args...)}); err != nil {
-			return fmt.Errorf("store: write a redaction choice of session %s: %w; nothing was written; retry", id, err)
+	// What is left in ends first, so an answer to redact the same text in another
+	// session of the same request stays.
+	for _, one := range decided {
+		for _, choice := range one.Withdrawn {
+			if err := writeChoiceOnConn(conn, one.SessionID, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND kind = ?2 AND name = ?3 AND rule = ?4 AND decision = ?5`, string(choice.Kind), choice.name(), choice.Rule, string(choice.Decision)); err != nil {
+				return err
+			}
 		}
-		return nil
+		for _, choice := range one.Chosen {
+			if choice.Decision == DecisionLeaveIn {
+				if err := endRedactionOnConn(conn, one.SessionID, choice); err != nil {
+					return err
+				}
+				if err := putChoiceOnConn(conn, one.SessionID, choice, atMs); err != nil {
+					return err
+				}
+			}
+		}
 	}
-	for _, choice := range withdrawn {
-		if err := write(`DELETE FROM session_redaction_choices WHERE session_id = ?1 AND kind = ?2 AND name = ?3 AND decision = 'leave_in' AND rule = ?4`, string(choice.Kind), choice.name(), choice.Rule); err != nil {
-			return err
-		}
-	}
-	for _, choice := range chosen {
-		// The same text can be redacted by itself and as a whole message. Leaving
-		// it in ends both, and redacting it ends every leave in.
-		other := DecisionRedact
-		if choice.Decision == DecisionRedact {
-			other = DecisionLeaveIn
-		}
-		sameThing := `kind = ?2`
-		if choice.Kind == ChoiceText || choice.Kind == ChoiceMessage {
-			sameThing = `kind IN (?2, 'text', 'message')`
-		}
-		if err := write(`DELETE FROM session_redaction_choices WHERE session_id = ?1 AND `+sameThing+` AND name = ?3 AND decision = ?4`, string(choice.Kind), choice.name(), string(other)); err != nil {
-			return err
-		}
-		if err := write(`INSERT OR REPLACE INTO session_redaction_choices(session_id, kind, name, rule, decision, forms, seen, chosen_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
-			string(choice.Kind), choice.name(), choice.Rule, string(choice.Decision), encodeMarks(choice.Text.Forms), encodeAnchors(choice.Seen), atMs); err != nil {
-			return err
+	for _, one := range decided {
+		for _, choice := range one.Chosen {
+			if choice.Decision == DecisionRedact {
+				if err := putRedactionOnConn(conn, one.SessionID, choice, atMs); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil
+}
+
+func writeChoiceOnConn(conn *sqlite.Conn, id ingest.SessionID, query string, args ...any) error {
+	if err := sqlitex.Execute(conn, query, &sqlitex.ExecOptions{Args: append([]any{string(id)}, args...)}); err != nil {
+		return fmt.Errorf("store: write a redaction choice of session %s: %w; nothing was written; retry", id, err)
+	}
+	return nil
+}
+
+// sameKinds selects the rows about the same thing as a choice. The same text can
+// be redacted by itself and as a whole message.
+func (c RedactionChoice) sameKinds() string {
+	if c.Kind == ChoiceText || c.Kind == ChoiceMessage {
+		return `kind IN (?2, 'text', 'message')`
+	}
+	return `kind = ?2`
+}
+
+// endRedactionOnConn ends a redaction in every session of the transcript.
+// Leaving every image in, or a kind of file, is about this session only.
+func endRedactionOnConn(conn *sqlite.Conn, id ingest.SessionID, choice RedactionChoice) error {
+	where := `session_id = ?1`
+	if len(choice.name()) > 0 {
+		where = `(session_id = ?1 OR session_id IN (` + sqlElsewhereRedacted + `))`
+	}
+	return writeChoiceOnConn(conn, id, `DELETE FROM session_redaction_choices WHERE `+where+` AND `+choice.sameKinds()+` AND name = ?3 AND decision = 'redact'`, string(choice.Kind), choice.name())
+}
+
+// putRedactionOnConn writes a choice to redact, which ends every choice to leave
+// the same thing in.
+func putRedactionOnConn(conn *sqlite.Conn, id ingest.SessionID, choice RedactionChoice, atMs int64) error {
+	if err := writeChoiceOnConn(conn, id, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND `+choice.sameKinds()+` AND name = ?3 AND decision = 'leave_in'`, string(choice.Kind), choice.name()); err != nil {
+		return err
+	}
+	return putChoiceOnConn(conn, id, choice, atMs)
+}
+
+func putChoiceOnConn(conn *sqlite.Conn, id ingest.SessionID, choice RedactionChoice, atMs int64) error {
+	return writeChoiceOnConn(conn, id, `INSERT OR REPLACE INTO session_redaction_choices(session_id, kind, name, rule, decision, forms, seen, chosen_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+		string(choice.Kind), choice.name(), choice.Rule, string(choice.Decision), encodeMarks(choice.Text.Forms), encodeAnchors(choice.Seen), atMs)
+}
+
+// With returns what the choices come to after SaveRedactionChoices wrote what
+// was decided. id is the session the choices count in.
+func (c RedactionChoices) With(id ingest.SessionID, decided []SessionChoices) RedactionChoices {
+	without := func(list []RedactionChoice, choice RedactionChoice, decision Decision, rules bool) []RedactionChoice {
+		return slices.DeleteFunc(slices.Clone(list), func(known RedactionChoice) bool {
+			return known.Decision == decision && known.SameThing(choice) && (rules || known.Rule == choice.Rule)
+		})
+	}
+	c.files = fileChoicesWith(c.files, id, decided)
+	for _, one := range decided {
+		for _, choice := range one.Withdrawn {
+			if one.SessionID == id {
+				c.Own = without(c.Own, choice, choice.Decision, false)
+			}
+		}
+		for _, choice := range one.Chosen {
+			if choice.Decision != DecisionLeaveIn || one.SessionID != id && len(choice.name()) == 0 {
+				continue
+			}
+			c.Own, c.Elsewhere = without(c.Own, choice, DecisionRedact, true), without(c.Elsewhere, choice, DecisionRedact, true)
+			if one.SessionID == id {
+				c.Own = append(without(c.Own, choice, DecisionLeaveIn, false), choice)
+			}
+		}
+	}
+	for _, one := range decided {
+		for _, choice := range one.Chosen {
+			switch {
+			case choice.Decision != DecisionRedact:
+			case one.SessionID == id:
+				c.Own = append(without(without(c.Own, choice, DecisionLeaveIn, true), choice, DecisionRedact, true), choice)
+			case len(choice.name()) > 0:
+				c.Elsewhere = append(without(c.Elsewhere, choice, DecisionRedact, true), choice)
+			}
+		}
+	}
+	return c
 }
 
 // RedactionChoices returns the choices that count in a session. They stay when
@@ -205,7 +295,7 @@ SELECT other.session_id FROM above mine JOIN above other ON other.ancestor_id = 
 WHERE mine.session_id = ?1 AND other.session_id <> ?1`
 
 func redactionChoicesOnConn(conn *sqlite.Conn, id ingest.SessionID) (choices RedactionChoices, err error) {
-	const columns = `SELECT kind, name, rule, decision, forms, seen FROM session_redaction_choices WHERE `
+	const columns = `SELECT kind, name, rule, decision, forms, seen, chosen_at_ms FROM session_redaction_choices WHERE `
 	read := func(into *[]RedactionChoice, where string) error {
 		return sqlitex.Execute(conn, columns+where+` ORDER BY chosen_at_ms, session_id, kind, name, rule`, &sqlitex.ExecOptions{
 			Args: []any{string(id)},
@@ -223,7 +313,7 @@ func redactionChoicesOnConn(conn *sqlite.Conn, id ingest.SessionID) (choices Red
 				case ChoiceImage:
 					copy(choice.Image[:], blob(1))
 				}
-				choice.Seen = decodeAnchors(blob(5))
+				choice.Seen, choice.ChosenAtMs = decodeAnchors(blob(5)), stmt.ColumnInt64(6)
 				*into = append(*into, choice)
 				return nil
 			},
@@ -235,14 +325,8 @@ func redactionChoicesOnConn(conn *sqlite.Conn, id ingest.SessionID) (choices Red
 	if err != nil {
 		return RedactionChoices{}, fmt.Errorf("store: read the redaction choices of session %s: %w", id, err)
 	}
-	files, err := fileChoicesOnConn(conn, id)
-	if err != nil {
-		return RedactionChoices{}, err
-	}
-	for _, choice := range files {
-		choices.Files = append(choices.Files, choice.RedactionChoice)
-	}
-	return choices, nil
+	choices.files, err = fileChoicesOnConn(conn, id)
+	return choices, err
 }
 
 // markSize is the size of a stored mark: its length, its start and its digest.

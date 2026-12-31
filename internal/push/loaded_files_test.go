@@ -134,7 +134,7 @@ func publishLoadedFiles(t *testing.T, db *store.Store, session string, runCfg pu
 func forgetFileChoices(t *testing.T, db *store.Store, session string) {
 	t.Helper()
 	taken := []store.RedactionChoice{{Kind: store.ChoiceInstructions, Decision: store.DecisionLeaveIn}, {Kind: store.ChoiceMemory, Decision: store.DecisionLeaveIn}}
-	if err := db.SaveRedactionChoices(t.Context(), ingest.SessionID(session), nil, taken, 1); err != nil {
+	if err := db.SaveRedactionChoices(t.Context(), []store.SessionChoices{{SessionID: ingest.SessionID(session), Withdrawn: taken}}, 1); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -552,7 +552,7 @@ func TestARedactionDoesNotBringAFileIntoTheTitle(t *testing.T) {
 		}
 		db := harvestLoadedFiles(t, c)
 		redacted := store.RedactionChoice{Kind: store.ChoiceText, Decision: store.DecisionRedact, Text: db.RedactionKey().Text("Rosa Example", false)}
-		if err := db.SaveRedactionChoices(t.Context(), ingest.SessionID(c.Session), []store.RedactionChoice{redacted}, nil, 1); err != nil {
+		if err := db.SaveRedactionChoices(t.Context(), []store.SessionChoices{{SessionID: ingest.SessionID(c.Session), Chosen: []store.RedactionChoice{redacted}}}, 1); err != nil {
 			t.Fatal(err)
 		}
 		_, publisher := publishLoadedFiles(t, db, c.Session, push.PipelineConfig{}, push.LoadedFilePolicy{})

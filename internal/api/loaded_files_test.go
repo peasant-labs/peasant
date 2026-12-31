@@ -77,7 +77,7 @@ func TestReviewAndPublishAgreeOnLoadedFiles(t *testing.T) {
 				if c.Saved == config.LoadedFileInclude {
 					choice.Decision = store.DecisionLeaveIn
 				}
-				if err := db.SaveRedactionChoices(t.Context(), id, []store.RedactionChoice{choice}, nil, 1); err != nil {
+				if err := db.SaveRedactionChoices(t.Context(), []store.SessionChoices{{SessionID: id, Chosen: []store.RedactionChoice{choice}}}, 1); err != nil {
 					t.Fatal(err)
 				}
 			}

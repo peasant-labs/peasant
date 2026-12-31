@@ -12,6 +12,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
@@ -151,7 +152,12 @@ func redactWithFindings(r *FindingsRecorder, entries []schema.SessionEntry, stor
 		}
 		// RedactEntries is what defines the result. It clears fields of the
 		// slice it is given, so it gets a copy.
-		redacted, err := RedactEntries(r.redactor, slices.Clone(unread))
+		// A publication redacts them like this too.
+		redactor, err := redactchoice.NewRedactor(r.redactor, redactchoice.Set{})
+		if err != nil {
+			return RedactedEntries{}, err
+		}
+		redacted, err := RedactEntries(redactor, slices.Clone(unread))
 		if err != nil {
 			return RedactedEntries{}, err
 		}
@@ -186,6 +192,11 @@ func (r *FindingsRecorder) recordEntry(source, redacted schema.SessionEntry) fin
 			list, fieldErr = r.jsonFindings(value, !isPi, true)
 		} else {
 			list, fieldErr = r.textFindings(value)
+			// A word of the contract stays when only a pattern of the person matches.
+			own := !slices.ContainsFunc(list, func(f findings.Finding) bool { return !redactchoice.OwnPattern(f.Rule) })
+			if member := name[strings.LastIndexByte(name, '.')+1:]; own && !redactchoice.IsText(member, value) {
+				list = nil
+			}
 		}
 		err = errors.Join(err, fieldErr)
 		if len(list) > 0 {

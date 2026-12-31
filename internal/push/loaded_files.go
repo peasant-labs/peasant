@@ -2,8 +2,8 @@ package push
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -275,7 +275,7 @@ func (r LoadedFilesResult) onlyByDefault() bool {
 
 // FileChoiceSaver saves what a person chose about a session. *store.Store is one.
 type FileChoiceSaver interface {
-	SaveRedactionChoices(ctx context.Context, id ingest.SessionID, chosen, withdrawn []store.RedactionChoice, atMs int64) error
+	SaveRedactionChoices(ctx context.Context, decided []store.SessionChoices, atMs int64) error
 }
 
 // WithLoadedFiles gives the run its choices about loaded files, and the place
@@ -326,30 +326,41 @@ func (p *Pipeline) stillPublishedWithFiles(ctx context.Context, sess ingest.Push
 
 // saveAnswers saves what the person said when asked, for later updates of each
 // session and for a review.
-func (p *Pipeline) saveAnswers(ctx context.Context, result *PushResult) (failed error) {
+func (p *Pipeline) saveAnswers(ctx context.Context, result *PushResult) error {
+	answers := map[string]FileChoices{}
 	for _, session := range result.Sessions {
-		failed = errors.Join(failed, p.saveFileChoices(ctx, session.LoadedFiles.answered, session.SessionID))
+		answers[session.SessionID] = session.LoadedFiles.answered
 	}
-	return failed
+	return p.saveFileChoices(ctx, answers)
 }
 
-// saveFileChoices saves choices for sessions, about files they do not have yet
+// saveFileChoices saves a choice for each session, about files it does not have yet
 // too. A run that is stopped still saves them: the person has said it.
-func (p *Pipeline) saveFileChoices(ctx context.Context, choices FileChoices, sessionIDs ...string) (failed error) {
-	var chosen []store.RedactionChoice
+func (p *Pipeline) saveFileChoices(ctx context.Context, choices map[string]FileChoices) error {
+	if p.runCfg.DryRun || p.fileChoices == nil {
+		return nil
+	}
+	var decided []store.SessionChoices
+	for _, id := range slices.Sorted(maps.Keys(choices)) {
+		if chosen := choices[id].saved(); len(chosen) > 0 {
+			decided = append(decided, store.SessionChoices{SessionID: ingest.SessionID(id), Chosen: chosen})
+		}
+	}
+	if len(decided) == 0 {
+		return nil
+	}
+	return p.fileChoices.SaveRedactionChoices(context.WithoutCancel(ctx), decided, time.Now().UnixMilli())
+}
+
+// saved returns the choices as the store saves them.
+func (c FileChoices) saved() (chosen []store.RedactionChoice) {
 	for _, kind := range loadedFileKinds {
-		switch choices.of(kind) {
+		switch c.of(kind) {
 		case config.LoadedFileInclude:
 			chosen = append(chosen, store.RedactionChoice{Kind: choiceKindOf(kind), Decision: store.DecisionLeaveIn})
 		case config.LoadedFileLeaveOut:
 			chosen = append(chosen, store.RedactionChoice{Kind: choiceKindOf(kind), Decision: store.DecisionRedact})
 		}
 	}
-	if p.runCfg.DryRun || p.fileChoices == nil || len(chosen) == 0 {
-		return nil
-	}
-	for _, id := range sessionIDs {
-		failed = errors.Join(failed, p.fileChoices.SaveRedactionChoices(context.WithoutCancel(ctx), ingest.SessionID(id), chosen, nil, time.Now().UnixMilli()))
-	}
-	return failed
+	return chosen
 }

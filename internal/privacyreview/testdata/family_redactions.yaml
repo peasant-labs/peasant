@@ -64,15 +64,16 @@ cases:
       main: { sent: [help@example.org] }
       subagent: { notSent: [help@example.org] }
 
-  - name: a_text_is_not_left_in_where_another_session_redacts_it
+  - name: leaving_it_in_ends_a_redaction_in_every_session
     main: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
     subagent: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
     before:
       - decide: { item: possible_passwords, choose: redact }
-      - decide: { subagent: true, item: possible_passwords, choose: leave_in, refused: true }
       - decide: { subagent: true, item: possible_passwords, choose: take_back, refused: true }
+      - decide: { subagent: true, item: possible_passwords, choose: leave_in }
     want:
-      subagent: { notSent: [FAKEcanaryNOTaTOKEN] }
+      main: { sent: [FAKEcanaryNOTaTOKEN] }
+      subagent: { sent: [FAKEcanaryNOTaTOKEN] }
 
   - name: a_whole_message
     main: [{ role: user, text: "Rosa Example lives beside the mill" }]

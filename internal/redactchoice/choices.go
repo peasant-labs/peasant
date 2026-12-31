@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/peasant/internal/sessionreview"
@@ -221,37 +220,143 @@ func NewRedactor(base Rules, set Set) (*Redactor, error) {
 // redacted by itself; the rules read every other one in its document.
 func (r *Redactor) RedactJSON(value any) any {
 	var own []func(any) any
-	stripped := r.takeOut(value, "", nil, &own)
-	redacted := r.withoutRedactedIn("", r.Rules.RedactJSON(stripped))
+	stripped := r.takeOut(value, field{}, nil, &own)
+	redacted := r.withContract(field{}, stripped, r.Rules.RedactJSON(stripped))
+	redacted = r.withoutRedactedIn(field{}, redacted)
 	for _, put := range own {
 		redacted = put(redacted)
 	}
 	return redacted
 }
 
+// withContract puts back the words of the contract that a pattern of the person
+// matched. A pattern such as "user" is about what the session says. What a rule
+// of Peasant's own matched stays redacted.
+func (r *Redactor) withContract(at field, before, after any) any {
+	switch b := before.(type) {
+	case string:
+		a, ok := after.(string)
+		if !ok || a == b {
+			return after
+		}
+		if _, document := at.extraDocument(b); document {
+			return r.extra(b)
+		}
+		if !at.isText(b) && r.onlyOwnPatterns(b) {
+			return b
+		}
+	case []any:
+		if a, ok := after.([]any); ok && len(a) == len(b) {
+			for i := range a {
+				a[i] = r.withContract(at, b[i], a[i])
+			}
+		}
+	case map[string]any:
+		if a, ok := after.(map[string]any); ok {
+			for name := range a {
+				inner, hasText := at.member(name)
+				if !hasText {
+					inner = field{program: true}
+				}
+				if value, ok := b[name]; ok {
+					a[name] = r.withContract(inner, value, a[name])
+				}
+			}
+		}
+	}
+	return after
+}
+
+// onlyOwnPatterns reports whether no rule of Peasant's own finds anything in a
+// text.
+func (r *Redactor) onlyOwnPatterns(text string) bool {
+	return !slices.ContainsFunc(r.engine.Detect(text), func(match redact.Match) bool { return !OwnPattern(match.Rule) })
+}
+
 // withoutRedactedIn takes out what the person redacted in the strings the rules
 // have left. They saw the text as the rules leave it, so what they redacted can
 // be there only now.
-func (r *Redactor) withoutRedactedIn(key string, value any) any {
+func (r *Redactor) withoutRedactedIn(at field, value any) any {
 	if len(r.set.Redact) == 0 {
 		return value
 	}
+	return eachText(at, value, func(at field, text string) string {
+		if _, ok := at.extraDocument(text); ok {
+			return r.extra(text)
+		}
+		return r.withoutRedacted(text)
+	})
+}
+
+// eachText puts change of every text of the session in place of it.
+func eachText(at field, value any, change func(at field, text string) string) any {
 	switch v := value.(type) {
 	case string:
-		if structural(key, v) {
-			return v
+		if at.isText(v) {
+			return change(at, v)
 		}
-		return r.withoutRedacted(v)
+	case json.Number:
+		// A number of the contract, such as the position of an entry, is no text.
+		if text := change(at, v.String()); at.open && text != v.String() {
+			return text
+		}
 	case []any:
 		for i := range v {
-			v[i] = r.withoutRedactedIn("", v[i])
+			v[i] = eachText(at, v[i], change)
 		}
 	case map[string]any:
 		for name := range v {
-			v[name] = r.withoutRedactedIn(name, v[name])
+			if inner, ok := at.member(name); ok {
+				v[name] = eachText(inner, v[name], change)
+			}
 		}
 	}
 	return value
+}
+
+// HasChoices reports whether the person chose anything for the session.
+func (r *Redactor) HasChoices() bool {
+	// Loaded files are left out before a text gets here, and a choice about them
+	// must not change how the rest is written.
+	texts := r.set
+	texts.Include, texts.LeaveOut = nil, nil
+	return !texts.Empty()
+}
+
+// Extra redacts what an entry holds in its extra member.
+func (r *Redactor) Extra(text string) string { return r.extra(r.TakeImages(text)) }
+
+// extra redacts the document an entry holds as a string. What the person chose
+// and their own patterns are about its values. The names of its members stay,
+// because a reader looks for them. The rules of Peasant's own read it as a text
+// once more, because some match a name together with its value.
+func (r *Redactor) extra(text string) string {
+	document, ok := field{key: extraKey}.extraDocument(text)
+	if !ok {
+		return r.text(nil, "", text)
+	}
+	changed := false
+	document = eachText(extraField, document, func(_ field, text string) string {
+		redacted := r.withoutRedacted(r.engine.Redact(text, r.engine.Detect(text)))
+		changed = changed || redacted != text
+		return redacted
+	})
+	if changed {
+		out, err := written(document)
+		if err != nil {
+			return TextPlaceholder
+		}
+		text = out
+	}
+	if out := r.ShippedRules(text); json.Valid([]byte(out)) {
+		return out
+	}
+	return text
+}
+
+// ShippedRules redacts a text with the rules of Peasant's own alone.
+func (r *Redactor) ShippedRules(text string) string {
+	return r.engine.Redact(text, slices.DeleteFunc(r.engine.Detect(text), func(match redact.Match) bool { return OwnPattern(match.Rule) }))
 }
 
 // RedactMetadata implements ingest.TextRedactor. The paths the rules redact in
@@ -259,7 +364,13 @@ func (r *Redactor) withoutRedactedIn(key string, value any) any {
 // transcript.
 func (r *Redactor) RedactMetadata(meta *schema.UnifiedMetadata) *schema.UnifiedMetadata {
 	redacted := r.Rules.RedactMetadata(meta)
-	if redacted == nil || len(r.set.Redact) == 0 {
+	if redacted == nil {
+		return nil
+	}
+	if r.onlyOwnPatterns(string(meta.HostSlug)) {
+		redacted.HostSlug = meta.HostSlug
+	}
+	if len(r.set.Redact) == 0 {
 		return redacted
 	}
 	for _, text := range []*string{
@@ -267,7 +378,6 @@ func (r *Redactor) RedactMetadata(meta *schema.UnifiedMetadata) *schema.UnifiedM
 	} {
 		*text = r.withoutRedacted(*text)
 	}
-	redacted.HostSlug = schema.HostSlug(r.withoutRedacted(string(redacted.HostSlug)))
 	for _, text := range []**string{&redacted.Git.Remote, &redacted.Git.Branch, &redacted.Git.Worktree, &redacted.Git.Tracking} {
 		if *text != nil {
 			replaced := r.withoutRedacted(**text)
@@ -284,20 +394,25 @@ func (r *Redactor) RedactMetadata(meta *schema.UnifiedMetadata) *schema.UnifiedM
 
 // takeOut returns value with every string the choices touch left empty, and
 // adds to own what puts each one back, redacted.
-func (r *Redactor) takeOut(value any, key string, object map[string]any, own *[]func(any) any) any {
+func (r *Redactor) takeOut(value any, at field, object map[string]any, own *[]func(any) any) any {
 	switch v := value.(type) {
 	case string:
-		if !r.touches(key, v) {
+		if !r.touches(at, v) {
 			return v
 		}
-		text := r.text(object, key, v)
+		text := ""
+		if _, ok := at.extraDocument(v); ok {
+			text = r.Extra(v)
+		} else {
+			text = r.text(object, at.key, v)
+		}
 		*own = append(*own, func(any) any { return text })
 		return ""
 	case []any:
 		out := make([]any, len(v))
 		for i, element := range v {
 			from := len(*own)
-			out[i] = r.takeOut(element, "", nil, own)
+			out[i] = r.takeOut(element, at, nil, own)
 			for n := from; n < len(*own); n++ {
 				put := (*own)[n]
 				(*own)[n] = func(parent any) any {
@@ -311,8 +426,13 @@ func (r *Redactor) takeOut(value any, key string, object map[string]any, own *[]
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for name, element := range v {
+			inner, ok := at.member(name)
+			if !ok {
+				out[name] = element
+				continue
+			}
 			from := len(*own)
-			out[name] = r.takeOut(element, name, v, own)
+			out[name] = r.takeOut(element, inner, v, own)
 			for n := from; n < len(*own); n++ {
 				put := (*own)[n]
 				(*own)[n] = func(parent any) any {
@@ -329,8 +449,8 @@ func (r *Redactor) takeOut(value any, key string, object map[string]any, own *[]
 }
 
 // touches reports whether the choices can change a string.
-func (r *Redactor) touches(key, text string) bool {
-	if structural(key, text) {
+func (r *Redactor) touches(at field, text string) bool {
+	if !at.isText(text) {
 		return false
 	}
 	if len(r.redacted.find(text)) > 0 {
@@ -426,25 +546,17 @@ const (
 // Of returns what readers see of a value at the place where they see most of
 // it.
 func (r Reading) Of(value string) (sight Sight) {
-	for _, form := range WrittenForms(value) {
-		for from := 0; form != ""; {
-			at := strings.Index(r.text[from:], form)
-			if at < 0 {
+	for _, place := range where(r.text, value) {
+		here := Seen
+		for _, hidden := range r.hidden {
+			if hidden.holds(place) {
+				here = Hidden
 				break
+			} else if hidden.touches(place) {
+				here = InPart
 			}
-			place := span{from + at, from + at + len(form)}
-			here := Seen
-			for _, hidden := range r.hidden {
-				if hidden.holds(place) {
-					here = Hidden
-					break
-				} else if hidden.touches(place) {
-					here = InPart
-				}
-			}
-			sight = max(sight, here)
-			from = place.start + 1
 		}
+		sight = max(sight, here)
 	}
 	if Holds(r.result, value) {
 		return Seen
@@ -481,12 +593,22 @@ func (r *Redactor) leavesText(text string) bool {
 	return len(r.leaves) > 0 && len(r.leaves[r.set.Key.Name(text)]) > 0
 }
 
+// Matched returns the value in what a rule matched. The rules read a text as it
+// is recorded, so in a JSON document a match can end with the backslashes of the
+// quote after the value.
+func Matched(match string) string {
+	if value := strings.TrimRight(match, `\`); value != "" {
+		return value
+	}
+	return match
+}
+
 // leavesMatch reports whether the person left in what a rule matches.
 func (r *Redactor) leavesMatch(text string, match redact.Match) bool {
 	if len(r.leaves) == 0 {
 		return false
 	}
-	return slices.ContainsFunc(r.leaves[r.set.Key.Name(text[match.Offset:match.Offset+match.Length])], func(rule string) bool {
+	return slices.ContainsFunc(r.leaves[r.set.Key.Name(Matched(text[match.Offset:match.Offset+match.Length]))], func(rule string) bool {
 		return rule == match.Rule || rule == "" && !OwnPattern(match.Rule)
 	})
 }
@@ -527,9 +649,7 @@ func (r *Redactor) hidden(text string, matches []redact.Match) (places []span, a
 		end = at.end
 		applied = append(applied, match)
 	}
-	for _, place := range r.redacted.find(text) {
-		places = append(places, place.at)
-	}
+	places = r.redactedIn(text)
 	for _, match := range applied {
 		places = append(places, spanOf(match))
 	}
@@ -555,6 +675,7 @@ func (r *Redactor) hidden(text string, matches []redact.Match) (places []span, a
 // apply redacts text with the matches of the rules and the choices.
 func (r *Redactor) apply(text string, matches []redact.Match) string {
 	places, applied := r.hidden(text, matches)
+	mark := marker(text, TextPlaceholder)
 	var out strings.Builder
 	cursor := 0
 	for _, at := range places {
@@ -564,7 +685,7 @@ func (r *Redactor) apply(text string, matches []redact.Match) string {
 			match.Offset = 0
 			out.WriteString(r.engine.Redact(text[at.start:at.end], []redact.Match{match}))
 		} else {
-			out.WriteString(TextPlaceholder)
+			out.WriteString(mark(at))
 		}
 		cursor = at.end
 	}
@@ -575,10 +696,15 @@ func (r *Redactor) apply(text string, matches []redact.Match) string {
 
 // replace puts mark in place of the texts the person redacted. It runs no rule.
 func (r *Redactor) replace(text, mark string) string {
+	places := r.redactedIn(text)
+	if len(places) == 0 {
+		return text
+	}
+	put := marker(text, mark)
 	var out strings.Builder
 	cursor := 0
-	for _, at := range r.redactedIn(text) {
-		out.WriteString(text[cursor:at.start] + mark)
+	for _, at := range places {
+		out.WriteString(text[cursor:at.start] + put(at))
 		cursor = at.end
 	}
 	out.WriteString(text[cursor:])
@@ -593,7 +719,28 @@ func (r *Redactor) redactedIn(text string) []span {
 	for _, place := range r.redacted.find(text) {
 		places = append(places, place.at)
 	}
+	if len(places) == 0 {
+		return nil
+	}
+	// A part of a number in a JSON document cannot be replaced by a mark.
+	for _, value := range bareValues(text) {
+		if slices.ContainsFunc(places, value.touches) {
+			places = append(places, value)
+		}
+	}
 	return joined(places)
+}
+
+// marker returns what to write in a place of a text. A number in a JSON document
+// becomes a string.
+func marker(text, mark string) func(at span) string {
+	bare := bareValues(text)
+	return func(at span) string {
+		if slices.Contains(bare, at) {
+			return `"` + mark + `"`
+		}
+		return mark
+	}
 }
 
 // joined sorts spans and makes one of each group that overlaps.
@@ -627,57 +774,29 @@ func (r *Redactor) Verify(document []byte) error {
 	if err := json.Unmarshal(document, &value); err != nil {
 		return fmt.Errorf("check the redaction choices of a session: %w", err)
 	}
-	return r.verify("", value)
+	return r.verify(field{}, value)
 }
 
-func (r *Redactor) verify(key string, value any) error {
-	switch v := value.(type) {
-	case string:
-		if structural(key, v) {
-			return nil
+func (r *Redactor) verify(at field, value any) (err error) {
+	eachText(at, value, func(at field, text string) string {
+		if err != nil {
+			return text
 		}
-		if len(r.redactedIn(v)) > 0 {
-			return ErrNotApplied
+		if document, ok := at.extraDocument(text); ok {
+			err = r.verify(extraField, document)
+			return text
+		}
+		if len(r.redactedIn(text)) > 0 {
+			err = ErrNotApplied
+			return text
 		}
 		if r.set.AllImages || len(r.images) > 0 {
-			_, images := sessionreview.TakeImages(v)
+			_, images := sessionreview.TakeImages(text)
 			if slices.ContainsFunc(images, r.redactsImage) {
-				return ErrNotApplied
+				err = ErrNotApplied
 			}
 		}
-	case []any:
-		for _, element := range v {
-			if err := r.verify("", element); err != nil {
-				return err
-			}
-		}
-	case map[string]any:
-		for name, element := range v {
-			if err := r.verify(name, element); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// structuralKeys is the closed list of members whose value is a word of the
-// contract and not something a person or a tool wrote. A text such as "user"
-// may be redacted in the transcript and must not break the document.
-var structuralKeys = map[string]bool{
-	"actor": true, "category": true, "completeness": true, "delivery": true, "entryType": true, "errorType": true,
-	"evidence": true, "format": true, "group": true, "harness": true, "inputModality": true, "kind": true,
-	"license": true, "modelHarness": true, "origin": true, "ownership": true, "partType": true, "provider": true,
-	"purpose": true, "reason": true, "role": true, "schemaVersion": true, "sessionOrigin": true, "status": true,
-	"stopReason": true, "toolKind": true, "type": true, "version": true, "visibility": true,
-}
-
-// structural reports whether a string belongs to the document and not to the
-// session: a word of the contract, an identifier or a time.
-func structural(key, text string) bool {
-	if structuralKeys[key] || sessionreview.IsIdentifier(key, text) {
-		return true
-	}
-	_, err := time.Parse(time.RFC3339Nano, text)
-	return err == nil
+		return text
+	})
+	return err
 }

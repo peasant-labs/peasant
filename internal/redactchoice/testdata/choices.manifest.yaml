@@ -25,3 +25,15 @@ requiredNames:
   - a_very_short_message_is_not_looked_for_in_others
   - the_mark_of_a_redaction_is_not_a_text
   - a_text_as_the_rules_leave_it
+  - a_letter_written_as_an_escape
+  - a_text_written_as_escapes_only
+  - escaped_slashes
+  - a_document_in_a_document
+  - an_escape_in_a_text_that_is_no_document
+  - a_path_that_looks_like_an_escape
+  - one_letter_leaves_the_document_whole
+  - words_of_the_contract_stay
+  - a_sentence_under_a_word_of_the_contract
+  - what_an_agent_program_recorded
+  - the_mark_of_an_image_is_not_a_text
+  - an_escape_in_a_document_in_a_document

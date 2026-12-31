@@ -142,3 +142,80 @@ cases:
     document: '{"a":"data:image/png;base64,{{png 600}}","b":"data:image/png;base64,{{png 900}}"}'
     want: '{"a":"data:image/png;base64,[image redacted]","b":"data:image/png;base64,{{png 900}}"}'
     broken: '{"a":"data:image/png;base64,{{png 1200}}"}'
+
+  - name: a_letter_written_as_an_escape
+    redact: ["Dr. Müller"]
+    document: '{"toolInput": "{\"to\":\"Dr. M\\u00fcller\"}", "content": "see Dr. Müller"}'
+    want: '{"toolInput": "{\"to\":\"[redacted]\"}", "content": "see [redacted]"}'
+    broken: '{"toolInput": "{\"to\":\"Dr. M\\u00fcller\"}"}'
+
+
+  - name: a_text_written_as_escapes_only
+    redact: ["Rosa Example"]
+    document: '{"toolInput": "{\"to\":\"\\u0052osa \\u0045xample\"}"}'
+    want: '{"toolInput": "{\"to\":\"[redacted]\"}"}'
+    broken: '{"toolInput": "{\"to\":\"\\u0052osa \\u0045xample\"}"}'
+
+
+  - name: escaped_slashes
+    redact: ["/srv/rosa"]
+    document: '{"toolInput": "{\"path\":\"\\/srv\\/rosa\\/x\"}", "content": "/srv/rosa"}'
+    want: '{"toolInput": "{\"path\":\"[redacted]\\/x\"}", "content": "[redacted]"}'
+    broken: '{"toolInput": "{\"path\":\"\\/srv\\/rosa\"}"}'
+
+
+  - name: a_document_in_a_document
+    redact: ["C:\\rosa \"x\"\nDr. Müller"]
+    document: '{"toolInput": "{\"body\": \"{\\\"to\\\": \\\"C:\\\\\\\\rosa \\\\\\\"x\\\\\\\"\\\\nDr. M\\\\u00fcller\\\"}\"}"}'
+    want: '{"toolInput": "{\"body\": \"{\\\"to\\\": \\\"[redacted]\\\"}\"}"}'
+    broken: '{"toolInput": "{\"body\": \"{\\\"to\\\": \\\"C:\\\\\\\\rosa \\\\\\\"x\\\\\\\"\\\\nDr. M\\\\u00fcller\\\"}\"}"}'
+
+
+  - name: an_escape_in_a_text_that_is_no_document
+    redact: ["Müller"]
+    document: '{"toolOutput": "curl -d \"{\\\"to\\\":\\\"M\\u00fcller\\\"}\" x"}'
+    want: '{"toolOutput": "curl -d \"{\\\"to\\\":\\\"[redacted]\\\"}\" x"}'
+
+
+  - name: a_path_that_looks_like_an_escape
+    redact: ["C:\\new\\rosa"]
+    document: '{"content": "open C:\\new\\rosa", "toolInput": "{\"p\":\"C:\\\\new\\\\rosa\"}"}'
+    want: '{"content": "open [redacted]", "toolInput": "{\"p\":\"[redacted]\"}"}'
+
+
+  - name: one_letter_leaves_the_document_whole
+    redact: ["n", "4"]
+    document: '{"role": "user", "hash": "nnn1", "toolInput": "{\"a\":\"one\\ntwo\",\"b\":[true,41,4]}"}'
+    want: '{"role": "user", "hash": "nnn1", "toolInput": "{\"a\":\"o[redacted]e\\ntwo\",\"b\":[true,\"[redacted]\",\"[redacted]\"]}"}'
+
+
+  - name: an_escape_in_a_document_in_a_document
+    redact: ["7", "\\"]
+    document: '{"role": "user", "toolInput": "{\"body\":\"{\\\"to\\\":\\\"\\\\u0070at 7\\\",\\\"dir\\\":\\\"C:\\\\\\\\new\\\"}\"}"}'
+    want: '{"role": "user", "toolInput": "{\"body\":\"{\\\"to\\\":\\\"\\\\u0070at [redacted]\\\",\\\"dir\\\":\\\"C:[redacted]new\\\"}\"}"}'
+
+  - name: words_of_the_contract_stay
+    redact: ["private", "peasant"]
+    document: '{"visibilityIntent": "private", "client": {"name": "peasant", "version": "1.0.0"}, "project": {"hash": "abc123", "name": "peasant"}, "kind": "private", "content": "private to peasant"}'
+    want: '{"visibilityIntent": "private", "client": {"name": "peasant", "version": "1.0.0"}, "project": {"hash": "abc123", "name": "[redacted]"}, "kind": "private", "content": "[redacted] to [redacted]"}'
+
+
+  - name: a_sentence_under_a_word_of_the_contract
+    redact: ["Rosa Example"]
+    document: '{"status": "waiting for Rosa Example"}'
+    want: '{"status": "waiting for [redacted]"}'
+    broken: '{"status": "waiting for Rosa Example"}'
+
+
+  - name: what_an_agent_program_recorded
+    redact: ["rosa", "4711", "Müller"]
+    document: '{"extra": "{\"model_id\":\"rosa-1\",\"from\":\"rosa\",\"n\":4711,\"rosa\":\"M\\u00fcller\"}", "nativeMetadata": [{"kind": "rosa", "data": {"kind": "rosa", "id": "rosa"}}]}'
+    want: '{"extra": "{\"from\":\"[redacted]\",\"model_id\":\"rosa-1\",\"n\":\"[redacted]\",\"rosa\":\"[redacted]\"}", "nativeMetadata": [{"kind": "rosa", "data": {"kind": "[redacted]", "id": "[redacted]"}}]}'
+    broken: '{"extra": "{\"from\":\"rosa\"}"}'
+
+
+  - name: the_mark_of_an_image_is_not_a_text
+    redact: ["e"]
+    document: '{"text": "an [image redacted] here"}'
+    want: '{"text": "an [image redacted] h[redacted]r[redacted]"}'
+

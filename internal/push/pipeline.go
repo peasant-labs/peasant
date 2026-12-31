@@ -293,9 +293,11 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 	result = &PushResult{BaseCandidateCount: baseCount}
 	// What the person says with a flag is saved before anything is sent, so a
 	// later run knows it also when this one fails.
+	named := map[string]FileChoices{}
 	for _, sess := range sessions {
-		result.LoadedFileChoicesError = errors.Join(result.LoadedFileChoicesError, p.saveFileChoices(ctx, p.files.Now, sess.SessionID))
+		named[sess.SessionID] = p.files.Now
 	}
+	result.LoadedFileChoicesError = p.saveFileChoices(ctx, named)
 
 	concurrency := p.runCfg.Concurrency
 	if concurrency <= 0 {

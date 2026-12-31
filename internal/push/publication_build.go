@@ -226,12 +226,13 @@ func buildPublication(ctx context.Context, source PublicationSource, observer pu
 }
 
 // publicationRedactor is the redactor of the source, with what the person chose
-// for the session applied. Without a choice it is the redactor itself.
+// for the session applied.
 func publicationRedactor(source PublicationSource) (ingest.TextRedactor, error) {
-	if source.Input.Choices.Empty() {
-		return source.Redactor, nil
+	redactor, err := redactchoice.NewRedactor(source.Redactor, source.Input.Choices)
+	if err != nil && source.Input.Choices.Empty() {
+		return source.Redactor, nil // it has no rules that could be looked into
 	}
-	return redactchoice.NewRedactor(source.Redactor, source.Input.Choices)
+	return redactor, err
 }
 
 // verifyChoices reads the finished parts and refuses them when one still holds

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -31,14 +32,39 @@ var randomPieces = []string{
 	"Rosa Example", "Project Heron", "ask Rosa Example about Project Heron", "I see", "fix the parser",
 	"help@example.org", "write to help@example.org", "Bearer FAKEcanaryNOTaTOKEN", "Bearer help@example.orgXYZ123abcDEF",
 	"password: hunter2FAKEcanary99", "AWS_SECRET_ACCESS_KEY=/home/rosa/abcDEF1234567890", "https://rosa:hunter2pw@example.org/x",
-	"she said \"Rosa Example\" & <left>", "C:\\new\\Rosa Example",
+	"she said \"Rosa Example\" & <left>", "C:\\new\\Rosa Example", "C:\\rosa", "/srv/rosa", "Dr. Müller 🌻", "say \"hi\"\nRosa",
+	"a private user", "7", "a", "null",
 }
 
+// randomWords are more texts a person redacts: very short ones, and words of the
+// published contract.
+var randomWords = []string{"a", "e", "7", "47", "private", "user", "text", "visibilityIntent", "entryType", "command", "true", "Müller", "\\"}
+
 // redaction is something a person redacted: a text wherever it is, or the whole
-// text of a message.
+// text of a message. The text is kept with its escapes undone.
 type redaction struct {
 	text  string
 	whole bool
+}
+
+// in reports whether the redacted text is in one that is sent.
+func (r redaction) in(text string) bool {
+	if r.whole && len(r.text) <= 3 {
+		return plain(text) == r.text // it counts only where it is all there is
+	}
+	return says(text, r.text)
+}
+
+// forgettable is the length below which a redacted text is not known any more
+// after a prune, as nobody must find it by trying.
+const forgettable = 20
+
+// remembered is what the test knows about a redaction.
+type remembered struct {
+	// faded is set by a prune: the text may be forgotten, and then the sessions
+	// wait until the person looked. looked names the sessions where they did.
+	faded  bool
+	looked map[schema.SessionID]bool
 }
 
 type randomWorld struct {
@@ -48,9 +74,16 @@ type randomWorld struct {
 	// removed those that were taken out and can return.
 	sessions map[schema.SessionID][]message
 	removed  map[schema.SessionID][]message
-	// redacted is what the person redacted in each session and did not leave in
+	// redacted is what the person redacted in the transcript and did not leave in
 	// since. It is what the test knows, apart from the store.
-	redacted map[schema.SessionID]map[redaction]bool
+	redacted map[redaction]*remembered
+	members  map[string]bool
+	// chose is set by any redaction since everything was left in. An answer about a
+	// message can also be about how the rules left its text.
+	chose bool
+	// forgotten is set when a prune can have left a redaction of which the store
+	// does not know the text, so a session may wait without one that is known.
+	forgotten bool
 	// noted counts the messages with a file the agent loaded. Each has a word of
 	// its own for the file and for what the person wrote below it.
 	noted int
@@ -59,8 +92,10 @@ type randomWorld struct {
 
 // TestRandomReviews lets a person answer at random while the sessions change at
 // random. After every step, no text they ever redacted and did not leave in
-// since is in what would be sent, and what the review shows is what a publish
-// does. PEASANT_RANDOM_REVIEWS sets how many histories are tried, and
+// since is in what would be sent, what the review shows is what a publish does,
+// and every session can be reviewed and published. At some steps, and at the end,
+// the person ends every redaction, and then nothing is left of any of them.
+// PEASANT_RANDOM_REVIEWS sets how many histories are tried, and
 // PEASANT_RANDOM_SEED the first one.
 func TestRandomReviews(t *testing.T) {
 	t.Parallel()
@@ -77,7 +112,7 @@ func TestRandomReviews(t *testing.T) {
 			w := &randomWorld{
 				rng:      rand.New(rand.NewPCG(uint64(seed), 0)),
 				sessions: map[schema.SessionID][]message{}, removed: map[schema.SessionID][]message{},
-				redacted: map[schema.SessionID]map[redaction]bool{reviewedSession: {}, subagentSession: {}},
+				redacted: map[redaction]*remembered{}, members: textMembers(t),
 			}
 			defer func() {
 				if t.Failed() {
@@ -92,13 +127,15 @@ func TestRandomReviews(t *testing.T) {
 			w.world = newWorld(t, w.sessions[reviewedSession])
 			w.addSubagent(t, w.sessions[subagentSession])
 			w.look(t)
-			for range 16 {
+			for range 1 + w.rng.IntN(24) {
 				w.step(t)
 				w.check(t)
 				if t.Failed() {
 					return
 				}
 			}
+			w.undoAll(t)
+			w.check(t)
 		})
 	}
 }
@@ -113,19 +150,34 @@ func (w *randomWorld) note(format string, args ...any) {
 
 func (w *randomWorld) piece() string { return randomPieces[w.rng.IntN(len(randomPieces))] }
 
+// word is a text that the person names.
+func (w *randomWorld) word() string {
+	if w.rng.IntN(3) == 0 {
+		return randomWords[w.rng.IntN(len(randomWords))]
+	}
+	return w.piece()
+}
+
 func (w *randomWorld) message() message {
 	var parts []string
 	for range 1 + w.rng.IntN(3) {
 		parts = append(parts, w.piece())
 	}
 	m := message{Role: []schema.Role{schema.RoleUser, schema.RoleAssistant}[w.rng.IntN(2)], Text: strings.Join(parts, []string{" ", ", ", "\n", ""}[w.rng.IntN(4)])}
+	// The rules refuse a login in a URL there: their match reaches past the quote.
+	if note := w.piece(); m.Role == schema.RoleAssistant && w.rng.IntN(3) == 0 && !strings.HasPrefix(note, "https:") {
+		m.Extra = `{"model_id":"claude-fake-1","cost":0.47,"note":` + w.quoted(note) + `}`
+	}
 	if w.rng.IntN(3) == 0 {
 		m.Role, m.Tool, m.Call = schema.RoleAssistant, "Bash", fmt.Sprintf("call-%d", w.rng.IntN(1<<30))
-		input, _ := json.Marshal(map[string]string{"command": w.piece(), "note": w.piece()})
-		m.Input, m.Output = string(input), w.piece()
+		m.Input, m.Output = w.document(), w.piece()
+		if w.rng.IntN(2) == 0 {
+			m.Output = w.document()
+		}
 	} else if w.rng.IntN(4) == 0 {
 		w.noted++
-		m.Role, m.Text = schema.RoleUser, fmt.Sprintf("<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\n%s, file-%d-\n%s\n</system-reminder>\n%s, below-%d-", w.piece(), w.noted, w.piece(), m.Text, w.noted)
+		m.Role, m.Extra = schema.RoleUser, ""
+		m.Text = fmt.Sprintf("<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\n%s, file-%d-\n%s\n</system-reminder>\n%s, below-%d-", w.piece(), w.noted, w.piece(), m.Text, w.noted)
 	}
 	return m
 }
@@ -144,11 +196,50 @@ func (w *randomWorld) files(t *testing.T, id schema.SessionID) push.LoadedFilePo
 
 // below returns the word that only the message of a text has, or "".
 func below(text string) string {
-	at := strings.Index(text, "below-")
-	if at < 0 {
+	_, after, found := strings.Cut(text, "below-")
+	number, _, ends := strings.Cut(after, "-")
+	if !found || !ends {
 		return ""
 	}
-	return text[at : at+strings.Index(text[at+len("below-"):], "-")+len("below-")+1]
+	return "below-" + number + "-"
+}
+
+// document is a JSON document with two pieces, and sometimes one in a string of
+// another.
+func (w *randomWorld) document() string {
+	document := `{"command":` + w.quoted(w.piece()) + `,"n":47,"ok":true,"note":` + w.quoted(w.piece()) + `}`
+	for range w.rng.IntN(3) {
+		document = `{"body":` + w.quoted(document) + `}`
+	}
+	return document
+}
+
+// quoted writes a text as a JSON string in one of the ways programs do.
+func (w *randomWorld) quoted(text string) string {
+	raw, _ := json.Marshal(text)
+	switch w.rng.IntN(4) {
+	case 0:
+		return strings.ReplaceAll(string(raw), "/", `\/`)
+	case 1:
+		var out strings.Builder
+		for _, unit := range utf16.Encode([]rune(text)) {
+			fmt.Fprintf(&out, `\u%04x`, unit)
+		}
+		return `"` + out.String() + `"`
+	case 2:
+		var out strings.Builder
+		for _, char := range string(raw) {
+			if char < 0x80 {
+				out.WriteRune(char)
+				continue
+			}
+			for _, unit := range utf16.Encode([]rune{char}) {
+				fmt.Fprintf(&out, `\u%04X`, unit)
+			}
+		}
+		return out.String()
+	}
+	return string(raw)
 }
 
 func (w *randomWorld) look(t *testing.T) {
@@ -172,7 +263,7 @@ func (w *randomWorld) step(t *testing.T) {
 	if len(messages) > 0 {
 		at = w.rng.IntN(len(messages))
 	}
-	switch kind := w.rng.IntN(25); {
+	switch kind := w.rng.IntN(26); {
 	case kind < 2:
 		w.note("%s: a message comes", id)
 		w.sessions[id] = append(messages, w.message())
@@ -212,6 +303,7 @@ func (w *randomWorld) step(t *testing.T) {
 		if _, err := w.db.PruneSessions(t.Context(), []ingest.SessionID{subagentSession}); err != nil {
 			t.Fatal(err)
 		}
+		w.fade()
 		w.harvest(t, subagentSession)
 		w.look(t)
 	case kind == 8:
@@ -219,11 +311,12 @@ func (w *randomWorld) step(t *testing.T) {
 		if _, err := w.db.PruneSessions(t.Context(), w.ids()); err != nil {
 			t.Fatal(err)
 		}
+		w.fade()
 		w.harvest(t, reviewedSession)
 		w.harvest(t, subagentSession)
 		w.look(t)
 	case kind == 9:
-		pattern := w.piece()
+		pattern := w.word()
 		w.note("the settings redact %q", pattern)
 		if _, err := config.AddExactText(t.Context(), w.settings, pattern, time.Now().Add(time.Second)); err != nil {
 			t.Fatal(err)
@@ -239,22 +332,47 @@ func (w *randomWorld) step(t *testing.T) {
 		if session.Status == push.PushStatusError {
 			t.Errorf("an automatic publish fails: %v", session.Error)
 		}
-	case kind == 22:
+	case kind == 12:
+		w.undoAll(t)
+	case kind == 23:
 		files := []string{"include", "leave-out"}[w.rng.IntN(2)]
 		w.note("the settings say %s about the files", files)
 		if err := os.WriteFile(w.settings, []byte("push:\n  instructionFiles: "+files+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-	case kind > 22:
-		decision := []store.Decision{store.DecisionRedact, store.DecisionLeaveIn}[w.rng.IntN(2)]
-		_, err := w.service.Decide(t.Context(), reviewedSession, []privacyreview.Answer{{SessionID: string(id), All: store.ChoiceInstructions, Decision: &decision}})
-		w.note("%s: the files: %s, %v", id, decision, err)
-	case kind < 15:
+	case kind > 23:
+		w.chooseFiles(t, id)
+	case kind < 16:
 		w.note("the person looks again")
 		w.look(t)
 	default:
 		w.answer(t)
 	}
+}
+
+// chooseFiles gives an answer about the files, and checks that leaving them out
+// counts in every session.
+func (w *randomWorld) chooseFiles(t *testing.T, id schema.SessionID) {
+	t.Helper()
+	decision := []store.Decision{store.DecisionRedact, store.DecisionLeaveIn}[w.rng.IntN(2)]
+	if _, err := w.service.Decide(t.Context(), reviewedSession, []privacyreview.Answer{{SessionID: string(id), All: store.ChoiceInstructions, Decision: &decision}}); err != nil {
+		t.Fatalf("a choice about files is refused: %v", err)
+	}
+	w.note("%s: the files: %s", id, decision)
+	for _, other := range w.ids() {
+		kept := w.files(t, other).Now.Instructions == config.LoadedFileInclude
+		if kept && decision == store.DecisionRedact || !kept && decision == store.DecisionLeaveIn && other == id {
+			t.Errorf("%s keeps the files: %t, after %s for %s", other, kept, decision, id)
+		}
+	}
+}
+
+// fade notes that both sessions may have forgotten the short texts.
+func (w *randomWorld) fade() {
+	for one, known := range w.redacted {
+		known.faded = known.faded || len(one.text) < forgettable
+	}
+	w.forgotten = w.forgotten || w.chose
 }
 
 // answer gives a random answer about a random item, a text or a message.
@@ -265,49 +383,213 @@ func (w *randomWorld) answer(t *testing.T) {
 	id := schema.SessionID(state.ID)
 	leave, redacts := store.DecisionLeaveIn, store.DecisionRedact
 	answer := privacyreview.Answer{SessionID: state.ID, Decision: []*store.Decision{&redacts, &redacts, &leave, &leave, nil}[w.rng.IntN(5)]}
-	var about []redaction
 	switch kind := w.rng.IntN(10); {
 	case kind < 6 && len(state.Items) > 0:
-		item := state.Items[w.rng.IntN(len(state.Items))]
-		answer.ItemID = item.ID
-		if item.Kind != privacyreview.KindMissing && item.Group != privacyreview.GroupInstructions {
-			about = w.redactions(t, id, item)
-		}
+		w.decide(t, answer, id, &state.Items[w.rng.IntN(len(state.Items))])
 	case kind < 8:
-		answer.Text = w.piece()
-		about = []redaction{{text: answer.Text}}
+		answer.Text = w.word()
+		w.decide(t, answer, id, nil)
 	default:
-		// The review can be of an earlier copy, so its text is taken from there.
-		texts := w.reviewedTexts(t, id)
-		turn := w.rng.IntN(len(texts))
+		turn := w.rng.IntN(len(w.reviewedTexts(t, id)))
 		answer.Turn = &turn
-		about = texts[turn]
+		w.decide(t, answer, id, nil)
+	}
+}
+
+// decide gives an answer and notes what it means. It reports whether the text it
+// names was found.
+func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schema.SessionID, item *privacyreview.Item) bool {
+	t.Helper()
+	var about []redaction
+	if item != nil && item.Group == privacyreview.GroupInstructions {
+		w.chooseFiles(t, id)
+		return true
+	}
+	missing := item != nil && item.Kind == privacyreview.KindMissing
+	turn := -1
+	switch {
+	case missing:
+		answer.ItemID = item.ID
+	case item != nil:
+		answer.ItemID, about = item.ID, w.redactions(t, id, *item)
+	case answer.Turn != nil:
+		// The review can be of an earlier copy, so its text is taken from there.
+		turn = *answer.Turn
+		about = w.reviewedTexts(t, id)[turn]
+	default:
+		about = []redaction{{text: plain(answer.Text)}}
 	}
 	_, err := w.service.Decide(t.Context(), reviewedSession, []privacyreview.Answer{answer})
 	decided := "taken back"
 	if answer.Decision != nil {
 		decided = string(*answer.Decision)
 	}
-	turn := -1
-	if answer.Turn != nil {
-		turn = *answer.Turn
-	}
 	w.note("%s: item %.6s, text %q, turn %d, about %+v: %s, %v", id, answer.ItemID, answer.Text, turn, about, decided, err)
-	if err != nil || answer.Decision == nil {
-		return
+	switch {
+	case errors.Is(err, privacyreview.ErrTextNotFound) && answer.Text != "":
+		return false
+	case errors.Is(err, privacyreview.ErrRedactionStays) && answer.Decision == nil:
+		return true
+	case err != nil:
+		t.Fatalf("an answer is refused: %v", err)
+	}
+	if answer.Decision == nil {
+		return true
+	}
+	w.chose = w.chose || *answer.Decision == store.DecisionRedact
+	if missing {
+		for one, known := range w.redacted {
+			if known.faded {
+				known.looked[id] = true
+			}
+			if *answer.Decision == store.DecisionLeaveIn && !w.stands(t, one) && !w.known(t, one) {
+				delete(w.redacted, one) // it was the one that is missing
+			}
+		}
+		return true
 	}
 	for _, one := range about {
 		if *answer.Decision == store.DecisionRedact {
-			w.redacted[id][one] = true
+			w.redacted[one] = &remembered{looked: map[schema.SessionID]bool{}}
 			continue
 		}
-		delete(w.redacted[id], redaction{text: one.text})
-		delete(w.redacted[id], redaction{text: one.text, whole: true})
+		delete(w.redacted, redaction{text: one.text})
+		delete(w.redacted, redaction{text: one.text, whole: true})
 		if word := below(one.text); one.whole && word != "" {
 			// The same message, with the files or without them.
-			maps.DeleteFunc(w.redacted[id], func(r redaction, _ bool) bool { return r.whole && below(r.text) == word })
+			maps.DeleteFunc(w.redacted, func(r redaction, _ *remembered) bool { return r.whole && below(r.text) == word })
 		}
 	}
+	return true
+}
+
+// stands reports whether a text is in one of the sessions, in the copy that is
+// reviewed or in the last one.
+func (w *randomWorld) stands(t *testing.T, one redaction) bool {
+	t.Helper()
+	for _, id := range w.ids() {
+		for _, turn := range w.reviewedTexts(t, id) {
+			if slices.ContainsFunc(turn, func(text redaction) bool { return one.in(text.text) }) {
+				return true
+			}
+		}
+		for _, m := range w.sessions[id] {
+			if slices.ContainsFunc([]string{m.Text, m.Input, m.Output}, one.in) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// known reports whether the store still has a redaction of a text.
+func (w *randomWorld) known(t *testing.T, one redaction) bool {
+	t.Helper()
+	name := w.db.RedactionKey().Name(one.text)
+	for _, id := range w.ids() {
+		choices, err := w.db.RedactionChoices(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(choices.Own, func(c store.RedactionChoice) bool {
+			return c.Decision == store.DecisionRedact && c.Text.Name == name && c.Text.Whole == one.whole
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+// undoAll lets the person leave in everything they redacted, as the review shows
+// it now. Nothing of any redaction may be left after that.
+func (w *randomWorld) undoAll(t *testing.T) {
+	t.Helper()
+	w.note("everything is left in")
+	leave := store.DecisionLeaveIn
+	for one := range maps.Clone(w.redacted) {
+		if one.whole && w.leaveMessageIn(t, below(one.text)) {
+			continue // with the files or without them, its text can be another now
+		}
+		if !w.decide(t, privacyreview.Answer{Text: one.text, Decision: &leave}, reviewedSession, nil) &&
+			!w.decide(t, privacyreview.Answer{Text: one.text, Decision: &leave, SessionID: subagentSession}, subagentSession, nil) &&
+			!w.redacted[one].faded {
+			t.Errorf("the redaction of %q cannot be ended", one.text)
+		}
+	}
+	// An answer about an item can also be about how the rules left its text, and
+	// leaving one thing in can show another one that is redacted.
+	tried := map[string]bool{}
+	for again := true; again; {
+		again = false
+		for i, id := range w.ids() {
+			for _, item := range w.open(t).Sessions[i].Items {
+				if item.Group == privacyreview.GroupInstructions {
+					continue
+				}
+				if item.Kind == privacyreview.KindMissing || item.Decision != nil && *item.Decision == store.DecisionRedact && !w.byPattern(t, item.Text) {
+					if tried[item.ID] && len(w.config(t).Redaction.CustomPatterns) > 0 {
+						continue // a pattern in the settings hides a passage it is in
+					}
+					if tried[item.ID] {
+						t.Fatalf("%s: %s %q (%s) stays redacted after it was left in, places %+v", id, item.Group, item.Text, item.Rule, item.Places)
+					}
+					w.decide(t, privacyreview.Answer{SessionID: string(id), Decision: &leave}, id, &item)
+					again, tried[item.ID] = true, true
+					break // the items can be others now
+				}
+			}
+		}
+	}
+	clear(w.redacted)
+	w.chose, w.forgotten = false, false
+	key, review := w.db.RedactionKey(), w.open(t)
+	for i, id := range w.ids() {
+		if slices.ContainsFunc(review.Sessions[i].Items, func(item privacyreview.Item) bool { return item.Kind == privacyreview.KindMissing }) {
+			t.Errorf("%s still misses something after everything was left in", id)
+		}
+		choices, err := w.db.RedactionChoices(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var texts []string
+		for _, turn := range w.reviewedTexts(t, id) {
+			for _, text := range turn {
+				texts = append(texts, text.text)
+			}
+		}
+		for _, choice := range slices.Concat(choices.Own, choices.Elsewhere) {
+			// What the rules had left of a text can be gone with the choices.
+			if choice.Decision == store.DecisionRedact && (len(choice.Seen) > 0 || key.First(choice.Text, texts) != "") {
+				t.Errorf("%s still has a redaction after everything was left in: %+v", id, choice)
+			}
+		}
+	}
+}
+
+// leaveMessageIn leaves the message with a word in, as it is shown now. It
+// reports whether there is one.
+func (w *randomWorld) leaveMessageIn(t *testing.T, word string) bool {
+	t.Helper()
+	if word == "" {
+		return false
+	}
+	leave, found := store.DecisionLeaveIn, false
+	for _, id := range w.ids() {
+		for turn, texts := range w.reviewedTexts(t, id) {
+			if slices.ContainsFunc(texts, func(text redaction) bool { return below(text.text) == word }) {
+				w.decide(t, privacyreview.Answer{SessionID: string(id), Turn: &turn, Decision: &leave}, id, nil)
+				found = true
+			}
+		}
+	}
+	return found
+}
+
+// byPattern reports whether a pattern in the settings redacts a text, which wins
+// over leaving it in.
+func (w *randomWorld) byPattern(t *testing.T, text string) bool {
+	t.Helper()
+	return slices.ContainsFunc(w.rules(t).Detect(text), func(match redact.Match) bool { return redactchoice.OwnPattern(match.Rule) })
 }
 
 // redactions says what an answer about an item is about: its text, or the
@@ -324,16 +606,16 @@ func (w *randomWorld) redactions(t *testing.T, id schema.SessionID, item privacy
 			return place.EntryIndex == entry.EntryIndex || entry.ParentIndex != nil && place.EntryIndex == *entry.ParentIndex
 		}
 		for _, text := range redactchoice.TextsOf(entry) {
-			if item.Kind != string(store.SuggestTurn) && redactchoice.Holds(text, item.Text) {
-				return []redaction{{text: item.Text}}
+			if item.Kind != string(store.SuggestTurn) && says(text, item.Text) {
+				return []redaction{{text: plain(item.Text)}}
 			}
 			if slices.ContainsFunc(item.Places, in) {
-				messages = append(messages, redaction{text: text, whole: true})
+				messages = append(messages, redaction{text: plain(text), whole: true})
 			}
 		}
 	}
 	if len(messages) == 0 {
-		return []redaction{{text: item.Text}} // it is in the title only
+		return []redaction{{text: plain(item.Text)}} // it is in the title only
 	}
 	return messages
 }
@@ -353,25 +635,25 @@ func (w *randomWorld) reviewedTexts(t *testing.T, id schema.SessionID) [][]redac
 		}
 		for _, text := range redactchoice.TextsOf(entry) {
 			turn := reviewed.Positions[of].Turn
-			turns[turn] = append(turns[turn], redaction{text: text, whole: true})
+			turns[turn] = append(turns[turn], redaction{text: plain(text), whole: true})
 		}
 	}
 	return turns
 }
 
-// left returns something the person redacted that is in one of the texts.
-func (w *randomWorld) left(texts []string) string {
-	for _, id := range w.ids() {
-		for redacted := range w.redacted[id] {
-			for _, text := range texts {
-				if word := below(redacted.text); redacted.whole && word != "" && strings.Contains(text, word) {
-					return fmt.Sprintf("%q in %q", word, text)
-				}
-				for _, form := range redactchoice.WrittenForms(redacted.text) {
-					if strings.Contains(text, form) {
-						return fmt.Sprintf("%q in %q", redacted.text, text)
-					}
-				}
+// left returns something the person redacted that is in one of the texts that are
+// sent of a session.
+func (w *randomWorld) left(id schema.SessionID, texts []string) string {
+	for redacted, known := range w.redacted {
+		if known.faded && known.looked[id] {
+			continue
+		}
+		for _, text := range texts {
+			if word := below(redacted.text); redacted.whole && word != "" && strings.Contains(text, word) {
+				return fmt.Sprintf("%q in %q", word, text)
+			}
+			if redacted.in(text) {
+				return fmt.Sprintf("%q in %q", redacted.text, text)
 			}
 		}
 	}
@@ -391,38 +673,6 @@ func (w *randomWorld) rules(t *testing.T) redact.Redactor {
 	return redactor
 }
 
-func stringsIn(t *testing.T, publication *push.Publication) []string {
-	t.Helper()
-	request, err := json.Marshal(publication.Request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var texts []string
-	var walk func(value any)
-	walk = func(value any) {
-		switch v := value.(type) {
-		case string:
-			texts = append(texts, v)
-		case []any:
-			for _, one := range v {
-				walk(one)
-			}
-		case map[string]any:
-			for _, one := range v {
-				walk(one)
-			}
-		}
-	}
-	for _, raw := range [][]byte{request, publication.Transcript} {
-		var value any
-		if err := json.Unmarshal(raw, &value); err != nil {
-			t.Fatal(err)
-		}
-		walk(value)
-	}
-	return texts
-}
-
 func (w *randomWorld) check(t *testing.T) {
 	t.Helper()
 	// What automatic publishing sends now.
@@ -431,7 +681,7 @@ func (w *randomWorld) check(t *testing.T) {
 		input, detail, err := push.LoadPublicationInputWithFiles(t.Context(), w.db, string(id), ingest.SessionReadSelection{}, files)
 		if errors.Is(err, store.ErrRedactionMissing) {
 			// What was redacted in one session is kept for both when one is pruned.
-			if len(w.redacted[reviewedSession])+len(w.redacted[subagentSession]) == 0 {
+			if len(w.redacted) == 0 && !w.forgotten {
 				t.Errorf("%s waits, and nothing is redacted in it", id)
 			}
 			continue
@@ -443,10 +693,10 @@ func (w *randomWorld) check(t *testing.T) {
 		if err != nil {
 			t.Fatalf("an automatic publish of %s: %v", id, err)
 		}
-		if left := w.left(stringsIn(t, publication)); left != "" {
+		if left := w.left(id, saidIn(t, w.members, publication)); left != "" {
 			t.Errorf("automatic publishing of %s sends %s", id, left)
 		}
-		w.checkFiles(t, files, stringsIn(t, publication))
+		w.checkFiles(t, files, saidIn(t, w.members, publication))
 	}
 	// What the review shows and what its publish sends.
 	review := w.open(t)
@@ -462,12 +712,13 @@ func (w *randomWorld) check(t *testing.T) {
 	}
 	undecided := 0
 	for i, state := range review.Sessions {
-		if left := w.left(stringsIn(t, result.Sessions[i])); left != "" {
+		if left := w.left(schema.SessionID(state.ID), saidIn(t, w.members, result.Sessions[i])); left != "" {
 			t.Errorf("publishing the review of %s sends %s", state.ID, left)
 		}
 		w.compare(t, state, result.Sessions[i])
-		w.checkFiles(t, w.files(t, schema.SessionID(state.ID)), stringsIn(t, result.Sessions[i]))
-		reviewed, err := push.LoadReviewedCopyWithFiles(t.Context(), w.db, state.ID, true, w.files(t, schema.SessionID(state.ID)))
+		files := w.files(t, schema.SessionID(state.ID))
+		w.checkFiles(t, files, saidIn(t, w.members, result.Sessions[i]))
+		reviewed, err := push.LoadReviewedCopyWithFiles(t.Context(), w.db, state.ID, true, files)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -483,9 +734,7 @@ func (w *randomWorld) check(t *testing.T) {
 		t.Errorf("the review asks about %d possible passwords, and a publish about %d", review.Undecided(), undecided)
 		for i, state := range review.Sessions {
 			for _, item := range state.Items {
-				if item.Blocks() {
-					t.Logf("%s: the review asks about %q (%s) in %+v", state.ID, item.Text, item.Rule, item.Places)
-				}
+				t.Logf("%s: the review has %s %q (%s) in %+v, open: %t", state.ID, item.Group, item.Text, item.Rule, item.Places, item.Decision == nil)
 			}
 			found, err := privacycheck.Read(state.ID, result.Sessions[i], nil)
 			if err != nil {
@@ -517,11 +766,13 @@ func (w *randomWorld) compare(t *testing.T, state privacyreview.SessionState, pu
 	t.Helper()
 	sent := map[int][]string{}
 	for _, entry := range publication.Request.Entries {
-		sent[entry.EntryIndex] = redactchoice.TextsOf(schema.SessionEntry(entry))
+		one := push.Publication{Transcript: []byte("null")}
+		one.Request.Entries = append(one.Request.Entries, entry)
+		sent[entry.EntryIndex] = saidIn(t, w.members, &one)
 	}
 	rest := *publication
 	rest.Request.Entries, rest.Transcript = nil, []byte("null")
-	outside := stringsIn(t, &rest)
+	outside := saidIn(t, w.members, &rest)
 	for _, item := range state.Items {
 		if len(item.Text) < 4 || len(item.Places) == 0 {
 			continue // one letter is in every text
@@ -535,9 +786,16 @@ func (w *randomWorld) compare(t *testing.T, state privacyreview.SessionState, pu
 		for _, place := range item.Places {
 			texts = append(texts, sent[place.EntryIndex]...)
 		}
-		at := slices.IndexFunc(texts, func(text string) bool { return redactchoice.Holds(text, item.Text) })
+		at := slices.IndexFunc(texts, func(text string) bool { return says(withoutMarks.Replace(text), item.Text) })
 		visible := at >= 0
 		shown := item.Decision == nil && item.Group != privacyreview.GroupRedacted || item.Decision != nil && *item.Decision == store.DecisionLeaveIn
+		if visible && !shown && item.Group == privacyreview.GroupRedacted && item.Decision == nil {
+			// A rule redacts it in one place and not in another one. The review asks
+			// about the other one by itself.
+			shown = slices.ContainsFunc(state.Items, func(other privacyreview.Item) bool {
+				return other.Group != privacyreview.GroupRedacted && says(other.Text, item.Text) && (other.Decision == nil || *other.Decision == store.DecisionLeaveIn)
+			})
+		}
 		if visible != shown {
 			decision := "undecided"
 			if item.Decision != nil {

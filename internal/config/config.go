@@ -1019,7 +1019,7 @@ func CustomPatternsToUserPatterns(patterns []CustomPattern) ([]redact.UserPatter
 		out = append(out, redact.UserPattern{
 			ID:          p.ID,
 			Category:    cat,
-			Pattern:     p.Pattern,
+			Pattern:     p.anyForm(),
 			Replacement: p.Replacement,
 		})
 	}
