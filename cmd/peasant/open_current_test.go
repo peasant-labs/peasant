@@ -192,7 +192,7 @@ func runOpenCurrentCase(t *testing.T, tc openCurrentCase) {
 	if parseErr != nil || filepath.Base(address.Path) != ids[tc.Want] {
 		t.Errorf("opened %q, want session %s (%s)", opened[0], tc.Want, ids[tc.Want])
 	}
-	if want := fmt.Sprintf("peasant: opened \"Work on %s\" · not published\n%s", tc.Want, opened[0]); strings.TrimSuffix(stdout, "\n") != want {
+	if want := fmt.Sprintf("peasant: opened \"Work on %s\"\n%s", tc.Want, opened[0]); strings.TrimSuffix(stdout, "\n") != want {
 		t.Errorf("printed %q, want %q", stdout, want)
 	}
 }
