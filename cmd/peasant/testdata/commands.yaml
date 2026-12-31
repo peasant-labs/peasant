@@ -257,6 +257,8 @@ commands:
     aliases: ["react"]
     subcommands:
       - use: list
+        flags:
+          - { name: json, type: bool, default: "false" }
       - use: create
       - use: list-project
       - use: create-project
