@@ -239,6 +239,7 @@ func runLegacyFTUEWizard(
 ) error {
 	runner, progress := buildFTUEIngestRunner(cmd, configPath)
 	invocationPWD, _ := deps.getwd()
+	var said []string
 
 	model := ftue.NewWizard(
 		ftue.WithExistingUser(existingUser),
@@ -250,11 +251,14 @@ func runLegacyFTUEWizard(
 		ftue.WithConfigPersistence(configPath, loadedConfig),
 		ftue.WithConfigSnapshot(configSnapshot, configExisted),
 		ftue.WithInvocationPWD(invocationPWD),
-		ftue.WithJourneyRunner(buildKickstartJourneyRunner(cmd, configPath, loadedConfig, configSnapshot, configExisted, runner)),
+		ftue.WithJourneyRunner(buildKickstartJourneyRunner(cmd, configPath, loadedConfig, configSnapshot, configExisted, runner, func(lines []string) { said = append(said, lines...) })),
 		ftue.WithJourneyContext(ctx),
 	)
 	if err := deps.run(model); err != nil {
 		return fmt.Errorf("setup wizard failed: %w", err)
+	}
+	for _, line := range said {
+		fmt.Fprintln(cmd.ErrOrStderr(), "peasant kickstart: "+line)
 	}
 	return nil
 }

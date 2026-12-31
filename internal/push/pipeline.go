@@ -1122,7 +1122,7 @@ func (p *Pipeline) pushSession(
 		err = ValidatePublicationInput(input)
 	}
 	if errors.Is(err, store.ErrRedactionMissing) {
-		return heldForMissing(sess)
+		return heldForMissing(sess, errors.Is(err, store.ErrRedactionForgotten))
 	}
 	if reason, _ := NotReadyReasonOf(err); reason == NotReadyNoModelReply {
 		// Re-indexing alone cannot clear it; a later model reply in the session
@@ -1635,7 +1635,7 @@ func (p *Pipeline) preflight(ctx context.Context, sessions []ingest.PushSessionR
 		}
 		if errors.Is(readErr, store.ErrRedactionMissing) {
 			load.End(perf.OutcomeOK, nil)
-			out.refused = append(out.refused, heldForMissing(sess))
+			out.refused = append(out.refused, heldForMissing(sess, errors.Is(readErr, store.ErrRedactionForgotten)))
 			continue
 		}
 		load.End(perf.OutcomeFailed, nil)
@@ -1658,10 +1658,13 @@ const (
 // heldForMissing is the result of a session in which something the person
 // redacted is not where it was. The store is readable, and reading the session
 // again would not help: only the person can say that the rest may go out.
-func heldForMissing(sess ingest.PushSessionRow) SessionPushResult {
+func heldForMissing(sess ingest.PushSessionRow, forgotten bool) SessionPushResult {
+	reason := "something you redacted in it cannot be found where it was, and what stands there instead could say the same; open the session in the Peasant dashboard, review it, and then publish it"
+	if forgotten {
+		reason = "short texts you redacted in it are not redacted any more, because Peasant does not keep them when a session is pruned; open the session in the Peasant dashboard, redact them again, say that you are done, and then publish it"
+	}
 	return SessionPushResult{
-		SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusHeld, HeldForPerson: true,
-		HeldReason: "something you redacted in it is not there any more or reads differently now, and what stands there instead could say the same; open the session in the Peasant dashboard, review it, and then publish it",
+		SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusHeld, HeldForPerson: true, HeldReason: reason,
 	}
 }
 

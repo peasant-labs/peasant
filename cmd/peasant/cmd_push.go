@@ -805,9 +805,9 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				runCfg.UpdateHold = autoPublish.updateHold(db, creds, client)
 				// A person who publishes by hand decides about a possible password.
 				// Automatic publishing never asks.
-				undecided := &undecidedPasswords{answered: nonInteractive}
+				unreviewed := &unreviewedPasswords{answered: nonInteractive, otherwise: ", or publish as it is with --yes. An agent must not use --yes: the decision is yours"}
 				if !automatic {
-					runCfg.PublicationHold = undecided.check
+					runCfg.PublicationHold = unreviewed.check
 				}
 				observations := collectiveobservations.New(collectiveobservations.Dependencies{Store: db, ConfigHome: configDirOverride(cmd), NewIdentityReader: func(auth.Credentials) collectiveobservations.IdentityReader { return client }})
 				pipeline, err := push.NewPipeline(db, client, creds, cfg, fs, runCfg, pushRedactor, cmd.ErrOrStderr(), push.WithObservations(observations, time.Now), push.WithLoadedFiles(filePolicy, db))
@@ -965,7 +965,9 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						}
 					}
 					if !dryRun {
-						undecided.report(cmd.ErrOrStderr(), result)
+						for _, line := range unreviewed.report(result) {
+							fmt.Fprintln(cmd.ErrOrStderr(), "village push: "+line)
+						}
 					}
 				}
 				run.annotationSummary = annSummary

@@ -47,7 +47,7 @@ func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, o
 	}
 	if chosen != nil {
 		text := chosen.Extra(*extra)
-		extra, redactor = &text, chosen.Rules
+		extra, redactor = &text, stringRedactor(chosen.ShippedRules)
 	}
 	redacted, err := ingest.RedactRetainedJSON(*extra, redactor, 0)
 	if err != nil {
@@ -71,6 +71,9 @@ func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, o
 	masked, numbers, err := maskJSONNumbers(redacted)
 	if err != nil {
 		return nil, false, fmt.Errorf("redact entry Extra for publication: %w", err)
+	}
+	if chosen != nil {
+		redactor = stringRedactor(chosen.ApplyRules)
 	}
 	text, isText := redactor.RedactJSON(masked).(string)
 	if !isText {
@@ -98,6 +101,16 @@ func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, o
 		return nil, false, err
 	}
 	return restored, true, nil
+}
+
+// stringRedactor is a redactor of single strings.
+type stringRedactor func(string) string
+
+func (redacted stringRedactor) RedactJSON(value any) any {
+	if text, ok := value.(string); ok {
+		return redacted(text)
+	}
+	return value
 }
 
 // RedactEntryExtra redacts the Extra of an entry as a publication does.

@@ -184,8 +184,10 @@ the decision. Automatic publishing never holds a session for this. A publish
 from the dashboard or from `peasant kickstart` holds such a session too.
 
 Every publish, automatic publishing included, holds a session in which
-something you redacted is not there any more or reads differently now. It says
-so, and nothing of the session is sent until you have reviewed it again.
+something you redacted cannot be found where it was. After a session is pruned,
+the same holds for short texts you redacted in it, because Peasant does not keep
+them: you redact them again and say that you are done. The command says which of
+the two it is, and nothing of the session is sent until you have reviewed it.
 
 `village share` has no consent exception and follows the same order, with one
 difference: its refusal exits 3, like the other `village share` stops, and under

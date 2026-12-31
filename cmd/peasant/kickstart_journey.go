@@ -15,7 +15,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/githooks"
 	"github.com/peasant-labs/peasant/internal/ingest"
-	"github.com/peasant-labs/peasant/internal/privacyreview"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
@@ -25,12 +24,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func buildKickstartJourneyRunner(cmd *cobra.Command, configPath string, loaded *config.Config, snapshot []byte, existed bool, ingestRunner ftue.IngestRunnerFunc) ftue.JourneyRunner {
+func buildKickstartJourneyRunner(cmd *cobra.Command, configPath string, loaded *config.Config, snapshot []byte, existed bool, ingestRunner ftue.IngestRunnerFunc, published func(lines []string)) ftue.JourneyRunner {
 	return buildKickstartJourneyRunnerWithDeps(cmd, configPath, loaded, snapshot, existed, ingestRunner, kickstartJourneyDeps{
 		loadCredentials: auth.LoadCredentialsFrom,
 		// Kickstart upgraded the store before discovery, so this open finds
 		// a current store.
 		openReceiptStore: func(path string) (kickstartReceiptStore, error) { return store.Open(path) },
+		published:        published,
 	})
 }
 
@@ -43,6 +43,8 @@ type kickstartReceiptStore interface {
 type kickstartJourneyDeps struct {
 	loadCredentials  func(string) (*auth.Credentials, error)
 	openReceiptStore func(string) (kickstartReceiptStore, error)
+	// published takes what to say about published sessions when setup has ended.
+	published func(lines []string)
 }
 
 func buildKickstartJourneyRunnerWithDeps(cmd *cobra.Command, configPath string, loaded *config.Config, snapshot []byte, existed bool, ingestRunner ftue.IngestRunnerFunc, deps kickstartJourneyDeps) ftue.JourneyRunner {
@@ -150,7 +152,8 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 		if err != nil {
 			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("create kickstart publication redactor: %w", err)
 		}
-		runCfg := push.PipelineConfig{FilterSessionIDs: ids, Visibility: request.Answers.EffectiveVisibility, License: request.Answers.License, CommandBinding: clicommand.Binding{ConfigPath: configPath, ConfigDir: configDirOverride(cmd), DataDir: dataDirOverride(cmd)}, PublicationHold: privacyreview.HoldUndecided}
+		unreviewed := &unreviewedPasswords{}
+		runCfg := push.PipelineConfig{FilterSessionIDs: ids, Visibility: request.Answers.EffectiveVisibility, License: request.Answers.License, CommandBinding: clicommand.Binding{ConfigPath: configPath, ConfigDir: configDirOverride(cmd), DataDir: dataDirOverride(cmd)}, PublicationHold: unreviewed.check}
 		if cfg.Selection.Mode == config.SelectionModeSelected {
 			matcher := cfg.SelectionMatcher()
 			selection, selectionErr := preparePushSelection(ctx, db, matcher, ingest.NewPhysicalPathResolver())
@@ -170,7 +173,11 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("create kickstart publication pipeline: %w", pipelineErr)
 		}
 		result, runErr := pipeline.Run(ctx)
-		return classifyKickstartPublication(ids, result, runErr)
+		effects, retries, err := classifyKickstartPublication(ids, result, runErr)
+		if deps.published != nil {
+			deps.published(unreviewed.report(result))
+		}
+		return effects, retries, err
 	}
 
 	operations[ftue.StageReceipt] = func(ctx context.Context, request ftue.JourneyRequest) ([]ftue.PersistedEffect, []ftue.RetryTarget, error) {

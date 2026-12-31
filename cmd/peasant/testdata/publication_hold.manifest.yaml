@@ -4,3 +4,5 @@ requiredNames:
   - by_hand_without_a_password_is_sent
   - a_preview_does_not_fail
   - a_missing_redaction_is_held
+  - a_password_that_stands_elsewhere_is_told
+  - a_forgotten_redaction_is_held

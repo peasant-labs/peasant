@@ -154,7 +154,7 @@ you decide. Nothing is sent. Any agent that can run a command can use it.`,
 			}
 			reading, err := service.ForAgent(ctx, session, agent)
 			if errors.Is(err, store.ErrRedactionMissing) {
-				return fmt.Errorf("sessions suggest: something the person redacted in this session is not there any more or reads differently now. Only they can answer that, so tell them to review the session again; nothing was read: %w", err)
+				return fmt.Errorf("sessions suggest: the person has to review this session again first, so tell them; nothing was read: %w", err)
 			}
 			if err != nil {
 				return fmt.Errorf("sessions suggest: %w", err)

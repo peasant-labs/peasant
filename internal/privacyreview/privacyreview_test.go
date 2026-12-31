@@ -57,6 +57,10 @@ type reviewStep struct {
 		Subagent bool `yaml:"subagent"`
 		// Missing answers the item about a redaction that is not where it was.
 		Missing bool `yaml:"missing"`
+		// Forgotten answers the item about short texts that a prune lost, and Done
+		// says there that the person has gone through the review.
+		Forgotten bool `yaml:"forgotten"`
+		Done      bool `yaml:"done"`
 		// Refused says that the answer is refused and changes nothing.
 		Refused bool `yaml:"refused"`
 	} `yaml:"decide"`
@@ -75,6 +79,7 @@ type reviewStep struct {
 	ChangeSubagent []message `yaml:"changeSubagent"`
 	PruneSubagent  bool      `yaml:"pruneSubagent"`
 	Publish        bool      `yaml:"publish"`
+	Alone          bool      `yaml:"alone"`
 	Look           bool      `yaml:"look"`
 	Result         bool      `yaml:"result"`
 }
@@ -264,7 +269,7 @@ func (w *world) item(t *testing.T, subagent bool, group privacyreview.Group, par
 		session = 1
 	}
 	for _, item := range w.open(t).Sessions[session].Items {
-		if item.Group == group && item.Kind != privacyreview.KindMissing && strings.Contains(item.Text, part) {
+		if item.Group == group && strings.Contains(item.Text, part) {
 			found = append(found, item)
 		}
 	}
@@ -286,17 +291,18 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		if d.Subagent {
 			answer.SessionID = subagentSession
 		}
-		if d.Missing {
+		if d.Missing || d.Forgotten {
+			kind := map[bool]string{true: privacyreview.KindMissing, false: privacyreview.KindForgotten}[d.Missing]
 			for _, item := range w.open(t).Sessions[0].Items {
-				if item.Kind == privacyreview.KindMissing {
+				if item.Kind == kind {
 					answer.ItemID = item.ID
 				}
 			}
 			if answer.ItemID == "" {
-				t.Fatal("nothing is missing")
+				t.Fatalf("there is no item of the kind %s", kind)
 			}
 		}
-		if d.Choose != takeBack {
+		if answer.Done = d.Done; !d.Done && d.Choose != takeBack {
 			choice := store.Decision(d.Choose)
 			answer.Decision = &choice
 		}
@@ -343,6 +349,8 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		if pruned, err := w.db.PruneSessions(t.Context(), []ingest.SessionID{subagentSession}); err != nil || pruned.Deleted != 1 {
 			t.Fatalf("pruned %+v: %v", pruned, err)
 		}
+	case step.Alone:
+		w.subagents = nil
 	case step.Look:
 		if _, err := w.service.Start(t.Context(), reviewedSession); err != nil {
 			t.Fatal(err)
@@ -406,44 +414,52 @@ func (w *world) sends(t *testing.T) string {
 // says reports whether a text holds part as it is, or after its escapes are
 // undone any number of times. It is made apart from the code under test.
 func says(text, part string) bool {
-	if json.Valid([]byte(text)) {
-		return strings.Contains(plain(text), plain(part)) // the n of \n is no letter
+	for {
+		if strings.Contains(text, part) || strings.Contains(text, plain(part)) {
+			return true
+		}
+		next := unescaped(text)
+		if next == text {
+			return false
+		}
+		text = next
 	}
-	return strings.Contains(text, part) || strings.Contains(plain(text), plain(part))
 }
 
-// plain undoes the escapes of a text.
+// plain undoes every escape of a text.
 func plain(text string) string {
-	for range 8 {
-		var out strings.Builder
-		for i := 0; i < len(text); i++ {
-			if text[i] == '\\' && i+1 < len(text) {
-				if at := strings.IndexByte(`"\/bfnrt`, text[i+1]); at >= 0 {
-					out.WriteByte("\"\\/\b\f\n\r\t"[at])
-					i++
-					continue
-				}
-				if text[i+1] == 'u' && i+6 <= len(text) {
-					if unit, err := strconv.ParseUint(text[i+2:i+6], 16, 32); err == nil {
-						char := rune(unit)
-						if i += 5; utf16.IsSurrogate(char) && i+7 <= len(text) && text[i+1:i+3] == `\u` {
-							if low, err := strconv.ParseUint(text[i+3:i+7], 16, 32); err == nil {
-								char, i = utf16.DecodeRune(char, rune(low)), i+6
-							}
-						}
-						out.WriteRune(char)
-						continue
-					}
-				}
-			}
-			out.WriteByte(text[i])
-		}
-		if out.String() == text {
-			break
-		}
-		text = out.String()
+	for next := unescaped(text); next != text; next = unescaped(text) {
+		text = next
 	}
 	return text
+}
+
+// unescaped undoes the escapes of a JSON string once.
+func unescaped(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\\' && i+1 < len(text) {
+			if at := strings.IndexByte(`"\/bfnrt`, text[i+1]); at >= 0 {
+				out.WriteByte("\"\\/\b\f\n\r\t"[at])
+				i++
+				continue
+			}
+			if text[i+1] == 'u' && i+6 <= len(text) {
+				if unit, err := strconv.ParseUint(text[i+2:i+6], 16, 32); err == nil {
+					char := rune(unit)
+					if i += 5; utf16.IsSurrogate(char) && i+7 <= len(text) && text[i+1:i+3] == `\u` {
+						if low, err := strconv.ParseUint(text[i+3:i+7], 16, 32); err == nil {
+							char, i = utf16.DecodeRune(char, rune(low)), i+6
+						}
+					}
+					out.WriteRune(char)
+					continue
+				}
+			}
+		}
+		out.WriteByte(text[i])
+	}
+	return out.String()
 }
 
 func TestReview(t *testing.T) {
