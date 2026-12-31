@@ -551,6 +551,14 @@ type copyFacts struct {
 	chosen   string
 	readings map[string]redactchoice.Reading
 	found    []Item
+	// titleSent is the title with the choices applied.
+	titleSent string
+}
+
+func (f *copyFacts) sentTitle() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.titleSent
 }
 
 func newCopyFacts(entries []schema.SessionEntry, positions map[int]push.TranscriptPosition, engine ingest.TextRedactor) *copyFacts {
@@ -643,7 +651,9 @@ func (f *copyFacts) findingsWith(session string, set redactchoice.Set, ownerEmai
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.with(set)
-	f.found = found
+	if f.found = found; details.Quality != nil && details.Quality.TitleGenerated != nil {
+		f.titleSent = *details.Quality.TitleGenerated
+	}
 	return found, nil
 }
 
@@ -1167,8 +1177,23 @@ func (s itemStates) of(item Item) (*store.Decision, bool) {
 		return nil, false
 	case item.Group == GroupRedacted && !chosen:
 		return nil, true // the rules redact it by themselves
+	case !chosen && s.seenAnywhere(texts):
+		// The message it is in is redacted, and the text stands in another one,
+		// where the check does not know it for what it is.
+		return nil, true
 	}
 	return redacted, true
+}
+
+// seenAnywhere reports whether readers see one of the texts anywhere in the
+// session or in its title.
+func (s itemStates) seenAnywhere(texts []string) bool {
+	return slices.ContainsFunc(texts, func(text string) bool {
+		return redactchoice.Holds(s.facts.sentTitle(), text) || slices.ContainsFunc(s.facts.texts, func(where string) bool {
+			// Reading a text runs the rules, and most do not hold it.
+			return redactchoice.Holds(where, text) && s.read(where).Of(text) == redactchoice.Seen
+		})
+	})
 }
 
 // insideLeftIn reports whether each text of an item is, or is inside, something
