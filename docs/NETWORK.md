@@ -147,10 +147,11 @@ You can also add them in the web dashboard: open settings, find **redaction**, a
 
 - **They work on top of the built-in rules**, in the transcript and in the metadata published with it. That includes the project name, the git remote and the branch, which the built-in rules leave as they are.
 - **They apply to what you publish from then on.** A transcript that is already published stays as it is until you publish that session again.
+- **A change applies at once, also in a dashboard that is already open.** If you change them after the dashboard checked a session, it asks you to re-scan before it publishes.
 - **`peasant export`, `peasant sessions review` and `peasant redact` use them too.**
 - **They match text only.** They do not change what an image shows.
 - **They do not cover labels and notes.** Annotations are published as you wrote them.
-- **A mistake stops everything that redacts.** While `config.yaml` has a mistake, such as an unknown category or a pattern that is not a valid regular expression, `peasant village push`, `peasant export`, `peasant redact`, `peasant sessions review` and publishing from the web dashboard stop with an error. The error says which setting is wrong and does not print your pattern. A `git push` still goes through, and its hook publishes nothing.
+- **A mistake stops everything that redacts.** While `config.yaml` has a mistake, such as an unknown category or a pattern that is not a valid regular expression, `peasant village push`, `peasant export`, `peasant redact`, `peasant sessions review` and publishing from the web dashboard stop with an error. The error says which setting is wrong and does not print your pattern. A `git push` still goes through, and its hook publishes nothing. `peasant village auto` and `peasant village hooks install` install no hook until you fix the file.
 
 ### Take back a published transcript
 
