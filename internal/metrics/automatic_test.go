@@ -25,11 +25,11 @@ func TestAutomaticAnnotationsAreOneSet(t *testing.T) {
 	}
 	for _, rule := range rules {
 		// No push sends the session scope at all, so it needs no rule there.
-		if want := rule != typeIDSessionScope; defaults.IsAutomaticAnnotation(rule, schema.AnnotatorRule) != want {
+		if want := rule != typeIDSessionScope; defaults.IsAutomaticAnnotation(rule, typeAnnotatorNames[rule], schema.AnnotatorRule) != want {
 			t.Errorf("a push reads %s by a rule as automatic: %v, want %v", rule, !want, want)
 		}
-		if defaults.IsAutomaticAnnotation(rule, schema.AnnotatorHuman) || defaults.IsAutomaticAnnotation(rule, schema.AnnotatorAgent) {
-			t.Errorf("a push reads %s by a person or an agent as automatic", rule)
+		if defaults.IsAutomaticAnnotation(rule, "made-up-classifier", schema.AnnotatorRule) || defaults.IsAutomaticAnnotation(rule, typeAnnotatorNames[rule], schema.AnnotatorHuman) {
+			t.Errorf("a push reads %s by someone else as automatic", rule)
 		}
 	}
 }

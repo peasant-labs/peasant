@@ -282,9 +282,12 @@ func TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss(t *t
 	})
 	t.Run("rule", func(t *testing.T) {
 		t.Parallel()
-		runPushAfterTargetLoss(t, reindexAnnotator, 0)
+		runPushAfterTargetLoss(t, reindexSignalRule, 0)
 	})
 }
+
+// reindexSignalRule is the annotator of Peasant's own rule for reindexTypeID.
+const reindexSignalRule = "frustration-signal-classifier"
 
 func runPushAfterTargetLoss(t *testing.T, annotator string, wantRetracted int) {
 	t.Helper()
@@ -295,7 +298,7 @@ func runPushAfterTargetLoss(t *testing.T, annotator string, wantRetracted int) {
 		reindexContentEntry(1, "stale classifier target"),
 		reindexContentEntry(2, "charlie"),
 	})
-	if annotator != reindexAnnotator {
+	if annotator != reindexSignalRule {
 		model, provider := "judge-model", "judge-provider"
 		if err := s.EnsureModelMinimal(t.Context(), model, provider); err != nil {
 			t.Fatal(err)

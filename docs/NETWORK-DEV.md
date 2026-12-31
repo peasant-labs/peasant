@@ -107,10 +107,10 @@ annotation that cannot be redacted stops the whole call before any request, also
 sends it, does not count it, and retracts a copy while Village's manifest lists one.
 
 **Automatic annotations.** While `defaults.AutomaticAnnotations` is off, a push neither adds
-nor retracts the four `quality.*` types made by an annotator of kind `rule`. It ignores whether
+nor retracts the four `quality.*` types made by Peasant's own rules. It ignores whether
 the local row is active, superseded, retired or without a target. It only replaces one that the
-manifest lists in a form redaction changes. A person's or an agent's annotation of the same
-type is not automatic.
+manifest lists in a form redaction changes. An annotation of the same type by a
+person, an agent or another tool's rule is not automatic.
 
 **Content hash.** `contentHash` is computed over the redacted form, because Village stores and
 lists annotations by the hash it is sent and never computes one. Each push retracts, in the

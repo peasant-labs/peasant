@@ -973,8 +973,13 @@ func sendAnnotationBatches(
 	// sendBatch issues one request. retract holds the retractions nothing
 	// replaces, and is non-nil only for the first batch.
 	sendBatch := func(ctx context.Context, items []schema.AnnotationPushItem, retract []string) (statusCode int, err error) {
+		// Two annotations can have one redacted form, and so one hash here.
+		seen := make(map[string]bool, len(items))
 		for _, item := range items {
-			retract = append(retract, replaces[item.ContentHash]...)
+			if !seen[item.ContentHash] {
+				seen[item.ContentHash] = true
+				retract = append(retract, replaces[item.ContentHash]...)
+			}
 		}
 		req := schema.AnnotationPushRequest{Annotations: items, Retractions: retract}
 		batchStart := time.Now()

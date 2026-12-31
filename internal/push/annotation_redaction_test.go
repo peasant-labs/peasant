@@ -280,6 +280,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 	var fixture struct {
 		RequiredNames []string          `yaml:"requiredNames"`
 		Annotations   map[string]string `yaml:"annotations"`
+		Outcomes      map[string]bool   `yaml:"outcomes"`
 		Cases         []struct {
 			Name   string   `yaml:"name"`
 			Others []string `yaml:"others"`
@@ -306,18 +307,15 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 			for number := range max(copies, 1) {
 				row := newSessionAnnotationRow(fmt.Sprintf("session-%d", number), "quality.free_text", text)
 				row.ID = fmt.Sprintf("%s-%d", id, number)
-				row.AnnotatorKind = schema.AnnotatorRule
-				switch maker, _, _ := strings.Cut(id, "_"); maker {
-				case "own":
-					row.TypeID, row.AnnotatorName = testutil.TestTypeIDSessionOutcome, "outcome-classifier"
-				case "imported":
-					row.TypeID, row.AnnotatorName = testutil.TestTypeIDSessionOutcome, "made-up-classifier"
-				case "rule":
-				default:
-					row.AnnotatorKind = schema.AnnotatorHuman
+				row.AnnotatorKind = schema.AnnotatorHuman
+				if strings.HasPrefix(id, "own_") || strings.HasPrefix(id, "imported_") || strings.HasPrefix(id, "rule_") {
+					row.AnnotatorKind = schema.AnnotatorRule
 				}
-				if strings.HasPrefix(id, "person_") {
-					row.TypeID = testutil.TestTypeIDSessionOutcome
+				if fixture.Outcomes[id] {
+					row.TypeID, row.AnnotatorName = testutil.TestTypeIDSessionOutcome, "made-up-annotator"
+				}
+				if strings.HasPrefix(id, "own_") {
+					row.AnnotatorName = "outcome-classifier"
 				}
 				if turn != nil {
 					end := *turn + 1

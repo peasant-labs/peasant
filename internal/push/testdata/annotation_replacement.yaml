@@ -63,6 +63,8 @@ annotations:
   own_new: partial
   person_old: failed
   imported_old: failed
+# Those with the type of a session outcome.
+outcomes: {own_old: true, own_new: true, person_old: true, imported_old: true}
 cases:
   - name: raw_copy_is_replaced
     steps:
