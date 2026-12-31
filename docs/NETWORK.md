@@ -15,7 +15,7 @@ Peasant is a local-first tool. All ingestion, indexing, and analysis happens on 
 | [Hook-triggered push](#6-hook-triggered-push) | `git commit` or `git push` | Village API | Same as the two rows above; under an auto-publish rule, also a share of each sent transcript with the rule's collectives | **Yes — after an explicit per-repository install** |
 | [`peasant village auto`](#6-hook-triggered-push) | `peasant village auto` | Village API | Nothing (GET only): the shares of the transcript you published last, and your collectives' names | No — explicit command |
 | [Waiting prompt request lookup](#7-waiting-prompt-request-lookup) | `peasant village push` (by hand or from a hook) | Village API | Nothing (GET only) | Yes — whenever a logged-in push runs |
-| [Unshare](#take-back-a-published-transcript) | `peasant village unshare` | Village API | The ids of the transcript and the collective | No — explicit command |
+| [Unshare](#take-back-a-published-transcript) | `peasant village unshare` | Village API | The ids of the transcript, its subagent transcripts and the collective | No — explicit command |
 | [Delete](#take-back-a-published-transcript) | `peasant village delete` | Village API | The id of the transcript | No — asks first, about that one transcript |
 | [Login](#3-login) | `peasant village login` | Village API | OAuth code exchange | No — explicit command |
 | [Logout](#4-logout) | `peasant village logout` | Village API | API key revocation | No — explicit command |
@@ -164,12 +164,12 @@ There are two ways: stop other people from reading it, or delete it from peasant
 - On its page on peasant online, open the **more** menu, choose **edit title**, set **visibility** to **private**, and save.
 - Or run `peasant village push --session <id> --visibility private`. This also covers the subagent sessions published with it; add `--without-subagents` to leave them out. If the session changed since you published it, the command publishes the new content too.
 
-**Take it out of a collective.** When it leaves its last collective, only you can read it. A public transcript stays public.
+**Take it out of a collective.** When it leaves its last collective, only you can read it. A public transcript stays public. The command takes its subagent transcripts out of the same collectives too.
 
 - Run `peasant village unshare <transcript> --collective <name>`, or give `--all-collectives`. It does not ask first, and it says who can read the transcript afterwards.
 - Or, on its page, open the **more** menu, choose **manage access**, and remove the collective.
 
-The command reads your account, the transcript and your collectives, and sends `DELETE {village}/api/v1/transcripts/{id}/share/{collectiveId}` with no body for each collective that has the transcript.
+The command reads your account, the transcript, your collectives and the list of everything you published, to find the subagent transcripts. If it cannot count them, it changes nothing. It sends `DELETE {village}/api/v1/transcripts/{id}/share/{collectiveId}` with no body for each of these transcripts and each collective that has it.
 
 **Delete it.** Deleting cannot be undone.
 

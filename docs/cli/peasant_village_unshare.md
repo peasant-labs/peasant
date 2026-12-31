@@ -10,6 +10,10 @@ Name a transcript by its UUID or page URL, or a local session by --session or
 --sessions-from, and a collective by its name, UUID or page URL, as in
 'peasant village share'.
 
+The subagent transcripts of a transcript leave the same collectives with it. If
+they cannot be counted, nothing is changed. One that you shared with another
+collective stays there.
+
 The command does not ask first. When a transcript leaves its last collective, only
 you can read it. A public transcript stays public. The command says who can read
 each transcript afterwards. Anyone who already downloaded a copy keeps it. To share

@@ -240,13 +240,15 @@ document's `refusal` field.
 ## The `village unshare` document
 
 `village unshare` takes your own transcripts out of the collectives that
-`--collective` names, or out of every one with `--all-collectives`. Its `--json`
-document has these keys, with `warnings` and the empty fields beside them:
+`--collective` names, or out of every one with `--all-collectives`. The subagent
+transcripts leave the same collectives. When they cannot be counted, the run
+changes nothing and exits 3. Its `--json` document has these keys, with `warnings` and the empty fields beside them:
 
 | key | meaning |
 |---|---|
 | `collectives` | The collectives the run acted on, as `{id, name}`. |
 | `transcripts` | One entry per transcript of yours, with `transcript_id`, `title`, `steps`, and what peasant online said afterwards: `visibility`, `readers`, a sentence that says who can read it, and `collectives`, those that still have it, as `{id, name, status}`. |
+| `transcripts[].subagents` | One entry, with the same fields, per subagent transcript that was shared there too. |
 | `errors` | One `{ref, message}` per reference that did not resolve to a transcript of yours, with `status`, `code` and `detail` when peasant online refused it. |
 | `notes` | What else a person should know. |
 | `refusal` | Why a run changed nothing and exited 3. Only on such a run. |

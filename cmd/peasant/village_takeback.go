@@ -174,6 +174,15 @@ func readersOf(access village.TranscriptAccess, policies collectivePolicies) str
 	return strings.Join(lines, " ")
 }
 
+// idLines lists transcripts, one on each line.
+func idLines(ids []schema.TranscriptID) string {
+	lines := make([]string, 0, len(ids))
+	for _, id := range ids {
+		lines = append(lines, "  "+id.String())
+	}
+	return strings.Join(lines, "\n")
+}
+
 // inWords joins names as a sentence does.
 func inWords(names []string) string {
 	if len(names) < 2 {

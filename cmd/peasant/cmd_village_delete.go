@@ -368,15 +368,11 @@ func deleteTranscript(ctx context.Context, client *village.VillageClient, owner 
 	}
 	deletion.left = &left
 	if len(left) > 0 {
-		lines := make([]string, 0, len(left))
-		for _, one := range left {
-			lines = append(lines, "  "+one.String())
-		}
 		text := fmt.Sprintf("%d of its subagent transcripts are still online:\n", len(left))
 		if len(left) == 1 {
 			text = "1 of its subagent transcripts is still online:\n"
 		}
-		text += strings.Join(lines, "\n") + "\nTo delete one, run 'peasant village delete' with its id."
+		text += idLines(left) + "\nTo delete one, run 'peasant village delete' with its id."
 		deletion.failure = newOnlineFailure(text, errors.New("subagent transcripts were still listed after the deletion"))
 	}
 	return deletion

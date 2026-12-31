@@ -88,6 +88,14 @@ func (v *CollectiveVillage) LeaveSubagents() {
 	v.leavesSubagents = true
 }
 
+// UnshareSubagents makes taking a transcript out of a collective take its
+// subagent transcripts out as well.
+func (v *CollectiveVillage) UnshareSubagents() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.unsharesSubagents = true
+}
+
 // NameNoPeople leaves the owner out of what the double says about a transcript,
 // as a Village older than that field does.
 func (v *CollectiveVillage) NameNoPeople() {
@@ -156,6 +164,37 @@ func (v *CollectiveVillage) ownerLocked(id schema.TranscriptID) schema.VillagePu
 	return schema.NewVillagePublicProfile(v.authenticatedUser.ID, v.authenticatedUser.GithubUsername, nil, nil)
 }
 
+// familyLocked is a transcript and the owner's subagent transcripts under it.
+func (v *CollectiveVillage) familyLocked(id schema.TranscriptID) []schema.TranscriptID {
+	family := []schema.TranscriptID{id}
+	for i := 0; i < len(family); i++ {
+		for child, details := range v.described {
+			if details.Parent == family[i] && !details.SomeoneElses && !slices.Contains(family, child) {
+				family = append(family, child)
+			}
+		}
+	}
+	return family
+}
+
+// withdrawLocked ends a live share of one transcript with one collective.
+func (v *CollectiveVillage) withdrawLocked(transcript schema.TranscriptID, collective schema.VillageUUID) {
+	switch v.transcripts[transcript][collective] {
+	case schema.VillageShareStatusPending:
+		// The real withdrawal SQL decides pending in place; only an approved
+		// contribution's withdrawal opens a new ordinal.
+		history := v.events[transcript][collective]
+		event := &history[len(history)-1]
+		event.Status = schema.VillageShareStatusRetracted
+		event.DecidedByActor, _ = schema.VillageContributionAttemptActor(event.Status)
+		decision := villageDoubleTime
+		event.DecidedAt = &decision
+		delete(v.transcripts[transcript], collective)
+	case schema.VillageShareStatusApproved:
+		v.recordLocked(transcript, collective, schema.VillageShareStatusRetracted)
+	}
+}
+
 // deleteOwned deletes a transcript and every subagent transcript under it.
 func (v *CollectiveVillage) deleteOwned(w http.ResponseWriter, id schema.TranscriptID) {
 	v.mu.Lock()
@@ -170,12 +209,8 @@ func (v *CollectiveVillage) deleteOwned(w http.ResponseWriter, id schema.Transcr
 		return
 	}
 	gone := []schema.TranscriptID{id}
-	for i := 0; i < len(gone) && !v.leavesSubagents; i++ {
-		for child, details := range v.described {
-			if details.Parent == gone[i] && !details.SomeoneElses && !slices.Contains(gone, child) {
-				gone = append(gone, child)
-			}
-		}
+	if !v.leavesSubagents {
+		gone = v.familyLocked(id)
 	}
 	for _, one := range gone {
 		delete(v.described, one)

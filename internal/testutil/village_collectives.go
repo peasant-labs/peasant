@@ -136,8 +136,10 @@ type CollectiveVillage struct {
 	leavesSubagents bool
 	namesNoPeople   bool
 	keepsShared     bool
-	onList          func(answered int)
-	lists           int
+	// unsharesSubagents takes the subagent transcripts along.
+	unsharesSubagents bool
+	onList            func(answered int)
+	lists             int
 	// requests records every request as "METHOD path", in arrival order.
 	requests []string
 }
@@ -746,20 +748,12 @@ func (v *CollectiveVillage) transcript(w http.ResponseWriter, r *http.Request, r
 			http.Error(w, `{"error":"Transcript not found"}`, http.StatusNotFound)
 			return
 		}
-		if status, live := v.transcripts[transcript][id]; live && (status == schema.VillageShareStatusPending || status == schema.VillageShareStatusApproved) {
-			if status == schema.VillageShareStatusPending {
-				// The real withdrawal SQL decides pending in place; only an
-				// approved contribution's withdrawal opens a new ordinal.
-				history := v.events[transcript][id]
-				event := &history[len(history)-1]
-				event.Status = schema.VillageShareStatusRetracted
-				event.DecidedByActor, _ = schema.VillageContributionAttemptActor(event.Status)
-				decision := villageDoubleTime
-				event.DecidedAt = &decision
-				delete(v.transcripts[transcript], id)
-			} else {
-				v.recordLocked(transcript, id, schema.VillageShareStatusRetracted)
-			}
+		leaving := []schema.TranscriptID{transcript}
+		if v.unsharesSubagents {
+			leaving = v.familyLocked(transcript)
+		}
+		for _, one := range leaving {
+			v.withdrawLocked(one, id)
 		}
 		v.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(schema.VillageStatusResponse{Status: "unshared"})

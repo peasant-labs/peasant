@@ -95,12 +95,15 @@ type takeBackCase struct {
 	} `yaml:"shown"`
 	WhileAsked *takeBackState `yaml:"whileAsked"`
 
-	Faults    []testutil.VillageFault `yaml:"faults"`
-	Older     []string                `yaml:"older"`
-	LoggedOut bool                    `yaml:"loggedOut"`
-	TTY       bool                    `yaml:"tty"`
-	Stdin     string                  `yaml:"stdin"`
-	Args      []string                `yaml:"args"`
+	Faults []testutil.VillageFault `yaml:"faults"`
+	// BothSites runs the case a second time on a site that takes the subagent
+	// transcripts out of a collective by itself.
+	BothSites bool     `yaml:"bothSites"`
+	Older     []string `yaml:"older"`
+	LoggedOut bool     `yaml:"loggedOut"`
+	TTY       bool     `yaml:"tty"`
+	Stdin     string   `yaml:"stdin"`
+	Args      []string `yaml:"args"`
 
 	Exit           int            `yaml:"exit"`
 	Stdout         string         `yaml:"stdout"`
@@ -113,6 +116,8 @@ type takeBackCase struct {
 	NoRequests     bool           `yaml:"noRequests"`
 	Gone           []string       `yaml:"gone"`
 	Held           []string       `yaml:"held"`
+	// Audience is the collectives each named transcript is in afterwards.
+	Audience map[string][]string `yaml:"audience"`
 }
 
 // takeBackSite puts what the case names on a new double.
@@ -130,6 +135,8 @@ func takeBackSite(t *testing.T, tc takeBackCase) *testutil.CollectiveVillage {
 			site.LeaveSubagents()
 		case "namesNoPeople":
 			site.NameNoPeople()
+		case "unsharesSubagents":
+			site.UnshareSubagents()
 		case "keepsShared":
 			site.KeepShared()
 		default:
@@ -210,7 +217,15 @@ func TestVillageTakeBack(t *testing.T) {
 	if err := testutil.DecodeNamedFixtureYAML(villageTakeBackYAML, &fixture); err != nil {
 		t.Fatal(err)
 	}
+	cases := fixture.Cases
 	for _, tc := range fixture.Cases {
+		if tc.BothSites {
+			tc.Name += "_on_a_site_that_does_it"
+			tc.Older = append(slices.Clone(tc.Older), "unsharesSubagents")
+			cases = append(cases, tc)
+		}
+	}
+	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
 			site, dir := takeBackSite(t, tc), t.TempDir()
@@ -295,6 +310,17 @@ func assertTakeBack(t *testing.T, tc takeBackCase, site *testutil.CollectiveVill
 	for _, id := range tc.Held {
 		if !site.Holds(schema.TranscriptID(expandTakeBack(id))) {
 			t.Errorf("%s is no longer online", id)
+		}
+	}
+	for id, names := range tc.Audience {
+		var got []string
+		for held := range site.Audience(schema.TranscriptID(expandTakeBack(id))) {
+			at := slices.IndexFunc(takeBackCollectives, func(one testutil.VillageCollective) bool { return one.ID == held })
+			got = append(got, takeBackCollectives[at].Name)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, names) {
+			t.Errorf("%s is in %v, want %v", id, got, names)
 		}
 	}
 	if tc.Document != nil {
