@@ -19,6 +19,8 @@ func BuildVillageCommand() *cobra.Command {
 	// is chosen, not an oversight.
 	cmd.AddCommand(BuildPushCommand())
 	cmd.AddCommand(BuildVillageShareCommand())
+	cmd.AddCommand(BuildVillageUnshareCommand())
+	cmd.AddCommand(BuildVillageDeleteCommand())
 	cmd.AddCommand(BuildLoginCommand())
 	cmd.AddCommand(BuildLogoutCommand())
 
@@ -38,5 +40,6 @@ func BuildVillageCommand() *cobra.Command {
 	cmd.AddCommand(BuildVillageCollectivesCommand())
 	cmd.AddCommand(BuildVillageContributionsCommand())
 
+	readableRefusals(cmd)
 	return cmd
 }

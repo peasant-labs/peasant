@@ -113,6 +113,9 @@ var rootHelpCommands = []helpGroup{
 		{"village login", "log in"},
 		{"sessions review", "check sessions before you publish"},
 		{"village push", "publish sessions"},
+		{"village share", "share a published transcript"},
+		{"village unshare", "take a transcript out of a collective"},
+		{"village delete", "delete a transcript from peasant online"},
 	}},
 	{"this computer", []helpRow{
 		{"config", "change settings"},
