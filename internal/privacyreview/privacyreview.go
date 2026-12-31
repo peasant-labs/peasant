@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -98,6 +99,25 @@ type Place struct {
 	Position *push.TranscriptPosition
 }
 
+// Spot is one place of a text.
+type Spot struct {
+	// ID names the place in this review. It is not stored.
+	ID string
+	Place
+	// Before and After are the words around it.
+	Before, After string
+	// ByRule says that a rule redacts the text there, for example because of the
+	// name before it. It is what a review starts with.
+	ByRule bool
+	// Redacted says that readers do not see it there now, and LeftIn that the
+	// person left in this place of a text that is redacted.
+	Redacted, LeftIn bool
+	// Text is the text of the item that stands there. Most items have one.
+	Text string
+
+	anchor redactchoice.Anchor
+}
+
 // Item is one thing a person can decide about.
 type Item struct {
 	// ID names the item in this review. It is not stored.
@@ -118,6 +138,9 @@ type Item struct {
 	Agent       string
 	Image       *Image
 	Places      []Place
+	// Spots are the single places of the text, for an item whose text can be left
+	// in at some of them. More than one can be in the same entry.
+	Spots []Spot
 	// Decision is nil while the person has not decided.
 	Decision *store.Decision
 	// Always is true when a text is redacted in every transcript.
@@ -285,6 +308,8 @@ var (
 	ErrTextNotFound = errors.New("this text is not in the session")
 	// ErrPasswordAlways refuses to save a possible password in the settings.
 	ErrPasswordAlways = errors.New("a possible password is not saved in the settings, because it would then be readable there; redact it in this session; nothing was changed")
+	// ErrNoPlaces refuses single places for an answer that does not redact an item.
+	ErrNoPlaces = errors.New("single places can only be left in of an item that you redact in this session; nothing was changed")
 	// ErrRedactionStays refuses to take a redaction back without a decision.
 	ErrRedactionStays = errors.New("this is redacted until you leave it in; nothing was changed")
 	// ErrCannotPublish refuses a choice after which the session could not be
@@ -480,7 +505,7 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	if err != nil {
 		return SessionState{}, err
 	}
-	set := choices.Set(s.db.RedactionKey())
+	set := store.PlacesIn(choices.Set(s.db.RedactionKey()), facts.input)
 	missing, err := s.db.MissingRedactions(ctx, id, choices.Held(), facts.entries)
 	if err != nil {
 		return SessionState{}, err
@@ -550,6 +575,8 @@ type copyFacts struct {
 	attached int
 	entries  []schema.SessionEntry
 	texts    []string
+	// textOf holds the entry of each of the texts.
+	textOf []int
 	// input is what the copy was read from, and details what is sent beside the
 	// entries, before any choice.
 	input   ingest.PublicationInputBundle
@@ -573,6 +600,8 @@ type copyFacts struct {
 	invalid error
 	// holding keeps placesOf.
 	holding map[string][]Place
+	// ruledAt keeps ruledPlaces.
+	ruledAt map[string]redactchoice.RuledPlaces
 }
 
 func (f *copyFacts) sentTitle() string {
@@ -584,7 +613,9 @@ func (f *copyFacts) sentTitle() string {
 func newCopyFacts(entries []schema.SessionEntry, positions map[int]push.TranscriptPosition, engine ingest.TextRedactor) *copyFacts {
 	facts := &copyFacts{entries: entries, positions: positions, engine: engine}
 	for _, entry := range entries {
-		facts.texts = append(facts.texts, redactchoice.TextsOf(entry)...)
+		for _, text := range redactchoice.TextsOf(entry) {
+			facts.texts, facts.textOf = append(facts.texts, text), append(facts.textOf, entry.EntryIndex)
+		}
 	}
 	return facts
 }
@@ -1210,7 +1241,74 @@ func (f *copyFacts) itemsWith(session string, found []Item, set redactchoice.Set
 	slices.SortStableFunc(items, func(a, b Item) int {
 		return cmp.Compare(slices.Index(AllGroups, a.Group), slices.Index(AllGroups, b.Group))
 	})
+	states.addSpots(items)
 	return items, nil
+}
+
+// placeTexts returns the texts of an item that have single places.
+func (i Item) placeTexts() []string {
+	if i.turn || i.Image != nil || i.holds() {
+		return nil
+	}
+	return i.texts
+}
+
+// addSpots sets the single places of the items, in the order of the transcript.
+func (s itemStates) addSpots(items []Item) {
+	var texts []string
+	for _, item := range items {
+		texts = append(texts, item.placeTexts()...)
+	}
+	all := s.facts.ruledPlaces(s.redactor, texts)
+	words := map[int]func(redactchoice.TextPlace) (before, after string){}
+	for i := range items {
+		item := &items[i]
+		for _, text := range item.placeTexts() {
+			found := all[text]
+			first, last := 0, 0 // the places in one string
+			for n, place := range found.Places {
+				in := s.facts.texts[place.String]
+				if n == last {
+					for first = n; last < len(found.Places) && found.Places[last].String == place.String; {
+						last++
+					}
+				}
+				spot := Spot{
+					ID:    itemID(item.SessionID, item.Group, "place", text, fmt.Sprint(n)),
+					Place: s.facts.place(s.facts.textOf[place.String]), ByRule: found.ByRule[n], Text: text, anchor: place.Anchor,
+				}
+				spot.Redacted, spot.LeftIn = s.read(in).At(s.set.Key, in, text, found.Places[first:last], n-first)
+				if words[place.String] == nil {
+					words[place.String] = redactchoice.Around(in)
+				}
+				spot.Before, spot.After = words[place.String](place)
+				item.Spots = append(item.Spots, spot)
+			}
+		}
+		slices.SortStableFunc(item.Spots, func(a, b Spot) int { return cmp.Compare(a.EntryIndex, b.EntryIndex) })
+	}
+}
+
+// ruledPlaces returns the places of texts in the copy. They do not depend on what
+// the person chose, so they are kept.
+func (f *copyFacts) ruledPlaces(redactor *redactchoice.Redactor, texts []string) map[string]redactchoice.RuledPlaces {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ruledAt == nil {
+		f.ruledAt = map[string]redactchoice.RuledPlaces{}
+	}
+	var unknown []string
+	for _, text := range texts {
+		if _, known := f.ruledAt[text]; !known && !slices.Contains(unknown, text) {
+			unknown = append(unknown, text)
+		}
+	}
+	if len(unknown) > 0 {
+		for i, places := range redactor.RuledPlaces(unknown, f.texts) {
+			f.ruledAt[unknown[i]] = places
+		}
+	}
+	return maps.Clone(f.ruledAt)
 }
 
 // addSecrets shows where the secrets of the transcript stand apart from where a
@@ -1330,7 +1428,9 @@ func (s itemStates) of(item Item) (*store.Decision, bool) {
 	every := func(is func(text string) bool) bool {
 		return !slices.ContainsFunc(texts, func(text string) bool { return !is(text) })
 	}
-	visible := item.live || sight == redactchoice.Seen
+	// The check reads what is sent, and finds a text again in a single place where
+	// the person left it in.
+	visible := item.live && !s.insidePlace(item) || sight == redactchoice.Seen
 	leaves := func(text string) bool { return s.set.Leaves(text, item.rule(), item.turn) }
 	chosen := every(func(text string) bool { return s.always(text) || s.set.Redacts(text, item.turn) })
 	switch {
@@ -1407,6 +1507,16 @@ func (s itemStates) inTitle(texts []string) bool {
 func (s itemStates) insidePassage(item Item) bool {
 	return slices.ContainsFunc(item.Places, func(place Place) bool {
 		return slices.ContainsFunc(redactchoice.TextsOf(s.facts.entry(place.EntryIndex)), func(where string) bool { return s.read(where).InsidePassage(item.Text) })
+	})
+}
+
+// insidePlace reports whether each text of an item is, or is inside, a single
+// place that the person left in.
+func (s itemStates) insidePlace(item Item) bool {
+	return len(s.set.Places) > 0 && len(item.texts) > 0 && !slices.ContainsFunc(item.texts, func(text string) bool {
+		return !slices.ContainsFunc(item.Places, func(place Place) bool {
+			return slices.ContainsFunc(redactchoice.TextsOf(s.facts.entry(place.EntryIndex)), func(where string) bool { return s.read(where).InsidePlace(text) })
+		})
 	})
 }
 

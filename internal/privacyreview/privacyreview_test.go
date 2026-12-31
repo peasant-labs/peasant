@@ -61,6 +61,9 @@ type reviewStep struct {
 		// says there that the person has gone through the review.
 		Forgotten bool `yaml:"forgotten"`
 		Done      bool `yaml:"done"`
+		// LeaveInAt are the places of the item, counted from 0, where the text is
+		// left in although it is redacted.
+		LeaveInAt []int `yaml:"leaveInAt"`
 		// Refused says that the answer is refused and changes nothing.
 		Refused bool `yaml:"refused"`
 	} `yaml:"decide"`
@@ -122,6 +125,15 @@ type reviewCase struct {
 		// RedactedIn are the entries in which the review shows a text as redacted
 		// by a rule, or as left in although one finds it.
 		RedactedIn map[string][]int `yaml:"redactedIn"`
+		// Spots is what the review says about each place of a text: rule or redacted
+		// when readers do not see it there, left_in when the person left in that
+		// place, and seen.
+		Spots map[string][]string `yaml:"spots"`
+		// Around holds the end of the words before each place of a text, and the
+		// words after it.
+		Around map[string][]string `yaml:"around"`
+		// Transcript are texts that the published transcript itself shows.
+		Transcript []string `yaml:"transcript"`
 		// Everywhere lists the items that the review says are redacted in every
 		// transcript.
 		Everywhere []string `yaml:"everywhere"`
@@ -270,6 +282,9 @@ func (w *world) item(t *testing.T, subagent bool, group privacyreview.Group, par
 			found = append(found, item)
 		}
 	}
+	if exact := slices.IndexFunc(found, func(item privacyreview.Item) bool { return item.Text == part }); exact >= 0 {
+		return found[exact]
+	}
 	if len(found) != 1 {
 		t.Fatalf("%d items of the group %s hold %q, want 1", len(found), group, part)
 	}
@@ -283,7 +298,11 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		d := step.Decide
 		answer := privacyreview.Answer{Text: d.Text, Turn: d.Turn, All: d.All, Always: d.Always}
 		if d.Item != "" {
-			answer.ItemID = w.item(t, d.Subagent, d.Item, d.Part).ID
+			item := w.item(t, d.Subagent, d.Item, d.Part)
+			answer.ItemID = item.ID
+			for _, n := range d.LeaveInAt {
+				answer.LeaveInAt = append(answer.LeaveInAt, item.Spots[n].ID)
+			}
 		}
 		if d.Subagent {
 			answer.SessionID = subagentSession
@@ -538,6 +557,38 @@ func TestReview(t *testing.T) {
 					t.Errorf("the review shows %q as redacted in the entries %v, want %v", text, got, want)
 				}
 			}
+			for text, want := range tc.Want.Around {
+				for _, item := range review.Sessions[0].Items {
+					for i, spot := range item.Spots {
+						if around := spot.Before + "|" + spot.After; item.Text == text && (i >= len(want) || !strings.HasSuffix(around, want[i])) {
+							t.Errorf("around place %d of %q is %q, want %q", i, text, around, want)
+						}
+					}
+				}
+			}
+			for text, want := range tc.Want.Spots {
+				var got []string
+				for _, item := range review.Sessions[0].Items {
+					if item.Text != text || got != nil {
+						continue
+					}
+					for _, spot := range item.Spots {
+						state := "seen"
+						switch {
+						case spot.LeftIn && !spot.Redacted:
+							state = "left_in"
+						case spot.Redacted && spot.ByRule:
+							state = "rule"
+						case spot.Redacted:
+							state = "redacted"
+						}
+						got = append(got, state)
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("the places of %q are %q, want %q", text, got, want)
+				}
+			}
 			for text, want := range tc.Want.Places {
 				var got []int
 				for _, item := range review.Sessions[0].Items {
@@ -574,6 +625,17 @@ func TestReview(t *testing.T) {
 			}
 			if !slices.Equal(always, tc.Want.Always) {
 				t.Errorf("the settings redact %q in every transcript, want %q", always, tc.Want.Always)
+			}
+			if len(tc.Want.Transcript) > 0 {
+				result, err := w.service.Result(t.Context(), reviewedSession)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, text := range tc.Want.Transcript {
+					if !says(string(result.Sessions[0].Transcript), text) {
+						t.Errorf("%q is not in the published transcript", text)
+					}
+				}
 			}
 			if len(tc.Want.Sent)+len(tc.Want.NotSent) == 0 {
 				return
