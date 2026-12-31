@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -81,19 +82,20 @@ var claudeOwnerRotationRecordTypes = map[string]bool{
 	"file-history-snapshot": true,
 }
 
-// claudeUnmarkedRequestRecordTypes is the admission-proof set of
-// request-accounting record kinds Claude Code writes into subagent transcripts
-// carrying sessionId and agentId but no isSidechain scope marker. This is an
-// admission-proof set, not a parser vocabulary change: the kinds still resolve
-// to opaque retained evidence. An admitted session is therefore a partial
-// capture whose retained evidence requires retained_unknown_v1 to transfer. An
-// absent marker on these kinds does not break native subagent proof; an
-// explicit false still contradicts it, and the agentId must still agree with
-// every other record.
-var claudeUnmarkedRequestRecordTypes = map[string]bool{
-	"api-request":       true,
-	"api-request-blob":  true,
-	"api-request-shape": true,
+// claudeRecordNeedsSidechainMarker reports whether a record that names its agent
+// must also carry isSidechain before it can support a native subagent proof. A
+// kind this build reads as conversation must, and so must a record without a
+// kind. Claude Code also writes bookkeeping lines into subagent transcripts
+// (api-request, data-flow-records and others) that carry sessionId and agentId
+// but no marker. Those lines hold no conversation to misplace, and new kinds
+// arrive with new Claude Code versions, so an absent marker on any other kind
+// proves nothing either way: the line must still name the same session and the
+// same agent as every other record, and an explicit false still contradicts the
+// proof. This decides admission only. How a line is stored is decided by the
+// record-kind vocabulary, so a kind it does not hold stays opaque retained
+// evidence.
+func claudeRecordNeedsSidechainMarker(recordType string) bool {
+	return recordType == "" || slices.Contains(claudeStrictRecordKinds(), recordType)
 }
 
 // isClaudeOwnerRotationRecord reports whether a record kind is one this build

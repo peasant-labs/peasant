@@ -830,7 +830,7 @@ func (a *ClaudeAdapter) mineClaudeRootTranscript(path ResolvedPath, info os.File
 		evidence.Identity = identity
 	}
 	complete := scanner.Err() == nil && len(scanner.Oversized()) == 0
-	evidence.NativeAgentValid = evidence.NativeAgentValid && evidence.NativeAgentID != "" && complete
+	finishClaudeAgentProof(&evidence, complete)
 	evidence.HasConversationRecord = conversation || malformed || scanner.Err() != nil || validRecords == 0
 	evidence.Title = hints.title
 	evidence.Branch = hints.branch
