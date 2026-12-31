@@ -93,3 +93,4 @@ requiredNames:
   - a_word_of_letters_is_asked_about
   - a_password_that_is_left_in_is_no_question_of_another_rule
   - a_password_recognised_in_the_reviewed_copy_only
+  - a_password_makes_no_session_wait_after_a_prune

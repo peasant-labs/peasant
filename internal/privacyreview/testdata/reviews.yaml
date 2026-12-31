@@ -821,6 +821,16 @@ cases:
       - result: true
     want: { approve: ok, sent: ["it is [redacted]"], notSent: [hunter2FAKE99], states: { hunter2FAKE99: redact } }
 
+  - name: a_password_makes_no_session_wait_after_a_prune
+    messages: [{ role: user, text: "it is hunter2FAKE99" }]
+    subagent: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+    steps:
+      - pruneSubagent: true
+      - changeSubagent: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["it is [redacted]"], notSent: [hunter2FAKE99], waits: [] }
+
   - name: a_word_of_letters_is_asked_about
     messages: [{ role: user, text: "the clover is green" }, { role: assistant, text: "curl -u admin:clover https://api.example.org" }]
     steps:

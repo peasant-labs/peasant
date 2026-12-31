@@ -1224,7 +1224,7 @@ func (f *copyFacts) addSecrets(session string, items []Item, states itemStates) 
 				ID: itemID(session, GroupRedacted, "secret", text), SessionID: session, Group: GroupRedacted, Kind: string(privacycheck.HiddenKeys),
 				Text: text, texts: []string{text}, Places: places, Replacement: redactchoice.TextPlaceholder, Always: states.always(text), secret: true,
 			}
-			if item.Decision, _ = states.of(item); item.Decision == nil && left {
+			if item.Decision, _ = states.of(item); item.Decision == nil && left && states.sees(item) {
 				item.Decision = decision(store.DecisionLeaveIn)
 			}
 			items = append(items, item)
@@ -1348,6 +1348,15 @@ func (s itemStates) seen(texts []string) (places []Place) {
 		}
 	}
 	return places
+}
+
+// sees reports whether readers see the text of an item at one of its places.
+func (s itemStates) sees(item Item) bool {
+	return slices.ContainsFunc(item.Places, func(place Place) bool {
+		return slices.ContainsFunc(redactchoice.TextsOf(s.facts.entry(place.EntryIndex)), func(where string) bool {
+			return s.read(where).Of(item.Text) == redactchoice.Seen
+		})
+	})
 }
 
 func (s itemStates) inTitle(texts []string) bool {

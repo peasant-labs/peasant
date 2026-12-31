@@ -233,10 +233,10 @@ func (s *Store) PruneSessions(ctx context.Context, sessionIDs []ingest.SessionID
 		return ingest.PruneResult{}, fmt.Errorf("store.PruneSessions: %w", err)
 	}
 
-	if err = s.keepSecretsOfPrunedOnConn(ctx, conn, pruneIDs); err != nil {
+	if err = s.keepRedactionsOfPrunedOnConn(ctx, conn, pruneIDs); err != nil {
 		return ingest.PruneResult{}, fmt.Errorf("store.PruneSessions: %w", err)
 	}
-	if err = s.keepRedactionsOfPrunedOnConn(ctx, conn, pruneIDs); err != nil {
+	if err = s.keepSecretsOfPrunedOnConn(ctx, conn, pruneIDs); err != nil {
 		return ingest.PruneResult{}, fmt.Errorf("store.PruneSessions: %w", err)
 	}
 
