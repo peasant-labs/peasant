@@ -8,3 +8,4 @@ requiredNames:
   - a_missing_redaction_is_not_read_after_a_new_look
   - one_wrong_suggestion_saves_none_of_any_session
   - suggestions_for_both_sessions
+  - a_suggestion_of_signs_only_is_refused

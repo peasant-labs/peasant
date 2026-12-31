@@ -24,7 +24,21 @@ import (
 // was, because the session was read again and reads differently. What stands
 // there now can say the same in other words, so nothing is published before the
 // person has looked.
-var ErrRedactionMissing = errors.New("something you redacted in this session is not there any more or reads differently now; review the session again before it is published")
+var ErrRedactionMissing = errors.New("something you redacted in this session cannot be found where it was; review the session again before it is published")
+
+// ErrRedactionForgotten says that the session was pruned after the person
+// redacted a short text in it. Peasant did not keep which text it was, so when
+// the session is read again the text can be there, and nothing redacts it. It is
+// also an ErrRedactionMissing: nothing is published before the person has looked.
+var ErrRedactionForgotten error = forgottenError{}
+
+type forgottenError struct{}
+
+func (forgottenError) Error() string {
+	return "short texts you redacted in this session are not redacted any more, because Peasant does not keep them when a session is pruned; review the session, redact them again, and say that you are done before it is published"
+}
+
+func (forgottenError) Is(target error) bool { return target == ErrRedactionMissing }
 
 // RedactionKey makes the names that choices are kept under.
 func (s *Store) RedactionKey() redactchoice.Key { return redactchoice.NewKey(s.salt[:]) }
@@ -43,7 +57,11 @@ func (s *Store) applySavedChoicesOnConn(ctx context.Context, conn *sqlite.Conn, 
 		return err
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("store: apply the redaction choices of session %s: %w", id, ErrRedactionMissing)
+		reason := ErrRedactionMissing
+		if slices.ContainsFunc(missing, func(choice RedactionChoice) bool { return choice.Text.IsForgotten() }) {
+			reason = ErrRedactionForgotten
+		}
+		return fmt.Errorf("store: apply the redaction choices of session %s: %w", id, reason)
 	}
 	set := choices.Set(s.RedactionKey())
 	if set.Empty() {
@@ -265,14 +283,16 @@ func missingIn(key redactchoice.Key, choices []RedactionChoice, entries []schema
 	return missing
 }
 
-// RedactionMissing reports whether a publish of the session as it is stored now
-// is refused with ErrRedactionMissing.
-func (s *Store) RedactionMissing(ctx context.Context, id ingest.SessionID) (bool, error) {
-	_, err := s.readCommittedPublicationInput(ctx, id, ingest.SessionReadSelection{LastGood: true})
-	if errors.Is(err, ErrRedactionMissing) {
-		return true, nil
+// RedactionHold returns why a publish of the session as it is stored now is
+// refused: ErrRedactionMissing, ErrRedactionForgotten, or nil when it is not.
+func (s *Store) RedactionHold(ctx context.Context, id ingest.SessionID) (reason, err error) {
+	_, err = s.readCommittedPublicationInput(ctx, id, ingest.SessionReadSelection{LastGood: true})
+	for _, reason := range []error{ErrRedactionForgotten, ErrRedactionMissing} {
+		if errors.Is(err, reason) {
+			return reason, nil
+		}
 	}
-	return false, err
+	return nil, err
 }
 
 // NoteRedactionPlaces remembers where the redacted texts are in the session as
@@ -390,9 +410,10 @@ func (s *Store) writeSeenOnConn(conn *sqlite.Conn, id ingest.SessionID, redacted
 //
 // The text of a pruned session is gone, and a digest must not give it back to
 // someone who tries every short text. So a session that goes keeps no digest of
-// a text that can be guessed, and none is given to another session. They keep
-// that there was a redaction, and wait for the person when they are read again.
-func keepRedactionsOfPrunedOnConn(conn *sqlite.Conn, pruned []string) error {
+// a text that can be guessed. It keeps that there was a redaction, and waits for
+// the person when it is read again. Another session gets such a digest only when
+// it holds the text, and then it holds more than the digest says.
+func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.Conn, pruned []string) error {
 	redacted := map[string]bool{}
 	if err := sqlitex.Execute(conn, `SELECT DISTINCT session_id FROM session_redaction_choices WHERE decision = 'redact' AND length(name) > 0`, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error { redacted[stmt.ColumnText(0)] = true; return nil },
@@ -425,14 +446,29 @@ func keepRedactionsOfPrunedOnConn(conn *sqlite.Conn, pruned []string) error {
 			if id == from || topSession(parents, id) != topSession(parents, from) {
 				continue
 			}
+			var others []RedactionChoice
 			for _, choice := range own[from] {
-				if choice.Decision != DecisionRedact || len(choice.name()) == 0 ||
+				if choice.Decision != DecisionRedact || len(choice.name()) == 0 || choice.Text.IsForgotten() ||
 					slices.ContainsFunc(own[id], func(known RedactionChoice) bool { return known.Kind == choice.Kind && known.SameThing(choice) }) {
 					continue
 				}
-				// It was never seen in this session, so nothing can be missing.
 				choice.Seen = nil
-				if err := keepRedactionOnConn(conn, id, choice); err != nil {
+				others = append(others, choice)
+			}
+			if len(others) == 0 {
+				continue
+			}
+			input, err := s.committedPublicationInputOnConn(ctx, conn, ingest.SessionID(id), ingest.SessionReadSelection{LastGood: true})
+			readable := err == nil
+			NoteSeen(s.RedactionKey(), others, input.Entries)
+			for _, choice := range others {
+				if choice.Text.IsGuessable() && len(choice.Seen) == 0 {
+					if readable {
+						continue
+					}
+					choice = forgotten(choice)
+				}
+				if err := putRedactionOnConn(conn, ingest.SessionID(id), choice, choice.ChosenAtMs); err != nil {
 					return err
 				}
 			}
@@ -457,7 +493,8 @@ func keepRedactionsOfPrunedOnConn(conn *sqlite.Conn, pruned []string) error {
 				return err
 			}
 			if choice.Decision == DecisionRedact {
-				if err := keepRedactionOnConn(conn, id, choice); err != nil {
+				choice = forgotten(choice)
+				if err := putRedactionOnConn(conn, ingest.SessionID(id), choice, choice.ChosenAtMs); err != nil {
 					return err
 				}
 			}
@@ -484,21 +521,15 @@ func forgetPlacesOnConn(conn *sqlite.Conn, id string, choice RedactionChoice) er
 	return putRedactionOnConn(conn, ingest.SessionID(id), choice, choice.ChosenAtMs)
 }
 
-// keepRedactionOnConn gives a session a redaction as its own. Of a text that can
-// be guessed, only that there was one is kept.
-func keepRedactionOnConn(conn *sqlite.Conn, id string, choice RedactionChoice) error {
-	if choice.Text.IsGuessable() {
-		var random [sha256.Size + len(redactchoice.Anchor{})]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			return err
-		}
-		// A place nothing is at makes the session wait for the person.
-		choice = RedactionChoice{
-			Kind: ChoiceText, Decision: DecisionRedact, ChosenAtMs: choice.ChosenAtMs,
-			Text: redactchoice.Forgotten(findings.Digest(random[:sha256.Size])), Seen: []redactchoice.Anchor{redactchoice.Anchor(random[sha256.Size:])},
-		}
+// forgotten returns what is kept of a redaction whose text can be guessed: only
+// that there was one. A place that nothing is at makes the session wait.
+func forgotten(choice RedactionChoice) RedactionChoice {
+	var random [sha256.Size + len(redactchoice.Anchor{})]byte
+	_, _ = rand.Read(random[:]) // it never fails
+	return RedactionChoice{
+		Kind: ChoiceText, Decision: DecisionRedact, ChosenAtMs: choice.ChosenAtMs,
+		Text: redactchoice.Forgotten(findings.Digest(random[:sha256.Size])), Seen: []redactchoice.Anchor{redactchoice.Anchor(random[sha256.Size:])},
 	}
-	return putRedactionOnConn(conn, ingest.SessionID(id), choice, choice.ChosenAtMs)
 }
 
 // EntryField is a string of an entry that a finding can be in.

@@ -348,6 +348,9 @@ func (r *Redactor) extra(text string) string {
 	return text
 }
 
+// Matches returns what the rules find in a text, whatever the person chose.
+func (r *Redactor) Matches(text string) []redact.Match { return r.engine.Detect(text) }
+
 // ShippedRules redacts a text with the rules of Peasant's own alone.
 func (r *Redactor) ShippedRules(text string) string {
 	return r.engine.Redact(text, slices.DeleteFunc(r.engine.Detect(text), func(match redact.Match) bool { return OwnPattern(match.Rule) }))

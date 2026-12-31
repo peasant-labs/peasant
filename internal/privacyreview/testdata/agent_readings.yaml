@@ -67,3 +67,10 @@ cases:
       - { subagent: true, text: "she grows roses", reason: "private talk" }
       - { text: "Rosa Example", reason: "a full name" }
     saved: 2
+
+  - name: a_suggestion_of_signs_only_is_refused
+    messages: [{ role: user, text: "one, two" }]
+    subagent: [{ role: user, text: "hello" }]
+    handIn:
+      - { text: ",", reason: "private talk" }
+    error: "suggestion 1: a text to redact needs a letter or a digit; nothing was saved"

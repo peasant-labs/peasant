@@ -172,7 +172,9 @@ func (f *finder) find(text string) (places []found) {
 	for _, view := range views {
 		places = f.findIn(text, view, places)
 	}
-	places = slices.DeleteFunc(places, func(place found) bool { return cuts(views, place.at) })
+	for i := range places {
+		places[i].at = widened(views, places[i].at)
+	}
 	return places
 }
 

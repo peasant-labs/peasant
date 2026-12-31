@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
@@ -30,11 +31,13 @@ func TestPushHoldsAnUndecidedPassword(t *testing.T) {
 			Name string `yaml:"name"`
 			Text string `yaml:"text"`
 			// Missing is a redacted text that is not in the session any more.
-			Missing string   `yaml:"missing"`
-			Args    []string `yaml:"args"`
-			Sent    bool     `yaml:"sent"`
-			Err     string   `yaml:"err"`
-			Says    []string `yaml:"says"`
+			Missing string `yaml:"missing"`
+			// Forgotten is a short redaction that a prune lost.
+			Forgotten bool     `yaml:"forgotten"`
+			Args      []string `yaml:"args"`
+			Sent      bool     `yaml:"sent"`
+			Err       string   `yaml:"err"`
+			Says      []string `yaml:"says"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeFixtureYAML(publicationHoldYAML, &fixture); err != nil {
@@ -63,6 +66,9 @@ func TestPushHoldsAnUndecidedPassword(t *testing.T) {
 			if tc.Missing != "" {
 				redactWhatIsGone(t, dir, tc.Missing)
 			}
+			if tc.Forgotten {
+				redactWhatIsGone(t, dir, "")
+			}
 			cfgPath := writeCfg(t, dir, "hold.yaml", fmt.Sprintf("version: 1\noutput:\n  basePath: %s\npush:\n  method: all\n  visibility: private\n", filepath.Join(dir, "peasant-sync")))
 			root := buildRootCommand()
 			var output bytes.Buffer
@@ -89,7 +95,7 @@ func TestPushHoldsAnUndecidedPassword(t *testing.T) {
 }
 
 // redactWhatIsGone saves that the person redacted a text in a place that the
-// session does not have.
+// session does not have, or one that Peasant forgot when text is "".
 func redactWhatIsGone(t *testing.T, dir, text string) {
 	t.Helper()
 	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
@@ -99,6 +105,9 @@ func redactWhatIsGone(t *testing.T, dir, text string) {
 	defer db.Close()
 	choice := store.RedactionChoice{
 		Kind: store.ChoiceText, Decision: store.DecisionRedact, Text: db.RedactionKey().Text(text, false), Seen: []redactchoice.Anchor{{1}},
+	}
+	if text == "" {
+		choice.Text = redactchoice.Forgotten(findings.Digest{1})
 	}
 	if err := db.SaveRedactionChoices(t.Context(), []store.SessionChoices{{SessionID: audienceSessionID, Chosen: []store.RedactionChoice{choice}}}, 1); err != nil {
 		t.Fatal(err)
