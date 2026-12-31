@@ -38,5 +38,6 @@ func BuildVillageCommand() *cobra.Command {
 	cmd.AddCommand(BuildVillageCollectivesCommand())
 	cmd.AddCommand(BuildVillageContributionsCommand())
 
+	readableRefusals(cmd)
 	return cmd
 }

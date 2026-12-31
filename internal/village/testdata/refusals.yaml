@@ -1,0 +1,58 @@
+# What a person reads, and what the log and --json keep, when peasant online
+# refuses a request with this body. `people` is the text for a person and `log`
+# the text of the error; both use the operation "do the thing: " and status 409.
+requiredNames: [sentence, sentence_with_code, several_sentences, label, operator_message, no_error, html_page, empty_body, code_that_is_no_code, control_characters, sentence_on_two_lines, too_long_for_a_person, one_word]
+cases:
+  - name: sentence
+    body: '{"error":"This transcript is too large to publish (212 MB), and the limit is 128 MB."}'
+    people: This transcript is too large to publish (212 MB), and the limit is 128 MB.
+    log: "do the thing: peasant online returned 409: This transcript is too large to publish (212 MB), and the limit is 128 MB."
+  - name: sentence_with_code
+    body: '{"error":"You cannot share here.","code":"not_a_member"}'
+    people: You cannot share here.
+    log: "do the thing: peasant online returned 409 (not_a_member): You cannot share here."
+  - name: several_sentences
+    body: '{"error":"  This is too large. Nothing was uploaded.  "}'
+    people: This is too large. Nothing was uploaded.
+    log: "do the thing: peasant online returned 409: This is too large. Nothing was uploaded."
+  - name: label
+    body: '{"error":"Transcript not found"}'
+    people: &label "do the thing: peasant online returned 409: Transcript not found"
+    log: *label
+  - name: operator_message
+    body: '{"error":"failed to read the blob store: retry."}'
+    people: &operator "do the thing: peasant online returned 409: failed to read the blob store: retry."
+    log: *operator
+  - name: no_error
+    body: '{"message":"This is not where the words belong."}'
+    people: &none "do the thing: peasant online returned 409: no error text"
+    log: *none
+  - name: html_page
+    body: "<html><body>Bad gateway.</body></html>"
+    people: *none
+    log: *none
+  - name: empty_body
+    body: ""
+    people: *none
+    log: *none
+  - name: code_that_is_no_code
+    body: '{"error":"You cannot share here.","code":"a b\n<c>"}'
+    people: You cannot share here.
+    log: "do the thing: peasant online returned 409: You cannot share here."
+  - name: control_characters
+    body: '{"error":"This is \u001b[2Jrefused."}'
+    people: "This is [2Jrefused."
+    log: "do the thing: peasant online returned 409: This is [2Jrefused."
+  - name: sentence_on_two_lines
+    body: '{"error":"This is refused.\nTry again."}'
+    people: &lines "do the thing: peasant online returned 409: This is refused.\nTry again."
+    log: *lines
+  - name: too_long_for_a_person
+    repeat: 300
+    body: '{"error":"This is REPEATrefused."}'
+    people: ""
+    log: ""
+  - name: one_word
+    body: '{"error":"Forbidden."}'
+    people: &word "do the thing: peasant online returned 409: Forbidden."
+    log: *word
