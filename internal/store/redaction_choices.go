@@ -197,7 +197,7 @@ func (s *Store) SaveRedactionChoices(ctx context.Context, decided []SessionChoic
 				}
 				continue
 			}
-			if err := writeChoiceOnConn(conn, one.SessionID, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND kind = ?2 AND name = ?3 AND rule = ?4 AND decision = ?5`, string(choice.Kind), choice.name(), choice.Rule, string(choice.Decision)); err != nil {
+			if err := writeChoiceOnConn(conn, one.SessionID, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND `+choice.sameKinds()+` AND name = ?3 AND rule = ?4 AND decision = ?5`, string(choice.Kind), choice.name(), choice.Rule, string(choice.Decision)); err != nil {
 				return err
 			}
 		}

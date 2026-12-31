@@ -884,3 +884,11 @@ cases:
       - { role: assistant, text: "I used correct-horse-battery" }
     steps: [{ result: true }]
     want: { approve: undecided, open: { possible_passwords: 1 }, places: { correct-horse-battery: [1] }, sent: ["I used correct-horse-battery"], notSent: ["admin:correct-horse-battery"] }
+
+  - name: a_text_that_was_left_in_is_taken_back_with_its_message
+    messages: [{ role: user, text: "https://rosa:hunter2pw@example.org/x" }]
+    steps:
+      - decide: { text: "https://rosa:hunter2pw@example.org/x", choose: leave_in }
+      - decide: { turn: 0, choose: take_back }
+      - result: true
+    want: { approve: ok, notSent: [hunter2pw] }
