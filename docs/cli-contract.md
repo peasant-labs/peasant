@@ -264,9 +264,10 @@ names the document's size and the cap, and no harvest can clear it.
 `transcript_deleted` is a `held` session whose transcript you deleted from
 village, and `parent_transcript_deleted` is a `held` subagent session of
 one. A `--sessions-from` list leaves both out; `--session` publishes the
-session again as a new, private transcript, with its subagent sessions. A push
-that names no session carries the same two codes in the `left_out` key of the
-session's entry in `sessions`, whose `status` is `held`.
+session again as a new, private transcript, with the subagent sessions whose
+transcripts were deleted with it. A push that names no session carries the same
+two codes in the `left_out` key of the session's entry in `sessions`, whose
+`status` is `held`.
 
 With a plan, the counts are the tally of the plan and nothing else. Every
 entry, each subagent session included, adds one to exactly one count, so the
