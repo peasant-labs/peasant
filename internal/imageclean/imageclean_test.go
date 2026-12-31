@@ -1,0 +1,441 @@
+package imageclean_test
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/draw"
+	"image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"math/rand/v2"
+	"net/url"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/peasant-labs/peasant/internal/imageclean"
+	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/peasant/internal/testutil/testimage"
+)
+
+//go:embed testdata/images.yaml
+var imagesYAML []byte
+
+//go:embed testdata/texts.yaml
+var textsYAML []byte
+
+// outcome says what cleaning a text does to the image in it.
+type outcome string
+
+const (
+	outcomeCleaned outcome = "cleaned"
+	outcomeSame    outcome = "same"
+	outcomeLeftOut outcome = "left_out"
+	outcomeRestOut outcome = "rest_left_out"
+)
+
+type imageCase struct {
+	Name        string             `yaml:"name"`
+	Format      testimage.Format   `yaml:"format"`
+	Details     []testimage.Detail `yaml:"details"`
+	Orientation int                `yaml:"orientation"`
+	Width       int                `yaml:"width"`
+	Padding     int                `yaml:"padding"`
+	Cut         int                `yaml:"cut"`
+	Damage      string             `yaml:"damage"`
+	Written     string             `yaml:"written"`
+	Want        outcome            `yaml:"want"`
+}
+
+func loadImageCases(t testing.TB) []imageCase {
+	t.Helper()
+	var doc struct {
+		RequiredNames []string    `yaml:"requiredNames"`
+		Cases         []imageCase `yaml:"cases"`
+	}
+	if err := testutil.DecodeNamedFixtureYAML(imagesYAML, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Cases
+}
+
+func (c imageCase) build(t testing.TB) []byte {
+	t.Helper()
+	data, err := testimage.Build(testimage.Picture{Format: c.Format, Details: c.Details, Orientation: c.Orientation, Width: c.Width})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Padding > 0 {
+		// A larger picture chunk, so that the plain file is long enough to be
+		// read as an image.
+		data = append(data, make([]byte, c.Padding)...)
+		binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8))
+		binary.LittleEndian.PutUint32(data[16:], uint32(len(data)-20))
+	}
+	switch c.Damage {
+	case "":
+	case "length":
+		data = damageLength(data)
+	case "junk":
+		at := 20
+		if c.Format == testimage.PNG {
+			at = 33
+		}
+		data = append(append(append([]byte(nil), data[:at]...), "not a part of any image"...), data[at:]...)
+	default:
+		t.Fatalf("unknown damage %q", c.Damage)
+	}
+	if c.Cut > 0 {
+		data = data[:c.Cut]
+	}
+	return data
+}
+
+// damageLength makes the first part of the picture claim a wrong length, so
+// that the parts behind it are not where the file says they are.
+func damageLength(data []byte) []byte {
+	out := append([]byte(nil), data...)
+	switch {
+	case out[0] == 0xFF:
+		binary.BigEndian.PutUint16(out[4:], 40)
+	case out[0] == 0x89:
+		copy(out[33:], "\x00\x10\x00\x00IDAT")
+	default:
+		binary.LittleEndian.PutUint32(out[16:], 1<<20)
+	}
+	return out
+}
+
+func wrapLines(text string, number bool) string {
+	var out strings.Builder
+	for line := 1; len(text) > 0; line++ {
+		size := min(76, len(text))
+		if number {
+			fmt.Fprintf(&out, "%6d→", line)
+		}
+		out.WriteString(text[:size] + "\n")
+		text = text[size:]
+	}
+	return out.String()
+}
+
+func jsonText(t testing.TB, value any) string {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
+// write puts the image into a text the way the case says.
+func (c imageCase) write(t testing.TB, data []byte) string {
+	t.Helper()
+	encoded := base64.StdEncoding.EncodeToString(data)
+	block := `[{"type":"image","source":{"type":"base64","media_type":"` + c.Format.MediaType() + `","data":"` + encoded + `"}}]`
+	switch c.Written {
+	case "":
+		return "before " + encoded + " after"
+	case "data_url":
+		return `<img src="data:` + c.Format.MediaType() + `;base64,` + encoded + `">`
+	case "json_field":
+		return block
+	case "json_escaped_slashes":
+		return strings.ReplaceAll(block, "/", `\/`)
+	case "json_in_json":
+		return jsonText(t, map[string]string{"output": jsonText(t, map[string]string{"output": strings.ReplaceAll(block, "/", `\/`)})})
+	case "wrapped":
+		return "file:\n" + wrapLines(encoded, false) + "\ndone"
+	case "wrapped_in_json":
+		return jsonText(t, map[string]string{"stdout": "file:\n" + wrapLines(encoded, false)})
+	case "numbered":
+		return jsonText(t, wrapLines(encoded, true))
+	case "url_alphabet":
+		return "token=" + base64.URLEncoding.EncodeToString(data) + "&"
+	case "percent":
+		return "https://example.com/?image=" + url.QueryEscape(encoded) + "&x=1"
+	case "behind_an_escape":
+		return `{"text":"\u2026` + encoded + `\u2026"}`
+	case "behind_a_name":
+		return "picture/" + encoded + "."
+	case "middle_missing":
+		// The start holds the picture up to the gap, the end holds the rest.
+		return encoded[:80] + "…120 tokens truncated…" + encoded[1001:]
+	case "twice":
+		return encoded + " and " + encoded
+	default:
+		t.Fatalf("unknown way of writing %q", c.Written)
+		return ""
+	}
+}
+
+var escapes = regexp.MustCompile(`\\(?:n|u2026)`)
+
+var longRun = regexp.MustCompile(`[A-Za-z0-9+/_-]{64,}={0,2}`)
+
+// written returns the bytes of every image in a cleaned text. A cleaned image
+// is always written in one piece.
+func written(t testing.TB, text string) [][]byte {
+	t.Helper()
+	var out [][]byte
+	for _, run := range longRun.FindAllString(escapes.ReplaceAllString(text, " "), -1) {
+		run = strings.TrimPrefix(run, "picture/")
+		encoding := base64.StdEncoding
+		if strings.ContainsAny(run, "-_") {
+			encoding = base64.URLEncoding
+		}
+		data, err := encoding.DecodeString(run)
+		if err != nil {
+			t.Fatalf("a cleaned image is not base64: %v", err)
+		}
+		out = append(out, data)
+	}
+	return out
+}
+
+func requireNoMarks(t testing.TB, where string, data []byte) {
+	t.Helper()
+	for _, mark := range testimage.Marks() {
+		if bytes.Contains(data, []byte(mark)) {
+			t.Errorf("%s still holds %q", where, mark)
+		}
+	}
+}
+
+// drawn decodes the picture to its pixels, frame by frame.
+func drawn(t testing.TB, format testimage.Format, data []byte) any {
+	t.Helper()
+	switch format {
+	case testimage.WebP, testimage.AnimatedWebP:
+		// The standard library has no reader for this format. The picture is
+		// the same when its compressed chunks are.
+		var chunks [][]byte
+		for rest := data; ; {
+			at := bytes.Index(rest, []byte("VP8L"))
+			if at < 0 {
+				return chunks
+			}
+			size := 8 + int(binary.LittleEndian.Uint32(rest[at+4:]))
+			chunks, rest = append(chunks, rest[at:at+size]), rest[at+size:]
+		}
+	case testimage.GIF, testimage.AnimatedGIF:
+		frames, err := gif.DecodeAll(bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("the cleaned picture cannot be drawn: %v", err)
+		}
+		return *frames
+	}
+	picture, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("the cleaned picture cannot be drawn: %v", err)
+	}
+	out := image.NewNRGBA(picture.Bounds())
+	draw.Draw(out, out.Bounds(), picture, picture.Bounds().Min, draw.Src)
+	return out.Pix
+}
+
+// turnedBy finds the rotation in a cleaned picture, or 0.
+func turnedBy(data []byte) int {
+	mark := []byte("MM\x00*\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00")
+	if at := bytes.Index(data, mark); at >= 0 {
+		return int(data[at+len(mark)])
+	}
+	return 0
+}
+
+func TestText(t *testing.T) {
+	t.Parallel()
+	for _, c := range loadImageCases(t) {
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			data := c.build(t)
+			before := c.write(t, data)
+			after := imageclean.String(before)
+			if again := imageclean.String(after); again != after {
+				t.Fatalf("cleaning the cleaned text changed it again")
+			}
+			if json.Valid([]byte(before)) && !json.Valid([]byte(after)) {
+				t.Fatalf("the document is no longer JSON:\n%.300s", after)
+			}
+			switch c.Want {
+			case outcomeSame:
+				if after != before {
+					t.Fatalf("a text with nothing to remove changed:\n%.300s\n%.300s", before, after)
+				}
+			case outcomeLeftOut:
+				if !strings.Contains(after, imageclean.LeftOut) || longRun.MatchString(after) {
+					t.Fatalf("the image was not left out:\n%.300s", after)
+				}
+			case outcomeRestOut:
+				start, rest, _ := strings.Cut(before, "…120 tokens truncated…")
+				if after != start+"…120 tokens truncated…"+imageclean.LeftOut || rest == "" {
+					t.Fatalf("the rest of the image was not left out:\n%.300s", after)
+				}
+			case outcomeCleaned:
+				if after == before || strings.Contains(after, imageclean.LeftOut) {
+					t.Fatalf("the image was not cleaned:\n%.300s", after)
+				}
+				if c.Cut > 0 && !longRun.MatchString(after) {
+					return // the cut was in front of the picture
+				}
+				images := written(t, after)
+				if want := max(1, 2*strings.Count(c.Written, "twice")); len(images) != want {
+					t.Fatalf("the cleaned text holds %d images, want %d", len(images), want)
+				}
+				for _, cleaned := range images {
+					requireNoMarks(t, "the cleaned image", cleaned)
+					if c.Cut > 0 {
+						continue
+					}
+					if !reflect.DeepEqual(drawn(t, c.Format, cleaned), drawn(t, c.Format, data)) {
+						t.Error("the picture changed")
+					}
+					if got := turnedBy(cleaned); got != c.Orientation {
+						t.Errorf("the picture is turned by %d, want %d", got, c.Orientation)
+					}
+				}
+			default:
+				t.Fatalf("unknown want %q", c.Want)
+			}
+		})
+	}
+}
+
+func TestTextWithoutAnImage(t *testing.T) {
+	t.Parallel()
+	var doc struct {
+		RequiredNames []string `yaml:"requiredNames"`
+		Cases         []struct {
+			Name string `yaml:"name"`
+			Text string `yaml:"text"`
+		} `yaml:"cases"`
+	}
+	if err := testutil.DecodeNamedFixtureYAML(textsYAML, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range doc.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			if got := imageclean.String(c.Text); got != c.Text {
+				t.Fatalf("the text changed:\n%s\n%s", c.Text, got)
+			}
+		})
+	}
+}
+
+// A picture that is cut anywhere, as a preview cuts it, never keeps a detail.
+func TestTextCutAnywhere(t *testing.T) {
+	t.Parallel()
+	details := []testimage.Detail{testimage.Place, testimage.Camera, testimage.Author, testimage.Comment, testimage.Profile, testimage.Thumbnail, testimage.XMP, testimage.Trailing}
+	for _, format := range []testimage.Format{testimage.JPEG, testimage.PNG, testimage.GIF, testimage.AnimatedGIF, testimage.WebP, testimage.AnimatedWebP} {
+		data, err := testimage.Build(testimage.Picture{Format: format, Details: details, Orientation: 6})
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded := base64.StdEncoding.EncodeToString(data)
+		for size := 64; size < len(encoded); size += 7 {
+			after := imageclean.String(encoded[:size])
+			decoded, _ := base64.RawStdEncoding.DecodeString(strings.TrimRight(after, "=")[:len(strings.TrimRight(after, "="))/4*4])
+			requireNoMarks(t, fmt.Sprintf("%s cut at %d", format, size), decoded)
+			if t.Failed() {
+				return
+			}
+		}
+	}
+}
+
+func FuzzText(f *testing.F) {
+	for _, c := range loadImageCases(f) {
+		f.Add([]byte(c.write(f, c.build(f))))
+	}
+	f.Fuzz(func(t *testing.T, text []byte) {
+		requireStillJSON(t, text)
+	})
+}
+
+func FuzzImage(f *testing.F) {
+	for _, c := range loadImageCases(f) {
+		f.Add(c.build(f))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		after, err := imageclean.Image(data)
+		if err != nil || len(after) < 16 {
+			return // too little is left to tell the format from
+		}
+		again, err := imageclean.Image(after)
+		if err != nil || !bytes.Equal(again, after) {
+			t.Fatalf("cleaning twice differs (%v):\n%q\n%q", err, after, again)
+		}
+	})
+}
+
+// TestTextChanged cleans every fixture with random damage: bytes changed, taken
+// out and put in. Whatever comes, the text stays JSON when it was.
+func TestTextChanged(t *testing.T) {
+	t.Parallel()
+	random := rand.New(rand.NewPCG(1, 2))
+	for _, c := range loadImageCases(t) {
+		text := c.write(t, c.build(t))
+		for range 200 {
+			damaged := []byte(text)
+			for range 1 + random.IntN(4) {
+				at := random.IntN(len(damaged))
+				switch random.IntN(3) {
+				case 0:
+					damaged[at] = "Aa+/=\\\"\n%-_0"[random.IntN(12)]
+				case 1:
+					damaged = slices.Delete(damaged, at, min(len(damaged), at+random.IntN(40)))
+				default:
+					damaged = slices.Insert(damaged, at, damaged[:min(at, random.IntN(40))]...)
+				}
+				if len(damaged) == 0 {
+					break
+				}
+			}
+			requireStillJSON(t, damaged)
+		}
+	}
+}
+
+// A long row of one character is read in one pass, not once per character.
+func TestTextLongRows(t *testing.T) {
+	t.Parallel()
+	for _, piece := range []string{`\`, "%", "A", "\\n", "\n", "=", "/9j/", "iVBORw0KGgo", `"data":"`} {
+		requireStillJSON(t, []byte(strings.Repeat(piece, 1<<20/len(piece))))
+	}
+}
+
+func requireStillJSON(t testing.TB, text []byte) {
+	t.Helper()
+	if after := imageclean.Text(text); json.Valid(text) && !json.Valid(after) {
+		t.Fatalf("the document is no longer JSON: %q", after)
+	}
+}
+
+// BenchmarkText cleans a transcript that holds 80 photos of about 1 MB.
+func BenchmarkText(b *testing.B) {
+	for name, details := range map[string][]testimage.Detail{"nothing_to_remove": nil, "place_and_profile": {testimage.Place, testimage.Profile}} {
+		b.Run(name, func(b *testing.B) {
+			picture, err := testimage.Build(testimage.Picture{Format: testimage.JPEG, Details: details, Width: 700})
+			if err != nil {
+				b.Fatal(err)
+			}
+			block := `{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"` + base64.StdEncoding.EncodeToString(picture) + `"}},`
+			text := []byte("[" + strings.Repeat(block, 80) + "{}]")
+			b.SetBytes(int64(len(text)))
+			b.ReportMetric(float64(len(picture)), "image-bytes")
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				imageclean.Text(text)
+			}
+		})
+	}
+}
