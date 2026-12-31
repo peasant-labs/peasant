@@ -1,0 +1,14 @@
+Privacy check: fix the empty line bug in the parser, and mail <EMAIL> the result
+Session            7a7a7a7a-0000-4000-8000-00000000000a
+Includes           1 subagent session, published with it
+Hidden for you     2 items: paths 1, emails 1
+Your call          1 link that anyone can open
+Not checked        names, places, faces, private talk
+                   ask your agent to read it before you publish
+
+Details
+  link that anyone can open: docs.google.com/document/****
+    turn 1 of subagent 7d7d7d7d-0000-4000-8000-00000000000d
+
+Read one turn as it is on this computer:
+  peasant sessions context --session 7d7d7d7d-0000-4000-8000-00000000000d --turn 1

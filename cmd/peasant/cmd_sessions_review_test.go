@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -19,7 +20,10 @@ import (
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/metrics"
+	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/store/storetest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
@@ -38,6 +42,8 @@ type reviewBodyEntry struct {
 	PadOutput  int    `yaml:"padOutput"`
 	ToolCallID string `yaml:"toolCallId"`
 	ToolInput  string `yaml:"toolInput"`
+	Tool       string `yaml:"tool"`
+	Attached   bool   `yaml:"attached"`
 }
 
 type reviewSeed struct {
@@ -45,11 +51,13 @@ type reviewSeed struct {
 	Body    string `yaml:"body"`
 	Capture string `yaml:"capture"`
 	Parent  string `yaml:"parent"`
+	Title   bool   `yaml:"title"`
 }
 
 type reviewRun struct {
 	Args            []string            `yaml:"args"`
 	Stdin           string              `yaml:"stdin"`
+	Width           int                 `yaml:"width"`
 	GitEmail        string              `yaml:"gitEmail"`
 	WantExit        int                 `yaml:"wantExit"`
 	WantStatus      map[string]string   `yaml:"wantStatus"`
@@ -108,7 +116,7 @@ func reviewEntries(id string, body []reviewBodyEntry) []schema.SessionEntry {
 			entry.ContentPreview = &text
 		}
 		if e.Output != "" {
-			output := strings.Repeat("filler line\n", e.PadOutput/12) + e.Output
+			output := strings.Repeat("filler line\n", e.PadOutput/12) + testutil.FillImages(e.Output)
 			entry.ToolOutput = &output
 		}
 		if e.ToolCallID != "" {
@@ -118,6 +126,15 @@ func reviewEntries(id string, body []reviewBodyEntry) []schema.SessionEntry {
 		if e.ToolInput != "" {
 			input := e.ToolInput
 			entry.ToolInput = &input
+		}
+		if e.Tool != "" {
+			tool := e.Tool
+			entry.ToolNamesCSV, entry.HasToolUse = &tool, true
+		}
+		if e.Attached {
+			parent, part, extra := i-1, "image", `{"ref":"fake-image"}`
+			entry.EntryType, entry.Depth, entry.ParentIndex = schema.EntryTypeImage, 1, &parent
+			entry.PartType, entry.Extra = &part, &extra
 		}
 		entries[i] = entry
 	}
@@ -168,6 +185,11 @@ func seedReviewSession(t *testing.T, db *store.Store, seed reviewSeed, body []re
 	switch seed.Capture {
 	case "", "full":
 		testutil.SeedReadyPublication(t, db, entry.Metadata, entries)
+		if seed.Title {
+			if _, err := metrics.NewEngine(db).ComputeMetrics(ctx, []ingest.SessionID{entry.Metadata.SessionID}); err != nil {
+				t.Fatal(err)
+			}
+		}
 	case "preview":
 		if err := db.InsertSessions(ctx, []ingest.StoreEntry{entry}); err != nil {
 			t.Fatal(err)
@@ -188,22 +210,13 @@ func seedReviewSession(t *testing.T, db *store.Store, seed reviewSeed, body []re
 func seedNativeReviewSession(t *testing.T, db *store.Store, id schema.SessionID, text string) {
 	t.Helper()
 	entry := makeCmdStoreEntry(t, string(id), "github.com-acme-tools", "", "main", 1700000000000, "/synthetic/repo")
-	if err := db.InsertSessions(t.Context(), []ingest.StoreEntry{entry}); err != nil {
-		t.Fatal(err)
-	}
 	candidate, blobs := reclaimCmdGeneration(t, id, "gen-review")
 	entries := candidate.Generation.Main.Entries
 	entries[0].ContentPreview = &text
 	for ref := range blobs {
 		blobs[ref] = []byte(text)
 	}
-	activation := store.GenerationActivation{
-		Generation: fillReclaimCmdCandidate(candidate, blobs), Blobs: blobs, IndexerVersion: 1, IndexedAtMs: 1,
-		ContentCapture: ingest.SessionContentCaptureWrite{Status: ingest.ContentCaptureComplete, SourceAuthority: ingest.ContentSourceNewIngest, CaptureFormat: ingest.ContentCaptureFormatFull},
-	}
-	if _, err := db.ActivateGeneration(t.Context(), activation); err != nil {
-		t.Fatalf("activate native generation: %v", err)
-	}
+	storetest.SeedGenerationPublication(t, db, entry.Metadata, fillReclaimCmdCandidate(candidate, blobs), blobs)
 }
 
 func (w reviewWorld) review(t *testing.T, run reviewRun) (runOutcome, defaults.ExitCode) {
@@ -212,6 +225,7 @@ func (w reviewWorld) review(t *testing.T, run reviewRun) (runOutcome, defaults.E
 	sessions := &cobra.Command{Use: "sessions"}
 	sessions.AddCommand(buildSessionsReviewCommandWith(sessionsReviewDeps{
 		gitEmail: func(context.Context) string { return run.GitEmail },
+		width:    func(io.Writer) int { return run.Width },
 	}))
 	root.AddCommand(sessions)
 	var stdout, stderr bytes.Buffer
@@ -405,5 +419,27 @@ func TestBuildRedactorParity(t *testing.T) {
 	const sample = "code PARITY-1234 and mail someone@example.org at /home/alice/work"
 	if a, b := redactBuilt.Redactor.RedactText(sample), reviewBuilt.Redactor.RedactText(sample); a != b || strings.Contains(a, "PARITY-1234") {
 		t.Errorf("redacted texts differ or keep the custom pattern: %q and %q", a, b)
+	}
+}
+
+// TestPublishGuidanceNamesTheCheck keeps the check where a person or an agent
+// about to publish looks: the push help, and the end of a dry run that would
+// publish something. The harvest report's own cases hold its line.
+func TestPublishGuidanceNamesTheCheck(t *testing.T) {
+	t.Parallel()
+	const check = "peasant sessions review --session <id>"
+	if help := helpOutput(t, "village", "push", "--help"); !strings.Contains(help, check) {
+		t.Errorf("push help does not name the check:\n%s", help)
+	}
+	summary := func(counts pushCounts, dryRun bool) string {
+		var out bytes.Buffer
+		printPushSummary(&out, &push.PushResult{}, counts, dryRun, false)
+		return out.String()
+	}
+	if out := summary(pushCounts{New: 1}, true); !strings.Contains(out, check) {
+		t.Errorf("a dry run that would publish does not name the check:\n%s", out)
+	}
+	if out := summary(pushCounts{}, true) + summary(pushCounts{New: 1}, false); strings.Contains(out, check) {
+		t.Errorf("only a dry run that would publish names the check:\n%s", out)
 	}
 }

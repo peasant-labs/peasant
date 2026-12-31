@@ -1,12 +1,14 @@
-// Package sessionreview finds what redaction leaves behind in a session's
-// entries. It only reports: it never produces replacement text, and a finding
-// never carries the matched value, only a masked preview.
+// Package sessionreview finds what redaction leaves behind in the texts of a
+// session, and the images it holds. It only reports: it never produces
+// replacement text, and a finding never carries the matched value, only a
+// masked preview.
 //
 // A pattern that should be redacted belongs in github.com/peasant-labs/redact.
 // When such a rule ships, the matching detector here is deleted.
 package sessionreview
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -96,16 +98,54 @@ const (
 // survives redaction is reported by foreign_email, which knows the owner set.
 const redactResidueEmailRule = "residue_email"
 
-// Finding is one thing a detector found. Preview is masked and at most
-// redact.PreviewMaxLength bytes. Advisory is Advisory(Kind, Rule): an advisory
-// finding is reported and does not block.
-type Finding struct {
-	Kind       FindingKind
+// Part names which part of a published session a text is in. It is a closed
+// set.
+type Part string
+
+const (
+	// PartTranscript is the session's own turns.
+	PartTranscript Part = "transcript"
+	// PartEarlierHistory is history the session was started from.
+	PartEarlierHistory Part = "earlier_history"
+	// PartDetails is what is published beside the turns, such as the title.
+	PartDetails Part = "details"
+)
+
+// NoEntry is the EntryIndex of a place that is in no entry.
+const NoEntry = -1
+
+// Place is where in a session a finding or an image is.
+type Place struct {
+	Part       Part
 	EntryIndex int
 	Role       schema.Role
-	Rule       string
-	Preview    string
-	Advisory   bool
+}
+
+// Finding is one value a detector found, with every place it is in. Preview is
+// masked and at most redact.PreviewMaxLength bytes. Advisory is
+// Advisory(Kind, Rule): an advisory finding is reported and does not block. The
+// advisory hits of one rule are one finding, because they are routine text and
+// not values to decide about.
+type Finding struct {
+	Kind     FindingKind
+	Rule     string
+	Preview  string
+	Advisory bool
+	// Value tells this value apart from another under the same rule, also in
+	// another session. It is a digest, and no output may carry it.
+	Value [sha256.Size]byte
+	// Places holds one place per entry, in the order they were read.
+	Places []Place
+}
+
+// Image is one distinct image with every place it is in.
+type Image struct {
+	EncodedImage
+	// Tool is the name of the tool whose call or result holds the image, and is
+	// empty for an image in other text.
+	Tool       string
+	ToolCallID string
+	Places     []Place
 }
 
 // Blocking reports whether any of findings is not advisory.
@@ -237,32 +277,100 @@ var (
 // span is a byte range of a redacted text that a detector has reported.
 type span struct{ start, end int }
 
-// reviewer holds one Review call's state.
-type reviewer struct {
-	redactor redact.Redactor
-	residue  redact.ResidueDetector
-	owners   map[string]bool
-	seen     map[Finding]bool
-	findings []Finding
+// findingKey is what makes two hits one finding: the same value under the same
+// rule, or, for an advisory rule, the rule alone. The value itself is never
+// kept.
+type findingKey struct {
+	kind  FindingKind
+	rule  string
+	value [sha256.Size]byte
 }
 
-// Review scans entries after r has redacted them. It never returns matched
-// text, and it keeps the redacted text in memory only.
-func Review(entries []schema.SessionEntry, r redact.Redactor, opts Options) []Finding {
-	rv := &reviewer{
-		redactor: r,
-		residue:  redact.NewResidueDetector(),
-		owners:   make(map[string]bool, len(opts.OwnerEmails)),
-		seen:     map[Finding]bool{},
+// Reviewer reads the published texts of one session. It never keeps a matched
+// value.
+type Reviewer struct {
+	residue  redact.ResidueDetector
+	owners   map[string]bool
+	calls    map[string]schema.SessionEntry
+	read     map[[sha256.Size]byte]bool
+	findings []Finding
+	byKey    map[findingKey]int
+	images   []Image
+	byImage  map[[sha256.Size]byte]int
+	attached int
+}
+
+// NewReviewer returns a Reviewer for one session.
+func NewReviewer(opts Options) *Reviewer {
+	rv := &Reviewer{
+		residue: redact.NewResidueDetector(),
+		owners:  make(map[string]bool, len(opts.OwnerEmails)),
+		read:    map[[sha256.Size]byte]bool{},
+		byKey:   map[findingKey]int{},
+		byImage: map[[sha256.Size]byte]int{},
 	}
 	for _, email := range opts.OwnerEmails {
 		rv.owners[strings.ToLower(strings.TrimSpace(email))] = true
 	}
-	calls := rv.toolCalls(entries)
+	return rv
+}
+
+// Findings returns what was found, in the order it was first seen.
+func (rv *Reviewer) Findings() []Finding { return rv.findings }
+
+// Images returns the distinct images, in the order they were first seen.
+func (rv *Reviewer) Images() []Image { return rv.images }
+
+// Entries reads the text, tool input and tool output of entries. They are
+// already redacted: the reviewer reports what is left.
+func (rv *Reviewer) Entries(entries []schema.SessionEntry) {
+	rv.calls = toolCalls(entries)
 	for i := range entries {
-		rv.reviewEntry(&entries[i], calls)
+		rv.reviewEntry(&entries[i])
 	}
-	return rv.findings
+}
+
+// Text reads one more published text, and does nothing when Entries read the
+// same text already. tool and callID name the tool call that holds it, if any.
+func (rv *Reviewer) Text(place Place, tool, callID, text string) {
+	if rv.read[sha256.Sum256([]byte(text))] {
+		return
+	}
+	rv.read[sha256.Sum256([]byte(text))] = true
+	rv.scan(place, reviewText(rv.takeImages(place, tool, callID, text)), false)
+}
+
+// takeImages records the images text holds and returns it without their data,
+// so no detector reads encoded image data.
+func (rv *Reviewer) takeImages(place Place, tool, callID, text string) string {
+	marked, images := TakeImages(text)
+	for _, image := range images {
+		index, known := rv.byImage[image.Digest]
+		if !known {
+			index = len(rv.images)
+			rv.byImage[image.Digest] = index
+			rv.images = append(rv.images, Image{EncodedImage: image, Tool: tool, ToolCallID: callID})
+		}
+		rv.images[index].Places = addPlace(rv.images[index].Places, place)
+	}
+	return marked
+}
+
+// addPlace adds place unless its entry is already there. Texts are read entry
+// by entry, so a repeat is almost always the last place.
+func addPlace(places []Place, place Place) []Place {
+	if place.EntryIndex == NoEntry && place.Part == PartTranscript && len(places) > 0 {
+		return places // it is known elsewhere, by its turn
+	}
+	for i := len(places) - 1; i >= 0; i-- {
+		if places[i].Part == place.Part && places[i].EntryIndex == place.EntryIndex {
+			return places
+		}
+		if places[i].Part == place.Part && places[i].EntryIndex < place.EntryIndex {
+			break
+		}
+	}
+	return append(places, place)
 }
 
 // reviewText is the text the detectors read: a JSON document decoded to its
@@ -329,79 +437,96 @@ func writeJSONText(out *strings.Builder, key string, value any) {
 	}
 }
 
-// toolCalls maps each tool call id to the redacted input of the call, so a
-// result can be paired with the call that produced it.
-func (rv *reviewer) toolCalls(entries []schema.SessionEntry) map[string]schema.SessionEntry {
+// toolCalls maps each tool call id to its call, so a result can be paired with
+// the call that produced it.
+func toolCalls(entries []schema.SessionEntry) map[string]schema.SessionEntry {
 	calls := map[string]schema.SessionEntry{}
 	for _, entry := range entries {
 		if entry.ToolCallID == nil || entry.ToolInput == nil {
 			continue
 		}
-		redacted := rv.redactor.RedactText(*entry.ToolInput)
-		entry.ToolInput = &redacted
 		calls[*entry.ToolCallID] = entry
 	}
 	return calls
 }
 
-func (rv *reviewer) reviewEntry(entry *schema.SessionEntry, calls map[string]schema.SessionEntry) {
+func (rv *Reviewer) reviewEntry(entry *schema.SessionEntry) {
+	place := Place{Part: PartTranscript, EntryIndex: entry.EntryIndex, Role: entry.Role}
+	callID, tool := "", ""
+	if entry.ToolCallID != nil {
+		callID = *entry.ToolCallID
+		if call, ok := rv.calls[callID]; ok && call.ToolNamesCSV != nil {
+			tool = *call.ToolNamesCSV
+		}
+	}
+	take := func(text string) string {
+		rv.read[sha256.Sum256([]byte(text))] = true
+		return rv.takeImages(place, tool, callID, text)
+	}
 	if entry.ContentPreview != nil {
-		rv.scan(entry, reviewText(rv.redactor.RedactText(*entry.ContentPreview)), false)
+		rv.scan(place, reviewText(take(*entry.ContentPreview)), false)
 	}
 	if entry.ToolInput != nil {
-		input := rv.redactor.RedactText(*entry.ToolInput)
+		input := take(*entry.ToolInput)
 		covered := false
 		if name, ok := credentialFileWrite(input); ok {
-			rv.add(newFinding(entry, KindCredentialFileOutput, ruleCredentialFileWrite, name+": written content="+masked))
+			rv.add(place, KindCredentialFileOutput, ruleCredentialFileWrite, name+": written content="+masked, name+input)
 			covered = true
 		}
-		rv.scan(entry, reviewText(input), covered)
+		rv.scan(place, reviewText(input), covered)
 	}
 	if entry.ToolOutput == nil {
 		return
 	}
-	output := reviewText(rv.redactor.RedactText(*entry.ToolOutput))
+	output := reviewText(take(*entry.ToolOutput))
 	covered := false
-	if finding, ok := credentialFileFinding(entry, output, calls); ok {
-		rv.add(finding)
+	if rule, preview, ok := credentialFileFinding(entry, output, rv.calls); ok {
+		rv.add(place, KindCredentialFileOutput, rule, preview, preview+output)
 		covered = true
 	}
-	rv.scan(entry, output, covered)
+	rv.scan(place, output, covered)
 }
 
 // scan runs the text detectors on one redacted text: every role's text, tool
 // input and tool output alike, since all of it is published. covered says a
 // finding already accounts for the whole text, so its secret-shaped lines are
 // not reported a second time.
-func (rv *reviewer) scan(entry *schema.SessionEntry, text string, covered bool) {
+func (rv *Reviewer) scan(place Place, text string, covered bool) {
 	if text == "" {
 		return
 	}
 	var spans []span
 	if !covered {
-		spans = append(spans, rv.assignments(entry, text)...)
+		spans = append(spans, rv.assignments(place, text)...)
 	}
-	rv.emails(entry, text)
-	spans = append(spans, rv.links(entry, text)...)
+	rv.emails(place, text)
+	spans = append(spans, rv.links(place, text)...)
 	if !covered {
-		rv.residuePassthrough(entry, text, spans)
+		rv.residuePassthrough(place, text, spans)
 	}
 }
 
-func (rv *reviewer) add(finding Finding) {
-	finding.Preview = clampPreview(finding.Preview)
-	if rv.seen[finding] {
-		return
+// add records one hit. value is what was found: it makes a repeat of the same
+// value the same finding, and only its digest is kept.
+func (rv *Reviewer) add(place Place, kind FindingKind, rule, preview, value string) {
+	key := findingKey{kind: kind, rule: rule}
+	advisory := Advisory(kind, rule)
+	if advisory && place.Part == PartDetails {
+		return // ids, hashes and branch names are what these fields are for
 	}
-	rv.seen[finding] = true
-	rv.findings = append(rv.findings, finding)
+	if !advisory {
+		key.value = sha256.Sum256([]byte(value))
+	}
+	index, known := rv.byKey[key]
+	if !known {
+		index = len(rv.findings)
+		rv.byKey[key] = index
+		rv.findings = append(rv.findings, Finding{Kind: kind, Rule: rule, Preview: clampPreview(preview), Advisory: advisory, Value: key.value})
+	}
+	rv.findings[index].Places = addPlace(rv.findings[index].Places, place)
 }
 
-func newFinding(entry *schema.SessionEntry, kind FindingKind, rule, preview string) Finding {
-	return Finding{Kind: kind, EntryIndex: entry.EntryIndex, Role: entry.Role, Rule: rule, Preview: preview, Advisory: Advisory(kind, rule)}
-}
-
-func (rv *reviewer) assignments(entry *schema.SessionEntry, text string) []span {
+func (rv *Reviewer) assignments(place Place, text string) []span {
 	var spans []span
 	for _, match := range assignmentPattern.FindAllStringSubmatchIndex(text, -1) {
 		name, value := text[match[2]:match[3]], text[match[4]:match[5]]
@@ -409,7 +534,7 @@ func (rv *reviewer) assignments(entry *schema.SessionEntry, text string) []span 
 			continue
 		}
 		preview := previewName(name) + "=" + masked + " " + lengthClass(len(value))
-		rv.add(newFinding(entry, KindCredentialAssignment, ruleCredentialNameValue, preview))
+		rv.add(place, KindCredentialAssignment, ruleCredentialNameValue, preview, value)
 		spans = append(spans, span{match[0], match[1]})
 	}
 	for _, match := range passwordAssignmentPattern.FindAllStringSubmatchIndex(text, -1) {
@@ -423,8 +548,12 @@ func (rv *reviewer) assignments(entry *schema.SessionEntry, text string) []span 
 		if !passwordNamed(name) || !passwordShapedValue(value) {
 			continue
 		}
-		preview := previewName(name) + "=" + masked + " " + lengthClass(len(value))
-		rv.add(newFinding(entry, KindCredentialAssignment, ruleCredentialNameValue, preview))
+		// The first pattern may have reported the same assignment with its value
+		// cut at a symbol. It is one value, so it is one finding.
+		if !slices.ContainsFunc(spans, func(s span) bool { return match[2] >= s.start && match[2] < s.end }) {
+			preview := previewName(name) + "=" + masked + " " + lengthClass(len(value))
+			rv.add(place, KindCredentialAssignment, ruleCredentialNameValue, preview, value)
+		}
 		spans = append(spans, span{match[0], match[1]})
 	}
 	for _, match := range inlinePasswordPattern.FindAllStringSubmatchIndex(text, -1) {
@@ -434,7 +563,7 @@ func (rv *reviewer) assignments(entry *schema.SessionEntry, text string) []span 
 			continue
 		}
 		preview := command + " -p" + masked + " " + lengthClass(len(value))
-		rv.add(newFinding(entry, KindCredentialAssignment, ruleInlinePassword, preview))
+		rv.add(place, KindCredentialAssignment, ruleInlinePassword, preview, value)
 		spans = append(spans, span{match[0], match[1]})
 	}
 	return spans
@@ -517,21 +646,21 @@ func lengthClass(length int) string {
 
 // credentialFileFinding reports a tool result that printed credentials: its
 // call read a credential-shaped file, or the output lists secret-named values.
-func credentialFileFinding(entry *schema.SessionEntry, output string, calls map[string]schema.SessionEntry) (Finding, bool) {
+func credentialFileFinding(entry *schema.SessionEntry, output string, calls map[string]schema.SessionEntry) (rule, preview string, ok bool) {
 	if entry.IsError || strings.TrimSpace(output) == "" {
-		return Finding{}, false
+		return "", "", false
 	}
 	if entry.ToolCallID != nil {
 		if call, ok := calls[*entry.ToolCallID]; ok {
 			if name, found := credentialFileRead(call); found {
-				return newFinding(entry, KindCredentialFileOutput, ruleCredentialFileName, name+": content="+masked), true
+				return ruleCredentialFileName, name + ": content=" + masked, true
 			}
 		}
 	}
 	if lines, ok := secretEnvListing(output); ok {
-		return newFinding(entry, KindCredentialFileOutput, ruleSecretEnvListing, fmt.Sprintf("%d secret-named lines=%s", lines, masked)), true
+		return ruleSecretEnvListing, fmt.Sprintf("%d secret-named lines=%s", lines, masked), true
 	}
-	return Finding{}, false
+	return "", "", false
 }
 
 // credentialFileRead returns the credential file name a tool call read. A call
@@ -651,13 +780,13 @@ func secretEnvListing(output string) (int, bool) {
 	return lines, lines >= minEnvListingLines && survived
 }
 
-func (rv *reviewer) emails(entry *schema.SessionEntry, text string) {
+func (rv *Reviewer) emails(place Place, text string) {
 	for _, address := range emailPattern.FindAllString(text, -1) {
 		lower := strings.ToLower(address)
 		if rv.owners[lower] || strings.HasPrefix(lower, "git@") {
 			continue
 		}
-		rv.add(newFinding(entry, KindForeignEmail, ruleForeignEmail, maskEmail(address)))
+		rv.add(place, KindForeignEmail, ruleForeignEmail, maskEmail(address), lower)
 	}
 }
 
@@ -678,7 +807,7 @@ func maskHost(h ShareableHost, host string) string {
 	return host
 }
 
-func (rv *reviewer) links(entry *schema.SessionEntry, text string) []span {
+func (rv *Reviewer) links(place Place, text string) []span {
 	var spans []span
 	for _, loc := range urlPattern.FindAllStringIndex(text, -1) {
 		parsed, err := url.Parse(strings.TrimRight(text[loc[0]:loc[1]], ".,;"))
@@ -694,7 +823,7 @@ func (rv *reviewer) links(entry *schema.SessionEntry, text string) []span {
 		if index < 0 {
 			continue
 		}
-		rv.add(newFinding(entry, KindShareableDocumentLink, ShareableHosts[index].Rule, maskHost(ShareableHosts[index], host)+"/"+firstSegment(parsed.EscapedPath())+"/"+masked))
+		rv.add(place, KindShareableDocumentLink, ShareableHosts[index].Rule, maskHost(ShareableHosts[index], host)+"/"+firstSegment(parsed.EscapedPath())+"/"+masked, host+target)
 		spans = append(spans, span{loc[0], loc[1]})
 	}
 	return spans
@@ -715,7 +844,7 @@ func firstSegment(escapedPath string) string {
 // residuePassthrough reports each residue rule that hit. The module's own
 // preview is context around the match, so it is never printed: the finding
 // shows the rule alone.
-func (rv *reviewer) residuePassthrough(entry *schema.SessionEntry, text string, spans []span) {
+func (rv *Reviewer) residuePassthrough(place Place, text string, spans []span) {
 	for _, warning := range rv.residue.Scan(text) {
 		if warning.RuleID == redactResidueEmailRule {
 			continue
@@ -723,8 +852,28 @@ func (rv *reviewer) residuePassthrough(entry *schema.SessionEntry, text string, 
 		if slices.ContainsFunc(spans, func(s span) bool { return warning.Location >= s.start && warning.Location < s.end }) {
 			continue
 		}
-		rv.add(newFinding(entry, KindRedactionResidue, warning.RuleID, warning.RuleID+": "+masked))
+		rv.add(place, KindRedactionResidue, warning.RuleID, warning.RuleID+": "+masked, residueValue(warning, text))
 	}
+}
+
+// maxResidueValue bounds how much of a hit is read to tell two values apart.
+const maxResidueValue = 4096
+
+// residueValue is the text a residue rule hit. A warning holds only where the
+// hit starts, so the rule's pattern is matched there again. When it does not
+// match on the cut text, the place itself stands for the value, so the hit is
+// still reported on its own.
+func residueValue(warning redact.ResidueWarning, text string) string {
+	rest := text[warning.Location:min(len(text), warning.Location+maxResidueValue)]
+	for _, rule := range redact.ResidueRules {
+		if rule.ID != warning.RuleID {
+			continue
+		}
+		if loc := rule.Pattern.FindStringIndex(rest); loc != nil && loc[0] == 0 {
+			return rest[:loc[1]]
+		}
+	}
+	return fmt.Sprintf("%d %s", warning.Location, rest[:min(len(rest), 64)])
 }
 
 // clampPreview cuts a preview to redact.PreviewMaxLength bytes on a rune

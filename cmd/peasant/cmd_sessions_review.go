@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
@@ -14,21 +14,11 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/gitops"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/privacycheck"
 	"github.com/peasant-labs/peasant/internal/sessionreview"
 	"github.com/peasant-labs/peasant/internal/store"
-	"github.com/peasant-labs/peasant/internal/transcript"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
-)
-
-// Reasons a session has status error. They are fixed words: a store error can
-// quote what it failed on, and no output of this command may carry content.
-const (
-	reviewReasonNotInStore  = "the local store does not hold this session; check the id with `peasant sessions list --json`"
-	reviewReasonInvalidID   = "not a session id"
-	reviewReasonPreviewOnly = "only a bounded preview of this session is stored, so it cannot be reviewed in full; run `peasant harvest index --force` with stored artifacts to rebuild it"
-	reviewReasonUnreadable  = "the stored entries failed validation; run `peasant harvest index --force` with stored artifacts to repair them"
-	reviewReasonSubagents   = "its subagent sessions could not be read, and they travel with it when it is published"
 )
 
 // sessionsReviewFindingsError is a review that ran to the end and found
@@ -39,33 +29,104 @@ func (e *sessionsReviewFindingsError) Error() string {
 	return fmt.Sprintf("sessions review: %d session(s) have findings", e.sessions)
 }
 
-// sessionReviewFinding is one finding in the document. SessionID names the
-// session it is in, which is a subagent session of the row's session when it
-// differs from the row's. An advisory finding is reported and never makes the
-// row's status findings.
+// maxReviewPositions bounds how many turns one item of the document names. Its
+// count says how many there are.
+const maxReviewPositions = 20
+
+// reviewPosition is where an item is. EntryIndex is the first turn that holds
+// it, and sessionreview.NoEntry when it is in no turn. Count is the number of
+// turns or places that hold it, and EntryIndexes names the first of them.
+type reviewPosition struct {
+	Part         sessionreview.Part `json:"part"`
+	EntryIndex   int                `json:"entryIndex"`
+	EntryIndexes []int              `json:"entryIndexes"`
+	Count        int                `json:"count"`
+}
+
+func positionOf(places []sessionreview.Place) reviewPosition {
+	position := reviewPosition{EntryIndex: sessionreview.NoEntry, EntryIndexes: []int{}, Count: len(places)}
+	if len(places) == 0 {
+		return position
+	}
+	position.Part, position.EntryIndex = places[0].Part, places[0].EntryIndex
+	for _, place := range places {
+		if place.EntryIndex != sessionreview.NoEntry && len(position.EntryIndexes) < maxReviewPositions {
+			position.EntryIndexes = append(position.EntryIndexes, place.EntryIndex)
+		}
+	}
+	return position
+}
+
+// sessionReviewFinding is one value found in the session, once, however many
+// turns hold it. SessionID names the session it is in, which is a subagent
+// session of the row's session when it differs from the row's. An advisory
+// finding is reported and never makes the row's status findings.
 type sessionReviewFinding struct {
-	Kind       sessionreview.FindingKind `json:"kind"`
-	SessionID  string                    `json:"sessionId,omitempty"`
-	EntryIndex int                       `json:"entryIndex"`
-	Role       schema.Role               `json:"role"`
-	Rule       string                    `json:"rule"`
-	Preview    string                    `json:"preview"`
-	Advisory   bool                      `json:"advisory"`
+	Kind      sessionreview.FindingKind `json:"kind"`
+	Code      privacycheck.DecisionCode `json:"code"`
+	SessionID string                    `json:"sessionId,omitempty"`
+	Role      schema.Role               `json:"role"`
+	Rule      string                    `json:"rule"`
+	Preview   string                    `json:"preview"`
+	Advisory  bool                      `json:"advisory"`
+	reviewPosition
 }
 
-// blockingFindings reports whether any finding is not advisory.
-func blockingFindings(findings []sessionReviewFinding) bool {
-	return slices.ContainsFunc(findings, func(f sessionReviewFinding) bool { return !f.Advisory })
+// sessionReviewImage is one image that is published with the session. It
+// carries an entry index as a finding does, so --sessions-from refuses a list
+// of them.
+type sessionReviewImage struct {
+	Code        privacycheck.DecisionCode `json:"code"`
+	SessionID   string                    `json:"sessionId"`
+	Tool        string                    `json:"tool"`
+	ToolCallID  string                    `json:"toolCallId"`
+	MediaType   string                    `json:"mediaType"`
+	ApproxBytes int                       `json:"approxBytes"`
+	reviewPosition
 }
 
-// sessionReviewRow is one requested session. Its status covers its whole
-// subagent tree, because `village push` sends that tree with it.
+// sessionReviewHidden counts what redaction hid. Items counts distinct values.
+type sessionReviewHidden struct {
+	Items int                       `json:"items"`
+	Kinds []sessionReviewHiddenKind `json:"kinds"`
+}
+
+type sessionReviewHiddenKind struct {
+	Code     privacycheck.HiddenKind `json:"code"`
+	Category redact.CategoryString   `json:"category"`
+	Items    int                     `json:"items"`
+}
+
+// sessionReviewDecision counts the distinct items of one kind a person decides
+// about.
+type sessionReviewDecision struct {
+	Code        privacycheck.DecisionCode `json:"code"`
+	Items       int                       `json:"items"`
+	ApproxBytes int64                     `json:"approxBytes,omitempty"`
+}
+
+// sessionReviewRow is one requested session. It covers its whole subagent tree,
+// because `village push` sends that tree with it.
 type sessionReviewRow struct {
-	SessionID string                   `json:"sessionId"`
-	Status    clicontract.ReviewStatus `json:"status"`
-	Reason    string                   `json:"reason"`
-	Subagents int                      `json:"subagents"`
-	Findings  []sessionReviewFinding   `json:"findings"`
+	SessionID     string                   `json:"sessionId"`
+	Title         string                   `json:"title"`
+	TitleWithheld bool                     `json:"titleWithheld"`
+	Status        clicontract.ReviewStatus `json:"status"`
+	Publishable   bool                     `json:"publishable"`
+	Reason        string                   `json:"reason"`
+	ReasonCode    privacycheck.ReasonCode  `json:"reasonCode"`
+	Subagents     int                      `json:"subagents"`
+	SubagentIDs   []string                 `json:"subagentIds"`
+	Hidden        sessionReviewHidden      `json:"hidden"`
+	Decisions     []sessionReviewDecision  `json:"decisions"`
+	Findings      []sessionReviewFinding   `json:"findings"`
+	Images        []sessionReviewImage     `json:"images"`
+	// ImagesKeptLocal counts the images attached to messages. Publishing leaves
+	// them on this computer.
+	ImagesKeptLocal int                      `json:"imagesKeptLocal"`
+	NotChecked      []privacycheck.Unchecked `json:"notChecked"`
+	// Next is the command to run next. It holds ids only, never transcript text.
+	Next string `json:"next"`
 }
 
 // sessionsReviewSummary counts the rows by status. Findings counts every
@@ -77,6 +138,7 @@ type sessionsReviewSummary struct {
 	Errors       int `json:"errors"`
 	Findings     int `json:"findings"`
 	Advisory     int `json:"advisory"`
+	Images       int `json:"images"`
 }
 
 // sessionsReviewDocument is the sessions review --json document.
@@ -92,11 +154,14 @@ type sessionsReviewDocument struct {
 type sessionsReviewDeps struct {
 	// gitEmail returns the git identity, or "" when there is none.
 	gitEmail func(context.Context) string
+	// width is the width of the terminal, or 0 when w is not one.
+	width func(w io.Writer) int
 }
 
 func buildSessionsReviewCommand() *cobra.Command {
 	return buildSessionsReviewCommandWith(sessionsReviewDeps{
 		gitEmail: gitops.NewExecGitRepository(".").UserEmail,
+		width:    collectivePullTerminalWidth,
 	})
 }
 
@@ -106,30 +171,38 @@ func buildSessionsReviewCommandWith(deps sessionsReviewDeps) *cobra.Command {
 		ownerEmails []string
 		level       string
 		jsonOutput  bool
+		details     bool
 	)
 	cmd := &cobra.Command{
 		Use:   "review",
-		Short: "Check sessions for what redaction leaves behind before you publish them",
-		Long: `Read each named session, run the configured redactor on it in memory, and
-report what is left: credentials in formats no rule knows, passwords on a
-command line, tool calls that read or wrote a credential file, other people's
-email addresses, links that anyone
-holding them can open, and the redaction module's own residue hits.
+		Short: "Check what publishing a session would show, before you publish it",
+		Long: `Check what publishing would send for each named session, and show three things:
+what Peasant hides for you, what needs your decision, and what nobody checked.
 
-Nothing is written. Findings hold a masked preview, never the matched text. A
-session's subagent sessions are reviewed with it, because they are published
-with it, and its status covers them.
+The check builds the same data a publish sends, tool results and details
+included, and reads that. Nothing is written and nothing is sent. A session's
+subagent sessions are checked with it, because they are published with it.
 
-Hits from these residue rules of the redaction module are advisory: they are
-listed, marked advisory, and leave a session clean, because they also hit
-ordinary git, go and build output: residue_base64_long, residue_hex_long,
-residue_go_import_path, residue_git_branch_output, residue_git_remote_ssh and
-residue_git_remote_https. Every other finding, every other residue rule
-included, makes a session's status findings.
+Your decision is needed for images that tools returned, possible passwords and
+keys, password or key files a tool showed, other people's email addresses, links
+that anyone holding them can open, and other possible leftovers. The check shows
+a masked preview, never the text itself. The same value in many turns is one
+item. Images you attached to a message are not published.
+
+Names, places, faces, private talk and text inside images are not checked. Read
+the session, or ask your agent to, before you publish it.
+
+Some matches are routine: they also hit ordinary git, go and build output, so
+they are advisory and need no decision. --details lists them with every other
+item and its turns. They come from these rules: residue_base64_long,
+residue_hex_long, residue_go_import_path, residue_git_branch_output,
+residue_git_remote_ssh and residue_git_remote_https. Every other finding makes a
+session's status findings. An image alone does not.
 
 Exit status: 0 every session is clean, 4 at least one has findings and none
-failed, 1 at least one could not be reviewed.`,
+failed, 1 at least one cannot be published or could not be checked.`,
 		Example: `  peasant sessions review --session <id>
+  peasant sessions review --session <id> --details
   peasant sessions list --json | peasant sessions review --sessions-from - --json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -151,17 +224,32 @@ failed, 1 at least one could not be reviewed.`,
 			defer db.Close()
 
 			ctx := cmd.Context()
-			opts := sessionreview.Options{OwnerEmails: ownerEmails}
+			owners := slices.Clone(ownerEmails)
 			if email := deps.gitEmail(ctx); email != "" {
-				opts.OwnerEmails = append(slices.Clone(ownerEmails), email)
+				owners = append(owners, email)
 			}
-			run, err := newSessionsReview(ctx, db, built.Redactor, opts)
+			checker, err := privacycheck.New(ctx, db, privacycheck.Options{
+				Redactor: built.Redactor, Fields: built.Config.Push.Fields, OwnerEmails: owners,
+				Subagents: func(ctx context.Context, id string) ([]string, error) {
+					// The tree comes from the expansion `village push` applies, so a
+					// clean session never carries an unread one into a publish.
+					tree, err := expandSubagents(ctx, db, []string{id}, false)
+					if err != nil {
+						return nil, err
+					}
+					return tree.ids()[1:], nil
+				},
+			})
 			if err != nil {
 				return err
 			}
 			rows := make([]sessionReviewRow, 0, len(requested))
 			for _, id := range requested {
-				rows = append(rows, run.reviewTree(ctx, id))
+				check, err := checker.Check(ctx, id)
+				if err != nil {
+					return err
+				}
+				rows = append(rows, reviewRowOf(id, check))
 			}
 			document := sessionsReviewDocument{
 				Level:          built.Level.String(),
@@ -175,7 +263,7 @@ failed, 1 at least one could not be reviewed.`,
 					return err
 				}
 			} else {
-				printSessionsReview(cmd, document)
+				printPrivacyChecks(cmd.OutOrStdout(), document, details, deps.width(cmd.OutOrStdout()))
 			}
 			return reviewOutcome(cmd, document.Summary)
 		},
@@ -184,6 +272,7 @@ failed, 1 at least one could not be reviewed.`,
 	clicontract.RegisterSessionsFrom(cmd)
 	cmd.Flags().StringVar(&level, "level", "", fmt.Sprintf("Override redaction level (%s)", config.RedactionLevelMenu()))
 	cmd.Flags().StringArrayVar(&ownerEmails, "owner-email", nil, "An address that counts as yours, beside your git identity (repeatable)")
+	cmd.Flags().BoolVar(&details, "details", false, "List every item with its turns, routine matches included")
 	cmd.Flags().BoolVar(&jsonOutput, defaults.JSONFlagName, false, "Output one JSON document")
 	return cmd
 }
@@ -245,120 +334,84 @@ func openReviewStore(cmd *cobra.Command, cfg *config.Config) (*store.Store, erro
 	return db, nil
 }
 
-// reviewStore is the store reads a review makes.
-type reviewStore interface {
-	childSessionReader
-	ingest.FullSessionEntryReader
-	AllSessionIDs(context.Context) ([]string, error)
-}
-
-var _ reviewStore = (*store.Store)(nil)
-
-// sessionsReview holds one run, so a session in two requested trees is read
-// once.
-type sessionsReview struct {
-	db       reviewStore
-	redactor redact.Redactor
-	opts     sessionreview.Options
-	known    map[string]bool
-	reviewed map[string]sessionReviewRow
-}
-
-func newSessionsReview(ctx context.Context, db reviewStore, r redact.Redactor, opts sessionreview.Options) (*sessionsReview, error) {
-	ids, err := db.AllSessionIDs(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read the stored sessions: %w", err)
+// reviewRowOf is the document's row for one check. An error anywhere in the
+// tree wins over findings, as it does in the exit status.
+func reviewRowOf(id string, check privacycheck.Check) sessionReviewRow {
+	root := check.Sessions[0]
+	row := sessionReviewRow{
+		SessionID: id, Title: root.Title, TitleWithheld: root.TitleWithheld,
+		Publishable: check.Publishable(), Subagents: len(check.Sessions) - 1, SubagentIDs: []string{},
+		Hidden:    sessionReviewHidden{Items: check.HiddenItems(), Kinds: []sessionReviewHiddenKind{}},
+		Decisions: []sessionReviewDecision{}, Findings: []sessionReviewFinding{}, Images: []sessionReviewImage{},
+		ImagesKeptLocal: check.AttachedImages, NotChecked: check.NotChecked,
 	}
-	known := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		known[id] = true
+	for _, hidden := range check.Hidden {
+		row.Hidden.Kinds = append(row.Hidden.Kinds, sessionReviewHiddenKind{Code: hidden.Kind, Category: hidden.Kind.Category().String(), Items: hidden.Items})
 	}
-	return &sessionsReview{db: db, redactor: r, opts: opts, known: known, reviewed: map[string]sessionReviewRow{}}, nil
-}
-
-// reviewTree reviews a session and every subagent session that travels with
-// it. The tree comes from the expansion `village push` applies, so a clean
-// session never carries an unreviewed one into a publish. An error anywhere in
-// the tree wins over findings, as it does in the exit status.
-func (r *sessionsReview) reviewTree(ctx context.Context, id string) sessionReviewRow {
-	row := sessionReviewRow{SessionID: id, Findings: []sessionReviewFinding{}}
-	tree, err := expandSubagents(ctx, r.db, []string{id}, false)
-	if err != nil {
-		row.Status, row.Reason = clicontract.ReviewError, reviewReasonSubagents
-		return row
+	for _, decision := range check.Decisions {
+		row.Decisions = append(row.Decisions, sessionReviewDecision{Code: decision.Code, Items: decision.Items, ApproxBytes: decision.Bytes})
 	}
-	row.Subagents = len(tree.sessions) - 1
-	var failures []string
-	for _, member := range tree.sessions {
-		reviewed := r.reviewSession(ctx, member.ID)
-		row.Findings = append(row.Findings, reviewed.Findings...)
-		switch {
-		case reviewed.Status != clicontract.ReviewError:
-		case member.ID == id:
-			failures = append(failures, reviewed.Reason)
-		default:
-			failures = append(failures, "subagent session "+member.ID+": "+reviewed.Reason)
+	row.Status = clicontract.ReviewClean
+	for i, session := range check.Sessions {
+		if i > 0 {
+			row.SubagentIDs = append(row.SubagentIDs, session.ID)
+		}
+		if sessionreview.Blocking(session.Findings) {
+			row.Status = clicontract.ReviewFindings
+		}
+		for _, finding := range session.Findings {
+			row.Findings = append(row.Findings, sessionReviewFinding{
+				Kind: finding.Kind, Code: privacycheck.DecisionOf(finding), SessionID: session.ID,
+				Role: finding.Places[0].Role, Rule: finding.Rule, Preview: finding.Preview,
+				Advisory: finding.Advisory, reviewPosition: positionOf(finding.Places),
+			})
+		}
+		for _, image := range session.Images {
+			row.Images = append(row.Images, sessionReviewImage{
+				Code: privacycheck.ImageDecision(image), SessionID: session.ID, Tool: image.Tool, ToolCallID: image.ToolCallID,
+				MediaType: image.MediaType, ApproxBytes: image.Bytes, reviewPosition: positionOf(image.Places),
+			})
 		}
 	}
-	switch {
-	case len(failures) > 0:
-		row.Status, row.Reason = clicontract.ReviewError, strings.Join(failures, "; ")
-	case blockingFindings(row.Findings):
-		row.Status = clicontract.ReviewFindings
+	row.Next = "peasant export sessions --session " + id + " --stdout"
+	if len(check.Reasons) > 0 {
+		row.Status, row.ReasonCode = clicontract.ReviewError, check.Reasons[0].Code
+		row.Reason, row.Next = reasonsText(id, check.Reasons), nextAfter(id, check.Reasons[0].Code)
+	}
+	return row
+}
+
+func reasonsText(id string, reasons []privacycheck.Reason) string {
+	texts := make([]string, len(reasons))
+	for i, reason := range reasons {
+		texts[i] = reason.Text()
+		if reason.SessionID != id {
+			texts[i] = "subagent session " + reason.SessionID + ": " + texts[i]
+		}
+	}
+	return strings.Join(texts, "; ")
+}
+
+// nextAfter is the command that helps with a session that cannot be published,
+// or "" when none does.
+func nextAfter(id string, code privacycheck.ReasonCode) string {
+	switch code {
+	case privacycheck.ReasonNotStored, privacycheck.ReasonInvalidID:
+		return "peasant sessions list --json"
+	case privacycheck.ReasonNeedsIngest, privacycheck.ReasonLatestAttemptKept, privacycheck.ReasonUnreadable:
+		return "peasant harvest index --force"
+	case privacycheck.ReasonSubagents, privacycheck.ReasonBuildFailed:
+		return "peasant village push --dry-run --session " + id
 	default:
-		row.Status = clicontract.ReviewClean
+		return ""
 	}
-	return row
-}
-
-func (r *sessionsReview) reviewSession(ctx context.Context, id string) sessionReviewRow {
-	if row, ok := r.reviewed[id]; ok {
-		return row
-	}
-	row := r.readAndScan(ctx, id)
-	r.reviewed[id] = row
-	return row
-}
-
-func (r *sessionsReview) readAndScan(ctx context.Context, id string) sessionReviewRow {
-	failed := func(reason string) sessionReviewRow {
-		return sessionReviewRow{SessionID: id, Status: clicontract.ReviewError, Reason: reason}
-	}
-	sid, err := ingest.NewSessionID(id)
-	if err != nil {
-		return failed(reviewReasonInvalidID)
-	}
-	if !r.known[id] {
-		return failed(reviewReasonNotInStore)
-	}
-	// The read export and publication use: it validates the stored format,
-	// serves native and mirrored sessions alike, hydrates full tool output, and
-	// refuses a preview-only capture instead of serving bounded text.
-	entries, _, err := transcript.LoadEntriesForDetail(ctx, r.db, sid, transcript.DetailLoadOptions{})
-	if errors.Is(err, store.ErrContentCaptureIncomplete) {
-		return failed(reviewReasonPreviewOnly)
-	}
-	if err != nil {
-		return failed(reviewReasonUnreadable)
-	}
-	row := sessionReviewRow{SessionID: id, Status: clicontract.ReviewClean}
-	for _, finding := range sessionreview.Review(entries, r.redactor, r.opts) {
-		row.Findings = append(row.Findings, sessionReviewFinding{
-			Kind: finding.Kind, SessionID: id, EntryIndex: finding.EntryIndex,
-			Role: finding.Role, Rule: finding.Rule, Preview: finding.Preview,
-			Advisory: finding.Advisory,
-		})
-	}
-	if blockingFindings(row.Findings) {
-		row.Status = clicontract.ReviewFindings
-	}
-	return row
 }
 
 func summarizeReview(rows []sessionReviewRow) sessionsReviewSummary {
 	summary := sessionsReviewSummary{Sessions: len(rows)}
 	for _, row := range rows {
 		summary.Findings += len(row.Findings)
+		summary.Images += len(row.Images)
 		for _, finding := range row.Findings {
 			if finding.Advisory {
 				summary.Advisory++
@@ -376,29 +429,10 @@ func summarizeReview(rows []sessionReviewRow) sessionsReviewSummary {
 	return summary
 }
 
-func printSessionsReview(cmd *cobra.Command, document sessionsReviewDocument) {
-	out := cmd.OutOrStdout()
-	for _, row := range document.Sessions {
-		if row.Status == clicontract.ReviewError {
-			fmt.Fprintf(out, "%s error %s\n", row.SessionID, row.Reason)
-		}
-		for _, finding := range row.Findings {
-			line := fmt.Sprintf("%s entry %d %s %s %s", finding.SessionID, finding.EntryIndex, finding.Role, finding.Kind, finding.Preview)
-			if finding.Advisory {
-				line += " (advisory)"
-			}
-			fmt.Fprintln(out, line)
-		}
-	}
-	summary := document.Summary
-	fmt.Fprintf(out, "%d session(s) reviewed: %d clean, %d with findings, %d errors, %d findings (%d advisory)\n",
-		summary.Sessions, summary.Clean, summary.WithFindings, summary.Errors, summary.Findings, summary.Advisory)
-}
-
 // reviewOutcome is the exit status: an error wins over findings.
 func reviewOutcome(cmd *cobra.Command, summary sessionsReviewSummary) error {
 	if summary.Errors > 0 {
-		return fmt.Errorf("sessions review: %d session(s) could not be reviewed", summary.Errors)
+		return fmt.Errorf("sessions review: %d session(s) could not be reviewed or cannot be published", summary.Errors)
 	}
 	if summary.WithFindings > 0 {
 		// Findings are the result, already printed. The status carries them.
