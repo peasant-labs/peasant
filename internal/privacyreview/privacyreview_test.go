@@ -306,8 +306,8 @@ func TestReview(t *testing.T) {
 			if got := review.NewMessages(); got != tc.Want.NewMessages {
 				t.Errorf("%d new messages, want %d", got, tc.Want.NewMessages)
 			}
-			sessions, err := w.service.Approve(t.Context(), reviewedSession, given)
-			got := map[bool]approval{true: approveOK, false: approval(fmt.Sprint(err))}[err == nil && len(sessions) == 1]
+			outputs, err := w.service.Approve(t.Context(), reviewedSession, given)
+			got := map[bool]approval{true: approveOK, false: approval(fmt.Sprint(err))}[err == nil && len(outputs[reviewedSession]) == 64]
 			switch {
 			case errors.Is(err, push.ErrNotAsReviewed):
 				got = approveLookAgain

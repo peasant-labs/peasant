@@ -7,6 +7,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/clicontract"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/perf"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/schema"
 )
 
@@ -80,6 +81,11 @@ type PipelineConfig struct {
 	// holds the session: nothing is sent, the result is PushStatusHeld, and
 	// the answer is its HeldReason. The run's concurrent uploads call it.
 	UpdateHold func(ctx context.Context, sessionID string) string
+	// PublicationHold, when set, is asked before any content of a session is
+	// sent, once the exact content is known. Like UpdateHold, a non-empty answer
+	// holds the session and only that one. A publish by hand uses it for a
+	// possible password that nobody has decided about.
+	PublicationHold func(choices redactchoice.Set, publication *Publication) (string, error)
 	// Selection, when non-nil, restricts the push to command-prepared decisions
 	// computed from the complete stored-session cohort. nil means no selection
 	// filter (push everything otherwise eligible).
@@ -202,7 +208,7 @@ const (
 	// PushStatusError means the upload attempt failed.
 	PushStatusError
 	// PushStatusHeld means the session was held back and nothing was sent:
-	// the run's UpdateHold refused to send an update, and HeldReason says why.
+	// the run's UpdateHold or PublicationHold refused, and HeldReason says why.
 	PushStatusHeld
 )
 
@@ -234,6 +240,8 @@ type SessionPushResult struct {
 	Error error
 	// HeldReason says why a session with Status PushStatusHeld was held back.
 	HeldReason string
+	// HeldUndecided is true when the run's PublicationHold held it.
+	HeldUndecided bool
 	// MayBeOnline is that Village may hold the content, or holds it, although
 	// Status is PushStatusError.
 	MayBeOnline bool

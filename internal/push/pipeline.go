@@ -26,6 +26,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/perf"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/syncjobs"
 	"github.com/peasant-labs/peasant/internal/title"
@@ -109,6 +110,9 @@ type Pipeline struct {
 	observations *actionObservations
 	// jobs is nil when nobody follows the run, such as a push from the terminal.
 	jobs *syncjobs.Push
+	// reviewedOutputs is nil for a run that sends the sessions as they are now.
+	reviewedCopies  ReviewedInputReader
+	reviewedOutputs map[string]string
 }
 
 // Publisher is the authoritative Village publication surface required by the
@@ -1159,6 +1163,9 @@ func (p *Pipeline) pushSession(
 	if err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: err}
 	}
+	if err := p.checkReviewed(sess.SessionID, publication); err != nil {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: err}
+	}
 	meta, scan, request, transcriptBytes := publication.Metadata, publication.Scan, publication.Request, publication.Transcript
 
 	// Build human-readable title for this session (needed by both the dry-run
@@ -1203,6 +1210,11 @@ func (p *Pipeline) pushSession(
 		}
 		if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
 			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
+		}
+		if reason, err := p.publicationHeldReason(held, input.Choices, publication); err != nil {
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: err}
+		} else if reason != "" {
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason, HeldUndecided: true}
 		}
 		return SessionPushResult{
 			SessionID:            sess.SessionID,
@@ -1302,6 +1314,11 @@ func (p *Pipeline) pushSession(
 	// for a session it skips as unchanged.
 	if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
+	}
+	if reason, err := p.publicationHeldReason(held, input.Choices, publication); err != nil {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: err}
+	} else if reason != "" {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason, HeldUndecided: true}
 	}
 	var (
 		receipt    schema.AuthoritativePublishResponse
@@ -1444,6 +1461,30 @@ func (p *Pipeline) pushSession(
 		RequiredCapabilities: scan.Required,
 		UnreadParts:          input.UnreadParts,
 	}
+}
+
+// publicationHeldReason asks the run's PublicationHold about content that would
+// be sent. Content the village already holds is not sent.
+func (p *Pipeline) publicationHeldReason(held bool, choices redactchoice.Set, publication *Publication) (string, error) {
+	if held || p.runCfg.PublicationHold == nil {
+		return "", nil
+	}
+	return p.runCfg.PublicationHold(choices, publication)
+}
+
+// checkReviewed refuses a publication that is not what the person was shown.
+func (p *Pipeline) checkReviewed(sessionID string, publication *Publication) error {
+	if p.reviewedOutputs == nil {
+		return nil
+	}
+	output, err := publication.OutputDigest()
+	if err != nil {
+		return err
+	}
+	if want, ok := p.reviewedOutputs[sessionID]; !ok || output.String() != want {
+		return ErrNotAsReviewed
+	}
+	return nil
 }
 
 // updateHeldReason is the one place a run decides whether to hold an update:

@@ -1,0 +1,77 @@
+# Publishing a made-up session by hand or automatically, through the pipeline
+# of `village push`. messages and steps are those of reviews.yaml.
+#
+# before are the steps up to the person's approval, and after are what happens
+# between it and the publish. how is reviewed (the page), by_hand (a terminal)
+# or automatic (a rule or --yes). want says what is sent: outcome is sent,
+# look_again or held, and nothing leaves the computer unless it is sent.
+cases:
+  - name: what_was_reviewed_is_sent
+    how: reviewed
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    before:
+      - decide: { text: "Rosa Example", choose: redact }
+      - result: true
+    want: { outcome: sent, sent: ["lives beside the mill"], notSent: ["Rosa Example"] }
+
+  - name: later_messages_are_not_sent
+    how: reviewed
+    messages: [{ role: user, text: "fix the parser" }]
+    before: [{ result: true }]
+    after:
+      - grow: [{ role: user, text: "use Bearer FAKEcanaryNOTaTOKEN" }]
+    want: { outcome: sent, sent: ["fix the parser"], notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_later_choice_asks_for_another_look
+    how: reviewed
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    before: [{ result: true }]
+    after:
+      - decide: { text: "Rosa Example", choose: redact }
+    want: { outcome: look_again }
+
+  - name: a_later_setting_asks_for_another_look
+    how: reviewed
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    before: [{ result: true }]
+    after:
+      - setting: "the mill"
+    want: { outcome: look_again }
+
+  - name: by_hand_an_undecided_password_is_held
+    how: by_hand
+    messages: [{ role: user, text: "use Bearer FAKEcanaryNOTaTOKEN" }]
+    want: { outcome: held }
+
+  - name: by_hand_a_password_left_in_is_sent
+    how: by_hand
+    messages: [{ role: user, text: "use Bearer FAKEcanaryNOTaTOKEN" }]
+    before:
+      - decide: { item: possible_passwords, choose: leave_in }
+    want: { outcome: sent, sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: by_hand_a_redacted_password_is_sent_without_it
+    how: by_hand
+    messages: [{ role: user, text: "use Bearer FAKEcanaryNOTaTOKEN" }]
+    before:
+      - decide: { item: possible_passwords, choose: redact }
+    want: { outcome: sent, sent: ["use Bearer [redacted]"], notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: by_hand_an_image_does_not_hold
+    how: by_hand
+    messages: [{ role: user, text: "see data:image/png;base64,{{png 900}}" }]
+    want: { outcome: sent, sent: ["{{png 900}}"] }
+
+  - name: automatic_publishing_never_waits
+    how: automatic
+    messages: [{ role: user, text: "use Bearer FAKEcanaryNOTaTOKEN" }]
+    want: { outcome: sent, sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: automatic_publishing_follows_the_choices
+    how: automatic
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    before:
+      - decide: { text: "Rosa Example", choose: redact }
+    after:
+      - grow: [{ role: assistant, text: "Rosa Example is noted" }]
+    want: { outcome: sent, sent: ["is noted"], notSent: ["Rosa Example"] }

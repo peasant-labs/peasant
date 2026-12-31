@@ -10,9 +10,11 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/privacycheck"
 	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
+	"github.com/peasant-labs/peasant/internal/sessionreview"
 	"github.com/peasant-labs/peasant/internal/store"
-	"github.com/peasant-labs/schema"
 )
 
 // Answer is one thing a person decided. It is about an item of the review, or
@@ -355,13 +357,37 @@ func (s *Service) approval(ctx context.Context, id string) (string, error) {
 	return findings.DigestOf("peasant/review-approval/v1", parts...).String(), nil
 }
 
+// UndecidedPasswords counts the possible passwords in a publication that the
+// person did not leave in. One they redacted is not in it any more.
+func UndecidedPasswords(choices redactchoice.Set, publication *push.Publication) (int, error) {
+	check, err := privacycheck.Read(string(publication.Metadata.SessionID), publication, nil)
+	if err != nil {
+		return 0, err
+	}
+	undecided := 0
+	for _, finding := range check.Findings {
+		if finding.Advisory || !groupOf(privacycheck.DecisionOf(finding)).Blocks() {
+			continue
+		}
+		missing := slices.ContainsFunc(finding.Texts, func(text string) bool { return !slices.Contains(choices.LeaveIn, text) })
+		if len(finding.Texts) == 0 {
+			missing = slices.ContainsFunc(finding.Places, func(place sessionreview.Place) bool { return !slices.Contains(choices.KeepTurns, place.EntryIndex) })
+		}
+		if missing {
+			undecided++
+		}
+	}
+	return undecided, nil
+}
+
 // Approve checks that a session may be published as it was shown, and returns
-// the sessions to publish. push.ErrNotAsReviewed asks for another look, and
+// the digest of the result for each session to publish, for
+// push.WithReviewedCopies. push.ErrNotAsReviewed asks for another look, and
 // ErrUndecided for a decision about a possible password.
 //
 // It does not build the result again. The publish does, and it compares the
 // digest before anything is sent.
-func (s *Service) Approve(ctx context.Context, id, approval string) ([]schema.SessionID, error) {
+func (s *Service) Approve(ctx context.Context, id, approval string) (map[string]string, error) {
 	review, err := s.Open(ctx, id)
 	if errors.Is(err, store.ErrNoReview) {
 		return nil, push.ErrNotAsReviewed
@@ -376,15 +402,15 @@ func (s *Service) Approve(ctx context.Context, id, approval string) ([]schema.Se
 	if approval == "" || approval != current || review.Changed() {
 		return nil, push.ErrNotAsReviewed
 	}
-	sessions := make([]schema.SessionID, len(review.Sessions))
-	for i, state := range review.Sessions {
+	outputs := make(map[string]string, len(review.Sessions))
+	for _, state := range review.Sessions {
 		if state.choices != state.review.ChoicesDigest {
 			return nil, push.ErrNotAsReviewed
 		}
-		sessions[i] = schema.SessionID(state.ID)
+		outputs[state.ID] = state.review.OutputDigest
 	}
 	if review.Undecided() > 0 {
 		return nil, ErrUndecided
 	}
-	return sessions, nil
+	return outputs, nil
 }

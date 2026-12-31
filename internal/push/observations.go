@@ -35,6 +35,14 @@ func WithJobs(jobs *syncjobs.Push) PipelineOption {
 	return func(p *Pipeline) { p.jobs = jobs }
 }
 
+// WithReviewedCopies makes a run send the copies a person reviewed. outputs maps
+// each session to the digest of what they were shown. The text is made again
+// from the stored session, and a session whose result has another digest is
+// refused with ErrNotAsReviewed. Messages that came later are not sent.
+func WithReviewedCopies(reader ReviewedInputReader, outputs map[string]string) PipelineOption {
+	return func(p *Pipeline) { p.reviewedCopies, p.reviewedOutputs = reader, outputs }
+}
+
 type actionObservations struct {
 	service  *collectiveobservations.Service
 	now      func() time.Time

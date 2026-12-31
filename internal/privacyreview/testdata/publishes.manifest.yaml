@@ -1,0 +1,12 @@
+# Required-name manifest for publishes.yaml: deletion protection by NAME.
+requiredNames:
+  - what_was_reviewed_is_sent
+  - later_messages_are_not_sent
+  - a_later_choice_asks_for_another_look
+  - a_later_setting_asks_for_another_look
+  - by_hand_an_undecided_password_is_held
+  - by_hand_a_password_left_in_is_sent
+  - by_hand_a_redacted_password_is_sent_without_it
+  - by_hand_an_image_does_not_hold
+  - automatic_publishing_never_waits
+  - automatic_publishing_follows_the_choices
