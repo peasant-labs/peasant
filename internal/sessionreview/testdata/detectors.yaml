@@ -99,6 +99,20 @@ cases:
     entries:
       - { role: tool, output: "API_TOKEN=<REDACTED_BY_AN_EARLIER_PASS_01234>" }
 
+  - name: redacted_output_of_a_credential_file
+    entries:
+      - { role: user, text: "read the file" }
+      - { role: assistant, toolCallId: call-1, toolInput: '{"file_path": "/srv/app/.env"}', toolKind: read }
+      - { role: tool, toolCallId: call-1, output: "[redacted]\n[redacted]" }
+
+  - name: partly_redacted_output_of_a_credential_file
+    entries:
+      - { role: user, text: "read the file" }
+      - { role: assistant, toolCallId: call-1, toolInput: '{"file_path": "/srv/app/.env"}', toolKind: read }
+      - { role: tool, toolCallId: call-1, output: "[redacted]\nPORT_LABEL=FAKE-canary" }
+    want:
+      - { kind: credential_file_output, entry: 2, role: tool, rule: credential_file_name, preview: ".env: content=****" }
+
   - name: credentials_json_tool_result
     entries:
       - { role: user, text: "read the file" }
