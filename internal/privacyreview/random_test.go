@@ -78,10 +78,13 @@ type randomWorld struct {
 	// since. It is what the test knows, apart from the store.
 	redacted map[redaction]*remembered
 	members  map[string]bool
+	// chose is set by any redaction since everything was left in. An answer about a
+	// message can also be about how the rules left its text.
+	chose bool
 	// forgotten is set when a prune can have left a redaction of which the store
 	// does not know the text, so a session may wait without one that is known.
 	forgotten bool
-	log      []string
+	log       []string
 }
 
 // TestRandomReviews lets a person answer at random while the sessions change at
@@ -309,8 +312,8 @@ func (w *randomWorld) step(t *testing.T) {
 func (w *randomWorld) fade() {
 	for one, known := range w.redacted {
 		known.faded = known.faded || len(one.text) < forgettable
-		w.forgotten = true
 	}
+	w.forgotten = w.forgotten || w.chose
 }
 
 // answer gives a random answer about a random item, a text or a message.
@@ -370,6 +373,7 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	if answer.Decision == nil {
 		return true
 	}
+	w.chose = w.chose || *answer.Decision == store.DecisionRedact
 	if missing {
 		for one, known := range w.redacted {
 			if known.faded {
@@ -464,7 +468,7 @@ func (w *randomWorld) undoAll(t *testing.T) {
 		}
 	}
 	clear(w.redacted)
-	w.forgotten = false
+	w.chose, w.forgotten = false, false
 	key, review := w.db.RedactionKey(), w.open(t)
 	for i, id := range w.ids() {
 		if slices.ContainsFunc(review.Sessions[i].Items, func(item privacyreview.Item) bool { return item.Kind == privacyreview.KindMissing }) {

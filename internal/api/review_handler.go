@@ -212,7 +212,7 @@ func refuseReview(w http.ResponseWriter, r *http.Request, err error) {
 // refusesAnswer reports whether an answer is one that a review never takes.
 func refusesAnswer(err error) bool {
 	return slices.ContainsFunc([]error{
-		privacyreview.ErrPasswordAlways, privacyreview.ErrRedactionStays, privacyreview.ErrMissingStays, privacyreview.ErrRedactedElsewhere,
+		privacyreview.ErrPasswordAlways, privacyreview.ErrRedactionStays, privacyreview.ErrCannotPublish,
 	}, func(refusal error) bool { return errors.Is(err, refusal) })
 }
 

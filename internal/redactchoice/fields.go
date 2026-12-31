@@ -59,6 +59,10 @@ const longIdentifier = 16
 // of the session.
 func IsText(member, text string) bool { return field{key: member}.isText(text) }
 
+// HoldsText reports whether a member of a published document can hold a text of
+// the session, itself or inside.
+func HoldsText(member string) bool { return !programMembers[member] }
+
 func (f field) isText(text string) bool {
 	if f.program {
 		return false
