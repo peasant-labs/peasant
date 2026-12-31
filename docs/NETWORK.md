@@ -123,7 +123,7 @@ Redaction matches text patterns. It does not know what a sentence means. These s
 
 An image attached to a message is not published. The transcript only says that an image was there. An image a tool returned, such as a screenshot, can be part of the tool's result, and is then published with it.
 
-An image file can also hold details you do not see, such as the place, the camera and the author. Peasant removes them from an image in a tool's result before it is published or exported. The picture stays the same, and so does the copy on your computer. An image whose details cannot be removed, because it is damaged or in a format Peasant does not know, is left out, and a note says so.
+An image file can also hold metadata, such as the location, the camera details and the author. Peasant removes it from the images in a tool's result before they are published or exported. The picture stays the same, and so does the copy on your computer. An image whose metadata cannot be removed, because the file is damaged or its format is one Peasant does not know, is not published. In its place the transcript says `[image not published: its location, camera details, and other metadata couldn't be removed]`.
 
 `peasant sessions review --session <id>` looks for what redaction may have left in, before you publish. It does not look at images, and it does not look for names. See [`peasant sessions review`](sessions.md#peasant-sessions-review).
 

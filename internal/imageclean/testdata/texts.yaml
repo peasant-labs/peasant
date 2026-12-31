@@ -14,6 +14,6 @@ cases:
   - {name: a_checksum_beside_an_image_type, text: '{"mimeType":"image/png","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}'}
   - {name: an_address_beside_an_image_type, text: '{"mimeType":"image/png","data":"https://example.com/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/z/a/b/c/d/e"}'}
   - {name: a_long_token, text: 'c29tZSBsb25nIHRleHQgdGhhdCBpcyBub3QgYW4gaW1hZ2UgYXQgYWxsLCBvbmx5IHdvcmRzIGluIGJhc2U2NA=='}
-  - {name: a_note_left_before, text: '{"mimeType":"image/heic","data":"[image left out: place, camera and author details could not be removed]"}'}
+  - {name: a_note_left_before, text: '{"mimeType":"image/heic","data":"[image not published: its location, camera details, and other metadata couldn''t be removed]"}'}
   - {name: a_video_type, text: '{"mimeType":"video/mp4","data":"AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAAAAhtZGF0AAAACG1kYXQ="}'}
   - {name: a_checksum_beside_a_cut_image, text: '{"preview":"iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAACXBIWXMAABYlAAAWJQFJUiTw","hash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}'}

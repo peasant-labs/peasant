@@ -7,9 +7,9 @@ import (
 	regexp "github.com/wasilibs/go-re2"
 )
 
-// LeftOut stands in the text where an image was that could not be cleaned: a
+// NotPublished stands in the text where an image was that could not be cleaned: a
 // damaged one, or a format this package does not know.
-const LeftOut = "[image left out: place, camera and author details could not be removed]"
+const NotPublished = "[image not published: its location, camera details, and other metadata couldn't be removed]"
 
 const (
 	// shortestImage is the number of base64 characters from which a run is
@@ -94,7 +94,7 @@ func Text(text []byte) []byte {
 			continue
 		}
 		if out == nil {
-			out = make([]byte, 0, len(text)+len(LeftOut))
+			out = make([]byte, 0, len(text)+len(NotPublished))
 		}
 		out = append(out, text[copied:start]...)
 		out = append(out, run.characters[:offset]...)
@@ -394,11 +394,11 @@ func cleanRun(run base64Run, offset int, clean cleaner) (replacement []byte, cha
 	decoded := make([]byte, base64.RawStdEncoding.DecodedLen(len(characters)))
 	n, err := run.encoding().Decode(decoded, characters)
 	if err != nil {
-		return []byte(LeftOut), true, false
+		return []byte(NotPublished), true, false
 	}
 	cleaned, whole, err := clean(decoded[:n])
 	if err != nil {
-		return []byte(LeftOut), true, false
+		return []byte(NotPublished), true, false
 	}
 	if bytes.Equal(cleaned, decoded[:n]) {
 		return nil, false, whole

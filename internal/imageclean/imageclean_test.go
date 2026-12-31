@@ -270,16 +270,16 @@ func TestText(t *testing.T) {
 					t.Fatalf("a text with nothing to remove changed:\n%.300s\n%.300s", before, after)
 				}
 			case outcomeLeftOut:
-				if !strings.Contains(after, imageclean.LeftOut) || longRun.MatchString(after) {
+				if !strings.Contains(after, imageclean.NotPublished) || longRun.MatchString(after) {
 					t.Fatalf("the image was not left out:\n%.300s", after)
 				}
 			case outcomeRestOut:
 				start, rest, _ := strings.Cut(before, "…120 tokens truncated…")
-				if after != start+"…120 tokens truncated…"+imageclean.LeftOut || rest == "" {
+				if after != start+"…120 tokens truncated…"+imageclean.NotPublished || rest == "" {
 					t.Fatalf("the rest of the image was not left out:\n%.300s", after)
 				}
 			case outcomeCleaned:
-				if after == before || strings.Contains(after, imageclean.LeftOut) {
+				if after == before || strings.Contains(after, imageclean.NotPublished) {
 					t.Fatalf("the image was not cleaned:\n%.300s", after)
 				}
 				if c.Cut > 0 && !longRun.MatchString(after) {
