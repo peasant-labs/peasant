@@ -14,6 +14,7 @@
 # stdout, stderr and error are the exact text a person sees: stderr without the
 # last error, and error as that error. document holds keys of the --json document
 # to compare. writes are the exact requests that change something, in order.
+# alsoTakes is a transcript the site deletes along without being asked.
 # gone and held say what the double has afterwards. bothSites runs the case also
 # on a site that takes subagent transcripts out of a collective by itself.
 requiredNames:
@@ -60,6 +61,13 @@ requiredNames:
   - unshare_subagent_connection_lost
   - unshare_answer_lost_and_the_site_did_it
   - unshare_subagent_not_read_afterwards
+  - unshare_all_when_only_subagents_are_shared
+  - unshare_all_and_one_subagent_is_public
+  - unshare_leaves_a_subagent_elsewhere_json
+  - unshare_a_subagent_from_a_collective_you_left
+  - unshare_leaves_a_private_subagent
+  - unshare_answer_lost_and_the_next_one_is_read_again
+  - unshare_answer_lost_and_the_next_one_not_read
   - unshare_subagents_not_counted
   - unshare_subagents_not_named_by_the_site
   - delete_asks_and_yes
@@ -110,6 +118,9 @@ requiredNames:
   - delete_connection_lost_for_good
   - delete_problem_after_the_rows
   - delete_check_afterwards_fails
+  - delete_takes_more_than_shown
+  - delete_takes_more_than_shown_json
+  - delete_check_afterwards_fails_without_subagents
   - delete_without_a_title
   - delete_title_cannot_drive_the_terminal
 cases:
@@ -492,13 +503,16 @@ cases:
           steps: [{step: remove_collective, collectiveId: "{research}", outcome: succeeded}]
           subagents:
             - transcript_id: "{s1}"
-              visibility: shared
-              readers: The members of the collective "team" can read it.
-              collectives: [{id: "{team}", name: team, status: approved}]
-              steps: [{step: remove_collective, collectiveId: "{research}", outcome: succeeded}]
+              visibility: private
+              readers: Only you can read it.
+              collectives: []
+              steps: [{step: remove_collective, collectiveId: "{team}", outcome: succeeded}, {step: remove_collective, collectiveId: "{research}", outcome: succeeded}]
       errors: []
-    writes: ["DELETE /api/v1/transcripts/{a}/share/{research}", "DELETE /api/v1/transcripts/{s1}/share/{research}"]
-    audience: {"{s1}": [team]}
+    writes:
+      - "DELETE /api/v1/transcripts/{a}/share/{research}"
+      - "DELETE /api/v1/transcripts/{s1}/share/{team}"
+      - "DELETE /api/v1/transcripts/{s1}/share/{research}"
+    audience: {"{s1}": []}
   - name: unshare_some_subagents_were_there
     bothSites: true
     transcripts:
@@ -516,10 +530,11 @@ cases:
     stdout: |
       The transcript "Fix the login page" is no longer shared with the collective "research".
       2 of its subagent transcripts are no longer shared there either.
-      2 of its subagent transcripts can still be read by other people, because they are public or shared with another collective:
-        {s1}
+      Only you can read "Fix the login page", but 2 of its subagent transcripts are still shared with the collective "team":
         {s2}
-      Only you can read it.
+        {s3}
+      1 of its subagent transcripts is still public, so anyone with the link can read it:
+        {s1}
       Anyone who already downloaded a copy keeps it.
     writes:
       - "DELETE /api/v1/transcripts/{a}/share/{research}"
@@ -532,7 +547,7 @@ cases:
     args: [unshare, "{a}", --collective, research]
     stdout: |
       The transcript "Fix the login page" was not shared with the collective "research".
-      Its subagent transcript was shared there, and no longer is.
+      Its subagent transcript is no longer shared with the collective "research".
       Only you can read it.
       Anyone who already downloaded a copy keeps it.
     writes: ["DELETE /api/v1/transcripts/{s1}/share/{research}"]
@@ -561,10 +576,10 @@ cases:
     stdout: |
       The transcript "Fix the login page" is no longer shared with the collective "research".
       1 of its subagent transcripts is no longer shared there either.
-      Only you can read it.
+      Only you can read "Fix the login page".
       Anyone who already downloaded a copy keeps it.
     stderr: |
-      2 of its subagent transcripts are still shared there. Peasant online answered with an error (500). Try again in a few minutes.
+      2 of its subagent transcripts are still shared with the collective "research". Peasant online answered with an error (500). Try again in a few minutes.
         {s3}
         {s1}
       To take one out, run 'peasant village unshare' with its id.
@@ -593,13 +608,13 @@ cases:
     exit: 1
     stdout: |
       The transcript "Fix the login page" is no longer shared with the collective "research".
-      Only you can read it.
+      Only you can read "Fix the login page".
       Anyone who already downloaded a copy keeps it.
     stderr: |
-      Peasant online did not answer, so 1 of its subagent transcripts may or may not still be shared there.
+      Peasant online did not answer, so 1 of its subagent transcripts may or may not still be shared with the collective "research".
         {s3}
       To take one out, run 'peasant village unshare' with its id.
-      2 of its subagent transcripts are still shared there. This was not tried, because peasant online stopped answering.
+      2 of its subagent transcripts are still shared with the collective "research". This was not tried, because peasant online stopped answering.
         {s1}
         {s2}
       To take one out, run 'peasant village unshare' with its id.
@@ -628,13 +643,109 @@ cases:
     stdout: |
       The transcript "Fix the login page" is no longer shared with the collective "research".
       Its subagent transcript is no longer shared there either.
-      Only you can read it.
+      Only you can read "Fix the login page".
       Anyone who already downloaded a copy keeps it.
     stderr: |
       Who can read it now could not be read. Peasant online answered with an error (500). Try again in a few minutes. This is about its subagent transcripts:
         {s1}
     error: *notAll
     writes: ["DELETE /api/v1/transcripts/{a}/share/{research}", "DELETE /api/v1/transcripts/{s1}/share/{research}"]
+  - name: unshare_all_when_only_subagents_are_shared
+    bothSites: true
+    transcripts: *tree
+    shares:
+      - {transcript: "{s1}", collective: research, status: approved}
+      - {transcript: "{s2}", collective: team, status: approved}
+    args: [unshare, "{a}", --all-collectives]
+    stdout: |
+      The transcript "Fix the login page" is not shared with any collective.
+      1 of its subagent transcripts is no longer shared with the collective "research".
+      1 of its subagent transcripts is no longer shared with the collective "team".
+      Only you can read it.
+      Anyone who already downloaded a copy keeps it.
+    writes: ["DELETE /api/v1/transcripts/{s1}/share/{research}", "DELETE /api/v1/transcripts/{s2}/share/{team}"]
+    audience: {"{s1}": [], "{s2}": []}
+  - name: unshare_all_and_one_subagent_is_public
+    transcripts: [{id: "{a}", title: Fix the login page}, {id: "{s1}", parent: "{a}", public: true}]
+    args: [unshare, "{a}", --all-collectives]
+    stdout: |
+      The transcript "Fix the login page" is not shared with any collective, so nothing changed.
+      Only you can read "Fix the login page", but its subagent transcript is still public, so anyone with the link can read it:
+        {s1}
+  - name: unshare_leaves_a_subagent_elsewhere_json
+    transcripts: [{id: "{a}", title: Fix the login page}, {id: "{s1}", parent: "{a}"}]
+    shares: [{transcript: "{a}", collective: research, status: approved}, {transcript: "{s1}", collective: team, status: approved}]
+    args: [unshare, "{a}", --collective, research, --json]
+    document:
+      transcripts:
+        - transcript_id: "{a}"
+          title: Fix the login page
+          visibility: private
+          readers: Only you can read "Fix the login page", but its subagent transcript is still shared with the collective "team".
+          collectives: []
+          steps: [{step: remove_collective, collectiveId: "{research}", outcome: succeeded}]
+          subagents:
+            - transcript_id: "{s1}"
+              visibility: shared
+              readers: The members of the collective "team" can read it.
+              collectives: [{id: "{team}", name: team, status: approved}]
+              steps: []
+    writes: ["DELETE /api/v1/transcripts/{a}/share/{research}"]
+    audience: {"{s1}": [team]}
+  - name: unshare_a_subagent_from_a_collective_you_left
+    transcripts: [{id: "{a}", title: Fix the login page}, {id: "{s1}", parent: "{a}"}]
+    shares: [{transcript: "{s1}", collective: former, status: approved}]
+    args: [unshare, "{a}", --collective, former]
+    stdout: |
+      The transcript "Fix the login page" was not shared with the collective "former".
+      Its subagent transcript is no longer shared with the collective "former".
+      Only you can read it.
+      Anyone who already downloaded a copy keeps it.
+    writes: ["DELETE /api/v1/transcripts/{s1}/share/{former}"]
+    audience: {"{s1}": []}
+  - name: unshare_leaves_a_private_subagent
+    # Private wins over a collective that still lists it: nobody else reads it.
+    transcripts: [{id: "{a}", title: Fix the login page}, {id: "{s1}", parent: "{a}", private: true}]
+    shares: [{transcript: "{a}", collective: research, status: approved}, {transcript: "{s1}", collective: team, status: approved}]
+    args: [unshare, "{a}", --collective, research]
+    stdout: |
+      The transcript "Fix the login page" is no longer shared with the collective "research".
+      Only you can read it.
+      Anyone who already downloaded a copy keeps it.
+    writes: ["DELETE /api/v1/transcripts/{a}/share/{research}"]
+    audience: {"{s1}": [team]}
+  - name: unshare_answer_lost_and_the_next_one_is_read_again
+    # The site took both out before the answer was lost, so the second is not
+    # "still shared", although nothing was sent for it.
+    older: [unsharesSubagents]
+    transcripts: [{id: "{a}", title: Fix the login page}, {id: "{s1}", title: Find the bug, parent: "{a}"}]
+    shares: [{transcript: "{a}", collective: research, status: approved}, {transcript: "{s1}", collective: research, status: approved}]
+    faults: [{method: DELETE, path: "/api/v1/transcripts/{a}/share/{research}", applied: true}]
+    args: [unshare, "{a}", "{s1}", --collective, research]
+    stdout: |
+      The transcript "Fix the login page" is no longer shared with the collective "research".
+      Only you can read it.
+      The transcript "Find the bug" is no longer shared with the collective "research".
+      Only you can read it.
+      Anyone who already downloaded a copy keeps it.
+    writes: ["DELETE /api/v1/transcripts/{a}/share/{research}"]
+  - name: unshare_answer_lost_and_the_next_one_not_read
+    transcripts: [{id: "{a}", title: Fix the login page}, {id: "{b}", title: Write the docs}]
+    shares: [{transcript: "{a}", collective: research, status: approved}, {transcript: "{b}", collective: research, status: approved}]
+    faults:
+      - {method: DELETE, path: "/api/v1/transcripts/{a}/share/{research}", applied: true}
+      - {method: GET, path: "/api/v1/transcripts/{b}", skip: 1}
+    args: [unshare, "{a}", "{b}", --collective, research]
+    exit: 1
+    stdout: |
+      The transcript "Fix the login page" is no longer shared with the collective "research".
+      Only you can read it.
+      Anyone who already downloaded a copy keeps it.
+    stderr: |
+      Peasant online did not answer, so the transcript "Write the docs" may or may not still be shared with the collective "research". Run the command again to check.
+      Who can read it now could not be read. Peasant online could not be reached. Check your connection, then run the command again.
+    error: *notAll
+    writes: ["DELETE /api/v1/transcripts/{a}/share/{research}"]
   - name: unshare_subagents_not_counted
     transcripts: *tree
     shares: *treeShares
@@ -804,7 +915,7 @@ cases:
     transcripts: [{id: "{a}", title: Fix the login page}]
     args: [delete, "{a}", --confirm, "{a}"]
     exit: 3
-    error: &notAsShown Nothing was deleted. This transcript changed since it was shown. Run the command without --confirm to see it again.
+    error: &notAsShown Nothing was deleted. The code in --confirm doesn't match this transcript as it is now. Run the command without --confirm to see it again.
     held: ["{a}"]
   - name: delete_confirmed_with_part_of_the_code
     tty: true
@@ -1131,6 +1242,35 @@ cases:
     error: The transcript was deleted, but it could not be checked whether its subagent transcripts are gone. Peasant online could not be reached. Check your connection, then run the command again.
     writes: ["DELETE /api/v1/transcripts/{a}"]
     gone: ["{a}"]
+  - name: delete_takes_more_than_shown
+    alsoTakes: "{b}"
+    transcripts: *family
+    args: [delete, "{a}", --confirm, "{code}"]
+    exit: 1
+    stdoutContains: ['"Fix the login page" was deleted from peasant online.', "Its 3 subagent transcripts were deleted too."]
+    error: |-
+      1 more of your transcripts is gone from peasant online, and you were not shown it:
+        {b}
+    writes: ["DELETE /api/v1/transcripts/{a}"]
+    gone: ["{a}", "{b}"]
+  - name: delete_takes_more_than_shown_json
+    alsoTakes: "{b}"
+    transcripts: *family
+    args: [delete, "{a}", --confirm, "{code}", --json]
+    exit: 1
+    error: |-
+      1 more of your transcripts is gone from peasant online, and you were not shown it:
+        {b}
+    document: {deleted: true, subagents: 3, subagents_left: [], also_gone: ["{b}"]}
+    writes: ["DELETE /api/v1/transcripts/{a}"]
+  - name: delete_check_afterwards_fails_without_subagents
+    transcripts: [{id: "{a}", title: Fix the login page}]
+    faults: [{method: GET, path: /api/v1/transcripts, skip: 1}]
+    args: [delete, "{a}", --confirm, "{code}"]
+    exit: 1
+    stdoutContains: ['"Fix the login page" was deleted from peasant online.']
+    error: The transcript was deleted, but it could not be checked whether anything else went with it. Peasant online could not be reached. Check your connection, then run the command again.
+    writes: ["DELETE /api/v1/transcripts/{a}"]
   - name: delete_without_a_title
     transcripts: [{id: "{a}"}]
     args: [delete, "{a}", --confirm, "{code}"]

@@ -188,8 +188,11 @@ command to run after the person has said yes to that transcript, in the
 document's `confirm_command` field under `--json`. The code in its `--confirm`
 stands for the transcript, its title, who can read it and the exact subagent
 transcripts, as they were shown. The command reads all of that again, and
-deletes nothing when the code does not match, so a yes covers only what the
-person saw. An agent shows the person what would be deleted and asks before it
+deletes nothing when the code does not match. A change in the moment between
+that last read and the deletion cannot be seen, because peasant online cannot
+be told what is expected. The command therefore reads the list once more after
+the deletion, and exits 1 and names any other transcript that is gone too. A
+transcript that was published in that same moment cannot be named. An agent shows the person what would be deleted and asks before it
 runs the command. At a terminal the command also reads everything again after
 the yes, and asks again when something changed.
 
@@ -241,14 +244,15 @@ document's `refusal` field.
 
 `village unshare` takes your own transcripts out of the collectives that
 `--collective` names, or out of every one with `--all-collectives`. The subagent
-transcripts leave the same collectives. When they cannot be counted, the run
+transcripts leave the same collectives, also when the transcript itself is not
+there, and with `--all-collectives` every collective they are in. When they cannot be counted, the run
 changes nothing and exits 3. Its `--json` document has these keys, with `warnings` and the empty fields beside them:
 
 | key | meaning |
 |---|---|
 | `collectives` | The collectives the run acted on, as `{id, name}`. |
 | `transcripts` | One entry per transcript of yours, with `transcript_id`, `title`, `steps`, and what peasant online said afterwards: `visibility`, `readers`, a sentence that says who can read it, and `collectives`, those that still have it, as `{id, name, status}`. |
-| `transcripts[].subagents` | One entry, with the same fields, per subagent transcript that was shared there too. |
+| `transcripts[].subagents` | One entry, with the same fields, per subagent transcript that a change was meant for, or that other people can still read. |
 | `errors` | One `{ref, message}` per reference that did not resolve to a transcript of yours, with `status`, `code` and `detail` when peasant online refused it. |
 | `notes` | What else a person should know. |
 | `refusal` | Why a run changed nothing and exited 3. Only on such a run. |
@@ -271,6 +275,7 @@ the same command again is safe.
 | `subagents` | How many subagent transcripts go with it. Absent when they were not counted, and then nothing is deleted. |
 | `deleted` | Whether the transcript is gone from peasant online. |
 | `subagents_left` | The ids of counted subagent transcripts that are still online after the deletion. Absent when that is not known. |
+| `also_gone` | The ids of other transcripts of yours that were online before the deletion, were not shown, and are gone after it. |
 | `confirm_command` | The command that deletes it, for after the person said yes. Only when the run could not ask. |
 | `error` | What failed, as `{message, status, code, detail}`. |
 | `notes` | What else a person should know. |
@@ -279,7 +284,7 @@ the same command again is safe.
 It exits 0 when the transcript and every counted subagent transcript are gone,
 and also when the question is answered with no. It exits 1 when it asked for the
 deletion and anything went wrong, also when the transcript is gone and a subagent
-transcript is not.
+transcript is not, or when more is gone than was shown.
 
 ## The `village push` plan
 

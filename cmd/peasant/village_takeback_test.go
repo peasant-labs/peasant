@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -64,6 +65,7 @@ type takeBackState struct {
 		Parent       string `yaml:"parent"`
 		Agent        bool   `yaml:"agent"`
 		Public       bool   `yaml:"public"`
+		Private      bool   `yaml:"private"`
 		SomeoneElses bool   `yaml:"someoneElses"`
 	} `yaml:"transcripts"`
 	Shares []struct {
@@ -76,7 +78,7 @@ type takeBackState struct {
 func (s takeBackState) putOn(site *testutil.CollectiveVillage) {
 	for _, one := range s.Transcripts {
 		id := schema.TranscriptID(expandTakeBack(one.ID))
-		site.AddTranscript(id, testutil.VillageTranscriptDetails{Title: one.Title, Parent: schema.TranscriptID(expandTakeBack(one.Parent)), Agent: one.Agent, SomeoneElses: one.SomeoneElses})
+		site.AddTranscript(id, testutil.VillageTranscriptDetails{Title: one.Title, Parent: schema.TranscriptID(expandTakeBack(one.Parent)), Agent: one.Agent, SomeoneElses: one.SomeoneElses, Private: one.Private})
 		site.SetPublic(id, one.Public)
 	}
 	for _, share := range s.Shares {
@@ -95,7 +97,8 @@ type takeBackCase struct {
 	} `yaml:"shown"`
 	WhileAsked *takeBackState `yaml:"whileAsked"`
 
-	Faults []testutil.VillageFault `yaml:"faults"`
+	Faults    []testutil.VillageFault `yaml:"faults"`
+	AlsoTakes string                  `yaml:"alsoTakes"`
 	// BothSites runs the case a second time on a site that takes the subagent
 	// transcripts out of a collective by itself.
 	BothSites bool     `yaml:"bothSites"`
@@ -125,6 +128,9 @@ func takeBackSite(t *testing.T, tc takeBackCase) *testutil.CollectiveVillage {
 	t.Helper()
 	site := testutil.NewCollectiveVillage(t, takeBackCollectives...)
 	tc.putOn(site)
+	if tc.AlsoTakes != "" {
+		site.DeleteAlso(schema.TranscriptID(expandTakeBack(tc.AlsoTakes)))
+	}
 	for _, fault := range tc.Faults {
 		fault.Path, fault.Body = expandTakeBack(fault.Path), expandTakeBack(fault.Body)
 		site.Fail(fault)
@@ -171,6 +177,41 @@ func deletionCode(t *testing.T, tc takeBackCase) string {
 		return "none" // not a transcript this account can delete
 	}
 	return code
+}
+
+// TestVillageDeleteCodeBelongsToTheLogin pins that the code cannot be worked out
+// from what the transcript page shows: another login gets another one.
+func TestVillageDeleteCodeBelongsToTheLogin(t *testing.T) {
+	t.Parallel()
+	const id = "bbbbbbbb-0000-4000-8000-00000000000a"
+	site, dir := testutil.NewCollectiveVillage(t), t.TempDir()
+	site.AddTranscript(id, testutil.VillageTranscriptDetails{Title: "Fix the login page"})
+	writeTestCredentialsFor(t, dir, site.URL())
+	show := func() string {
+		out := runVillageCommand(t, dir, false, strings.NewReader(""), []string{"delete", id, "--json"})
+		_, code, found := strings.Cut(out.stdout, "--confirm ")
+		if !found {
+			t.Fatalf("no command to confirm: %v\n%s", out.err, out.stdout)
+		}
+		code, _, _ = strings.Cut(code, `"`)
+		return code
+	}
+	first := show()
+	if again := show(); again != first {
+		t.Errorf("the same login got %q and then %q", first, again)
+	}
+	path := filepath.Join(string(defaults.ResolveConfigDirPathWith(dir)), string(defaults.CredentialsFile))
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := strings.Replace(string(raw), "test-api-key-abc", "test-api-key-xyz", 1)
+	if err := os.WriteFile(path, []byte(other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if second := show(); second == first {
+		t.Errorf("another login got the same code %q", second)
+	}
 }
 
 // changingInput changes the site when the first answer is read.

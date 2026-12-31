@@ -23,6 +23,8 @@ type VillageTranscriptDetails struct {
 	Agent bool
 	// SomeoneElses gives it another owner.
 	SomeoneElses bool
+	// Private keeps it private, also while a collective lists it.
+	Private bool
 }
 
 // VillageFault makes a CollectiveVillage fail matching requests.
@@ -86,6 +88,13 @@ func (v *CollectiveVillage) LeaveSubagents() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.leavesSubagents = true
+}
+
+// DeleteAlso makes every deletion take this transcript along.
+func (v *CollectiveVillage) DeleteAlso(id schema.TranscriptID) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.deletesAlso = append(v.deletesAlso, id)
 }
 
 // UnshareSubagents makes taking a transcript out of a collective take its
@@ -212,6 +221,7 @@ func (v *CollectiveVillage) deleteOwned(w http.ResponseWriter, id schema.Transcr
 	if !v.leavesSubagents {
 		gone = v.familyLocked(id)
 	}
+	gone = append(gone, v.deletesAlso...)
 	for _, one := range gone {
 		delete(v.described, one)
 	}

@@ -88,44 +88,23 @@ func (c *VillageClient) DeleteTranscript(ctx context.Context, id schema.Transcri
 // it is read.
 const listReads = 3
 
-// SubagentTranscripts returns the transcripts that are under id, at any depth,
-// among everything owner has published. No read answers that for one
-// transcript, so this reads owner's whole list. Its number is for a sentence:
-// what a deletion takes is Village's to decide.
-func (c *VillageClient) SubagentTranscripts(ctx context.Context, owner schema.VillageUser, id schema.TranscriptID) ([]schema.TranscriptID, error) {
-	list, err := c.ReadOwnList(ctx, owner)
-	if err != nil {
-		return nil, err
-	}
-	return list.SubagentsOf(id)
-}
-
-// StillListed returns which of ids owner's list still holds.
-func (c *VillageClient) StillListed(ctx context.Context, owner schema.VillageUser, ids []schema.TranscriptID) ([]schema.TranscriptID, error) {
-	list, err := c.ReadOwnList(ctx, owner)
-	if err != nil {
-		return nil, err
-	}
-	listed := make(map[schema.TranscriptID]bool, len(list.rows))
-	for _, row := range list.rows {
-		listed[row.id] = true
-	}
-	left := []schema.TranscriptID{}
-	for _, id := range ids {
-		if listed[id] {
-			left = append(left, id)
-		}
-	}
-	return left, nil
-}
-
 // listedTranscript is one row of the list and the transcript that started it.
 type listedTranscript struct{ id, parent schema.TranscriptID }
 
 // OwnList is everything one account has published, from one read of its list.
 type OwnList struct{ rows []listedTranscript }
 
-// SubagentsOf returns the transcripts that are under id, at any depth. It
+// IDs returns every transcript in the list.
+func (l OwnList) IDs() []schema.TranscriptID {
+	ids := make([]schema.TranscriptID, 0, len(l.rows))
+	for _, row := range l.rows {
+		ids = append(ids, row.id)
+	}
+	return ids
+}
+
+// SubagentsOf returns the transcripts that are under id, at any depth. Its
+// number is for a sentence: what a deletion takes is Village's to decide. It
 // follows the parents the way Village does: when transcripts name
 // each other in a circle none is under another, so a step never goes back to
 // one above id.

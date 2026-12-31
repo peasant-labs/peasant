@@ -15,7 +15,7 @@ import (
 //go:embed testdata/subagent_counts.yaml
 var subagentCountsYAML []byte
 
-func TestSubagentTranscripts(t *testing.T) {
+func TestSubagentsOf(t *testing.T) {
 	t.Parallel()
 	var fixture struct {
 		RequiredNames []string `yaml:"requiredNames"`
@@ -58,7 +58,11 @@ func TestSubagentTranscripts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			under, err := client.SubagentTranscripts(t.Context(), owner, "root")
+			list, err := client.ReadOwnList(t.Context(), owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			under, err := list.SubagentsOf("root")
 			if errors.Is(err, village.ErrListChanged) != c.Changed || (err != nil && !c.Changed) {
 				t.Fatalf("error = %v, want a changed list: %v", err, c.Changed)
 			}

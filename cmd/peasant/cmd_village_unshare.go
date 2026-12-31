@@ -45,9 +45,9 @@ Name a transcript by its UUID or page URL, or a local session by --session or
 --sessions-from, and a collective by its name, UUID or page URL, as in
 'peasant village share'.
 
-The subagent transcripts of a transcript leave the same collectives with it. If
-they cannot be counted, nothing is changed. One that you shared with another
-collective stays there.
+The subagent transcripts of a transcript leave the same collectives with it, also
+when the transcript itself is no longer there. With --all-collectives they leave
+every collective they are in. If they cannot be counted, nothing is changed.
 
 The command does not ask first. When a transcript leaves its last collective, only
 you can read it. A public transcript stays public. The command says who can read
@@ -78,13 +78,16 @@ type unshareTranscript struct {
 	Readers      string                             `json:"readers,omitempty"`
 	Collectives  []accessShare                      `json:"collectives"`
 	Steps        []schema.SyncPushStepResult        `json:"steps"`
-	// Subagents are the subagent transcripts that were shared there too.
+	// Subagents are the subagent transcripts that a change was meant for, or
+	// that other people can still read.
 	Subagents []unshareTranscript `json:"subagents,omitempty"`
 	Error     *onlineFailure      `json:"error,omitempty"`
 
 	names map[schema.VillageUUID]string
-	// family is how many subagent transcripts there are, shared there or not.
+	// family is how many subagent transcripts there are, and named those of them
+	// that the run names as well, so they have an entry of their own.
 	family int
+	named  []unshareTranscript
 }
 
 type unshareTargetError struct {
@@ -173,44 +176,60 @@ func runVillageUnshare(cmd *cobra.Command, opts villageUnshareOptions, args []st
 		return refuse(&readableError{text: fmt.Sprintf("Your collectives could not be read. %s %s", whyFailed(err), nothingUnshared), cause: err})
 	}
 	policies := policiesOf(memberships)
+	families, err := readFamilies(ctx, client, owner, before)
+	if err != nil {
+		return refuse(&readableError{text: "Its subagent transcripts could not be counted, so nothing was unshared. " + whyFailed(err), cause: err})
+	}
 	if !opts.all && len(owned) > 0 {
-		doc.Collectives, err = namedCollectives(opts.collectives, memberships, before)
+		doc.Collectives, err = namedCollectives(opts.collectives, memberships, slices.Concat(before, slices.Concat(families...)))
 		if err != nil {
 			return refuse(err)
 		}
 	}
-
-	from := make([][]shareCollective, len(owned))
-	for i := range owned {
-		from[i] = doc.Collectives
-		if opts.all {
-			from[i] = heldBy(before[i].Access)
+	// leaves is where one transcript of the run is taken out of: with
+	// --all-collectives wherever it is, and else the named collectives.
+	leaves := func(own village.OwnTranscript) []shareCollective {
+		if !opts.all {
+			return doc.Collectives
 		}
-	}
-	if opts.all {
-		for _, one := range slices.Concat(from...) {
+		held := heldBy(own.Access)
+		for _, one := range held {
 			if !slices.Contains(doc.Collectives, one) {
 				doc.Collectives = append(doc.Collectives, one)
 			}
 		}
-	}
-	families, err := readFamilies(ctx, client, owner, before, from)
-	if err != nil {
-		return refuse(&readableError{text: "Its subagent transcripts could not be counted, so nothing was unshared. " + whyFailed(err), cause: err})
+		return held
 	}
 
+	named := map[schema.TranscriptID]bool{}
+	for _, own := range before {
+		named[own.ID] = true
+	}
 	sharer := &unsharer{cmd: cmd, db: db, creds: creds, client: client}
 	for i, target := range owned {
-		entry := sharer.unshare(ctx, target, before[i], from[i], false, policies)
-		entry.family = families[i].size
-		for _, subagent := range families[i].shared {
+		entry := sharer.unshare(ctx, target, before[i], leaves(before[i]), policies)
+		entry.family = len(families[i])
+		for _, subagent := range families[i] {
+			if named[subagent.ID] {
+				continue // it has its own turn
+			}
 			held := heldBy(subagent.Access)
-			there := slices.DeleteFunc(slices.Clone(from[i]), func(one shareCollective) bool {
+			there := slices.DeleteFunc(slices.Clone(leaves(subagent)), func(one shareCollective) bool {
 				return !slices.ContainsFunc(held, func(share shareCollective) bool { return share.ID == one.ID })
 			})
-			entry.Subagents = append(entry.Subagents, sharer.unshare(ctx, shareTarget{Transcript: subagent.ID}, subagent, there, true, policies))
+			if len(there) > 0 || openToOthers(subagent.Access.Visibility, len(held)) {
+				entry.Subagents = append(entry.Subagents, sharer.unshare(ctx, shareTarget{Transcript: subagent.ID}, subagent, there, policies))
+			}
 		}
 		doc.Transcripts = append(doc.Transcripts, entry)
+	}
+	for i := range doc.Transcripts {
+		entry := &doc.Transcripts[i]
+		for _, other := range doc.Transcripts {
+			if slices.ContainsFunc(families[i], func(own village.OwnTranscript) bool { return own.ID == other.TranscriptID }) {
+				entry.named = append(entry.named, other)
+			}
+		}
 	}
 	if sharer.refusal != nil {
 		doc.Transcripts = []unshareTranscript{}
@@ -238,6 +257,13 @@ func runVillageUnshare(cmd *cobra.Command, opts villageUnshareOptions, args []st
 		failed = errors.New("Not everything was unshared. What happened to each transcript is written above.")
 	}
 	if opts.jsonOutput {
+		for i := range doc.Transcripts {
+			var readers []string
+			for _, line := range doc.Transcripts[i].readerLines() {
+				readers = append(readers, line.text+".")
+			}
+			doc.Transcripts[i].Readers = strings.Join(readers, " ")
+		}
 		if err := clicontract.WriteJSON(cmd.OutOrStdout(), doc); err != nil {
 			return err
 		}
@@ -335,63 +361,50 @@ func heldBy(access village.TranscriptAccess) []shareCollective {
 	return held
 }
 
-// subagentFamily is the subagent transcripts of one transcript: how many there
-// are, and those that are in a collective the transcript is taken out of.
-type subagentFamily struct {
-	size   int
-	shared []village.OwnTranscript
-}
-
-// readFamilies reads the subagent transcripts of each transcript before anything
-// is changed. What is counted afterwards is what was read here, because peasant
-// online may take them out by itself together with the transcript. One that is
-// named in the run as well is left to its own turn.
-func readFamilies(ctx context.Context, client *village.VillageClient, owner schema.VillageUser, transcripts []village.OwnTranscript, from [][]shareCollective) ([]subagentFamily, error) {
-	families := make([]subagentFamily, len(transcripts))
-	if len(slices.Concat(from...)) == 0 {
+// readFamilies reads the subagent transcripts of each transcript, and who can read
+// them, before anything is changed. What is counted afterwards is what was read
+// here, because peasant online may take them out by itself with the transcript.
+func readFamilies(ctx context.Context, client *village.VillageClient, owner schema.VillageUser, transcripts []village.OwnTranscript) ([][]village.OwnTranscript, error) {
+	families := make([][]village.OwnTranscript, len(transcripts))
+	if len(transcripts) == 0 {
 		return families, nil
 	}
 	list, err := client.ReadOwnList(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
-	named := map[schema.TranscriptID]bool{}
-	for _, own := range transcripts {
-		named[own.ID] = true
-	}
-	read := map[schema.TranscriptID]village.TranscriptAccess{}
+	read := map[schema.TranscriptID]village.OwnTranscript{}
 	for i, own := range transcripts {
-		if len(from[i]) == 0 {
-			continue
-		}
 		under, err := list.SubagentsOf(own.ID)
 		if err != nil {
 			return nil, err
 		}
-		families[i].size = len(under)
 		for _, id := range under {
-			if named[id] {
-				continue
-			}
-			access, known := read[id]
+			subagent, known := read[id]
 			if !known {
-				if access, err = client.TranscriptAccess(ctx, id); transcriptGone(err) {
+				access, err := client.TranscriptAccess(ctx, id)
+				if transcriptGone(err) {
 					continue
 				}
 				if err != nil {
 					return nil, err
 				}
-				read[id] = access
+				subagent = village.OwnTranscript{ID: id, Access: access}
+				read[id] = subagent
 			}
-			there := slices.ContainsFunc(heldBy(access), func(share shareCollective) bool {
-				return slices.ContainsFunc(from[i], func(one shareCollective) bool { return one.ID == share.ID })
-			})
-			if there {
-				families[i].shared = append(families[i].shared, village.OwnTranscript{ID: id, Access: access})
-			}
+			families[i] = append(families[i], subagent)
 		}
 	}
 	return families, nil
+}
+
+// openToOthers reports whether anyone but the owner can read a transcript that
+// is in this many collectives.
+func openToOthers(visibility schema.VillageTranscriptVisibility, collectives int) bool {
+	if visibility == schema.VillageTranscriptVisibilityShared {
+		return collectives > 0
+	}
+	return visibility == schema.VillageTranscriptVisibilityPublic
 }
 
 // unsharer sends the changes of one run.
@@ -419,9 +432,9 @@ const (
 	unshareUndecided = "Peasant online did not answer, so this may or may not be done. Run the command again to check."
 )
 
-// unshare takes one transcript out of collectives. subagent is that it follows
-// another transcript, which peasant online may have taken it out with already.
-func (u *unsharer) unshare(ctx context.Context, target shareTarget, before village.OwnTranscript, collectives []shareCollective, subagent bool, policies collectivePolicies) unshareTranscript {
+// unshare takes one transcript out of collectives. Once an answer was lost, it
+// sends nothing more and reads again what is true before it says so.
+func (u *unsharer) unshare(ctx context.Context, target shareTarget, before village.OwnTranscript, collectives []shareCollective, policies collectivePolicies) unshareTranscript {
 	entry := unshareTranscript{TranscriptID: target.Transcript, SessionID: target.SessionID, Title: before.Title, Steps: []schema.SyncPushStepResult{}, names: map[schema.VillageUUID]string{}}
 	held := map[schema.VillageUUID]bool{}
 	for _, share := range liveShares(before.Access) {
@@ -459,11 +472,11 @@ func (u *unsharer) unshare(ctx context.Context, target shareTarget, before villa
 	}
 
 	after := before.Access
-	if sent || (subagent && u.lost) {
+	if sent || u.lost {
 		var err error
 		if after, err = u.client.TranscriptAccess(ctx, target.Transcript); err != nil {
-			if !sent {
-				for i := range entry.Steps {
+			for i := range entry.Steps {
+				if entry.Steps[i].Reason == unshareNotTried {
 					entry.Steps[i].Reason = unshareUndecided
 				}
 			}
@@ -568,13 +581,17 @@ func printUnshareDocument(stdout, stderr io.Writer, doc unshareDocument) {
 		}
 		if len(never) > 0 {
 			line := "The %s was not shared with %s, so nothing changed there.\n"
-			if len(entry.Subagents) > 0 {
+			if entry.subagentsLeft() {
 				line = "The %s was not shared with %s.\n"
 			}
 			fmt.Fprintf(stdout, line, name, namedCollective(never...))
 		}
 		if len(entry.Steps) == 0 {
-			fmt.Fprintf(stdout, "The %s is not shared with any collective, so nothing changed.\n", name)
+			line := "The %s is not shared with any collective, so nothing changed.\n"
+			if entry.subagentsLeft() {
+				line = "The %s is not shared with any collective.\n"
+			}
+			fmt.Fprintf(stdout, line, name)
 		}
 		for _, step := range entry.Steps {
 			if step.Outcome != schema.SyncPushStepFailed {
@@ -588,13 +605,16 @@ func printUnshareDocument(stdout, stderr io.Writer, doc unshareDocument) {
 			fmt.Fprintf(stderr, "The %s is still shared with %s. %s\n", name, collective, step.Reason)
 		}
 		printUnsharedSubagents(stdout, stderr, entry)
-		if entry.Readers == "" {
-			if entry.Error != nil {
-				fmt.Fprintln(stderr, entry.Error.Message)
-			}
-			continue
+		if entry.Readers == "" && entry.Error != nil {
+			fmt.Fprintln(stderr, entry.Error.Message)
 		}
-		fmt.Fprintln(stdout, entry.Readers)
+		for _, line := range entry.readerLines() {
+			if len(line.ids) == 0 {
+				fmt.Fprintln(stdout, line.text+".")
+				continue
+			}
+			fmt.Fprintf(stdout, "%s:\n%s\n", line.text, idLines(line.ids))
+		}
 	}
 	for _, failed := range doc.Errors {
 		fmt.Fprintln(stderr, failed.Message)
@@ -604,66 +624,148 @@ func printUnshareDocument(stdout, stderr io.Writer, doc unshareDocument) {
 	}
 }
 
-// printUnsharedSubagents says what happened to the subagent transcripts that
-// were shared there too. It names each one that a person still has to look at.
+// readerLine is one sentence, without its end, about who can read what, and the
+// subagent transcripts it is about.
+type readerLine struct {
+	text string
+	ids  []schema.TranscriptID
+}
+
+// readerLines say who can read the transcript and its subagent transcripts. "It"
+// would hide a subagent transcript that somebody else can read, so the lines
+// then name the transcript. One that could not be taken out has a line of its
+// own already.
+func (t *unshareTranscript) readerLines() []readerLine {
+	var shared, public []schema.TranscriptID
+	var with []string
+	private := true
+	for _, one := range slices.Concat(t.Subagents, t.named) {
+		open := openToOthers(one.Visibility, len(one.Collectives))
+		private = private && !open && !one.failed()
+		switch {
+		case !open || one.stepFailed() != nil:
+		case one.Visibility == schema.VillageTranscriptVisibilityPublic:
+			public = append(public, one.TranscriptID)
+		default:
+			shared = append(shared, one.TranscriptID)
+			for _, collective := range one.Collectives {
+				if !slices.Contains(with, collective.Name) {
+					with = append(with, collective.Name)
+				}
+			}
+		}
+	}
+	var lines []readerLine
+	if len(shared) > 0 {
+		who, is := someSubagents(len(shared), t.family)
+		lines = append(lines, readerLine{fmt.Sprintf("%s %s still shared with %s", who, is, namedCollective(with...)), shared})
+	}
+	if len(public) > 0 {
+		who, is := someSubagents(len(public), t.family)
+		them := map[string]string{"is": "it", "are": "them"}[is]
+		lines = append(lines, readerLine{fmt.Sprintf("%s %s still public, so anyone with the link can read %s", who, is, them), public})
+	}
+	switch {
+	case t.Readers == "":
+		return lines
+	case private || openToOthers(t.Visibility, len(t.Collectives)):
+		return append([]readerLine{{text: strings.TrimSuffix(t.Readers, ".")}}, lines...)
+	}
+	name := "transcript " + t.TranscriptID.String()
+	if strings.TrimSpace(t.Title) != "" {
+		name = quoted(t.Title)
+	}
+	only := "Only you can read " + name
+	if len(lines) == 0 {
+		return []readerLine{{text: only}}
+	}
+	lines[0].text = only + ", but " + strings.Replace(lines[0].text, "Its", "its", 1)
+	return lines
+}
+
+// subagentsLeft reports whether a change was meant for a subagent transcript.
+func (t *unshareTranscript) subagentsLeft() bool {
+	return slices.ContainsFunc(t.Subagents, func(one unshareTranscript) bool { return len(one.Steps) > 0 })
+}
+
+// printUnsharedSubagents says what happened to the subagent transcripts, and
+// names each one that a person still has to look at.
 func printUnsharedSubagents(stdout, stderr io.Writer, entry unshareTranscript) {
-	var out, open []schema.TranscriptID
-	var still, unread []subagentsBecause
+	var left, still, unread []subagentsBecause
+	own := entry.stepNames(schema.SyncPushStepSucceeded)
+	there := true
 	for _, subagent := range entry.Subagents {
 		id := subagent.TranscriptID
 		if step := subagent.stepFailed(); step != nil {
-			still = because(still, step.Reason, id)
+			still = because(still, step.Reason, subagent.stepNames(schema.SyncPushStepFailed), id)
 			continue
 		}
-		out = append(out, id)
-		switch {
-		case subagent.Error != nil:
-			unread = because(unread, subagent.Error.Message, id)
-		case subagent.Visibility == schema.VillageTranscriptVisibilityPublic, len(subagent.Collectives) > 0:
-			open = append(open, id)
+		if out := subagent.stepNames(schema.SyncPushStepSucceeded); len(out) > 0 {
+			left = because(left, "", out, id)
+			for _, name := range out {
+				there = there && slices.Contains(own, name)
+			}
+		}
+		if subagent.Error != nil {
+			unread = because(unread, subagent.Error.Message, nil, id)
 		}
 	}
-	if len(out) > 0 {
-		who, is := someSubagents(len(out), entry.family)
-		if entry.took() {
-			fmt.Fprintf(stdout, "%s %s no longer shared there either.\n", who, is)
-		} else {
-			was := map[string]string{"is": "was", "are": "were"}[is]
-			fmt.Fprintf(stdout, "%s %s shared there, and no longer %s.\n", who, was, is)
+	if there && len(left) > 1 {
+		merged := subagentsBecause{}
+		for _, group := range left {
+			merged.ids = append(merged.ids, group.ids...)
 		}
+		left = []subagentsBecause{merged}
+	}
+	for _, group := range left {
+		who, is := someSubagents(len(group.ids), entry.family)
+		if there {
+			fmt.Fprintf(stdout, "%s %s no longer shared there either.\n", who, is)
+			continue
+		}
+		fmt.Fprintf(stdout, "%s %s no longer shared with %s.\n", who, is, namedCollective(group.collectives...))
 	}
 	for _, group := range still {
 		who, is := someSubagents(len(group.ids), entry.family)
-		line := fmt.Sprintf("%s %s still shared there. %s", who, is, group.reason)
+		collective := namedCollective(group.collectives...)
+		line := fmt.Sprintf("%s %s still shared with %s. %s", who, is, collective, group.reason)
 		if group.reason == unshareUndecided {
-			line = fmt.Sprintf("Peasant online did not answer, so %s may or may not still be shared there.", strings.Replace(who, "Its", "its", 1))
+			line = fmt.Sprintf("Peasant online did not answer, so %s may or may not still be shared with %s.", strings.Replace(who, "Its", "its", 1), collective)
 		}
 		fmt.Fprintf(stderr, "%s\n%s\nTo take one out, run 'peasant village unshare' with its id.\n", line, idLines(group.ids))
 	}
 	for _, group := range unread {
 		fmt.Fprintf(stderr, "%s This is about its subagent transcripts:\n%s\n", group.reason, idLines(group.ids))
 	}
-	if len(open) > 0 {
-		who, is := someSubagents(len(open), entry.family)
-		they := map[string]string{"is": "it is", "are": "they are"}[is]
-		fmt.Fprintf(stdout, "%s can still be read by other people, because %s public or shared with another collective:\n%s\n", who, they, idLines(open))
+}
+
+// stepNames are the collectives of the steps that ended this way.
+func (t *unshareTranscript) stepNames(outcome schema.SyncPushStepOutcome) []string {
+	var names []string
+	for _, step := range t.Steps {
+		if step.Outcome == outcome {
+			names = append(names, t.names[*step.CollectiveID])
+		}
 	}
+	return names
 }
 
-// subagentsBecause are the subagent transcripts that share one reason.
+// subagentsBecause are the subagent transcripts that share a reason and the
+// collectives it is about.
 type subagentsBecause struct {
-	reason string
-	ids    []schema.TranscriptID
+	reason      string
+	collectives []string
+	ids         []schema.TranscriptID
 }
 
-func because(groups []subagentsBecause, reason string, id schema.TranscriptID) []subagentsBecause {
+func because(groups []subagentsBecause, reason string, collectives []string, id schema.TranscriptID) []subagentsBecause {
 	for i := range groups {
-		if groups[i].reason == reason {
+		if groups[i].reason == reason && slices.Equal(groups[i].collectives, collectives) {
 			groups[i].ids = append(groups[i].ids, id)
 			return groups
 		}
 	}
-	return append(groups, subagentsBecause{reason: reason, ids: []schema.TranscriptID{id}})
+	return append(groups, subagentsBecause{reason: reason, collectives: collectives, ids: []schema.TranscriptID{id}})
 }
 
 // someSubagents names count of the family subagent transcripts of one

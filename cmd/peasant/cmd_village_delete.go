@@ -24,8 +24,8 @@ import (
 const (
 	deleteConfirmFlag = "confirm"
 	nothingDeleted    = "Nothing was deleted."
-	// notAsShown refuses a code that does not belong to what the site says now.
-	notAsShown = nothingDeleted + " This transcript changed since it was shown. Run the command without --" + deleteConfirmFlag + " to see it again."
+	// notAsShown refuses a code that is empty, wrong or no longer fits.
+	notAsShown = nothingDeleted + " The code in --" + deleteConfirmFlag + " doesn't match this transcript as it is now. Run the command without --" + deleteConfirmFlag + " to see it again."
 )
 
 type villageDeleteOptions struct {
@@ -86,6 +86,9 @@ type deleteDocument struct {
 	// SubagentsLeft are the counted subagent transcripts that are still online
 	// after the deletion, absent when that is not known.
 	SubagentsLeft *[]schema.TranscriptID `json:"subagents_left,omitempty"`
+	// AlsoGone are the other transcripts that were online when the plan was
+	// read, were not part of it, and are gone after the deletion.
+	AlsoGone []schema.TranscriptID `json:"also_gone,omitempty"`
 	// ConfirmCommand deletes the transcript, for after the person said yes.
 	ConfirmCommand string         `json:"confirm_command,omitempty"`
 	Error          *onlineFailure `json:"error,omitempty"`
@@ -181,8 +184,8 @@ func runVillageDelete(cmd *cobra.Command, opts villageDeleteOptions, args []stri
 	}
 
 	name, count := shown.name(), len(shown.subagents)
-	deletion := deleteTranscript(ctx, client, owner, id, shown.subagents)
-	doc.Deleted, doc.SubagentsLeft, doc.Error = deletion.deleted, deletion.left, deletion.failure
+	deletion := deleteTranscript(ctx, client, owner, shown)
+	doc.Deleted, doc.SubagentsLeft, doc.AlsoGone, doc.Error = deletion.deleted, deletion.left, deletion.alsoGone, deletion.failure
 	if doc.Deleted {
 		doc.Notes = append(doc.Notes, "The copy on this computer stays. "+copiesStay, "If the session is published again, by you or by an auto-publish rule, it goes back online.")
 	}
@@ -212,6 +215,8 @@ type deletionPlan struct {
 	subagents []schema.TranscriptID
 	// code stands for everything above.
 	code string
+	// online is everything the account had published when this was read.
+	online []schema.TranscriptID
 }
 
 func (p deletionPlan) name() string { return transcriptName(p.own.Title, p.own.ID) }
@@ -287,7 +292,11 @@ func (r deletionReader) read(ctx context.Context, id schema.TranscriptID) (delet
 		policies = policiesOf(memberships)
 	}
 	plan.readers = readersOf(own.Access, policies)
-	plan.subagents, err = r.client.SubagentTranscripts(ctx, r.owner, id)
+	list, err := r.client.ReadOwnList(ctx, r.owner)
+	if err == nil {
+		plan.online = list.IDs()
+		plan.subagents, err = list.SubagentsOf(id)
+	}
 	if err != nil {
 		return deletionPlan{}, &deletionRefusal{text: "Its subagent transcripts could not be counted, so nothing was deleted. " + whyFailed(err), cause: err}
 	}
@@ -327,14 +336,17 @@ func subagentsGone(count int) string {
 type transcriptDeletion struct {
 	deleted bool
 	// left is nil when it is not known which subagent transcripts are online.
-	left    *[]schema.TranscriptID
-	failure *onlineFailure
+	left *[]schema.TranscriptID
+	// alsoGone are transcripts outside the plan that went as well.
+	alsoGone []schema.TranscriptID
+	failure  *onlineFailure
 }
 
 // deleteTranscript asks for the deletion once and then reads what is left. A
 // failed answer does not say that nothing was deleted: peasant online deletes
 // first and removes the stored content afterwards, and an answer can be lost.
-func deleteTranscript(ctx context.Context, client *village.VillageClient, owner schema.VillageUser, id schema.TranscriptID, subagents []schema.TranscriptID) transcriptDeletion {
+func deleteTranscript(ctx context.Context, client *village.VillageClient, owner schema.VillageUser, plan deletionPlan) transcriptDeletion {
+	id := plan.own.ID
 	deleteErr := client.DeleteTranscript(ctx, id)
 	deletion := transcriptDeletion{deleted: deleteErr == nil}
 	if deleteErr != nil {
@@ -358,21 +370,43 @@ func deleteTranscript(ctx context.Context, client *village.VillageClient, owner 
 			deletion.failure.Message = strings.TrimSpace(deletion.failure.Message)
 		}
 	}
+	list, err := client.ReadOwnList(ctx, owner)
+	if err != nil {
+		text := "The transcript was deleted, but it could not be checked whether its subagent transcripts are gone. "
+		if len(plan.subagents) == 0 {
+			text = "The transcript was deleted, but it could not be checked whether anything else went with it. "
+		}
+		deletion.failure = newOnlineFailure(text+whyFailed(err), err)
+		return deletion
+	}
+	now := list.IDs()
 	left := []schema.TranscriptID{}
-	if len(subagents) > 0 {
-		var err error
-		if left, err = client.StillListed(ctx, owner, subagents); err != nil {
-			deletion.failure = newOnlineFailure("The transcript was deleted, but it could not be checked whether its subagent transcripts are gone. "+whyFailed(err), err)
-			return deletion
+	for _, one := range plan.online {
+		planned, online := slices.Contains(plan.subagents, one), slices.Contains(now, one)
+		switch {
+		case planned && online:
+			left = append(left, one)
+		case !planned && !online && one != id:
+			deletion.alsoGone = append(deletion.alsoGone, one)
 		}
 	}
 	deletion.left = &left
+	if count := len(deletion.alsoGone); count > 0 {
+		text := fmt.Sprintf("%d more of your transcripts are gone from peasant online, and you were not shown them:\n", count)
+		if count == 1 {
+			text = "1 more of your transcripts is gone from peasant online, and you were not shown it:\n"
+		}
+		deletion.failure = newOnlineFailure(text+idLines(deletion.alsoGone), errors.New("transcripts outside the confirmed plan were gone after the deletion"))
+	}
 	if len(left) > 0 {
 		text := fmt.Sprintf("%d of its subagent transcripts are still online:\n", len(left))
 		if len(left) == 1 {
 			text = "1 of its subagent transcripts is still online:\n"
 		}
 		text += idLines(left) + "\nTo delete one, run 'peasant village delete' with its id."
+		if deletion.failure != nil {
+			text = deletion.failure.Message + "\n" + text
+		}
 		deletion.failure = newOnlineFailure(text, errors.New("subagent transcripts were still listed after the deletion"))
 	}
 	return deletion

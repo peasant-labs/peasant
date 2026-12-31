@@ -138,6 +138,7 @@ type CollectiveVillage struct {
 	keepsShared     bool
 	// unsharesSubagents takes the subagent transcripts along.
 	unsharesSubagents bool
+	deletesAlso       []schema.TranscriptID
 	onList            func(answered int)
 	lists             int
 	// requests records every request as "METHOD path", in arrival order.
@@ -924,6 +925,7 @@ func (v *CollectiveVillage) readShares(w http.ResponseWriter, transcript schema.
 	switch {
 	case v.public[transcript]:
 		visibility = schema.VillageTranscriptVisibilityPublic
+	case v.described[transcript].Private:
 	case hasLiveShare(shares), v.keepsShared:
 		visibility = schema.VillageTranscriptVisibilityShared
 	}

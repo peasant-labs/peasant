@@ -55,7 +55,11 @@ func TestVillageRefusalsAreReadable(t *testing.T) {
 			if got := exitCodeFor(out.err).Int(); got != tc.Exit {
 				t.Errorf("exit = %d, want %d", got, tc.Exit)
 			}
+			// The address and the folders are the run's own, and a port or a
+			// folder's number can hold any digits.
+			own := strings.NewReplacer(w.village.URL(), "{site}", w.dir, "{dir}", w.repo, "{repo}")
 			seen := out.stdout + "\n" + out.stderr + "\n" + out.err.Error() + "\n"
+			seen = own.Replace(seen)
 			for _, want := range tc.Shows {
 				if !strings.Contains(seen, want) {
 					t.Errorf("a person does not see %q:\n%s", want, seen)
