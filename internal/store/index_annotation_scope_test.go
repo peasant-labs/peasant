@@ -124,7 +124,7 @@ func TestIndexFormatAnnotationPushValidatesOnlySelectedCoordinates(t *testing.T)
 			case indexAnnotationNone:
 				selection.SessionIDs = map[string]bool{}
 			}
-			result, err := push.PushAnnotationsSelected(ctx, nil, db, selection, true, 1)
+			result, err := push.PushAnnotationsSelected(ctx, nil, db, annotationRedaction(t), selection, true, 1)
 			if row.Refuse {
 				var formatError *store.UnsupportedIndexFormatError
 				if !errors.As(err, &formatError) || result != nil || formatError.SessionID != unsupported {

@@ -918,7 +918,9 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					},
 					func(ctx context.Context, published *push.PushResult) (*push.AnnotationPushSummary, error) {
 						selection := annotationSelectionForRun(annSelection, runCfg.FilterSessionIDs != nil || runCfg.PinnedSessionIDs != nil, published)
-						return push.PushAnnotationsSelected(ctx, client, db, selection, dryRun, resolvedConcurrency)
+						return push.PushAnnotationsSelected(ctx, client, db, push.AnnotationRedaction{
+							Redactor: pushRedactor, Sent: push.NewSentAnnotations(defaults.ResolveStateDirPathWith(stateDirOverride(cmd))),
+						}, selection, dryRun, resolvedConcurrency)
 					},
 				)
 				if annSummary != nil {

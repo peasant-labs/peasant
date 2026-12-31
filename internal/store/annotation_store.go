@@ -251,7 +251,7 @@ SELECT ?1, ?2, ?3, ?4
 
 	// annotationPushRowColumns is the SELECT column list for an annotation push
 	// row, shared by active and retraction annotation queries. It
-	// matches the column layout scanAnnotationPushRow expects (cols 0-17):
+	// matches the column layout scanAnnotationPushRow expects (cols 0-19):
 	//  0: v.id                      (TEXT UUID)
 	//  1: v.target_kind             (TEXT)
 	//  2: v.target_session_id       (TEXT, nullable)
@@ -270,6 +270,8 @@ SELECT ?1, ?2, ?3, ?4
 	// 15: v.annotator_name          (TEXT)
 	// 16: v.provenance              (TEXT JSON, nullable)
 	// 17: v.content_hash            (TEXT, nullable)
+	// 18: vdk.name                  (TEXT; value domain of the type)
+	// 19: t.value_constraint        (TEXT; JSON list for an enumerated domain)
 	annotationPushRowColumns = `
     v.id, v.target_kind,
 	    v.target_session_id, COALESCE(v.target_entry_session_id, ata.session_id),
@@ -278,13 +280,15 @@ SELECT ?1, ?2, ?3, ?4
 	    sca.session_id AS target_association_session_id,
     v.type_id, v.value, v.is_primary,
     v.confidence, v.reason, v.annotator_name,
-    v.provenance, v.content_hash`
+    v.provenance, v.content_hash,
+    vdk.name, t.value_constraint`
 
 	annotationPushRowBase = `SELECT` + annotationPushRowColumns + `
 FROM annotations_with_target v
 LEFT JOIN session_commit_associations sca ON sca.association_id = v.target_association_id
 LEFT JOIN annotation_target_anchors ata ON ata.annotation_id = v.id
 JOIN annotation_types t ON t.type_id = v.type_id
+JOIN value_domain_kinds vdk ON vdk.id = t.value_domain_kind_id
 JOIN type_origins o ON o.id = t.origin_id
 WHERE o.name = 'system'`
 	annotationPushRowQueryTail = `
@@ -1116,8 +1120,26 @@ func scanAnnotationPushRow(stmt *sqlite.Stmt) (ingest.AnnotationPushRow, error) 
 		v := stmt.ColumnText(17)
 		row.ContentHash = &v
 	}
+	// value domain (cols 18-19)
+	row.PermissibleValues = permissibleValues(schema.ValueDomainKind(stmt.ColumnText(18)), stmt.ColumnText(19))
 
 	return row, nil
+}
+
+// permissibleValues returns the closed set of an enumerated annotation type. A
+// type without a readable set has none, so its values are treated as text.
+func permissibleValues(kind schema.ValueDomainKind, constraint string) []string {
+	var values []string
+	if kind != schema.DomainEnumerated || json.Unmarshal([]byte(constraint), &values) != nil {
+		return nil
+	}
+	return values
+}
+
+// PermissibleValues returns the closed set of the type, or nil when it takes
+// any text.
+func (r AnnotationTypeRow) PermissibleValues() []string {
+	return permissibleValues(r.ValueDomainKind, r.ValueConstraint)
 }
 
 // listAnnotationPushRows runs query (which MUST SELECT annotationPushRowColumns)

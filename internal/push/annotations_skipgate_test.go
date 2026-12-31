@@ -109,7 +109,7 @@ func TestPushAnnotations_NoChange_SendsZero(t *testing.T) {
 	}}
 
 	// First push: empty manifest ⇒ both sent. Capture their server-side hashes.
-	first, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 4)
+	first, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 4)
 	if err != nil {
 		t.Fatalf("first push: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestPushAnnotations_NoChange_SendsZero(t *testing.T) {
 	fv.reset()
 
 	// Second push: manifest now holds both ⇒ 0 sent.
-	second, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 4)
+	second, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 4)
 	if err != nil {
 		t.Fatalf("second push: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestPushAnnotations_Edited_ResendsOnlyChanged(t *testing.T) {
 	}}
 
 	// First push captures both hashes into the manifest.
-	if _, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 4); err != nil {
+	if _, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 4); err != nil {
 		t.Fatalf("first push: %v", err)
 	}
 	fv.manifestHashes = fv.sentHashes()
@@ -163,7 +163,7 @@ func TestPushAnnotations_Edited_ResendsOnlyChanged(t *testing.T) {
 	// Edit s1's value ⇒ its hash changes ⇒ ∉ manifest ⇒ resent; s2 unchanged ⇒ skipped.
 	store.rows[0] = newSessionAnnotationRow("s1", "retry_loops", "9")
 
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 4)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 4)
 	if err != nil {
 		t.Fatalf("edited push: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestPushAnnotations_FailSafe_5xx(t *testing.T) {
 		newSessionAnnotationRow("s2", "outcome", "success"),
 	}}
 
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 4)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 4)
 	if err != nil {
 		t.Fatalf("fail-safe push: %v", err)
 	}
@@ -230,7 +230,7 @@ func TestPushAnnotations_FailSafe_Transport(t *testing.T) {
 		newSessionAnnotationRow("s2", "outcome", "success"),
 	}}
 
-	if _, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 4); err != nil {
+	if _, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 4); err != nil {
 		t.Fatalf("fail-safe (transport) push: %v", err)
 	}
 	if got := len(fv.postedAnnotations); got != 2 {
@@ -253,7 +253,7 @@ func TestPushAnnotations_Retraction_IntersectionAndHashEquality(t *testing.T) {
 	// stored for it (this is the "originally pushed" hash).
 	sRow := newSessionAnnotationRow("s-super", "retry_loops", "3")
 	store := &stubAnnotationStore{rows: []ingest.AnnotationPushRow{sRow}}
-	if _, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 4); err != nil {
+	if _, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 4); err != nil {
 		t.Fatalf("seed push: %v", err)
 	}
 	sent := fv.sentHashes()
@@ -273,7 +273,7 @@ func TestPushAnnotations_Retraction_IntersectionAndHashEquality(t *testing.T) {
 	}
 	fv.manifestHashes = []string{originallyPushedHash, foreignHash}
 
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 4)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 4)
 	if err != nil {
 		t.Fatalf("retraction push: %v", err)
 	}
@@ -307,7 +307,7 @@ func TestPushAnnotations_FailedRetractionIsNotReportedAsCompleted(t *testing.T) 
 
 	row := newSessionAnnotationRow("s-retraction-failure", "outcome", "old")
 	store := &stubAnnotationStore{rows: []ingest.AnnotationPushRow{row}}
-	if _, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 1); err != nil {
+	if _, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 1); err != nil {
 		t.Fatalf("seed active annotation: %v", err)
 	}
 	hashes := fv.sentHashes()
@@ -320,7 +320,7 @@ func TestPushAnnotations_FailedRetractionIsNotReportedAsCompleted(t *testing.T) 
 	fv.postStatus = http.StatusInternalServerError
 	store.rows = nil
 	store.superseded = []ingest.AnnotationPushRow{row}
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 1)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 1)
 	if err == nil {
 		t.Fatal("failed retraction request returned no error")
 	}
@@ -350,7 +350,7 @@ func TestPushAnnotations_RetractionUsesStoredHashAfterTargetLoss(t *testing.T) {
 		ContentHash:   &publishedHashValue,
 	}}}
 	client := village.NewVillageClient(server.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 1)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 1)
 	if err != nil {
 		t.Fatalf("retract superseded orphan by stored hash: %v", err)
 	}
@@ -398,7 +398,7 @@ func TestPushAnnotations_EntryTargetExclusiveArmLifecycle(t *testing.T) {
 	defer srv.Close()
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
 
-	first, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 1)
+	first, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 1)
 	if err != nil {
 		t.Fatalf("first entry annotation push: %v", err)
 	}
@@ -431,7 +431,7 @@ func TestPushAnnotations_EntryTargetExclusiveArmLifecycle(t *testing.T) {
 	fv.manifestHashes = []string{activeHash}
 	fv.mu.Unlock()
 	fv.reset()
-	second, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 1)
+	second, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 1)
 	if err != nil {
 		t.Fatalf("entry annotation skip push: %v", err)
 	}
@@ -443,7 +443,7 @@ func TestPushAnnotations_EntryTargetExclusiveArmLifecycle(t *testing.T) {
 	store.rows = nil
 	store.superseded = []ingest.AnnotationPushRow{row}
 	fv.reset()
-	third, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 1)
+	third, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 1)
 	if err != nil {
 		t.Fatalf("entry annotation retraction push: %v", err)
 	}

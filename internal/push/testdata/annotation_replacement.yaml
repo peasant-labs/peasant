@@ -1,0 +1,118 @@
+# What stays on the site over several pushes. The stand-in keeps a manifest and
+# applies a request as the site does: it adds the annotations, then drops the
+# retracted hashes. Each step is one push of the annotations in `active`, with
+# those in `retired` superseded, and `site` is every text the site then holds.
+#
+# `oldVersion` is a push by a version that sent the stored text. `manifestDown: true`
+# answers the manifest request with an error. `forget` loses the local record of
+# sent annotations first. `only` selects annotations by id. The annotation named
+# `session_scope` has the type metadata.session_scope. `total` and `retracted`
+# are what the push counts.
+requiredNames:
+  - raw_copy_is_replaced
+  - raw_copy_of_a_retired_annotation_is_retracted
+  - raw_copy_is_replaced_without_a_manifest
+  - raw_copy_beside_a_redacted_one_is_removed
+  - a_new_pattern_replaces_the_copy
+  - a_removed_pattern_replaces_the_copy
+  - a_changed_pattern_replaces_the_copy
+  - retired_after_a_pattern_change
+  - retired_when_the_record_is_lost
+  - retired_with_the_same_redacted_text_as_an_active_one
+  - unselected_annotation_is_left_alone
+  - unselected_active_one_keeps_a_shared_redacted_text
+  - another_computers_annotation_stays
+  - nothing_changed_sends_nothing
+  - replacements_leave_with_their_own_request
+  - session_scope_is_retracted_and_never_sent
+  - session_scope_on_a_site_that_dropped_it
+  - session_scope_without_a_manifest
+annotations:
+  scope: worked in /Users/dana/code/demo
+  bird: the bluefinch release
+  mail_old: ask dana@example.com
+  mail_new: ask robin@example.com
+  plain: all tests pass
+  session_scope: /Users/dana/code/demo/src
+cases:
+  - name: raw_copy_is_replaced
+    steps:
+      - {active: [scope, plain], oldVersion: true, site: [worked in /Users/dana/code/demo, all tests pass]}
+      - {active: [scope, plain], site: [worked in /Users/<USER>/code/demo, all tests pass]}
+  - name: raw_copy_of_a_retired_annotation_is_retracted
+    steps:
+      - {active: [scope], oldVersion: true, site: [worked in /Users/dana/code/demo]}
+      - {active: [plain], retired: [scope], site: [all tests pass]}
+  - name: raw_copy_is_replaced_without_a_manifest
+    steps:
+      - {active: [scope], oldVersion: true, site: [worked in /Users/dana/code/demo]}
+      - {active: [scope], manifestDown: true, site: [worked in /Users/<USER>/code/demo]}
+  - name: raw_copy_beside_a_redacted_one_is_removed
+    steps:
+      - {active: [scope], site: [worked in /Users/<USER>/code/demo]}
+      - {active: [scope], oldVersion: true, site: [worked in /Users/<USER>/code/demo, worked in /Users/dana/code/demo]}
+      - {active: [scope], site: [worked in /Users/<USER>/code/demo]}
+  - name: a_new_pattern_replaces_the_copy
+    steps:
+      - {active: [bird, scope], site: [the bluefinch release, worked in /Users/<USER>/code/demo]}
+      - {active: [bird, scope], patterns: [bluefinch, demo], site: [the <OWN> release, worked in /Users/<USER>/code/<OWN>]}
+  - name: a_removed_pattern_replaces_the_copy
+    steps:
+      - {active: [bird], patterns: [bluefinch], site: [the <OWN> release]}
+      - {active: [bird], site: [the bluefinch release]}
+      - {active: [bird], patterns: [bluefinch], site: [the <OWN> release]}
+  - name: a_changed_pattern_replaces_the_copy
+    steps:
+      - {active: [bird], patterns: [finch], site: [the blue<OWN> release]}
+      - {active: [bird], patterns: [bluefinch], site: [the <OWN> release]}
+  - name: retired_after_a_pattern_change
+    steps:
+      - {active: [bird], patterns: [finch], site: [the blue<OWN> release]}
+      - {active: [plain], retired: [bird], patterns: [bluefinch], site: [all tests pass]}
+  - name: retired_when_the_record_is_lost
+    steps:
+      - {active: [scope], site: [worked in /Users/<USER>/code/demo]}
+      - {active: [plain], retired: [scope], forget: true, site: [all tests pass]}
+  - name: retired_with_the_same_redacted_text_as_an_active_one
+    steps:
+      - {active: [mail_old], site: [ask <EMAIL>]}
+      - {active: [mail_new], retired: [mail_old], site: [ask <EMAIL>]}
+  - name: unselected_annotation_is_left_alone
+    steps:
+      - {active: [scope, mail_old], oldVersion: true, site: [worked in /Users/dana/code/demo, ask dana@example.com]}
+      - {active: [scope, mail_old], only: [scope], site: [worked in /Users/<USER>/code/demo, ask dana@example.com]}
+  - name: unselected_active_one_keeps_a_shared_redacted_text
+    steps:
+      - {active: [mail_old], site: [ask <EMAIL>]}
+      - {active: [mail_new, plain], retired: [mail_old], only: [plain], site: [ask <EMAIL>, all tests pass]}
+  - name: another_computers_annotation_stays
+    others: [written elsewhere]
+    steps:
+      - {active: [scope], retired: [plain], site: [written elsewhere, worked in /Users/<USER>/code/demo]}
+  - name: nothing_changed_sends_nothing
+    steps:
+      - {active: [scope, bird], patterns: [bluefinch], site: [worked in /Users/<USER>/code/demo, the <OWN> release]}
+      - {active: [scope, bird], patterns: [bluefinch], noUpload: true, site: [worked in /Users/<USER>/code/demo, the <OWN> release]}
+  # `copies` makes that many annotations of each one named, on as many
+  # sessions: more than one request holds. `failAfter` refuses every request
+  # after that many, and `rawLeft` is how many unredacted copies then remain.
+  - name: replacements_leave_with_their_own_request
+    copies: 1100
+    steps:
+      - {active: [scope], oldVersion: true, held: 1100, rawLeft: 1100}
+      - {active: [scope], failAfter: 1, held: 1100, rawLeft: 600}
+      - {active: [scope], held: 1100, rawLeft: 0}
+  - name: session_scope_is_retracted_and_never_sent
+    steps:
+      - {active: [session_scope, plain], oldVersion: true, site: [/Users/dana/code/demo/src, all tests pass]}
+      - {active: [session_scope, plain], total: 1, retracted: 1, site: [all tests pass]}
+      - {active: [session_scope, plain], total: 1, retracted: 0, noUpload: true, site: [all tests pass]}
+  - name: session_scope_on_a_site_that_dropped_it
+    steps:
+      - {active: [session_scope], total: 0, retracted: 0, noUpload: true, site: []}
+      - {active: [session_scope], only: [session_scope], total: 0, retracted: 0, noUpload: true, site: []}
+  - name: session_scope_without_a_manifest
+    steps:
+      - {active: [session_scope, plain], oldVersion: true, site: [/Users/dana/code/demo/src, all tests pass]}
+      - {active: [session_scope], manifestDown: true, total: 0, retracted: 0, noUpload: true, site: [/Users/dana/code/demo/src, all tests pass]}
+      - {active: [session_scope, plain], total: 1, retracted: 1, site: [all tests pass]}

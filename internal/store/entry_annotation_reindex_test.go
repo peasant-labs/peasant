@@ -103,7 +103,7 @@ func TestIndexSessionEntries_CarriesEntryAnnotationsAcrossAReindex(t *testing.T)
 	// annotation conversion path. A preserved target must remain publishable;
 	// merely retaining a child row is not enough if it no longer forms a valid
 	// wire target.
-	summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, push.AnnotationSelection{}, true, 1)
+	summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, annotationRedaction(t), push.AnnotationSelection{}, true, 1)
 	if err != nil {
 		t.Fatalf("dry-run annotation push after re-index: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestIndexSessionEntries_TargetAnchorRepairFixtures(t *testing.T) {
 				assertReindexTargetSpan(t, s, annotationID, tc.WantStart, tc.WantEnd)
 			}
 			if tc.WantStaysLocal {
-				summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, push.AnnotationSelection{}, true, 1)
+				summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, annotationRedaction(t), push.AnnotationSelection{}, true, 1)
 				if err != nil {
 					t.Fatalf("a private note with a lost target stopped the push: %v", err)
 				}
@@ -247,7 +247,7 @@ func TestIndexSessionEntries_TargetAnchorRepairFixtures(t *testing.T) {
 				}
 			}
 			if tc.WantPushError {
-				_, err := push.PushAnnotationsSelected(context.Background(), nil, s, push.AnnotationSelection{}, true, 1)
+				_, err := push.PushAnnotationsSelected(context.Background(), nil, s, annotationRedaction(t), push.AnnotationSelection{}, true, 1)
 				if err == nil {
 					t.Fatal("push with unresolved target succeeded; want fail-closed error")
 				}
@@ -323,7 +323,7 @@ func TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss(t *t
 	defer server.Close()
 
 	client := village.NewVillageClient(server.URL, "test-api-key", nil)
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, s, push.AnnotationSelection{}, false, 1)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, s, annotationRedaction(t), push.AnnotationSelection{}, false, 1)
 	if err != nil {
 		t.Fatalf("push after classifier target loss: %v", err)
 	}

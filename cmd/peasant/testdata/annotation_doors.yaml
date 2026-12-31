@@ -1,0 +1,17 @@
+# One made-up session with two annotations, published through each door a
+# person has. `raw` is what an older version left on the site: the text as it
+# is stored. After one ordinary push the site holds `published` and nothing
+# else: the session scope is gone, and the other one is redacted. The settings hold the pattern `(?i)bluefinch|approve`.
+requiredNames: [cli, hook, web, repeat]
+stored:
+  - {type: metadata.session_scope, annotator: scope-classifier, value: /Users/dana/code/bluefinch, reason: 'common directory prefix "/Users/dana/code/bluefinch" across 3 file paths'}
+  - {type: quality.session_approval, annotator: human-web, value: approve, reason: 'dana@example.com said /Users/dana/code/bluefinch is done'}
+published:
+  - 'approve | <EMAIL> said /Users/<USER>/code/<OWN> is done'
+hidden: [dana, bluefinch]
+cases:
+  - {name: cli, doors: [cli]}
+  - {name: hook, doors: [hook]}
+  - {name: web, doors: [web]}
+  # The second push through another door finds the first one's work done.
+  - {name: repeat, doors: [cli, web, hook]}

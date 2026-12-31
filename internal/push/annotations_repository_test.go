@@ -253,7 +253,7 @@ func TestPushAnnotationsSelected_RepositoryScopeGatesUnattributable(t *testing.T
 
 			client := village.NewVillageClient(srv.URL, testAPIKey, nil)
 			summary, pushErr := push.PushAnnotationsSelected(
-				context.Background(), client, store, selection, false, push.DefaultConcurrency)
+				context.Background(), client, store, annotationRedaction(t), selection, false, push.DefaultConcurrency)
 			if pushErr != nil {
 				t.Fatalf("PushAnnotationsSelected: %v", pushErr)
 			}

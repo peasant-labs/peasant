@@ -1013,7 +1013,11 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	// session this request published and nobody stopped. The user chose those
 	// sessions; an annotation on any other session, or on no session at all, is
 	// outside what they chose to share.
-	_, _ = push.PushAnnotationsSelected(ctx, client, h.store, published.Annotations(), false, push.DefaultConcurrency)
+	// They are redacted with the engine the transcripts of this request used.
+	redaction := push.AnnotationRedaction{Redactor: redactor, Sent: push.NewSentAnnotations(h.stateDir())}
+	if _, err := push.PushAnnotationsSelected(ctx, client, h.store, redaction, published.Annotations(), false, push.DefaultConcurrency); err != nil {
+		slog.Warn("publish: annotations were not published", "error", err)
+	}
 
 	_ = json.NewEncoder(w).Encode(published.Response)
 }

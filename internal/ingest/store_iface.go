@@ -1407,6 +1407,7 @@ type AnnotationPushRow struct {
 	AnnotationID         *string
 	ProjectHash          *string
 	TypeID               string
+	PermissibleValues    []string // closed set of the type; nil when the type takes any text; never on the wire
 	Value                string
 	IsPrimary            bool
 	Confidence           *float64
