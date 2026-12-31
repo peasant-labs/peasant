@@ -74,7 +74,11 @@ func leaveOutOfCodex(entries []schema.SessionEntry, keep Keep, found *Found) {
 		return
 	}
 	for i, state := range states {
-		entries[i].Extra = document(withoutAgents(state))
+		// Any other line stays as it is, byte for byte. Written anew, it would
+		// make an unchanged transcript look like a changed one.
+		if len(agentsStates(state)) > 0 {
+			entries[i].Extra = document(withoutAgents(state))
+		}
 	}
 }
 

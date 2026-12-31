@@ -340,15 +340,17 @@ func split(files []file, keep Keep) (out Found) {
 // nothing. A file can hold both tags itself: a pair inside the block belongs to
 // it, and so does everything up to a closing tag that nothing after the block
 // opens.
+//
+// closed is false when nothing says where the block ends. What follows can then
+// be the rest of a file.
 func blockEnd(text, opening, closing string) (end int, closed bool) {
-	depth, at, last := 0, 0, 0
+	depth, at := 0, 0
 	for line := range strings.Lines(text) {
 		written := strings.TrimRight(line, " \t\r\n")
 		switch {
 		case written == closing:
-			last = at + len(written)
 			if depth--; depth <= 0 {
-				depth, end = 0, last
+				depth, end = 0, at+len(written)
 			}
 		case !strings.HasPrefix(written, opening):
 		case end > 0 && depth == 0:
@@ -360,28 +362,25 @@ func blockEnd(text, opening, closing string) (end int, closed bool) {
 		}
 		at += len(line)
 	}
-	if end == 0 {
-		end = last
-	}
-	if end == 0 {
-		end = lastEndOfLine(text, closing)
+	if end == 0 && strings.Count(text, closing) >= strings.Count(text, opening) {
+		end = endBesideText(text, closing)
 	}
 	return end, end > 0
 }
 
-// lastEndOfLine returns where the last closing tag is that ends a line, or the
-// last one of all. A file without a line break at its end is followed by the tag
-// on the same line.
-func lastEndOfLine(text, closing string) int {
-	end, at := 0, 0
+// endBesideText returns where the last closing tag is that stands right behind the
+// text of its line and ends the line, or 0. A file without a line break at its
+// end is followed by the tag like that. A tag that a file writes about has a
+// space or a quote before it, or more text behind it.
+func endBesideText(text, closing string) (end int) {
+	at := 0
 	for line := range strings.Lines(text) {
-		if written := strings.TrimRight(line, " \t\r\n"); strings.HasSuffix(written, closing) {
+		written := strings.TrimRight(line, " \t\r\n")
+		before, tagged := strings.CutSuffix(written, closing)
+		if tagged && before != "" && !strings.ContainsAny(before[len(before)-1:], blank+quotes) {
 			end = at + len(written)
 		}
 		at += len(line)
-	}
-	if last := strings.LastIndex(text, closing); end == 0 && last >= 0 {
-		return last + len(closing)
 	}
 	return end
 }

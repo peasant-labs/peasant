@@ -27,6 +27,7 @@ const (
 	reminderMemoryMeaning = "memory"
 	instructionsField     = "claudeMd"
 	blank                 = " \t\r\n"
+	quotes                = "\"'`"
 )
 
 // contextKinds are the kinds whose text Claude Code writes itself, and into which

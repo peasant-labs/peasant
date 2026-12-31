@@ -1,0 +1,23 @@
+# Lines that hold no loaded file. They stay as they are, byte for byte: their
+# members are in no order, and they have spaces and escapes that Go would not
+# write.
+requiredNames:
+  - codex state without instructions
+  - codex state that holds no instructions
+  - codex state with empty instructions
+  - codex message of a person
+  - claude attachment
+  - claude copy of another file
+  - claude system prompt without memory
+  - claude message with another reminder
+  - opencode tool result
+cases:
+  - {name: codex state without instructions, harness: codex, partType: world_state, extra: '{"state": {"model":"gpt-5", "cwd":"/w/\u003ca>"},  "full":true, "cost":1.50}'}
+  - {name: codex state that holds no instructions, harness: codex, partType: world_state, extra: '{"state":{"model":"gpt-5","agents_md":null},"full":true}'}
+  - {name: codex state with empty instructions, harness: codex, partType: world_state, extra: '{"state":{"model":"gpt-5","agents_md":{}},"full":true}'}
+  - {name: codex message of a person, harness: codex, role: user, partType: text, content: "tidy  the desk\n\n</INSTRUCTIONS>\n"}
+  - {name: claude attachment, harness: claude-code, partType: attachment, extra: '{"type":"attachment", "attachment":{"type":"hook_success","stdout":"a \u003c b","command":"make"}}'}
+  - {name: claude copy of another file, harness: claude-code, partType: attachment, extra: '{"attachment":{"type":"file","filename":"/w/desk.md","content":{"file":{"content":"oak"}, "type":"text"}}}'}
+  - {name: claude system prompt without memory, harness: claude-code, partType: attachment, extra: '{"attachment":{"type":"prompt_snapshot","tools":[],"systemPrompt":["You are an agent. \u003ca>"]}}'}
+  - {name: claude message with another reminder, harness: claude-code, role: user, content: "<system-reminder>\nIt is late.</system-reminder>\n\n\n\ntidy the desk  "}
+  - {name: opencode tool result, harness: opencode, role: tool, partType: tool, content: "oak \n"}
