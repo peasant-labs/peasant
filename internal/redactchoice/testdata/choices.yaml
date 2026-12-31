@@ -1,0 +1,229 @@
+# What a person's choices do to a document that is published. document is the
+# JSON the redactor gets, and want is what it returns at the standard level with
+# the choices applied. Every value is made up. {{png N}} stands for the base64
+# form of N made-up bytes, and redactImages and keepImages list such a value.
+#
+# broken is a document that Verify must refuse, because it still holds something
+# that was redacted.
+cases:
+  - name: no_choice_changes_nothing
+    document: '{"role":"user","text":"mail first@example.org"}'
+    want: '{"role":"user","text":"mail <EMAIL>"}'
+
+  - name: a_text_is_redacted_everywhere
+    redact: ["project sparrow"]
+    document: '{"text":"about project sparrow","items":["project sparrow","project sparrowhawk"]}'
+    want: '{"text":"about [redacted]","items":["[redacted]","[redacted]hawk"]}'
+    broken: '{"text":"about project sparrow"}'
+
+  - name: the_rules_still_run_beside_a_text
+    redact: ["Rosa Example"]
+    document: '{"text":"Rosa Example is rosa@example.org, not other@example.org"}'
+    want: '{"text":"[redacted] is <EMAIL>, not <EMAIL>"}'
+
+  - name: a_text_that_holds_a_match_takes_all_of_it
+    redact: ["write to rosa@example.org today"]
+    document: '{"text":"please write to rosa@example.org today or not"}'
+    want: '{"text":"please [redacted] or not"}'
+
+  - name: a_text_that_cuts_a_match_leaves_no_part_of_it
+    redact: ["write to rosa"]
+    document: '{"text":"please write to rosa@example.org now"}'
+    want: '{"text":"please [redacted] now"}'
+
+  - name: a_text_inside_a_match_keeps_the_marker_of_the_rule
+    redact: ["rosa"]
+    document: '{"text":"mail rosa@example.org"}'
+    want: '{"text":"mail <EMAIL>"}'
+
+  - name: a_text_with_a_line_break_inside_a_tool_input
+    redact: ["first line\nsecond \"line\""]
+    document: '{"toolInput":"{\"body\":\"first line\\nsecond \\\"line\\\"\"}"}'
+    want: '{"toolInput":"{\"body\":\"[redacted]\"}"}'
+    broken: '{"toolInput":"{\"body\":\"first line\\nsecond \\\"line\\\"\"}"}'
+
+  - name: a_match_the_person_wants_back_in
+    leaveIn: [{ text: "help@example.org", rule: email }]
+    document: '{"text":"help@example.org or other@example.org","list":["help@example.org"]}'
+    want: '{"text":"help@example.org or <EMAIL>","list":["help@example.org"]}'
+
+  - name: a_redacted_text_wins_over_one_left_in
+    redact: ["help@example.org"]
+    leaveIn: [{ text: "help@example.org", rule: email }]
+    document: '{"text":"mail help@example.org"}'
+    want: '{"text":"mail [redacted]"}'
+    broken: '{"text":"mail help@example.org"}'
+
+  - name: a_pattern_of_the_person_wins_over_a_text_left_in
+    patterns: ["help@example\\.org"]
+    leaveIn: [{ text: "help@example.org", rule: email }]
+    document: '{"text":"mail help@example.org"}'
+    want: '{"text":"mail [own]"}'
+
+  - name: a_pattern_inside_a_text_left_in_wins
+    patterns: ["help"]
+    leaveIn: [{ text: "help@example.org", rule: email }]
+    document: '{"text":"mail help@example.org"}'
+    want: '{"text":"mail [redacted]"}'
+
+  - name: a_match_of_the_persons_pattern_is_left_in
+    patterns: ["Project Heron"]
+    leaveIn: [{ text: "Project Heron", rule: own-1 }]
+    document: '{"text":"Project Heron starts"}'
+    want: '{"text":"Project Heron starts"}'
+
+  - name: a_text_left_in_for_another_rule_stays_redacted
+    leaveIn: [{ text: "help@example.org", rule: phone }]
+    document: '{"text":"mail help@example.org"}'
+    want: '{"text":"mail <EMAIL>"}'
+
+  - name: a_text_left_in_with_no_rule
+    leaveIn: [{ text: "help@example.org" }]
+    document: '{"text":"mail help@example.org"}'
+    want: '{"text":"mail help@example.org"}'
+
+  - name: a_redacted_text_inside_a_text_left_in_hides_all_of_it
+    redact: ["Rosa"]
+    leaveIn: [{ text: "hunter2Rosa99", rule: some_check }]
+    document: '{"text":"the word hunter2Rosa99 and Rosa"}'
+    want: '{"text":"the word [redacted] and [redacted]"}'
+    broken: '{"text":"Rosa"}'
+
+  - name: a_match_that_cuts_a_text_left_in_hides_both
+    leaveIn: [{ text: "write to rosa", rule: "" }]
+    document: '{"text":"please write to rosa@example.org now"}'
+    want: '{"text":"please [redacted] now"}'
+
+  - name: a_match_inside_a_text_left_in_stays
+    leaveIn: [{ text: "pw rosa@example.org!", rule: some_check }]
+    document: '{"text":"it is pw rosa@example.org! and rosa@example.org"}'
+    want: '{"text":"it is pw rosa@example.org! and <EMAIL>"}'
+
+  - name: a_whole_message_is_redacted_where_it_is_quoted
+    redactWhole: ["my neighbour told me"]
+    document: '{"a":"my neighbour told me","b":"he said: my neighbour told me!","c":"{\"prompt\":\"my neighbour told me\"}","d":"my neighbour told men"}'
+    want: '{"a":"[redacted]","b":"he said: [redacted]!","c":"{\"prompt\":\"[redacted]\"}","d":"[redacted]n"}'
+    broken: '{"text":"my neighbour told me"}'
+
+  - name: a_text_as_the_rules_leave_it
+    redact: ["<EMAIL>123"]
+    document: '{"text":"it is help@example.org123"}'
+    want: '{"text":"it is [redacted]"}'
+
+  - name: a_very_short_message_is_not_looked_for_in_others
+    redactWhole: ["ok", "{}"]
+    document: '{"a":"ok","b":"it is ok","c":"{}","d":"use {} here"}'
+    want: '{"a":"[redacted]","b":"it is ok","c":"[redacted]","d":"use {} here"}'
+
+  - name: the_mark_of_a_redaction_is_not_a_text
+    redact: ["redacted", "Rosa"]
+    document: '{"text":"Rosa was redacted"}'
+    want: '{"text":"[redacted] was [redacted]"}'
+
+  - name: a_value_under_a_secret_name_stays_redacted
+    redact: ["blue"]
+    document: '{"password":"xK9blueQ7vLm2pRt","text":"blue"}'
+    want: '{"password":"<SECRET>","text":"[redacted]"}'
+
+  - name: a_word_of_the_contract_is_not_a_text
+    redact: ["user", "text"]
+    document: '{"role":"user","type":"text","text":"the user wrote text"}'
+    want: '{"role":"user","type":"text","text":"the [redacted] wrote [redacted]"}'
+
+  - name: one_image
+    redactImages: ["{{png 600}}"]
+    document: '{"toolOutput":"[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"{{png 600}}\"}}]","text":"data:image/png;base64,{{png 900}}"}'
+    want: '{"toolOutput":"[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"[image redacted]\"}}]","text":"data:image/png;base64,{{png 900}}"}'
+    broken: '{"text":"data:image/png;base64,{{png 600}}"}'
+
+  - name: every_image_but_one
+    allImages: true
+    keepImages: ["{{png 900}}"]
+    document: '{"a":"data:image/png;base64,{{png 600}}","b":"data:image/png;base64,{{png 900}}"}'
+    want: '{"a":"data:image/png;base64,[image redacted]","b":"data:image/png;base64,{{png 900}}"}'
+    broken: '{"a":"data:image/png;base64,{{png 1200}}"}'
+
+  - name: a_letter_written_as_an_escape
+    redact: ["Dr. Müller"]
+    document: '{"toolInput": "{\"to\":\"Dr. M\\u00fcller\"}", "content": "see Dr. Müller"}'
+    want: '{"toolInput": "{\"to\":\"[redacted]\"}", "content": "see [redacted]"}'
+    broken: '{"toolInput": "{\"to\":\"Dr. M\\u00fcller\"}"}'
+
+
+  - name: a_text_written_as_escapes_only
+    redact: ["Rosa Example"]
+    document: '{"toolInput": "{\"to\":\"\\u0052osa \\u0045xample\"}"}'
+    want: '{"toolInput": "{\"to\":\"[redacted]\"}"}'
+    broken: '{"toolInput": "{\"to\":\"\\u0052osa \\u0045xample\"}"}'
+
+
+  - name: escaped_slashes
+    redact: ["/srv/rosa"]
+    document: '{"toolInput": "{\"path\":\"\\/srv\\/rosa\\/x\"}", "content": "/srv/rosa"}'
+    want: '{"toolInput": "{\"path\":\"[redacted]\\/x\"}", "content": "[redacted]"}'
+    broken: '{"toolInput": "{\"path\":\"\\/srv\\/rosa\"}"}'
+
+
+  - name: a_document_in_a_document
+    redact: ["C:\\rosa \"x\"\nDr. Müller"]
+    document: '{"toolInput": "{\"body\": \"{\\\"to\\\": \\\"C:\\\\\\\\rosa \\\\\\\"x\\\\\\\"\\\\nDr. M\\\\u00fcller\\\"}\"}"}'
+    want: '{"toolInput": "{\"body\": \"{\\\"to\\\": \\\"[redacted]\\\"}\"}"}'
+    broken: '{"toolInput": "{\"body\": \"{\\\"to\\\": \\\"C:\\\\\\\\rosa \\\\\\\"x\\\\\\\"\\\\nDr. M\\\\u00fcller\\\"}\"}"}'
+
+
+  - name: an_escape_in_a_text_that_is_no_document
+    redact: ["Müller"]
+    document: '{"toolOutput": "curl -d \"{\\\"to\\\":\\\"M\\u00fcller\\\"}\" x"}'
+    want: '{"toolOutput": "curl -d \"{\\\"to\\\":\\\"[redacted]\\\"}\" x"}'
+
+
+  - name: a_path_that_looks_like_an_escape
+    redact: ["C:\\new\\rosa"]
+    document: '{"content": "open C:\\new\\rosa", "toolInput": "{\"p\":\"C:\\\\new\\\\rosa\"}"}'
+    want: '{"content": "open [redacted]", "toolInput": "{\"p\":\"[redacted]\"}"}'
+
+
+  - name: one_letter_leaves_the_document_whole
+    redact: ["n", "4"]
+    document: '{"role": "user", "hash": "nnn1", "toolInput": "{\"a\":\"one\\ntwo\",\"b\":[true,41,4]}"}'
+    want: '{"role": "user", "hash": "nnn1", "toolInput": "{\"a\":\"o[redacted]e[redacted]two\",\"b\":[true,\"[redacted]\",\"[redacted]\"]}"}'
+
+
+  - name: an_escape_in_a_document_in_a_document
+    redact: ["7", "new"]
+    document: '{"role": "user", "toolInput": "{\"body\":\"{\\\"to\\\":\\\"\\\\u0070at 7\\\",\\\"dir\\\":\\\"C:\\\\\\\\new\\\"}\"}"}'
+    want: '{"role": "user", "toolInput": "{\"body\":\"{\\\"to\\\":\\\"[redacted]at [redacted]\\\",\\\"dir\\\":\\\"C:\\\\\\\\[redacted]\\\"}\"}"}'
+
+  - name: words_of_the_contract_stay
+    redact: ["private", "peasant"]
+    document: '{"visibilityIntent": "private", "client": {"name": "peasant", "version": "1.0.0"}, "project": {"hash": "abc123", "name": "peasant"}, "kind": "private", "content": "private to peasant"}'
+    want: '{"visibilityIntent": "private", "client": {"name": "peasant", "version": "1.0.0"}, "project": {"hash": "abc123", "name": "[redacted]"}, "kind": "private", "content": "[redacted] to [redacted]"}'
+
+
+  - name: a_sentence_under_a_word_of_the_contract
+    redact: ["Rosa Example"]
+    document: '{"status": "waiting for Rosa Example"}'
+    want: '{"status": "waiting for [redacted]"}'
+    broken: '{"status": "waiting for Rosa Example"}'
+
+
+  - name: what_an_agent_program_recorded
+    redact: ["rosa", "4711", "Müller"]
+    document: '{"extra": "{\"model_id\":\"rosa-1\",\"from\":\"rosa\",\"n\":4711,\"rosa\":\"M\\u00fcller\"}", "nativeMetadata": [{"kind": "rosa", "data": {"kind": "rosa", "id": "rosa"}}]}'
+    want: '{"extra": "{\"[redacted]\":\"[redacted]\",\"from\":\"[redacted]\",\"model_id\":\"rosa-1\",\"n\":\"[redacted]\"}", "nativeMetadata": [{"kind": "rosa", "data": {"kind": "[redacted]", "id": "[redacted]"}}]}'
+    broken: '{"extra": "{\"from\":\"rosa\"}"}'
+
+
+  - name: the_mark_of_an_image_is_not_a_text
+    redact: ["e"]
+    document: '{"text": "an [image redacted] here"}'
+    want: '{"text": "an [image redacted] h[redacted]r[redacted]"}'
+
+
+  # A name is kept only when Peasant itself writes or reads it.
+  - name: names_in_what_a_program_recorded
+    patterns: ["acme-[a-z]+", "model|kind"]
+    redact: ["Rosa"]
+    document: '{"extra": "{\"kind\":\"x\",\"model_id\":\"m-1\",\"answer\":{\"Rosa Example\":1,\"acme-one\":3,\"acme-two\":4,\"help@example.org\":5,\"model\":6}}", "nativeMetadata": [{"data": {"acme-one": 1, "kind": 2}}]}'
+    want: '{"extra": "{\"answer\":{\"<EMAIL>\":5,\"[own]\":3,\"[own]_\":4,\"[own]__\":6,\"[redacted] Example\":1},\"kind\":\"x\",\"model_id\":\"m-1\"}", "nativeMetadata": [{"data": {"[own]": 1, "kind": 2}}]}'
+    broken: '{"extra": "{\"answer\":{\"Rosa Example\":1}}"}'

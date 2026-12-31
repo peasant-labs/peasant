@@ -60,6 +60,7 @@ tables:
   - pending_recounts
   - projects
   - publication_attempt_diagnostics
+  - published_transcripts
   - pulled_annotations
   - pulled_transcripts
   - push_log
@@ -98,7 +99,10 @@ tables:
   - session_publication_metadata
   - session_publications
   - session_redacted_projections
+  - session_redaction_choices
   - session_redaction_findings
+  - session_redaction_suggestions
+  - session_reviews
   - session_search_fts
   - session_search_fts_config
   - session_search_fts_data
@@ -174,6 +178,8 @@ indexes:
   - idx_session_files_path
   - idx_session_publication_parent_uuid
   - idx_sessions_sweep_pending
+  - idx_redaction_suggestions_session
+  - idx_redaction_suggestions_body
   - idx_session_publications_project
   - idx_sessions_harness
   - idx_sessions_host

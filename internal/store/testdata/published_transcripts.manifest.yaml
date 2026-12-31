@@ -1,0 +1,9 @@
+requiredNames:
+  - receipts_are_taken_over
+  - the_newest_receipt_of_a_moved_session_wins
+  - a_store_without_receipts_starts_empty
+  - a_pruned_session_is_remembered_when_it_comes_back
+  - a_second_publish_replaces_the_first
+  - keep_private_survives_a_prune
+  - sharing_ends_keep_private
+  - an_incomplete_transcript_is_refused

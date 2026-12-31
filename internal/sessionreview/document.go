@@ -112,6 +112,10 @@ func (rv *Reviewer) walk(refs map[string]Place, at location, key string, value a
 	}
 }
 
+// IsIdentifier reports whether the member name of a published document holds an
+// identifier or a digest that a program made, and not a text.
+func IsIdentifier(name, value string) bool { return unreadKeys[name] && isToken(value) }
+
 // isToken reports whether value is one unbroken string, as an identifier is.
 func isToken(value any) bool {
 	text, ok := value.(string)

@@ -1,0 +1,6 @@
+# Required-name manifest for exact_text.yaml: deletion protection by NAME.
+requiredNames:
+  - an_empty_file
+  - comments_and_other_settings_stay
+  - a_text_is_saved_once
+  - a_blank_text_is_refused

@@ -2,6 +2,7 @@ package push
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -81,4 +82,23 @@ func buildAuthoritativeRequestWithPolicy(metadata, content []byte, limitBytes in
 		return request, err
 	}
 	return request, schema.ValidatePublicationRequest(request)
+}
+
+// ValidateParts checks that a request and a transcript could be published. It
+// says nothing about whether they belong to each other.
+func ValidateParts(request schema.AuthoritativePublishRequest, transcript []byte) error {
+	raw, err := json.Marshal(request)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidPublishBody, err)
+	}
+	if request, err = schema.DecodeAuthoritativePublishMetadataRaw(raw); err == nil {
+		err = schema.ValidatePublicationRequest(request)
+	}
+	if err == nil {
+		_, err = schema.DecodeTranscriptContentRaw(transcript)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidPublishBody, err)
+	}
+	return nil
 }

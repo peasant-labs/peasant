@@ -7,7 +7,9 @@ import (
 	"math"
 	"strconv"
 
+	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/transcript"
 	"github.com/peasant-labs/schema"
 )
@@ -56,6 +58,89 @@ func LoadPublicationInputSelected(ctx context.Context, reader ingest.Publication
 		return ingest.PublicationInputBundle{}, nil, fmt.Errorf("load publication input from peasant.db before publication: %w; nothing uploaded; run peasant ingest and retry", err)
 	}
 	return input, detail, nil
+}
+
+// ReviewedInputReader reads the copy of a session a person reviewed.
+type ReviewedInputReader interface {
+	indexformat.ContentResolver
+	WithReviewedPublicationInput(ctx context.Context, id ingest.SessionID, withChoices bool, fn func(store.SessionReview, ingest.PublicationInputBundle) error) error
+}
+
+// ReviewedCopy is the copy of a session under review, read in full.
+type ReviewedCopy struct {
+	Review store.SessionReview
+	Input  ingest.PublicationInputBundle
+	Detail *schema.SessionDetailPayload
+	// Positions says where an entry is in the transcript, by its index. An
+	// entry the transcript does not show has none.
+	Positions map[int]TranscriptPosition
+}
+
+// TranscriptPosition is a place in a transcript as it is shown.
+type TranscriptPosition struct {
+	// Turn is the position in the list of turns.
+	Turn int
+	// ToolCallID names the tool call of the turn, or is empty.
+	ToolCallID string
+	Role       schema.Role
+	// Number counts the turns of the role up to this one, from 1.
+	Number int
+}
+
+// LoadReviewedCopy is LoadPublicationInput for the copy under review. Messages
+// that came later are not in it. withChoices applies what the person chose, as
+// a publish does.
+func LoadReviewedCopy(ctx context.Context, reader ReviewedInputReader, rawID string, withChoices bool) (*ReviewedCopy, error) {
+	id, err := ingest.NewSessionID(rawID)
+	if err != nil {
+		return nil, fmt.Errorf("load the reviewed copy of a session: %w", err)
+	}
+	copied := &ReviewedCopy{}
+	err = reader.WithReviewedPublicationInput(ctx, id, withChoices, func(review store.SessionReview, input ingest.PublicationInputBundle) (err error) {
+		copied.Review, copied.Input = review, input
+		if copied.Detail, err = transcript.SnapshotToDetailValidated(ctx, *input.Generation, reader); err != nil {
+			return err
+		}
+		copied.Positions = transcriptPositions(input.Generation.Main.Entries, copied.Detail.Turns)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	copied.Input.Generation = nil
+	if err := leaveOutUnreadParts(&copied.Input, copied.Detail); err != nil {
+		return nil, err
+	}
+	return copied, nil
+}
+
+func transcriptPositions(entries []schema.SessionEntry, turns []schema.TurnDetail) map[int]TranscriptPosition {
+	byRef := map[schema.SourceEntryRef]TranscriptPosition{}
+	numbers := map[schema.Role]int{}
+	for i, turn := range turns {
+		if turn.Depth == 0 {
+			numbers[turn.Role]++
+		}
+		at := TranscriptPosition{Turn: i, Role: turn.Role, Number: max(numbers[turn.Role], 1)}
+		if turn.SourceEntryRef != "" {
+			byRef[turn.SourceEntryRef] = at
+		}
+		for _, call := range turn.ToolCalls {
+			at.ToolCallID = call.ID
+			for _, ref := range []schema.SourceEntryRef{call.CallEntryRef, call.ResultEntryRef} {
+				if ref != "" {
+					byRef[ref] = at
+				}
+			}
+		}
+	}
+	positions := map[int]TranscriptPosition{}
+	for _, entry := range entries {
+		if at, ok := byRef[entry.SourceEntryRef]; ok && entry.SourceEntryRef != "" {
+			positions[entry.EntryIndex] = at
+		}
+	}
+	return positions
 }
 
 // leaveOutUnreadParts removes the parts peasant could not read from everything

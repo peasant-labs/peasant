@@ -459,12 +459,12 @@ const clearLatestAttemptPointer = `latest_attempt_generation_id = NULL, latest_a
 
 // supersededGenerationPredicate is the one superseded-row predicate the
 // sweep, the bounded sweep and the reclaim plan and apply share. It excludes
-// the session's keep set: the active read authority, the latest attempt, and
-// the owner whose parsed rows each of them reads. Every caller binds the four
-// slots with supersededGenerationArgs; IS NOT is NULL-safe, so an empty
+// the session's keep set: the active read authority, the latest attempt, the
+// copy under review, and the owner whose parsed rows each of them reads. Every
+// caller binds the slots with supersededGenerationArgs; IS NOT is NULL-safe, so an empty
 // member keeps nothing and a session with no latest attempt and no reference
 // keeps exactly its active generation.
-const supersededGenerationPredicate = `generation_id IS NOT ? AND generation_id IS NOT ? AND generation_id IS NOT ? AND generation_id IS NOT ?`
+const supersededGenerationPredicate = `generation_id IS NOT ? AND generation_id IS NOT ? AND generation_id IS NOT ? AND generation_id IS NOT ? AND generation_id IS NOT ? AND generation_id IS NOT ?`
 
 // generationKeepSet takes a pooled connection and reads the session's keep set.
 func (s *Store) generationKeepSet(ctx context.Context, sessionID schema.SessionID) (generationKeepSet, error) {

@@ -8,6 +8,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/perf"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/title"
 	"github.com/peasant-labs/schema"
 )
@@ -68,6 +69,10 @@ func buildPublication(ctx context.Context, source PublicationSource, observer pu
 	}
 	input := source.Input
 	meta := input.Metadata
+	redactor, err := publicationRedactor(source)
+	if err != nil {
+		return nil, err
+	}
 	// A pass over a large session takes a while and cannot be interrupted, so an
 	// ended run or a stopped session is noticed between the passes.
 	ended := func() error {
@@ -84,7 +89,7 @@ func buildPublication(ctx context.Context, source PublicationSource, observer pu
 	// Coarse redaction stages share the recorder with combined redaction metrics.
 	observer.next(perf.StagePushSessionRedact)
 	redactStart := time.Now()
-	redacted := source.Redactor.RedactMetadata(&meta)
+	redacted := redactor.RedactMetadata(&meta)
 	if observer.redacted != nil {
 		observer.redacted(time.Since(redactStart))
 	}
@@ -133,7 +138,7 @@ func buildPublication(ctx context.Context, source PublicationSource, observer pu
 	// TestPipeline_RedactionFailureStopsTheSessionInsteadOfPublishing, which
 	// re-runs on every change instead of aging in a comment.
 	observer.next(perf.StagePushSessionRedact)
-	entries, err := RedactEntries(source.Redactor, input.Entries)
+	entries, err := RedactEntries(redactor, input.Entries)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +178,7 @@ func buildPublication(ctx context.Context, source PublicationSource, observer pu
 		// missed user-derived quality fields attached from the store. MapMetadata
 		// first canonicalizes the title, then applies whole-document rules to it
 		// and every other assembled field.
-		Redactor: source.Redactor,
+		Redactor: redactor,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("map metadata: %w", err)
@@ -193,7 +198,7 @@ func buildPublication(ctx context.Context, source PublicationSource, observer pu
 	if err := ended(); err != nil {
 		return nil, err
 	}
-	transcriptBytes, err := marshalBuiltTranscriptContent(content, source.Redactor)
+	transcriptBytes, err := marshalBuiltTranscriptContent(content, redactor)
 	if err != nil {
 		return nil, fmt.Errorf("build structured content: %w", err)
 	}
@@ -214,7 +219,35 @@ func buildPublication(ctx context.Context, source PublicationSource, observer pu
 	if err != nil {
 		return nil, fmt.Errorf("session %s: %w: %w", input.Metadata.SessionID, ErrInvalidPublishBody, err)
 	}
+	if err := verifyChoices(redactor, publishJSON, transcriptBytes); err != nil {
+		return nil, fmt.Errorf("session %s: %w; nothing was sent", input.Metadata.SessionID, err)
+	}
 	return &Publication{Metadata: meta, Scan: scan, Request: request, Transcript: transcriptBytes}, nil
+}
+
+// publicationRedactor is the redactor of the source, with what the person chose
+// for the session applied.
+func publicationRedactor(source PublicationSource) (ingest.TextRedactor, error) {
+	redactor, err := redactchoice.NewRedactor(source.Redactor, source.Input.Choices)
+	if err != nil && source.Input.Choices.Empty() {
+		return source.Redactor, nil // it has no rules that could be looked into
+	}
+	return redactor, err
+}
+
+// verifyChoices reads the finished parts and refuses them when one still holds
+// something the person redacted.
+func verifyChoices(redactor ingest.TextRedactor, parts ...[]byte) error {
+	chosen, ok := redactor.(*redactchoice.Redactor)
+	if !ok {
+		return nil
+	}
+	for _, part := range parts {
+		if err := chosen.Verify(part); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // PublicationTitle returns the redacted title of a session whose publication
@@ -225,10 +258,14 @@ func PublicationTitle(source PublicationSource) string {
 	if source.Redactor == nil || quality == nil || quality.TitleGenerated == nil {
 		return ""
 	}
-	text, err := publishedTitle(source.Titles, source.Redactor.RedactMetadata(&source.Input.Metadata), *quality.TitleGenerated)
+	redactor, err := publicationRedactor(source)
 	if err != nil {
 		return ""
 	}
-	redacted, _ := source.Redactor.RedactJSON(text).(string)
+	text, err := publishedTitle(source.Titles, redactor.RedactMetadata(&source.Input.Metadata), *quality.TitleGenerated)
+	if err != nil {
+		return ""
+	}
+	redacted, _ := redactor.RedactJSON(text).(string)
 	return redacted
 }

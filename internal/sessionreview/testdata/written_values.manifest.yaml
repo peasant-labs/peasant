@@ -1,0 +1,9 @@
+# Required-name manifest for written_values.yaml: deletion protection by NAME.
+requiredNames:
+  - the_value_without_its_name
+  - a_quoted_value_ends_at_the_quote
+  - a_match_that_stops_early_takes_the_whole_word
+  - every_way_an_address_is_written
+  - a_link_without_the_full_stop
+  - a_private_key_is_the_whole_message
+  - a_value_a_person_redacted_is_not_found_again

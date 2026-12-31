@@ -330,6 +330,11 @@ type projectionStore struct {
 	entry    ingest.StoreEntry
 	revision int64
 	identity string
+	// shiftedBy puts this many new messages before the turns.
+	shiftedBy int
+	// nested puts a tool call and its result under the reply they belong to, as
+	// a harness does. A publication needs that.
+	nested bool
 }
 
 func openProjectionStore(t *testing.T) *projectionStore {
@@ -351,6 +356,16 @@ func (s *projectionStore) activate(t *testing.T, f projectionFixture, generation
 	generation.Metadata = *s.entry.Metadata
 	generation.Main.Entries, generation.Content = nil, nil
 	activation.Blobs = map[schema.SourceEntryRef][]byte{}
+	blob := func(ref schema.SourceEntryRef, text string) {
+		sum := sha256.Sum256([]byte(text))
+		generation.Content = append(generation.Content, indexformat.ContentRecord{Ref: ref, RelativeBlob: "content/" + string(ref), ByteLength: int64(len(text)), Digest: hex.EncodeToString(sum[:])})
+		activation.Blobs[ref] = []byte(text)
+	}
+	for n := range s.shiftedBy {
+		text, ref := fmt.Sprintf("New first message %d", n), schema.SourceEntryRef(fmt.Sprintf("projection:new-%d", n))
+		generation.Main.Entries = append(generation.Main.Entries, schema.SessionEntry{SessionID: s.id, EntryIndex: n, Harness: s.entry.Metadata.ModelHarness, EntryType: schema.EntryTypeText, Role: schema.RoleUser, ContentPreview: &text, SourceEntryRef: ref})
+		blob(ref, text)
+	}
 	for n := range repeat {
 		for _, part := range f.Turn {
 			index := len(generation.Main.Entries)
@@ -365,10 +380,15 @@ func (s *projectionStore) activate(t *testing.T, f projectionFixture, generation
 			case schema.EntryTypeToolResult:
 				entry.ToolOutput, entry.ToolCallID = &text, &callID
 			}
+			if s.nested && part.Type != schema.EntryTypeText {
+				reply := index - 1
+				for generation.Main.Entries[reply].Depth > 0 {
+					reply--
+				}
+				entry.Depth, entry.ParentIndex = 1, &reply
+			}
 			generation.Main.Entries = append(generation.Main.Entries, entry)
-			sum := sha256.Sum256([]byte(text))
-			generation.Content = append(generation.Content, indexformat.ContentRecord{Ref: ref, RelativeBlob: "content/" + string(ref), ByteLength: int64(len(text)), Digest: hex.EncodeToString(sum[:])})
-			activation.Blobs[ref] = []byte(text)
+			blob(ref, text)
 		}
 	}
 	hidden := []byte("content no entry shows " + strings.Join(sentinels, " ") + strings.Repeat(" example padding", 100<<10/16))
@@ -380,7 +400,7 @@ func (s *projectionStore) activate(t *testing.T, f projectionFixture, generation
 		Inclusion: indexformat.SegmentInclusionInherited, CapturedRefs: []schema.SourceEntryRef{"projection:hidden"},
 	}}
 	slices.SortFunc(generation.Content, func(a, b indexformat.ContentRecord) int { return strings.Compare(string(a.Ref), string(b.Ref)) })
-	generation.TitleRefs = []schema.SourceEntryRef{"projection:0"}
+	generation.TitleRefs = []schema.SourceEntryRef{generation.Main.Entries[0].SourceEntryRef}
 	count := int64(repeat)
 	generation.Metadata.Stats = schema.SessionStats{TurnCount: repeat, InputSubmissionCount: &count}
 	activation.CaptureRevision = s.revision

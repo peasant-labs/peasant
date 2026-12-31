@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
 )
@@ -30,6 +33,21 @@ import (
 func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, ok bool, err error) {
 	if extra == nil || redactor == nil || !json.Valid([]byte(*extra)) {
 		return extra, false, nil
+	}
+	// What the person chose, and their own patterns, are about the session. Read as
+	// text, a short one would also be found in the names of the contract.
+	recorded := extra
+	chosen, _ := redactor.(*redactchoice.Redactor)
+	if chosen != nil && !chosen.HasChoices() {
+		// The rules, and patterns that are no words of the document, need no care.
+		redacted, ok, err := redactEntryExtra(chosen.Rules, extra)
+		if err == nil && ok && sameMemberNames(*redacted, *extra) {
+			return redacted, ok, nil
+		}
+	}
+	if chosen != nil {
+		text := chosen.Extra(*extra)
+		extra, redactor = &text, stringRedactor(chosen.ShippedRules)
 	}
 	redacted, err := ingest.RedactRetainedJSON(*extra, redactor, 0)
 	if err != nil {
@@ -54,9 +72,15 @@ func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, o
 	if err != nil {
 		return nil, false, fmt.Errorf("redact entry Extra for publication: %w", err)
 	}
+	if chosen != nil {
+		redactor = stringRedactor(chosen.ApplyRules)
+	}
 	text, isText := redactor.RedactJSON(masked).(string)
 	if !isText {
 		return nil, false, fmt.Errorf("redact entry Extra for publication: a rule changed the document into another type; nothing was uploaded; correct the rule so it rewrites text in place")
+	}
+	if chosen != nil && !sameMemberNames(text, masked) {
+		text = chosen.ShippedRules(masked)
 	}
 	if text != masked {
 		restored, restoreErr := restoreJSONNumbers(text, numbers)
@@ -65,7 +89,7 @@ func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, o
 		}
 		redacted = restored
 	}
-	modelID, present, err := observedModelFromExtra(extra)
+	modelID, present, err := observedModelFromExtra(recorded)
 	if err != nil {
 		return nil, false, err
 	}
@@ -77,6 +101,58 @@ func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, o
 		return nil, false, err
 	}
 	return restored, true, nil
+}
+
+// stringRedactor is a redactor of single strings.
+type stringRedactor func(string) string
+
+func (redacted stringRedactor) RedactJSON(value any) any {
+	if text, ok := value.(string); ok {
+		return redacted(text)
+	}
+	return value
+}
+
+// RedactEntryExtra redacts the Extra of an entry as a publication does.
+func RedactEntryExtra(redactor redact.JSONRedactor, extra *string) (*string, error) {
+	redacted, isDocument, err := redactEntryExtra(redactor, extra)
+	if err != nil || isDocument || extra == nil {
+		return redacted, err
+	}
+	text, _ := redactor.RedactJSON(*extra).(string)
+	return &text, nil
+}
+
+// sameMemberNames reports whether two texts are JSON documents that differ in
+// their strings only: the names of the members and the numbers are the same.
+func sameMemberNames(a, b string) bool {
+	decode := func(text string) (value any, err error) {
+		decoder := json.NewDecoder(strings.NewReader(text))
+		decoder.UseNumber()
+		err = decoder.Decode(&value)
+		return value, err
+	}
+	left, err := decode(a)
+	if err != nil || !json.Valid([]byte(a)) {
+		return false
+	}
+	right, err := decode(b)
+	return err == nil && sameShape(left, right)
+}
+
+func sameShape(a, b any) bool {
+	switch a := a.(type) {
+	case string:
+		_, ok := b.(string)
+		return ok
+	case []any:
+		b, ok := b.([]any)
+		return ok && slices.EqualFunc(a, b, sameShape)
+	case map[string]any:
+		b, ok := b.(map[string]any)
+		return ok && maps.EqualFunc(a, b, sameShape)
+	}
+	return a == b
 }
 
 // redactEntryExtras redacts the Extra of every entry not in skip as a JSON

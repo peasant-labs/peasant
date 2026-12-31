@@ -1,0 +1,7 @@
+# Required-name manifest for turns.yaml: deletion protection by NAME.
+requiredNames:
+  - a_message_goes_whole
+  - what_belongs_to_a_message_goes_too
+  - a_copy_in_an_earlier_part_goes_too
+  - a_title_made_from_a_message
+  - a_tool_with_another_output_stays

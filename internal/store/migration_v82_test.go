@@ -279,6 +279,9 @@ func runV82CorpusPredecessor(t *testing.T) {
 			v82Exec(t, conn, `ALTER TABLE session_commits DROP COLUMN repository`)
 			v82Exec(t, conn, `ALTER TABLE session_generation_commits DROP COLUMN repository`)
 			v82Exec(t, conn, `DELETE FROM ingest_outcome_reasons WHERE id IN (174, 175)`)
+			v82Exec(t, conn, `DROP TABLE session_reviews`)
+			v82Exec(t, conn, `DROP TABLE session_redaction_suggestions`)
+			v82Exec(t, conn, `DROP TABLE session_redaction_choices`)
 			v82Exec(t, conn, `DROP TABLE session_redacted_projections`)
 			v82Exec(t, conn, `DROP TABLE session_redaction_findings`)
 			// The corpus store is built at the current head, which also carries

@@ -411,9 +411,15 @@ func (s *Session) name(title string, opts sessionreview.Options) {
 	s.Title = title
 }
 
-// read reviews the two parts of a publication.
 func (c *Checker) read(id string, publication *push.Publication) (Session, error) {
-	reviewer := sessionreview.NewReviewer(c.reviewOptions())
+	return Read(id, publication, c.opts.OwnerEmails)
+}
+
+// Read checks one session as it would be sent. The redacted values are not
+// counted: they are not in it.
+func Read(id string, publication *push.Publication, ownerEmails []string) (Session, error) {
+	opts := sessionreview.Options{OwnerEmails: ownerEmails}
+	reviewer := sessionreview.NewReviewer(opts)
 	entries := make([]schema.SessionEntry, len(publication.Request.Entries))
 	for i, entry := range publication.Request.Entries {
 		entries[i] = schema.SessionEntry(entry)
@@ -438,7 +444,7 @@ func (c *Checker) read(id string, publication *push.Publication) (Session, error
 	}
 	session.Findings, session.Images = reviewer.Findings(), reviewer.Images()
 	if quality := request.Quality; quality != nil && quality.TitleGenerated != nil {
-		session.name(*quality.TitleGenerated, c.reviewOptions())
+		session.name(*quality.TitleGenerated, opts)
 	}
 	return session, nil
 }

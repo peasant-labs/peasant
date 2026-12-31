@@ -66,8 +66,7 @@ type Finding struct {
 // is in, its position and its rule, and on nothing else, so it stays the same
 // when the session grows and when the findings are made again.
 func (f Finding) ID(field string) string {
-	digest := DigestOf("peasant/redaction-finding/v1", field, fmt.Sprint(f.Offset), fmt.Sprint(f.Length), f.Rule)
-	return hex.EncodeToString(digest[:16])
+	return fmt.Sprintf("%s:%d:%d:%s", field, f.Offset, f.Length, f.Rule)
 }
 
 // ErrInvalid says that a list of findings cannot belong to the string or the

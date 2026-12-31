@@ -103,8 +103,11 @@ ALTER TABLE session_generation_commits DROP COLUMN repository;
 `
 
 // undoRedactedProjectionsScript undoes migration v86: the tables of stored
-// redactions.
+// redactions, choices and reviews.
 const undoRedactedProjectionsScript = `
+DROP TABLE session_reviews;
+DROP TABLE session_redaction_suggestions;
+DROP TABLE session_redaction_choices;
 DROP TABLE session_redacted_projections;
 DROP TABLE session_redaction_findings;
 `

@@ -233,6 +233,10 @@ func (s *Store) PruneSessions(ctx context.Context, sessionIDs []ingest.SessionID
 		return ingest.PruneResult{}, fmt.Errorf("store.PruneSessions: %w", err)
 	}
 
+	if err = s.keepRedactionsOfPrunedOnConn(ctx, conn, pruneIDs); err != nil {
+		return ingest.PruneResult{}, fmt.Errorf("store.PruneSessions: %w", err)
+	}
+
 	// Phase 2: Delete from tables with session_id in FK-safe order.
 	// session_entries_ext has ON DELETE CASCADE from session_entries,
 	// but we delete explicitly for robustness.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 )
@@ -60,6 +61,15 @@ func (s *Store) readCommittedPublicationInput(ctx context.Context, id ingest.Ses
 	defer s.pool.Put(conn)
 	end := sqlitex.Save(conn)
 	defer end(&err)
+	if input, err = s.committedPublicationInputOnConn(ctx, conn, id, selection); err != nil || input.Readiness != ingest.PublicationReady {
+		return input, err
+	}
+	return input, s.applySavedChoicesOnConn(ctx, conn, id, &input)
+}
+
+// committedPublicationInputOnConn composes the input as it is recorded, without
+// what the person chose.
+func (s *Store) committedPublicationInputOnConn(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID, selection ingest.SessionReadSelection) (input ingest.PublicationInputBundle, err error) {
 	input, err = s.loadPublicationInputOnConn(ctx, conn, id, selection)
 	if err != nil || input.Readiness != ingest.PublicationReady {
 		return input, err

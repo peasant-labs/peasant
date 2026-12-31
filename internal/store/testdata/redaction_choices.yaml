@@ -1,0 +1,53 @@
+# Cases for the saved choices of a person and for the copy of a session they
+# review. Every value is synthetic. TestRedactionChoices routes each case by
+# name. The session is the one of redacted_projection.yaml: four entries a turn,
+# and the first one is the user's message.
+cases:
+  - name: each_kind_is_saved_and_read
+    asserts: Every kind of choice comes back as it was saved, and a second answer about the same thing replaces the first.
+  - name: a_choice_to_leave_in_is_withdrawn
+    asserts: Withdrawing removes a choice to leave something in. A choice to redact is not withdrawn.
+  - name: only_leaving_it_in_ends_a_redaction
+    asserts: >-
+      Redacting a text again, or leaving a part of it in, keeps the redaction.
+      Leaving that very text in ends it, also as a whole message, and is recorded.
+  - name: an_incomplete_choice_is_refused
+    asserts: A choice that lacks what its kind needs, or mixes the fields of two kinds, writes nothing.
+  - name: choices_stay_when_the_session_grows
+    asserts: >-
+      After new messages are read and the old copy is swept, every choice is
+      still there and nothing is missing.
+  - name: a_changed_message_is_missing
+    asserts: >-
+      When a redacted message reads differently, or another one stands before it,
+      every publication is refused until the person looked. The redaction stays.
+  - name: a_message_that_came_later_is_missing_too
+    asserts: >-
+      A redacted text in a message that came later is missed when it goes, once
+      its places were noted as they are after a publication.
+  - name: a_redacted_message_is_not_in_a_publication
+    asserts: >-
+      The input of a publication has no text of a redacted message: not in its
+      entries and not in its transcript.
+  - name: a_choice_changes_the_set
+    asserts: The set a publication is built with is different after each choice.
+  - name: the_reviewed_copy_stays
+    asserts: >-
+      While the session grows and is swept, the reviewed copy gives the same
+      result, with the counts of the reviewed messages. The review names the
+      result and holds no text. The copy can be swept after the review ended.
+  - name: a_second_review_replaces_the_first
+    asserts: A new review is of the copy that is active then, and the older copy can be swept.
+  - name: new_and_changed_messages
+    asserts: >-
+      Messages that come later are counted, and a changed reviewed message is
+      reported. Tool calls and results are not messages.
+  - name: nothing_is_reviewed
+    asserts: Without a review there is no reviewed copy to read, and ending one is not an error.
+  - name: suggestions_are_kept_apart
+    asserts: A suggestion is saved once and changes no set and no publication.
+  - name: choices_outlive_a_pruned_session
+    asserts: >-
+      Pruning a session removes its suggestions and its review. The choices stay
+      and count again when the session is read again. Of a text that can be
+      guessed only stays that it was redacted, and the session waits.

@@ -102,26 +102,35 @@ func mappingSetColumnOnConn(conn *sqlite.Conn) (bool, error) {
 }
 
 // generationKeepSet is what a sweep or reclaim must keep for one session: the
-// two roots (the active read authority and the latest attempt) and the
-// generations whose parsed rows they read. An empty field keeps nothing.
+// three roots (the active read authority, the latest attempt and the copy a
+// person reviews before publishing) and the generations whose parsed rows they
+// read. An empty field keeps nothing.
 type generationKeepSet struct {
-	active      string
-	latest      string
-	activeOwner string
-	latestOwner string
+	active        string
+	latest        string
+	activeOwner   string
+	latestOwner   string
+	reviewed      string
+	reviewedOwner string
+}
+
+// ids lists the members in the order the predicates bind them.
+func (k generationKeepSet) ids() []string {
+	return []string{k.active, k.latest, k.activeOwner, k.latestOwner, k.reviewed, k.reviewedOwner}
 }
 
 // contains reports whether a generation is kept.
 func (k generationKeepSet) contains(generationID string) bool {
-	return generationID != "" && slices.Contains([]string{k.active, k.latest, k.activeOwner, k.latestOwner}, generationID)
+	return generationID != "" && slices.Contains(k.ids(), generationID)
 }
 
-// supersededGenerationArgs binds the four slots of
+// supersededGenerationArgs binds the slots of
 // supersededGenerationPredicate. An empty member binds NULL, which IS NOT
 // never matches, so it keeps nothing.
 func supersededGenerationArgs(k generationKeepSet) []any {
-	args := make([]any, 0, 4)
-	for _, id := range []string{k.active, k.latest, k.activeOwner, k.latestOwner} {
+	ids := k.ids()
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
 		if id == "" {
 			args = append(args, nil)
 			continue
@@ -132,13 +141,17 @@ func supersededGenerationArgs(k generationKeepSet) []any {
 }
 
 // generationKeepSetColumns selects one session's keep set from sessions s:
-// the two roots and the owner each resolves to, in scanGenerationKeepSet's
+// the roots and the owner each resolves to, in scanGenerationKeepSet's
 // order.
 var generationKeepSetColumns = `s.active_generation_id, s.latest_attempt_generation_id, ` +
 	sqlRowsGeneration("s.session_id", "s.active_generation_id") + `, ` +
-	sqlRowsGeneration("s.session_id", "s.latest_attempt_generation_id")
+	sqlRowsGeneration("s.session_id", "s.latest_attempt_generation_id") + `, ` +
+	sqlReviewedGeneration + `, ` + sqlRowsGeneration("s.session_id", sqlReviewedGeneration)
 
-// scanGenerationKeepSet reads the four generationKeepSetColumns from a row,
+// sqlReviewedGeneration is the generation under review of sessions s.
+const sqlReviewedGeneration = `(SELECT r.generation_id FROM session_reviews r WHERE r.session_id = s.session_id)`
+
+// scanGenerationKeepSet reads the generationKeepSetColumns from a row,
 // starting at column first.
 func scanGenerationKeepSet(stmt *sqlite.Stmt, first int) generationKeepSet {
 	text := func(col int) string {
@@ -147,7 +160,10 @@ func scanGenerationKeepSet(stmt *sqlite.Stmt, first int) generationKeepSet {
 		}
 		return stmt.ColumnText(col)
 	}
-	return generationKeepSet{active: text(first), latest: text(first + 1), activeOwner: text(first + 2), latestOwner: text(first + 3)}
+	return generationKeepSet{
+		active: text(first), latest: text(first + 1), activeOwner: text(first + 2), latestOwner: text(first + 3),
+		reviewed: text(first + 4), reviewedOwner: text(first + 5),
+	}
 }
 
 // generationKeepSetOnConn reads one session's keep set on the caller's

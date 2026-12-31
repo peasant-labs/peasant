@@ -504,6 +504,15 @@ CREATE TABLE publication_attempt_diagnostics (
   FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
 ) STRICT;
 
+CREATE TABLE published_transcripts (
+  village_origin TEXT NOT NULL,
+  owner_user_id  TEXT NOT NULL,
+  session_id     TEXT NOT NULL,
+  transcript_id  TEXT NOT NULL,
+  keep_private   INTEGER NOT NULL DEFAULT 0 CHECK(keep_private IN (0,1)),
+  PRIMARY KEY (village_origin, owner_user_id, session_id)
+) STRICT;
+
 CREATE TABLE pulled_annotations (
     village_host      TEXT NOT NULL,
     content_hash      TEXT NOT NULL,
@@ -1085,12 +1094,40 @@ CREATE TABLE session_redacted_projections (
     REFERENCES session_generations(session_id, generation_id) ON DELETE CASCADE
 ) STRICT;
 
+CREATE TABLE session_redaction_choices (
+  session_id   TEXT NOT NULL,
+  kind         TEXT NOT NULL CHECK(kind IN ('text','message','image','all_images','instructions','memory')),
+  name         BLOB NOT NULL CHECK(length(name) = CASE WHEN kind IN ('text','message','image') THEN 32 ELSE 0 END),
+  rule         TEXT NOT NULL,
+  decision     TEXT NOT NULL CHECK(decision IN ('redact','leave_in')),
+  forms        BLOB NOT NULL CHECK((length(forms) > 0) = (kind IN ('text','message'))),
+  seen         BLOB NOT NULL,
+  chosen_at_ms INTEGER NOT NULL CHECK(chosen_at_ms >= 0),
+  PRIMARY KEY (session_id, kind, name, rule),
+  CHECK(rule = '' OR decision = 'leave_in')
+) STRICT;
+
 CREATE TABLE session_redaction_findings (
   body_id       INTEGER PRIMARY KEY REFERENCES session_entry_bodies(body_id) ON DELETE CASCADE,
   policy_digest BLOB NOT NULL CHECK(length(policy_digest) = 32),
   source_digest BLOB NOT NULL CHECK(length(source_digest) = 32),
   output_digest BLOB NOT NULL CHECK(length(output_digest) = 32),
   findings      BLOB CHECK(findings IS NULL OR length(findings) > 0)
+) STRICT;
+
+CREATE TABLE session_redaction_suggestions (
+  suggestion_id   INTEGER PRIMARY KEY,
+  session_id      TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+  kind            TEXT NOT NULL CHECK(kind IN ('text','turn','image')),
+  text            TEXT,
+  body_id         INTEGER REFERENCES session_entry_bodies(body_id) ON DELETE CASCADE,
+  image_id        TEXT CHECK(image_id IS NULL OR length(image_id) = 64),
+  reason          TEXT NOT NULL,
+  agent           TEXT NOT NULL,
+  suggested_at_ms INTEGER NOT NULL CHECK(suggested_at_ms >= 0),
+  CHECK((kind = 'text') = (text IS NOT NULL)),
+  CHECK((kind = 'turn') = (body_id IS NOT NULL)),
+  CHECK((kind = 'image') = (image_id IS NOT NULL))
 ) STRICT;
 
 CREATE TABLE "session_relationship_evidence" (
@@ -1107,6 +1144,19 @@ CREATE TABLE "session_relationship_evidence" (
   anchor_source_entry_ref TEXT,
   anchor_source_revision_ref TEXT,
   PRIMARY KEY (session_id, generation_id, kind)
+) STRICT;
+
+CREATE TABLE session_reviews (
+  session_id     TEXT NOT NULL PRIMARY KEY,
+  generation_id  TEXT NOT NULL,
+  policy_digest  TEXT NOT NULL CHECK(length(policy_digest) = 64),
+  choices_digest TEXT NOT NULL CHECK(choices_digest IN ('','none') OR length(choices_digest) = 64),
+  output_digest  TEXT NOT NULL CHECK(length(output_digest) IN (0,64)),
+  reviewed_at_ms INTEGER NOT NULL CHECK(reviewed_at_ms >= 0),
+  agent_state    TEXT NOT NULL CHECK(agent_state IN ('not_asked','waiting','reading','done','not_waiting')),
+  agent          TEXT NOT NULL,
+  FOREIGN KEY (session_id, generation_id)
+    REFERENCES session_generations(session_id, generation_id) ON DELETE CASCADE
 ) STRICT;
 
 CREATE VIRTUAL TABLE session_search_fts USING fts5(
@@ -1330,6 +1380,10 @@ CREATE INDEX idx_publication_attempts_target ON publication_attempt_diagnostics(
 CREATE INDEX idx_pulled_annotations_local_session ON pulled_annotations(local_session_id);
 
 CREATE INDEX idx_pulled_annotations_transcript ON pulled_annotations(village_host, transcript_id);
+
+CREATE INDEX idx_redaction_suggestions_body ON session_redaction_suggestions(body_id) WHERE body_id IS NOT NULL;
+
+CREATE INDEX idx_redaction_suggestions_session ON session_redaction_suggestions(session_id);
 
 CREATE INDEX idx_relationship_evidence_started_by_target
   ON session_relationship_evidence(kind, target_local_id, session_id, target_state);
