@@ -146,11 +146,11 @@ redaction:
 You can also add them in the web dashboard: open settings, find **redaction**, and choose **add a pattern** under "your own patterns". The `peasant config` screen does not show them.
 
 - **They work on top of the built-in rules**, in the transcript and in the metadata published with it. That includes the project name, the git remote and the branch, which the built-in rules leave as they are.
-- **They apply to what you publish from then on.** A transcript that is already published stays as it is until you publish that session again.
+- **They apply to what you publish from then on.** A transcript that is already published stays as it is until you publish that session again. A published annotation is replaced by the next push that covers its session.
 - **A change applies to the next scan and publish, also in a dashboard that is already open.** Re-scan a session to see what the change hides.
 - **`peasant export`, `peasant sessions review` and `peasant redact` use them too.**
 - **They match text only.** They do not change what an image shows.
-- **They do not cover labels and notes.** Annotations are published as you wrote them.
+- **They cover annotations too**, wherever they were made. See [Push annotations](#2-push-annotations).
 - **A mistake stops everything that redacts.** While `config.yaml` has a mistake that Peasant can find, such as an unknown category, a pattern that is not a valid regular expression, or a misspelled setting under `redaction`, `peasant village push`, `peasant export`, `peasant redact`, `peasant sessions review` and publishing from the web dashboard stop with an error. The error says which setting is wrong and does not print your pattern. A `git push` still goes through, and its hook publishes nothing. `peasant village auto` and `peasant village hooks install` install no hook until you fix the file.
 
 ### Take back a published transcript
@@ -242,8 +242,43 @@ auto-create association-target annotations from those facts.
 | `isPrimary` | `true` | None | |
 | `confidence` | `0.85` | None | |
 | `reason` | `"Task completed successfully"` | Medium | Free-text justification |
-| `annotatorName` | `"auto-classifier"` | None | |
+| `annotatorName` | `"auto-classifier"` | Low | Who or what made the annotation |
+| `provenance` | `{"method": "heuristic"}` | Low | How an automatic annotation was made: a method, a function, a version and named details |
 | `projectHash` | `"a1b2c3..."` | **HIGH** | Same unsalted hash as transcripts |
+
+**Annotations are redacted like the transcript**, with the built-in rules and
+your own patterns, before they leave your computer. This covers the value, the
+reason, the annotator's name and the provenance. The annotations on your
+computer stay as they are. Two things are never rewritten:
+
+- a value from a fixed list, such as `resolved`, so that it stays a value of
+  that list
+- what the annotation is attached to: a session, a turn, another annotation, an
+  association, or a project's hash
+
+If Peasant can't redact an annotation, or `config.yaml` has a mistake, it sends
+no annotations.
+
+**The session scope stays on your computer.** `metadata.session_scope` holds the
+folder a session worked in. Peasant never sends it. The next push that covers the
+session removes a copy that an older version published.
+
+**Annotations published earlier.** Versions before this one published
+annotations as they were stored. The next push that covers a session replaces
+them with the redacted form, also when the transcript did not change. The same
+happens after you change your patterns.
+
+- `peasant village push` without a session covers every session your settings
+  let you publish.
+- `peasant village push --session <id>`, publishing from the web dashboard and a
+  Git hook cover only the sessions they publish.
+- An annotation or a session you removed from this computer is out of reach. A
+  push does not change its published annotations.
+
+To find these copies again, Peasant keeps `sent-annotations.jsonl` in its state
+directory (`~/.local/state/peasant/` by default). It holds the ids and hashes of
+annotations, not their text. If you delete it and then change your patterns, the
+form published before the change can stay online.
 
 Annotations are batched (500 per request). The first batch is sent
 synchronously; remaining batches use bounded parallelism.

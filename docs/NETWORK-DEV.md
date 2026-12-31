@@ -89,13 +89,36 @@ session_entries (DB) → ListEntries() → RedactEntries() ───┤
 | **Client** | `internal/push/client.go:138-175` → `VillageClient.UploadAnnotations()` |
 | **Wire type sent** | `schema.AnnotationPushRequest` containing `[]schema.AnnotationPushItem` |
 | **Wire type received** | `schema.AnnotationPushResponse` |
-| **Caller chain** | `cmd/peasant/cmd_push.go:159` → `push.PushAnnotations()` (`push/annotations.go:79-94`) |
+| **Caller chain** | `cmd/peasant/cmd_push.go` and `internal/api/sync_handler.go` → `push.PushAnnotationsSelected()` (`push/annotations.go`) |
 | **Trigger** | `peasant push` CLI command (same as transcripts) |
 | **Consent gate** | Same push wizard |
 | **Auth** | Bearer token (`client.go:153`) |
 | **Batching** | 500 annotations per HTTP request (`annotations.go:34`) |
 
-**No redaction applied to annotations.** Annotation values are computed locally (classifier outputs, quality scores). The `reason` field may contain free-text that could theoretically include sensitive content.
+**Redaction.** `PushAnnotationsSelected()` is the only sender, and it refuses to run
+without a redactor. Its callers pass the engine the transcripts of the same run use.
+`RedactAnnotationText()` (`push/annotation_redaction.go`) redacts the value, the reason, the
+annotator name and the provenance, with the names of its details. `peasant export annotations`
+uses the same function. It keeps a value that is in the permissible values of its type, and a
+known provenance method. Targets and `typeId` are identifiers and are not redacted. One
+annotation that cannot be redacted stops the whole call before any request, also in a dry run.
+
+**Not sent.** `metadata.session_scope` holds a folder path. `PushAnnotationsSelected()` never
+sends it, does not count it, and retracts a copy while Village's manifest lists one.
+
+**Content hash.** `contentHash` is computed over the redacted form, because Village stores and
+lists annotations by the hash it is sent and never computes one. Each push retracts, in the
+same request that sends the new form:
+
+- the hash of the stored text, which versions before the redaction published
+- the forms an earlier set of patterns produced, from `sent-annotations.jsonl` in the state
+  directory (`push/sent_annotations.go`). Lines are written before anything is sent, and only
+  for an annotation whose text redaction changed
+
+A hash that an active annotation is published under is never retracted, because two
+annotations can have the same redacted form. Without a manifest (`GET
+/api/v1/annotations/manifest` failed) a push still retracts the older forms of what it sends,
+and leaves superseded annotations for the next push.
 
 ### Call 3: Schema Version Query
 
