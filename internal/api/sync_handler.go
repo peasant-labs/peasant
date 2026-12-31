@@ -79,6 +79,8 @@ type syncHandler struct {
 
 	// reviewed is what the publish holds each session's last scan to.
 	reviewed reviewedSessions
+	// reviews is what a person decided before a publish. It is nil without a store.
+	reviews *privacyreview.Service
 
 	// signIn is how the last login started here ended.
 	signIn signInFailure
@@ -983,7 +985,18 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := h.reviewed.check(req.SessionIDs, settings); err != nil {
+	// A push with approvals sends the copies the person reviewed instead.
+	sessionIDs := req.SessionIDs
+	var options []push.PipelineOption
+	if len(req.Reviews) > 0 {
+		approved, err := h.approve(r.Context(), req)
+		if err != nil {
+			refuseApproval(w, err)
+			return
+		}
+		sessionIDs = approved.sessions
+		options = append(options, push.WithReviewedCopies(h.store, approved.outputs))
+	} else if err := h.reviewed.check(sessionIDs, settings); err != nil {
 		writeAPIError(w, http.StatusConflict, err.Error(), "")
 		return
 	}
@@ -1001,7 +1014,7 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 
 	// The work belongs to this server from here: it goes on when the page that
 	// asked for it goes, and the list of jobs shows it until it ends.
-	jobs, err := h.jobs.StartPush(req.SessionIDs, req.Collectives)
+	jobs, err := h.jobs.StartPush(sessionIDs, req.Collectives)
 	if errors.Is(err, syncjobs.ErrPushRunning) {
 		refuseSyncJob(w, schema.SyncJobErrorPushRunning, err.Error()+"; nothing was sent for any session of this push; wait until it ends, or stop it, and publish again")
 		return
@@ -1021,12 +1034,12 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	// opens private with no license, and the collective steps decide who can
 	// read it. An update keeps the audience and license it has.
 	observations := collectiveobservations.New(collectiveobservations.Dependencies{Store: h.store, ConfigHome: h.configHome, NewIdentityReader: func(auth.Credentials) collectiveobservations.IdentityReader { return client }})
-	pipeline, err := push.NewSharePipeline(h.store, client, creds, &pushCfg, redactor, req.SessionIDs, push.WithObservations(observations, time.Now), push.WithJobs(jobs), push.WithPublicationHold(privacyreview.HoldUndecided))
+	pipeline, err := push.NewSharePipeline(h.store, client, creds, &pushCfg, redactor, sessionIDs, append(options, push.WithObservations(observations, time.Now), push.WithJobs(jobs), push.WithPublicationHold(privacyreview.HoldUndecided))...)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "create push pipeline: "+err.Error())
 		return
 	}
-	published, err := push.SharePublish{Pipeline: pipeline, Store: h.store, Village: client, Creds: creds}.Run(ctx, req.SessionIDs, changes)
+	published, err := push.SharePublish{Pipeline: pipeline, Store: h.store, Village: client, Creds: creds}.Run(ctx, sessionIDs, changes)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "push failed: "+err.Error())
 		return
@@ -1037,6 +1050,16 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	// sessions; an annotation on any other session, or on no session at all, is
 	// outside what they chose to share.
 	_, _ = push.PushAnnotationsSelected(ctx, client, h.store, published.Annotations(), false, push.DefaultConcurrency)
+
+	if published.Response.Errors == 0 {
+		// The copies were published, so nobody has to keep them. A review that
+		// cannot be ended is replaced by the next one.
+		for _, review := range req.Reviews {
+			if err := h.reviews.End(ctx, review.SessionID); err != nil {
+				slog.WarnContext(ctx, "end the review of a published session", "error", err)
+			}
+		}
+	}
 
 	_ = json.NewEncoder(w).Encode(published.Response)
 }
@@ -1088,7 +1111,7 @@ func isJSONNull(raw json.RawMessage) bool {
 func decodeSyncPushRequest(body io.Reader) (schema.SyncPushRequest, push.CollectiveChanges, error) {
 	var req schema.SyncPushRequest
 	refuse := func(why string) (schema.SyncPushRequest, push.CollectiveChanges, error) {
-		return schema.SyncPushRequest{}, push.CollectiveChanges{}, fmt.Errorf("what: the push request is not one this server accepts\nwhy: %s\nwhere: the JSON body of POST /api/v1/sync/push\nmeans: nothing was scanned, published, shared, or taken back\nfix: send {\"sessionIds\": [...], \"redactionLevel\"?: ..., \"collectives\"?: {\"add\"?: [...], \"remove\"?: [...]}} with no other field, then retry", why)
+		return schema.SyncPushRequest{}, push.CollectiveChanges{}, fmt.Errorf("what: the push request is not one this server accepts\nwhy: %s\nwhere: the JSON body of POST /api/v1/sync/push\nmeans: nothing was scanned, published, shared, or taken back\nfix: send {\"sessionIds\": [...], \"redactionLevel\"?: ..., \"collectives\"?: {\"add\"?: [...], \"remove\"?: [...]}, \"reviews\"?: [{\"sessionId\": ..., \"approval\": ...}]} with no other field, then retry", why)
 	}
 	raw, err := io.ReadAll(io.LimitReader(body, syncPushRequestLimit+1))
 	if err != nil {
@@ -1103,7 +1126,7 @@ func decodeSyncPushRequest(body io.Reader) (schema.SyncPushRequest, push.Collect
 	if err := decodeStrict(bytes.NewReader(raw), &req); err != nil {
 		why := fmt.Sprintf("the body could not be read as the typed request: %v", err)
 		if strings.Contains(err.Error(), "unknown field") {
-			why += "; the request names only sessions, a redaction level, and collectives, and carries no visibility or license, because publishing from the local web is for collectives"
+			why += "; the request names only sessions, a redaction level, collectives, and reviews, and carries no visibility or license, because publishing from the local web is for collectives"
 		}
 		return refuse(why)
 	}

@@ -1,0 +1,108 @@
+# The routes of the review before a publish, on a running server with a made-up
+# session and a stand-in site. Steps happen in order; do names the route.
+cases:
+  - name: a_password_is_redacted_and_the_reviewed_copy_is_sent
+    messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN please" }]
+    steps:
+      - { do: start, status: 200, has: ['"group":"possible_passwords"', '"text":"FAKEcanaryNOTaTOKEN"', '"places":[{"turnPosition":0}]', "peasant sessions suggest --session 8c8c8c8c"], hasNot: ['"choice"'] }
+      - { do: result, status: 200 }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 409, code: sync_push_undecided }
+      - { do: choose, body: '{"answers":[{"itemId":"{{possible_passwords}}","choice":"redact"}]}', status: 200, has: ['"choice":"redact"'] }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 409, code: sync_push_look_again }
+      - { do: result, status: 200 }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 200, has: ['"new":1'] }
+      - { do: read, status: 404, code: review_not_found }
+    uploads: 1
+    sent: ["log in with", "[redacted]"]
+    notSent: [FAKEcanaryNOTaTOKEN]
+
+  - name: new_messages_wait
+    messages: [{ role: user, text: "fix the parser" }]
+    steps:
+      - { do: start, status: 200, has: ['"newMessages":0'] }
+      - { do: result, status: 200 }
+      - grow: [{ role: assistant, text: "a later message" }]
+      - { do: read, status: 200, has: ['"newMessages":1', '"outOfDate":false'] }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 200, has: ['"new":1'] }
+    uploads: 1
+    sent: ["fix the parser"]
+    notSent: ["a later message"]
+
+  - name: subagents_are_reviewed_and_sent_with_the_session
+    messages: [{ role: user, text: "ask a helper" }]
+    subagent: [{ role: user, text: "mail rosa@example.org now" }]
+    steps:
+      - { do: start, status: 200, has: ['"sessionId":"8c8c8c8c-0000-4000-8000-000000000002"'] }
+      - { do: choose, body: '{"answers":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000002","text":"mail","choice":"redact"}]}', status: 200, has: ['"group":"added"'] }
+      - { do: result, status: 200 }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 200, has: ['"new":2'] }
+    uploads: 2
+    sent: ["ask a helper", "[redacted]"]
+    notSent: ["mail"]
+
+  - name: an_image_is_shown_and_redacted
+    messages: [{ role: assistant, text: "a screenshot", tool: browser, output: "data:image/png;base64,{{png 900}}" }]
+    steps:
+      - { do: start, status: 200, has: ['"group":"images"', '"mediaType":"image/png"', '"tool":"browser"'] }
+      - { do: image, path: "{{image}}", status: 200, has: ["PNG"] }
+      - { do: choose, body: '{"answers":[{"group":"images","choice":"redact"}]}', status: 200, has: ['"allImages":"redact"', '"choice":"redact"'] }
+      - { do: result, status: 200 }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 200, has: ['"new":1'] }
+    uploads: 1
+    sent: ["[image redacted]"]
+    notSent: ["data:image/png;base64,iVBOR"]
+
+  - name: a_redacted_message_that_changed_is_answered_again
+    messages: [{ role: user, text: "my neighbour told me a secret" }, { role: assistant, text: "I see" }]
+    steps:
+      - { do: start, status: 200 }
+      - { do: choose, body: '{"answers":[{"turnPosition":0,"choice":"redact"}]}', status: 200 }
+      - change: [{ role: user, text: "my neighbour told me a big secret" }, { role: assistant, text: "I see" }]
+      - { do: start, status: 200, has: ['"kind":"changed_message"', "a big secret"], hasNot: ['"choice"'] }
+      - { do: result, status: 409, code: review_look_again }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"aaaa"}]}', status: 409, code: sync_push_undecided }
+      - { do: choose, body: '{"answers":[{"itemId":"{{added}}","choice":"redact"}]}', status: 200, has: ['"choice":"redact"'], hasNot: ["changed_message"] }
+      - { do: result, status: 200 }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 200, has: ['"new":1'] }
+    uploads: 1
+    sent: ["I see"]
+    notSent: ["my neighbour"]
+
+  - name: a_possible_password_is_not_saved_for_every_transcript
+    messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN please" }]
+    steps:
+      - { do: start, status: 200 }
+      - { do: choose, body: '{"answers":[{"itemId":"{{possible_passwords}}","choice":"redact","always":true}]}', status: 400, has: ["not saved in the settings"] }
+
+  - name: a_text_is_redacted_in_every_transcript
+    messages: [{ role: user, text: "Project Heron starts" }]
+    steps:
+      - { do: start, status: 200 }
+      - { do: choose, body: '{"answers":[{"text":"Project Heron","choice":"redact","always":true}]}', status: 200, has: ['"outOfDate":false', '"always":true'] }
+    settings: ["always-1", "Project Heron"]
+
+  - name: an_agent_suggests_and_the_person_decides
+    messages: [{ role: user, text: "Rosa Example starts" }]
+    steps:
+      - { do: start, status: 200, has: ['"agentState":"not-asked"'] }
+      - { do: agent, body: '{"state":"waiting"}', status: 204 }
+      - { do: read, status: 200, has: ['"agentState":"waiting"'] }
+      - { do: agent, body: '{"state":"not-waiting"}', status: 204 }
+      - { do: read, status: 200, has: ['"agentState":"not-waiting"'] }
+      - { suggest: "Rosa Example" }
+      - { do: read, status: 200, has: ['"agentState":"done"', '"agent":"codex"', '"reason":"a made-up name"'], hasNot: ['"choice"'] }
+
+  - name: what_is_not_there_is_refused
+    messages: [{ role: user, text: "fix the parser" }]
+    steps:
+      - { do: read, status: 404, code: review_not_found }
+      - { do: result, status: 404, code: review_not_found }
+      - { do: agent, body: '{"state":"waiting"}', status: 404, code: review_not_found }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"aaaa"}]}', status: 409, code: sync_push_look_again }
+      - { do: start, status: 200 }
+      - { do: choose, body: '{"answers":[{"itemId":"gone","choice":"redact"}]}', status: 409, code: review_item_gone }
+      - { do: choose, body: '{"answers":[{"text":"nowhere","choice":"redact"}]}', status: 409, code: review_item_gone }
+      - { do: choose, body: '{"answers":[]}', status: 400 }
+      - { do: agent, body: '{"state":"done"}', status: 400 }
+      - { do: image, path: "0000000000000000000000000000000000000000000000000000000000000000", status: 404, code: review_not_found }
+      - { do: image, path: "x", status: 400 }

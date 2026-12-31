@@ -1,0 +1,10 @@
+requiredNames:
+  - a_password_is_redacted_and_the_reviewed_copy_is_sent
+  - new_messages_wait
+  - subagents_are_reviewed_and_sent_with_the_session
+  - an_image_is_shown_and_redacted
+  - a_text_is_redacted_in_every_transcript
+  - an_agent_suggests_and_the_person_decides
+  - what_is_not_there_is_refused
+  - a_redacted_message_that_changed_is_answered_again
+  - a_possible_password_is_not_saved_for_every_transcript
