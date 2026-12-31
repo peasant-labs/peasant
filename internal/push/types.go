@@ -243,8 +243,8 @@ type SessionPushResult struct {
 	Error error
 	// HeldReason says why a session with Status PushStatusHeld was held back.
 	HeldReason string
-	// LeftOut says a session with Status PushStatusHeld was left out because
-	// this account deleted its transcript from Village; "" otherwise.
+	// LeftOut says why a session with Status PushStatusHeld was left out: its
+	// transcript is no longer on Village. "" otherwise.
 	LeftOut LeftOutReason
 	// Republished is that the session's transcript had been deleted and this
 	// run published the session as a new one, because the person named it.

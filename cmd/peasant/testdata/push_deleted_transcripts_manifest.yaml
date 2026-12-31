@@ -28,5 +28,7 @@ requiredNames:
   - parent_deleted_during_a_long_push
   - deleted_during_its_own_upload_stays_private
   - site_error_says_nothing_about_a_parent
-  - a_site_that_knows_nothing_is_doubted
+  - a_site_that_has_nothing_says_only_that
   - all_of_a_repository_deleted_is_believed
+  - the_only_transcript_gone_is_said_in_the_singular
+  - a_site_that_has_nothing_keeps_subagents_with_their_parent

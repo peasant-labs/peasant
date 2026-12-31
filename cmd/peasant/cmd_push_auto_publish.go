@@ -383,10 +383,10 @@ func (p autoPublishPlan) leaveOutRepublished(republished map[string]bool) autoPu
 // not published, and the reasons are the fix.
 func reportAutoPublishPlan(w io.Writer, quiet bool, plan autoPublishPlan) {
 	if !quiet && len(plan.republished) == 1 {
-		fmt.Fprintln(w, "auto-publish: 1 transcript you deleted before is published again as private, and this push shares it with nobody")
+		fmt.Fprintln(w, "auto-publish: 1 transcript is published again as a new one; your rules do not share it in this push")
 	}
 	if !quiet && len(plan.republished) > 1 {
-		fmt.Fprintf(w, "auto-publish: %d transcripts you deleted before are published again as private, and this push shares them with nobody\n", len(plan.republished))
+		fmt.Fprintf(w, "auto-publish: %d transcripts are published again as new ones; your rules do not share them in this push\n", len(plan.republished))
 	}
 	if !quiet && len(plan.rules) > 0 && len(plan.collectives) > 0 {
 		readers := "they publish private and are shared with their rule's collectives"

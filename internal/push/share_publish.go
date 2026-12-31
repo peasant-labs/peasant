@@ -401,7 +401,7 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 				if result.LeftOut != "" {
 					content.Reason = "nothing was sent: " + result.LeftOut.Text("publish it from its own page")
 					outcome.leftOut = true
-					if result.LeftOut == LeftOutDeleted {
+					if result.LeftOut != LeftOutParentDeleted {
 						// The receipt names a transcript nobody can reach.
 						outcome.transcript = nil
 					}

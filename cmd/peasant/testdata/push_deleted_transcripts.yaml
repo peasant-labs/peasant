@@ -33,22 +33,25 @@ cases:
   - name: one_deleted_is_said_in_the_singular
     seeds:
       - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0f0f0f0f-0000-4000-8000-00000000000f, kind: ready, published: true }
     runs:
       - args: ["--non-interactive"]
         delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
-        wantOutputContains: ["Summary: 0 new, 0 updated, 0 error(s), 0 skipped, 1 held", "1 session was left out because you deleted its transcript from village. To publish it again, name it with --session."]
-        wantOutputOmits: ["auto-publish", "unchanged"]
+        wantOutputContains: ["Summary: 0 new, 0 updated, 0 error(s), 1 skipped, 1 held", "1 session was left out because you deleted its transcript from village. To publish it again, name it with --session."]
+        wantOutputOmits: ["auto-publish"]
         wantQuestions: 1
 
   - name: force_leaves_out
     seeds:
       - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0f0f0f0f-0000-4000-8000-00000000000f, kind: ready, published: true }
     runs:
       - args: ["--non-interactive", "--force"]
         delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
         wantOutputContains: ["1 session was left out because you deleted its transcript from village. To publish it again, name it with --session."]
-        wantQuestions: 1
+        wantPublished: ["0f0f0f0f-0000-4000-8000-00000000000f"]
+        wantQuestions: 2
 
   - name: json_names_the_reason
     seeds:
@@ -142,7 +145,7 @@ cases:
         wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
         wantAudience: { 0a0a0a0a-0000-4000-8000-00000000000a: "", 0b0b0b0b-0000-4000-8000-00000000000b: "research" }
         wantVerdicts: { 0a0a0a0a-0000-4000-8000-00000000000a: "will_publish", 0b0b0b0b-0000-4000-8000-00000000000b: "will_update" }
-        wantOutputContains: ["auto-publish: rule bound binds 1 session(s) of this push", "auto-publish: 1 transcript you deleted before is published again as private, and this push shares it with nobody"]
+        wantOutputContains: ["auto-publish: rule bound binds 1 session(s) of this push", "auto-publish: 1 transcript is published again as a new one; your rules do not share it in this push"]
         wantQuestions: 3
 
   - name: named_with_a_collective_is_shared_there
@@ -202,6 +205,7 @@ cases:
     seeds:
       - { id: 0d0d0d0d-0000-4000-8000-00000000000d, kind: ready, published: true }
       - { id: 5a5a5a5a-0000-4000-8000-0000000000a1, kind: ready, parent: 0d0d0d0d-0000-4000-8000-00000000000d, published: true }
+      - { id: 0f0f0f0f-0000-4000-8000-00000000000f, kind: ready, published: true }
     runs:
       - args: ["--non-interactive"]
         delete: ["0d0d0d0d-0000-4000-8000-00000000000d", "5a5a5a5a-0000-4000-8000-0000000000a1"]
@@ -400,7 +404,7 @@ cases:
 
   # The answer is complete and empty, as from a site that lost its data. A was
   # never published and goes out. Naming a session settles it for that session.
-  - name: a_site_that_knows_nothing_is_doubted
+  - name: a_site_that_has_nothing_says_only_that
     seeds:
       - { id: 0c0c0c0c-0000-4000-8000-000000000001, kind: ready, published: true }
       - { id: 0c0c0c0c-0000-4000-8000-000000000002, kind: ready, published: true }
@@ -413,10 +417,9 @@ cases:
       - args: ["--non-interactive"]
         delete: ["0c0c0c0c-0000-4000-8000-000000000001", "0c0c0c0c-0000-4000-8000-000000000002", "0c0c0c0c-0000-4000-8000-000000000003", "0c0c0c0c-0000-4000-8000-000000000004", "0c0c0c0c-0000-4000-8000-000000000005"]
         change: ["0c0c0c0c-0000-4000-8000-000000000001"]
-        wantExit: 1
         wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
-        wantOutputContains: ["1 new, 0 updated, 5 error(s), 0 skipped, 0 held", "village has none of the 5 transcripts published from this computer, so it is not clear that you deleted them, and nothing was sent; if you did, name a session with --session to publish it again"]
-        wantOutputOmits: ["because you deleted"]
+        wantOutputContains: ["1 new, 0 updated, 0 error(s), 0 skipped, 5 held", "5 sessions were left out because village has none of your transcripts. If you deleted them, name one with --session to publish it again."]
+        wantOutputOmits: ["because you deleted", "error details"]
         wantQuestions: 1
       - args: ["--non-interactive", "--json", "--session", "0c0c0c0c-0000-4000-8000-000000000001"]
         wantPublished: ["0c0c0c0c-0000-4000-8000-000000000001"]
@@ -438,3 +441,26 @@ cases:
         delete: ["0c0c0c0c-0000-4000-8000-000000000001", "0c0c0c0c-0000-4000-8000-000000000002", "0c0c0c0c-0000-4000-8000-000000000003", "0c0c0c0c-0000-4000-8000-000000000004", "0c0c0c0c-0000-4000-8000-000000000005"]
         wantLeftOut: { 0c0c0c0c-0000-4000-8000-000000000001: "transcript_deleted", 0c0c0c0c-0000-4000-8000-000000000002: "transcript_deleted", 0c0c0c0c-0000-4000-8000-000000000003: "transcript_deleted", 0c0c0c0c-0000-4000-8000-000000000004: "transcript_deleted", 0c0c0c0c-0000-4000-8000-000000000005: "transcript_deleted" }
         wantQuestions: 2
+
+  # The one transcript this person had is gone. Nothing says who deleted it.
+  - name: the_only_transcript_gone_is_said_in_the_singular
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantOutputContains: ["1 session was left out because village has none of your transcripts. If you deleted it, name it with --session to publish it again."]
+        wantOutputOmits: ["because you deleted", "All selected sessions already pushed"]
+        wantQuestions: 1
+
+  # A subagent session that was never published waits with its parent.
+  - name: a_site_that_has_nothing_keeps_subagents_with_their_parent
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    later:
+      - { id: 5a5a5a5a-0000-4000-8000-0000000000a1, kind: ready, parent: 0a0a0a0a-0000-4000-8000-00000000000a }
+    runs:
+      - args: ["--non-interactive", "--json"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantLeftOut: { 0a0a0a0a-0000-4000-8000-00000000000a: "no_transcripts_online", 5a5a5a5a-0000-4000-8000-0000000000a1: "no_transcripts_online" }
+        wantQuestions: 1

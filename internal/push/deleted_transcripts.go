@@ -21,15 +21,18 @@ import (
 // account published to this Village. Before anything is sent, the run asks
 // Village which of those it still holds, in one read for all of them. Only a
 // transcript's owner can delete it there and its owner never changes, so one
-// that a complete answer leaves out was deleted by this account.
+// that a complete answer leaves out was deleted by this account. The exception
+// is an answer that holds none of them: a site that lost its data, or another
+// one at the same address, says the same, so the run leaves those sessions out
+// without calling them deleted.
 //
 // Every other end of that read (no network, a refused login, an older Village
 // without the route, an answer that is not one) says nothing about any
 // transcript, so the run then sends no session it holds a receipt for and does
 // not call its transcript deleted.
 
-// LeftOutReason says why a run leaves a session out for good, until the person
-// names it. The empty value is a session that is not left out.
+// LeftOutReason says why a run leaves a session out until the person names it.
+// The empty value is a session that is not left out.
 type LeftOutReason string
 
 const (
@@ -38,6 +41,10 @@ const (
 	// LeftOutParentDeleted: this account deleted the transcript of a session
 	// that started this one, directly or through other subagent sessions.
 	LeftOutParentDeleted LeftOutReason = "parent_transcript_deleted"
+	// LeftOutNoneOnline: Village holds none of the transcripts this account
+	// published from this computer. The person may have deleted them all, or
+	// the site may have lost them, so nobody is said to have deleted anything.
+	LeftOutNoneOnline LeftOutReason = "no_transcripts_online"
 )
 
 // Text is the reason as a person reads it after "nothing was sent" or beside
@@ -48,6 +55,8 @@ func (r LeftOutReason) Text(again string) string {
 		return "you deleted its online transcript; to publish it again, " + again
 	case LeftOutParentDeleted:
 		return "you deleted the online transcript of the session that started it; to publish it again, " + again
+	case LeftOutNoneOnline:
+		return "none of your transcripts are online; if you deleted this one and want it back, " + again
 	default:
 		return ""
 	}
@@ -59,13 +68,15 @@ func LeftOutSummary(result *PushResult) []string {
 	if result == nil {
 		return nil
 	}
-	deleted, children := 0, 0
+	deleted, children, none := 0, 0, 0
 	for _, session := range result.Sessions {
 		switch session.LeftOut {
 		case LeftOutDeleted:
 			deleted++
 		case LeftOutParentDeleted:
 			children++
+		case LeftOutNoneOnline:
+			none++
 		}
 	}
 	var lines []string
@@ -81,6 +92,12 @@ func LeftOutSummary(result *PushResult) []string {
 	case children > 1:
 		lines = append(lines, fmt.Sprintf("%d subagent sessions were left out with the sessions that started them.", children))
 	}
+	switch {
+	case none == 1:
+		lines = append(lines, "1 session was left out because village has none of your transcripts. If you deleted it, name it with --session to publish it again.")
+	case none > 1:
+		lines = append(lines, fmt.Sprintf("%d sessions were left out because village has none of your transcripts. If you deleted them, name one with --session to publish it again.", none))
+	}
 	return lines
 }
 
@@ -93,10 +110,6 @@ var ErrTranscriptStateUnknown = errors.New("whether the transcript is still onli
 type transcriptStateError struct{ cause error }
 
 func (e *transcriptStateError) Error() string {
-	var none *noneHeldError
-	if errors.As(e.cause, &none) {
-		return none.Error()
-	}
 	why, next := "its answer could not be read", "try again"
 	var refusal *village.StatusError
 	var unreached *url.Error
@@ -120,19 +133,6 @@ func (e *transcriptStateError) Unwrap() []error {
 	return wrapped
 }
 
-// noneHeldLimit is how many transcripts an account must have published from
-// this computer before a site that holds none of them is doubted. Someone can
-// delete a few; a site that lost its data, or another one at the same address,
-// answers the same way.
-const noneHeldLimit = 5
-
-// noneHeldError is a complete answer that holds none of many transcripts.
-type noneHeldError struct{ published int }
-
-func (e *noneHeldError) Error() string {
-	return fmt.Sprintf("village has none of the %d transcripts published from this computer, so it is not clear that you deleted them, and nothing was sent; if you did, name a session with --session to publish it again", e.published)
-}
-
 // onlineState is what a run knows about one session's transcript before it
 // sends anything. The zero value is a session with nothing against sending it:
 // Village holds its transcript, or this account never published it there.
@@ -141,7 +141,8 @@ type onlineState struct {
 	// republish is that the transcript was deleted and the person named the
 	// session, so it is published as if it never had been.
 	republish bool
-	// unknown is why it is not known whether the transcript was deleted.
+	// unknown is why Village's answer is missing, for a session it was asked
+	// about.
 	unknown error
 }
 
@@ -165,9 +166,11 @@ type onlineCheck struct {
 	named    map[string]bool
 	receipts map[string]store.PublicationRecord
 	held     map[schema.TranscriptID]bool
-	// readErr is why Village did not answer. doubt is why its answer does not
-	// show that the person deleted what it leaves out.
-	readErr, doubt error
+	// readErr is why Village did not answer.
+	readErr error
+	// noneOnline is that Village answered and holds none of the transcripts
+	// this account published from this computer.
+	noneOnline bool
 }
 
 // checkOnline asks once about every session of a run, and every session above
@@ -216,10 +219,6 @@ func checkOnline(ctx context.Context, db receiptReader, site HeldTranscriptReade
 	if err != nil {
 		return nil, err
 	}
-	published := len(asked) + len(rest)
-	if published < noneHeldLimit {
-		return c, nil
-	}
 	if more := transcriptsOf(rest); len(more) > 0 {
 		held, err := site.HeldTranscripts(ctx, more)
 		if err != nil {
@@ -230,7 +229,7 @@ func checkOnline(ctx context.Context, db receiptReader, site HeldTranscriptReade
 			return c, nil
 		}
 	}
-	c.doubt = &noneHeldError{published: published}
+	c.noneOnline = true
 	return c, nil
 }
 
@@ -289,10 +288,12 @@ func (c *onlineCheck) stateBelow(id string, seen map[string]bool) onlineState {
 	switch {
 	case gone && above.republish:
 		return onlineState{republish: true}
-	case gone && c.doubt != nil:
-		return onlineState{unknown: c.doubt}
+	case gone && c.noneOnline:
+		return onlineState{leftOut: LeftOutNoneOnline}
 	case gone:
 		return onlineState{leftOut: LeftOutDeleted}
+	case above.leftOut == LeftOutNoneOnline:
+		return above
 	case above.leftOut != "":
 		return onlineState{leftOut: LeftOutParentDeleted}
 	default:
@@ -389,22 +390,16 @@ func parentsOf(ctx context.Context, db receiptReader, sessions []ingest.PushSess
 	return parents, nil
 }
 
-// leaveOut splits the sessions a run does not send from the ones it goes on
-// with, and gives each one its result. A site that holds none of many
-// transcripts fails them all, changed or not: "unchanged" would say that they
-// are online.
+// leaveOut splits the sessions a run left out from the ones it goes on with,
+// and gives each one it left out its result.
 func (c *onlineCheck) leaveOut(sessions []ingest.PushSessionRow) (kept []ingest.PushSessionRow, out []SessionPushResult) {
 	kept = make([]ingest.PushSessionRow, 0, len(sessions))
 	for _, session := range sessions {
-		state := c.state(session.SessionID)
-		switch {
-		case state.leftOut != "":
-			out = append(out, leftOutResult(session, state.leftOut))
-		case state.unknown != nil && c.doubt != nil:
-			out = append(out, SessionPushResult{SessionID: session.SessionID, HostSlug: session.HostSlug, Status: PushStatusError, Error: &transcriptStateError{cause: state.unknown}})
-		default:
-			kept = append(kept, session)
+		if reason := c.state(session.SessionID).leftOut; reason != "" {
+			out = append(out, leftOutResult(session, reason))
+			continue
 		}
+		kept = append(kept, session)
 	}
 	return kept, out
 }

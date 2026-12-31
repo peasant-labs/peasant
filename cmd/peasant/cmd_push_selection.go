@@ -329,10 +329,11 @@ const (
 	ReasonNoMetrics           PlanReason = "no_metrics"
 	ReasonNoModelReply        PlanReason = "no_model_reply"
 	ReasonTooLargeToPublish   PlanReason = "too_large_to_publish"
-	// The two reasons a run leaves a session out because its owner deleted a
-	// transcript carry the push package's own codes.
+	// The reasons a run leaves a session out because a transcript is no longer
+	// online carry the push package's own codes.
 	ReasonTranscriptDeleted       PlanReason = PlanReason(push.LeftOutDeleted)
 	ReasonParentTranscriptDeleted PlanReason = PlanReason(push.LeftOutParentDeleted)
+	ReasonNoTranscriptsOnline     PlanReason = PlanReason(push.LeftOutNoneOnline)
 )
 
 // AllPlanReasons is the closed set of plan reasons.
@@ -340,6 +341,7 @@ var AllPlanReasons = []PlanReason{
 	ReasonNotInStore, ReasonOutsideRepository, ReasonHarnessMismatch, ReasonBranchSelectionExcl, ReasonNeedsIngest,
 	ReasonCohortNotReady, ReasonLatestAttemptKept, ReasonUnchangedContent, ReasonTranscriptIsPublic, ReasonNoMetrics,
 	ReasonNoModelReply, ReasonTooLargeToPublish, ReasonTranscriptDeleted, ReasonParentTranscriptDeleted,
+	ReasonNoTranscriptsOnline,
 }
 
 // NewPlanReason parses a reason, refusing any value outside the set.
