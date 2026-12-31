@@ -24,6 +24,7 @@ requiredNames:
   - another_computers_annotation_stays
   - nothing_changed_sends_nothing
   - replacements_leave_with_their_own_request
+  - raw_copy_on_another_turn_is_replaced
   - session_scope_is_retracted_and_never_sent
   - session_scope_on_a_site_that_dropped_it
   - session_scope_without_a_manifest
@@ -102,6 +103,12 @@ cases:
       - {active: [scope], oldVersion: true, held: 1100, rawLeft: 1100}
       - {active: [scope], failAfter: 1, held: 1100, rawLeft: 600}
       - {active: [scope], held: 1100, rawLeft: 0}
+  # `turn` puts the annotations on that turn. A re-index moved this one.
+  - name: raw_copy_on_another_turn_is_replaced
+    steps:
+      - {active: [mail_old, plain], turn: 3, oldVersion: true, site: [ask dana@example.com, all tests pass]}
+      - {active: [mail_old], turn: 7, site: [ask <EMAIL>, all tests pass]}
+      - {active: [mail_old], turn: 9, patterns: [ask], site: [<OWN> <EMAIL>, all tests pass]}
   - name: session_scope_is_retracted_and_never_sent
     steps:
       - {active: [session_scope, plain], oldVersion: true, site: [/Users/dana/code/demo/src, all tests pass]}

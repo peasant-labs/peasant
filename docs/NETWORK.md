@@ -278,7 +278,7 @@ happens after you change your patterns.
 To find these copies again, Peasant keeps `sent-annotations.jsonl` in its state
 directory (`~/.local/state/peasant/` by default). It holds the ids and hashes of
 annotations, not their text. If you delete it and then change your patterns, the
-form published before the change can stay online.
+form published before the change can stay on village.
 
 Annotations are batched (500 per request). The first batch is sent
 synchronously; remaining batches use bounded parallelism.

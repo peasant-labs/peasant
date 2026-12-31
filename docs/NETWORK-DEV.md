@@ -114,6 +114,9 @@ same request that sends the new form:
 - the forms an earlier set of patterns produced, from `sent-annotations.jsonl` in the state
   directory (`push/sent_annotations.go`). Lines are written before anything is sent, and only
   for an annotation whose text redaction changed
+- the unredacted copy on another turn, when a re-index moved the annotation after it was
+  published. The turn is part of the hash, so the push tries each one against the manifest,
+  once for each annotation
 
 A hash that an active annotation is published under is never retracted, because two
 annotations can have the same redacted form. Without a manifest (`GET

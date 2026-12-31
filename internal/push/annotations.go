@@ -491,7 +491,7 @@ func PushAnnotationsSelected(
 			continue
 		}
 		items = append(items, sent)
-		published = append(published, publishedAnnotation{id: row.ID, stored: stored, sent: sent.ContentHash})
+		published = append(published, publishedAnnotation{id: row.ID, item: item, stored: stored, sent: sent.ContentHash})
 	}
 
 	summary := &AnnotationPushSummary{Total: len(items), Unpublishable: unpublishable}
@@ -520,19 +520,20 @@ func PushAnnotationsSelected(
 		return summary, nil
 	}
 
-	// Before anything is sent, remember the forms that only today's patterns
-	// can produce, so a later push can still find and replace them.
 	recorded, err := redaction.Sent.load()
 	if err != nil {
-		return nil, redaction.Sent.failed(err)
-	}
-	if err := redaction.Sent.add(unrecordedAnnotations(published, recorded)); err != nil {
 		return nil, redaction.Sent.failed(err)
 	}
 
 	// Server-authoritative skip-gate: fetch the manifest once. On any
 	// failure, manifestOK is false ⇒ push everything (fail-safe).
 	manifest, manifestOK := resolveManifestSet(ctx, client)
+
+	// Before anything is sent, remember the forms a later push cannot compute
+	// again, so it can still find and replace them.
+	if err := redaction.Sent.add(recordAnnotations(published, recorded, manifest)); err != nil {
+		return nil, redaction.Sent.failed(err)
+	}
 
 	// Skip annotations the server already holds; the remainder is pushed.
 	// summary.Total stays the CANDIDATE count (set above) on both the dry-run and
@@ -635,19 +636,58 @@ func describeUnpublishable(row ingest.AnnotationPushRow, err error) Unpublishabl
 	}
 }
 
-// publishedAnnotation is one annotation a push covers: the hash of its stored
-// text and the hash of the form to send. They are equal when redaction changes nothing.
-type publishedAnnotation struct{ id, stored, sent string }
+// publishedAnnotation is one annotation a push covers: its stored form, the hash
+// of that form and the hash of the form to send. The hashes are equal when
+// redaction changes nothing.
+type publishedAnnotation struct {
+	id           string
+	item         schema.AnnotationPushItem
+	stored, sent string
+}
 
-// unrecordedAnnotations returns the redacted forms the record does not hold yet.
-func unrecordedAnnotations(published []publishedAnnotation, recorded map[string][]string) []sentAnnotation {
-	var missing []sentAnnotation
+// recordAnnotations adds to recorded what it does not hold yet about the
+// annotations redaction changes, and returns it for the record on disk.
+func recordAnnotations(published []publishedAnnotation, recorded map[string][]string, manifest map[string]bool) []sentAnnotation {
+	var added []sentAnnotation
 	for _, annotation := range published {
-		if annotation.sent != annotation.stored && !slices.Contains(recorded[annotation.id], annotation.sent) {
-			missing = append(missing, sentAnnotation{AnnotationID: annotation.id, ContentHash: annotation.sent})
+		if annotation.sent == annotation.stored || slices.Contains(recorded[annotation.id], annotation.sent) {
+			continue
+		}
+		hashes := []string{annotation.sent}
+		if len(recorded[annotation.id]) == 0 {
+			hashes = append(hashes, copiesOnOtherTurns(annotation.item, manifest)...)
+		}
+		for _, hash := range hashes {
+			added = append(added, sentAnnotation{AnnotationID: annotation.id, ContentHash: hash})
+		}
+		recorded[annotation.id] = append(recorded[annotation.id], hashes...)
+	}
+	return added
+}
+
+// movedTurnLimit is how far copiesOnOtherTurns looks. It takes a fraction of a
+// second, once for each annotation.
+const movedTurnLimit = 50_000
+
+// copiesOnOtherTurns returns the hashes under which Village holds this exact
+// unredacted annotation on another turn of its session. A re-index can move an
+// annotation after an older version published it. Its old position is not kept,
+// but it is part of the hash, so it is found by trying each one.
+func copiesOnOtherTurns(item schema.AnnotationPushItem, manifest map[string]bool) []string {
+	if item.EntryTarget == nil || len(manifest) == 0 {
+		return nil
+	}
+	target := *item.EntryTarget
+	width := target.EndIndex - target.EntryIndex
+	item.EntryTarget = &target
+	var copies []string
+	for index := range movedTurnLimit {
+		target.EntryIndex, target.EndIndex = index, index+width
+		if hash := item.ComputeContentHash(); manifest[hash] {
+			copies = append(copies, hash)
 		}
 	}
-	return missing
+	return copies
 }
 
 // retractions decides which hashes one push asks Village to drop.

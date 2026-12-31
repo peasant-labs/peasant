@@ -264,6 +264,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 		ManifestDown bool     `yaml:"manifestDown"`
 		Forget       bool     `yaml:"forget"`
 		NoUpload     bool     `yaml:"noUpload"`
+		Turn         *int     `yaml:"turn"`
 		FailAfter    int      `yaml:"failAfter"`
 		Held         int      `yaml:"held"`
 		RawLeft      int      `yaml:"rawLeft"`
@@ -289,7 +290,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 		names = append(names, c.Name)
 	}
 	requireAnnotationCases(t, "annotation replacement", fixture.RequiredNames, names)
-	rowsNamed := func(t *testing.T, ids []string, copies int) []ingest.AnnotationPushRow {
+	rowsNamed := func(t *testing.T, ids []string, copies int, turn *int) []ingest.AnnotationPushRow {
 		t.Helper()
 		var rows []ingest.AnnotationPushRow
 		for _, id := range ids {
@@ -300,6 +301,10 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 			for number := range max(copies, 1) {
 				row := newSessionAnnotationRow(fmt.Sprintf("session-%d", number), "quality.free_text", text)
 				row.ID = fmt.Sprintf("%s-%d", id, number)
+				if turn != nil {
+					end := *turn + 1
+					row.TargetKind, row.EntryIndex, row.EntryEndIndex = schema.TargetEntry, turn, &end
+				}
 				if id == "session_scope" {
 					row.TypeID = testutil.TestTypeIDSessionScope
 				}
@@ -318,7 +323,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 			}
 			stateDir := t.TempDir()
 			for number, s := range c.Steps {
-				rows := &stubAnnotationStore{rows: rowsNamed(t, s.Active, c.Copies), superseded: rowsNamed(t, s.Retired, c.Copies)}
+				rows := &stubAnnotationStore{rows: rowsNamed(t, s.Active, c.Copies, s.Turn), superseded: rowsNamed(t, s.Retired, c.Copies, s.Turn)}
 				site.manifestDown, site.failAfter, site.uploads = s.ManifestDown, s.FailAfter, 0
 				if s.OldVersion {
 					pushAsStored(t, client, rows.rows)
@@ -378,6 +383,10 @@ func pushAsStored(t *testing.T, client *village.VillageClient, rows []ingest.Ann
 		item := schema.AnnotationPushItem{
 			TargetKind: row.TargetKind, SessionID: row.SessionID, TypeID: row.TypeID, Value: row.Value,
 			IsPrimary: row.IsPrimary, AnnotatorName: row.AnnotatorName,
+		}
+		if row.TargetKind == schema.TargetEntry {
+			item.SessionID = nil
+			item.EntryTarget = &schema.AnnotationEntryTarget{SessionID: *row.SessionID, EntryIndex: *row.EntryIndex, EndIndex: *row.EntryEndIndex}
 		}
 		item.ContentHash = item.ComputeContentHash()
 		request.Annotations = append(request.Annotations, item)

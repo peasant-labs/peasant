@@ -19,14 +19,14 @@ const sentAnnotationsFile = "sent-annotations.jsonl"
 // SentAnnotations remembers, for each annotation whose text redaction changed,
 // the content hashes of the forms this computer sent.
 //
-// Village knows an annotation only by the hash of the text it received. The hash of
+// Village knows an annotation only by the hash of what it received. The hash of
 // the stored text can always be computed again, but the hash of a redacted form
 // cannot once the patterns that made it have changed. Without this record the
 // old form would stay published beside the new one.
 //
-// It holds annotation ids and hashes, never text. An annotation redaction
-// leaves as it is needs no record. A hash is retracted only when Village's manifest for
-// this account also holds it, so the record needs no account.
+// It holds annotation ids and hashes, never text. An annotation that redaction
+// leaves as it is needs no record. The record names no account: a retraction
+// reaches only the annotations of the account that sends it.
 type SentAnnotations struct{ path string }
 
 // NewSentAnnotations returns the record kept in a peasant state directory.
