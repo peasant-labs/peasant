@@ -216,6 +216,9 @@ func (p *Pipeline) backfillIncompleteContent(ctx context.Context, budgetBytes in
 				if cancelErr := pipelineCancellation(ctx, err); cancelErr != nil {
 					return recovered, stoppedOnBudget, remaining, cancelErr
 				}
+				if errors.Is(err, errOnlyOriginal) {
+					continue
+				}
 				if isMetadataCompatibilityError(err) {
 					p.reportMetadataRefusal(string(id), err)
 					continue
@@ -432,6 +435,9 @@ func (p *Pipeline) backfillContentSession(ctx context.Context, store ContentBack
 		pair, pairErr := ReadManagedPair(p.fs, p.config.OutputDir.String(), metaPath, id)
 		if pairErr != nil || pair.ArtifactHash != *state.ArtifactHash {
 			return contentRecovery{}, &TornRetainedPairError{SessionID: id}
+		}
+		if state.holdsOriginalOf(&pair.Metadata) {
+			return contentRecovery{}, errOnlyOriginal
 		}
 	}
 	indexer, ok := p.indexers[session.Harness].(AuthoritativeTranscriptIndexer)

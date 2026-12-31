@@ -1,0 +1,43 @@
+# only_original.yaml: harvests over saved copies that an earlier `peasant
+# redact` rewrote, while the database still holds the recorded text.
+# Every case runs with plain entries and with generations.
+#
+# Schema:
+#   cases[].name    case name
+#   cases[].source  gone: the harness deleted its files; same: they are
+#                   there; continued: they are there with one more turn
+#   cases[].indexed true: a harvest already read the rewritten copy into the
+#                   database, so no original text is left to protect
+#   cases[].incomplete true: the database says that its text is not complete,
+#                   which makes a harvest read the saved copy for the text
+#                   alone. That happens to plain entries only, and it is noticed
+#                   in a long text only, so the case uses those
+#   cases[].runs    the runs that follow. harvest, force and rebuild-index are
+#                   of the build that raises the versions, stopped is such a
+#                   run that is interrupted, build-before raises nothing and
+#                   next-upgrade raises them once more
+#   cases[].want    original: the database holds the recorded text;
+#                   original-and-new-turn: that and the new turn; rewritten:
+#                   the rewritten text, read by the newest build
+requiredNames:
+  - the next harvest
+  - a forced harvest
+  - a full re-index
+  - an update that reads everything again
+  - an update that is stopped and finished
+  - two updates in a row
+  - the stored text is marked incomplete
+  - the original file is still there
+  - the original file has a new turn
+  - the rewritten text is all there is
+cases:
+  - { name: the next harvest, source: gone, runs: [build-before], want: original }
+  - { name: a forced harvest, source: gone, runs: [force], want: original }
+  - { name: a full re-index, source: gone, runs: [rebuild-index], want: original }
+  - { name: an update that reads everything again, source: gone, runs: [harvest], want: original }
+  - { name: an update that is stopped and finished, source: gone, runs: [stopped, harvest, harvest], want: original }
+  - { name: two updates in a row, source: gone, runs: [harvest, next-upgrade], want: original }
+  - { name: the stored text is marked incomplete, source: gone, incomplete: true, runs: [build-before], want: original }
+  - { name: the original file is still there, source: same, runs: [harvest], want: original }
+  - { name: the original file has a new turn, source: continued, runs: [harvest], want: original-and-new-turn }
+  - { name: the rewritten text is all there is, source: gone, indexed: true, runs: [harvest], want: rewritten }

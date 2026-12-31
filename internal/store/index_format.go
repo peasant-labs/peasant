@@ -163,7 +163,9 @@ s.incomplete_artifact_hash,s.incomplete_indexer_version,
 (SELECT g.completeness FROM session_generations g
   WHERE g.session_id = s.session_id AND g.generation_id = s.active_generation_id AND s.incomplete_artifact_hash IS NOT NULL),
 (SELECT g.adapter_version FROM session_generations g
-  WHERE g.session_id = s.session_id AND g.generation_id = s.active_generation_id AND s.incomplete_artifact_hash IS NOT NULL)
+  WHERE g.session_id = s.session_id AND g.generation_id = s.active_generation_id AND s.incomplete_artifact_hash IS NOT NULL),
+(SELECT g.redaction_applied FROM session_generations g
+  WHERE g.session_id = s.session_id AND g.generation_id = s.active_generation_id)
 FROM sessions s
 LEFT JOIN session_publication_metadata p ON p.session_id = s.session_id
 LEFT JOIN session_content_captures c ON c.session_id = s.session_id
@@ -193,6 +195,7 @@ WHERE s.session_id = ?`, &sqlitex.ExecOptions{
 			}
 			state = &ingest.SessionIndexState{SessionID: sessionID, IndexerVersion: stmt.ColumnInt(0), Harness: harness}
 			state.ActiveGenerationID = stmt.ColumnText(14)
+			state.ActiveGenerationRedacted = stmt.ColumnInt(19) == 1
 			state.ContentFailureCode = failureCode
 			state.PublicationCaptureRevision = stmt.ColumnInt64(7)
 			state.PublicationBound = stmt.ColumnInt(8) == 1

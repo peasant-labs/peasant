@@ -95,6 +95,9 @@ func (p *Pipeline) captureIndexInput(ctx context.Context, im indexedMeta, indexe
 	if err := p.checkIndexProducer(state); err != nil {
 		return nil, err
 	}
+	if state.holdsOriginalOf(&artifact.Metadata) {
+		return nil, errOnlyOriginal
+	}
 	session := im.session
 	session.SourcePath = ResolvedPath(im.outputTranscriptPath)
 	input, err := CaptureIndexInput(ctx, indexer, session, artifact)
