@@ -35,6 +35,8 @@ const (
 	// TagTeammateMessage is the opening tag for teammate/subagent messages
 	// injected by the harness for multi-agent coordination.
 	TagTeammateMessage = "<teammate-message"
+	// TagTeammateMessageClose is the closing tag for teammate messages.
+	TagTeammateMessageClose = "</teammate-message>"
 
 	// TagLocalCommand is the opening prefix for local command output
 	// (stdout/stderr/caveat from user's shell commands).
@@ -211,6 +213,7 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 	// assistant entry carries the level that governed it.
 	var levelState claudeThinkingLevelState
 	var queue claudeQueue
+	typedPrompts := claudeTypedPrompts(data)
 
 	type replyRecordIdentity struct {
 		uuid   string
@@ -239,6 +242,9 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 		// Unknown-kind retention can replace trimmed with a re-encoded copy, so the
 		// source size is taken first.
 		sourceBytes := len(trimmed)
+		if record, typed := typedPrompts[scanner.Line()]; typed {
+			raw, trimmed = record, record
+		}
 		var unknown []RetainedUnknown
 		if idx.retainUnknown {
 			filtered, records, whole, err := prepareUnknownJSONL(HarnessClaudeCode, raw, scanner.Line(), &traversal)
@@ -889,7 +895,7 @@ func decomposeClaudeContentBlocks(ctx context.Context, idx *ClaudeIndexer, sessi
 
 	var entries []schema.SessionEntry
 	for _, block := range blocks {
-		if plainUserPrompt && block.Type == "text" {
+		if block.Type == claudeQueuedImageKind || plainUserPrompt && block.Type == "text" {
 			continue
 		}
 		entry := schema.SessionEntry{

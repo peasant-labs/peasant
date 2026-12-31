@@ -56,27 +56,23 @@ func (q *claudeQueue) queue(position int, content json.RawMessage) {
 	q.lines = append(q.lines, claudeQueueLine{position: position, text: strings.TrimSpace(text)})
 }
 
-// deliver records the text of a delivered message. A queued_command attachment
-// counts only when its entry kept the prompt: an oversized one keeps its size.
+// deliver records the text of a delivered message. A person's prompt is a user
+// line here, also when an attachment delivered it (claudeTypedPrompts). Any other
+// queued_command attachment is shown without its text, so it counts only when the
+// harness wrote that. A text whose author isn't known stays unread evidence.
 func (q *claudeQueue) deliver(line claudeIndexLine, entry schema.SessionEntry) {
 	text := ""
 	switch {
 	case line.IsCompactSummary:
 	case line.Type == claudeRecordTypeUser.String() || line.Type == claudeRecordTypeHuman.String():
 		text = claudePromptText(line.Message.Content)
-	case line.Type == "attachment" && entry.Extra != nil && strings.Contains(*entry.Extra, `"queued_command"`):
-		var kept struct {
-			Attachment struct {
-				Type   string          `json:"type"`
-				Prompt json.RawMessage `json:"prompt"`
-			} `json:"attachment"`
-		}
-		if json.Unmarshal([]byte(*entry.Extra), &kept) == nil && kept.Attachment.Type == "queued_command" {
-			text = claudePromptText(kept.Attachment.Prompt)
+	case line.Type == claudeAttachmentRecordKind && entry.Extra != nil && strings.Contains(*entry.Extra, `"`+claudeQueuedCommandKind+`"`):
+		if command, ok := claudeQueuedCommandOf(line.Attachment); ok && (line.IsMeta || command.author() == claudeQueuedHarness) {
+			text = claudePromptText(command.Prompt)
 		}
 	}
 	if text != "" {
-		q.delivered = append(q.delivered, claudeDeliveredText{text: text, fromHarness: line.IsMeta})
+		q.delivered = append(q.delivered, claudeDeliveredText{text: text, fromHarness: line.IsMeta || entry.Role == RoleSystem})
 	}
 }
 
@@ -109,17 +105,38 @@ func (q *claudeQueue) accountsFor(text string) bool {
 	return false
 }
 
-// isClaudeQueuedNotification reports whether a queued text is a notification of
-// the harness and not a prompt. isSystemInjectedContent decides, but only for
-// the tags of notifications: its other shapes, such as a command name anywhere
-// in the text, can also be in a prompt a person typed.
+// isClaudeQueuedNotification reports whether a queued text is nothing but
+// notifications of the harness. Each must be closed, with only space between and
+// after them: anything else there can be what a person typed. The other shapes of
+// isSystemInjectedContent don't count, because one can be quoted in a prompt.
 func isClaudeQueuedNotification(text string) bool {
-	for _, tag := range []string{TagTaskNotification, TagTeammateMessage, TagSystemReminder} {
-		if strings.HasPrefix(text, tag) {
-			return isSystemInjectedContent(text)
-		}
+	rest := strings.TrimSpace(text)
+	if rest == "" {
+		return false
 	}
-	return false
+	for rest != "" {
+		closing := claudeNotificationClosing(rest)
+		end := strings.Index(rest, closing)
+		if closing == "" || end < 0 {
+			return false
+		}
+		rest = strings.TrimSpace(rest[end+len(closing):])
+	}
+	return true
+}
+
+// claudeNotificationClosing returns the closing tag of the notification a text
+// begins with, or "" when it begins with none.
+func claudeNotificationClosing(text string) string {
+	switch {
+	case strings.HasPrefix(text, TagTaskNotification):
+		return TagTaskNotificationClose
+	case strings.HasPrefix(text, TagSystemReminder):
+		return TagSystemReminderClose
+	case strings.HasPrefix(text, TagTeammateMessage+" "), strings.HasPrefix(text, TagTeammateMessage+">"):
+		return TagTeammateMessageClose
+	}
+	return ""
 }
 
 // claudePromptText returns the text of a prompt, its text blocks each on lines
