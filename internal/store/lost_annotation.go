@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
@@ -42,7 +43,7 @@ func lostMessageOf(anchor entryTargetAnchor) lostMessage {
 // text of an attachment, an image, a control record or an omitted record comes
 // from its kind, and the stored text of a long message is cut off.
 func isKnownByItsWords(anchor entryTargetAnchor) bool {
-	if anchor.contentPreview == "" || len(anchor.contentPreview) == defaults.ContentPreviewLimit || strings.Contains(anchor.contentPreview, "[image omitted]") {
+	if anchor.contentPreview == "" || mayBeCut(anchor.contentPreview) || strings.Contains(anchor.contentPreview, "[image omitted]") {
 		return false
 	}
 	switch schema.EntryType(anchor.entryType) {
@@ -51,6 +52,13 @@ func isKnownByItsWords(anchor entryTargetAnchor) bool {
 	default:
 		return false
 	}
+}
+
+// mayBeCut reports whether a stored preview can be the start of a longer text.
+// It ends before a character that does not fit, so it can be up to three bytes
+// shorter than the limit.
+func mayBeCut(preview string) bool {
+	return len(preview) > defaults.ContentPreviewLimit-utf8.UTFMax
 }
 
 func (m lostMessage) hasID() bool { return m.EntryID != "" || m.ToolCallID != "" }
