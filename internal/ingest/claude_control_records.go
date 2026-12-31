@@ -82,19 +82,29 @@ var claudeOwnerRotationRecordTypes = map[string]bool{
 	"file-history-snapshot": true,
 }
 
+// claudeDataFlowRecordKind is a bookkeeping line Claude Code writes beside the
+// conversation, mostly in subagent transcripts. It holds nothing a reader of the
+// session is missing, so it is known and ignored: its line stays in the saved
+// transcript and adds no content to the index or to a publication. A line of
+// this kind that does carry conversation content is retained as unread evidence.
+const claudeDataFlowRecordKind = "data-flow-records"
+
 // claudeRecordNeedsSidechainMarker reports whether a record that names its agent
 // must also carry isSidechain before it can support a native subagent proof. A
-// kind this build reads as conversation must, and so must a record without a
-// kind. Claude Code also writes bookkeeping lines into subagent transcripts
-// (api-request, data-flow-records and others) that carry sessionId and agentId
-// but no marker. Those lines hold no conversation to misplace, and new kinds
-// arrive with new Claude Code versions, so an absent marker on any other kind
-// proves nothing either way: the line must still name the same session and the
-// same agent as every other record, and an explicit false still contradicts the
-// proof. This decides admission only. How a line is stored is decided by the
-// record-kind vocabulary, so a kind it does not hold stays opaque retained
-// evidence.
+// kind this build reads as part of the conversation must, and so must a record
+// without a kind. Claude Code also writes bookkeeping lines into subagent
+// transcripts (data-flow-records, api-request and others) that carry sessionId
+// and agentId but no marker. Those lines hold no conversation to misplace, and
+// new kinds arrive with new Claude Code versions, so an absent marker on any
+// other kind proves nothing either way: the line must still name the same
+// session and the same agent as every other record, and an explicit false still
+// contradicts the proof. This decides admission only. How a line is stored is
+// decided by the record-kind vocabulary, so a kind it does not hold stays opaque
+// retained evidence.
 func claudeRecordNeedsSidechainMarker(recordType string) bool {
+	if recordType == claudeDataFlowRecordKind {
+		return false
+	}
 	return recordType == "" || slices.Contains(claudeStrictRecordKinds(), recordType)
 }
 

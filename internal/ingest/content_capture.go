@@ -41,6 +41,7 @@ func claudeStrictRecordKinds() []string {
 		"queue-operation",
 		"file-history-snapshot",
 		"last-prompt",
+		claudeDataFlowRecordKind,
 	}
 }
 
@@ -491,7 +492,7 @@ func validateClaudeDecodedRecord(line claudeIndexLine) (*IgnoredSourceRecord, er
 		return nil, nil
 	case "result":
 		return nil, validateMessageContent(HarnessClaudeCode, line.Result)
-	case "progress", "queue-operation", "file-history-snapshot":
+	case "progress", "queue-operation", "file-history-snapshot", claudeDataFlowRecordKind:
 		if len(line.Message.Content) > 0 || len(line.Content) > 0 {
 			return nil, &UnrepresentedRecordError{Harness: HarnessClaudeCode, Kind: line.Type}
 		}

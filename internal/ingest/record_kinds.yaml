@@ -5,9 +5,9 @@ version: 3
 harnesses:
   claude-code:
     adapter_version: 6
-    indexer_version: 31
+    indexer_version: 32
     index_version: 1
-    native_versions: {adapter_version: 6, indexer_version: 33, index_version: 2}
+    native_versions: {adapter_version: 6, indexer_version: 34, index_version: 2}
     fallback: &fallback
       status: retained-unknown
       preview: no
@@ -33,6 +33,7 @@ harnesses:
           - {<<: *ignored, kind: queue-operation}
           - {<<: *ignored, kind: file-history-snapshot}
           - {<<: *ignored, kind: last-prompt}
+          - {<<: *ignored, kind: data-flow-records}
           - &control {kind: permission-mode, status: represented, preview: yes, payload: bounded control extra (oversized known controls retain identity only)}
           - {<<: *control, kind: mode}
           - {<<: *control, kind: agent-setting}
@@ -91,6 +92,7 @@ harnesses:
           - {<<: *ignored, kind: queue-operation}
           - {<<: *ignored, kind: file-history-snapshot}
           - {<<: *ignored, kind: last-prompt}
+          - {<<: *ignored, kind: data-flow-records}
           - {<<: *control, kind: permission-mode}
           - {<<: *control, kind: mode}
           - {<<: *control, kind: agent-setting}

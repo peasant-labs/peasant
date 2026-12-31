@@ -90,6 +90,7 @@ func claudeRecordKindRules() []recordKindRule {
 		recordKindLiteral("queue-operation", indexformat.OutcomeIgnored),
 		recordKindLiteral("file-history-snapshot", indexformat.OutcomeIgnored),
 		recordKindLiteral("last-prompt", indexformat.OutcomeIgnored),
+		recordKindLiteral(claudeDataFlowRecordKind, indexformat.OutcomeIgnored),
 		recordKindLiteral("permission-mode", indexformat.OutcomeControl),
 		recordKindLiteral("mode", indexformat.OutcomeControl),
 		recordKindLiteral("agent-setting", indexformat.OutcomeControl),

@@ -2,6 +2,7 @@ package ingest
 
 import (
 	_ "embed"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,9 +13,9 @@ import (
 var claudeIdentityMembershipYAML []byte
 
 // TestClaudeSidechainMarkerMembership pins which record kinds must carry
-// isSidechain before a subagent transcript can prove its owner. The marked set
-// is compared with the production census in both directions, so a conversation
-// kind cannot lose its marker requirement unseen. Every listed unmarked kind
+// isSidechain before a subagent transcript can prove its owner. Every kind of
+// the production census is listed as marked or unmarked, so a conversation kind
+// cannot lose its marker requirement unseen. Every listed unmarked kind
 // must be admitted without the marker and appear in at least one fixture case.
 func TestClaudeSidechainMarkerMembership(t *testing.T) {
 	var corpus struct {
@@ -43,8 +44,8 @@ func TestClaudeSidechainMarkerMembership(t *testing.T) {
 		}
 	}
 	for _, kind := range claudeStrictRecordKinds() {
-		if !marked[kind] {
-			t.Fatalf("record kind %q is missing from the fixture's marked kinds", kind)
+		if !marked[kind] && !slices.Contains(corpus.Unmarked, kind) {
+			t.Fatalf("record kind %q is in neither the fixture's marked nor its unmarked kinds", kind)
 		}
 	}
 	var lines []string

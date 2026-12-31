@@ -675,8 +675,6 @@ cases:
           - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
           - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":"true","uuid":"request-1","type":"api-request"}'
   - name: subagent with data-flow lines
-    capture_status: incomplete
-    capture_failure: unknown_data_retained
     artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
     parent: 11111111-1111-4111-8111-111111111111
     relationship: started_by
@@ -690,8 +688,6 @@ cases:
           - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
           - '{"type":"data-flow-records","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":1}]}'
   - name: subagent in another session's tree with data-flow lines
-    capture_status: incomplete
-    capture_failure: unknown_data_retained
     artifact: -workspace/22222222-2222-4222-8222-222222222222/subagents/workflows/wf_example/agent-abc123.jsonl
     parent: 11111111-1111-4111-8111-111111111111
     relationship: started_by

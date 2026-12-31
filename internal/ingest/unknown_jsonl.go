@@ -36,7 +36,7 @@ func prepareUnknownJSONL(harness Harness, raw []byte, line int, traversal *unkno
 	switch harness {
 	case HarnessClaudeCode:
 		unknown = kind != "" && !slices.Contains(claudeStrictRecordKinds(), kind) && !isClaudeControlRecordType(kind)
-		if kind == "progress" || kind == "queue-operation" || kind == "file-history-snapshot" {
+		if kind == "progress" || kind == "queue-operation" || kind == "file-history-snapshot" || kind == claudeDataFlowRecordKind {
 			var message map[string]json.RawMessage
 			if value := fields["message"]; value != nil {
 				if err := json.Unmarshal(value, &message); err != nil {

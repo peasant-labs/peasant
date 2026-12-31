@@ -72,6 +72,8 @@ required_names:
   - claude-control-artifact
   - claude-control-compact-boundary
   - claude-control-last-prompt
+  - claude-control-data-flow-records
+  - claude-data-flow-records-with-conversation-content
   - claude-control-tool-reference
   - claude-unknown-record-kind
   - codex-reasoning-full-text
@@ -723,6 +725,15 @@ cases:
     control: true
     source: '{"type":"last-prompt","prompt":"synthetic prompt","uuid":"lp-1"}'
     want_preview_absent: true
+  - name: claude-control-data-flow-records
+    harness: claude-code
+    control: true
+    source: '{"type":"data-flow-records","v":1,"agentId":"abc123","records":[{"synthetic":1}]}'
+    want_preview_absent: true
+  - name: claude-data-flow-records-with-conversation-content
+    harness: claude-code
+    source: '{"type":"data-flow-records","v":1,"content":"text this build does not read"}'
+    unknown: true
   - name: claude-control-tool-reference
     harness: claude-code
     control: true
