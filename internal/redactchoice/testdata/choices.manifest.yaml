@@ -18,3 +18,10 @@ requiredNames:
   - a_match_of_the_persons_pattern_is_left_in
   - a_text_left_in_for_another_rule_stays_redacted
   - a_text_left_in_with_no_rule
+  - a_redacted_text_inside_a_text_left_in_hides_all_of_it
+  - a_match_that_cuts_a_text_left_in_hides_both
+  - a_match_inside_a_text_left_in_stays
+  - a_whole_message_is_redacted_where_it_is_quoted
+  - a_very_short_message_is_not_looked_for_in_others
+  - the_mark_of_a_redaction_is_not_a_text
+  - a_text_as_the_rules_leave_it

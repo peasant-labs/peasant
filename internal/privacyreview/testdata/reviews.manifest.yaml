@@ -21,18 +21,32 @@ requiredNames:
   - a_changed_message
   - a_new_look_after_a_setting
   - nothing_was_shown
-  - a_redacted_message_that_changes_is_asked_again
-  - a_new_look_does_not_answer_for_the_person
-  - a_changed_message_is_redacted_again
-  - a_changed_message_is_left_in
-  - a_redacted_password_in_a_message_that_changes
+  - an_approval_of_an_earlier_result
   - a_redacted_password_comes_again_in_a_later_message
   - a_passage_with_a_password
   - a_password_is_not_saved_for_every_transcript
   - a_later_pattern_wins_over_a_text_left_in
   - a_text_left_in_says_so
-  - an_approval_of_an_earlier_result
-  - a_redacted_text_that_changes_is_asked_again
-  - a_redacted_text_that_stays_in_another_message
   - a_printed_file_is_redacted
   - redacting_images_brings_a_session_under_the_limit
+  - a_redacted_message_that_changes_is_missing
+  - a_missing_redaction_cannot_be_left_in
+  - a_redaction_stays_after_the_person_looked
+  - a_removed_message_that_returns_is_redacted
+  - a_message_inserted_before_a_redacted_one
+  - a_changed_message_with_an_identical_one_elsewhere
+  - a_redacted_text_that_changes_is_missing
+  - a_redacted_text_that_only_stays_in_another_message
+  - redacting_the_text_again_does_not_answer_for_a_missing_one
+  - a_redacted_password_in_a_message_that_changes
+  - a_redaction_is_not_taken_back_without_a_decision
+  - a_redacted_text_is_left_in_after_all
+  - a_redacted_message_is_left_in_after_all
+  - a_rule_and_the_person_redact_the_same
+  - a_redaction_outlives_a_prune
+  - a_pattern_wins_over_a_text_left_in_without_a_rule
+  - a_text_left_in_completes_a_password
+  - a_suggestion_that_is_turned_down_lets_nothing_through
+  - a_title_that_holds_a_part_of_a_redacted_text
+  - a_title_that_ends_inside_a_redacted_text
+  - a_redacted_password_that_the_rules_changed_comes_again

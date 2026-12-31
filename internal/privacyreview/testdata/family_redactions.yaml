@@ -1,0 +1,107 @@
+# What a person redacts by its text in one session of a transcript is redacted
+# in all of them. Every session is then published by itself, as automatic
+# publishing does.
+#
+# main starts subagent, subagent starts nested, and other belongs to another
+# transcript. An absent one says "hello". before are steps in the form of
+# reviews.yaml; the review is of main and subagent. want says for each session
+# what is sent and what is not. held names the sessions that are not published,
+# and gone those that were pruned or never there.
+# otherSessions is the number the review shows beside a text.
+cases:
+  - name: a_password_redacted_in_the_main_session
+    main: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    subagent: [{ role: user, text: "try FAKEcanaryNOTaTOKEN first" }]
+    nested: [{ role: user, text: "FAKEcanaryNOTaTOKEN works" }]
+    other: [{ role: user, text: "FAKEcanaryNOTaTOKEN is elsewhere" }]
+    before:
+      - decide: { item: possible_passwords, choose: redact }
+    otherSessions: { FAKEcanaryNOTaTOKEN: 1 }
+    want:
+      main: { sent: ["log in with"], notSent: [FAKEcanaryNOTaTOKEN] }
+      subagent: { sent: ["try [redacted] first"], notSent: [FAKEcanaryNOTaTOKEN] }
+      nested: { sent: ["[redacted] works"], notSent: [FAKEcanaryNOTaTOKEN] }
+      other: { sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_password_redacted_in_the_subagent
+    main: [{ role: user, text: "FAKEcanaryNOTaTOKEN is mine" }]
+    subagent: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    before:
+      - decide: { subagent: true, item: possible_passwords, choose: redact }
+    otherSessions: { FAKEcanaryNOTaTOKEN: 1 }
+    want:
+      main: { sent: ["[redacted] is mine"], notSent: [FAKEcanaryNOTaTOKEN] }
+      subagent: { sent: ["log in with"], notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_text_the_person_names
+    main: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    subagent: [{ role: user, text: "she likes tea" }]
+    nested: [{ role: user, text: "ask Rosa Example" }]
+    before:
+      - decide: { text: "Rosa Example", choose: redact }
+    otherSessions: { "Rosa Example": 0 }
+    want:
+      main: { notSent: ["Rosa Example"] }
+      nested: { sent: ["ask [redacted]"], notSent: ["Rosa Example"] }
+
+  - name: a_redaction_that_ends
+    main: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    subagent: [{ role: user, text: "ask Rosa Example" }]
+    before:
+      - decide: { text: "Rosa Example", choose: redact }
+      - decide: { text: "Rosa Example", choose: leave_in }
+    want:
+      main: { sent: ["Rosa Example"] }
+      subagent: { sent: ["ask Rosa Example"] }
+
+  - name: left_in_counts_for_one_session
+    main: [{ role: user, text: "write to help@example.org" }]
+    subagent: [{ role: user, text: "mail help@example.org" }]
+    before:
+      - decide: { item: redacted, choose: leave_in }
+    otherSessions: { help@example.org: 0 }
+    want:
+      main: { sent: [help@example.org] }
+      subagent: { notSent: [help@example.org] }
+
+  - name: a_text_is_not_left_in_where_another_session_redacts_it
+    main: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    subagent: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    before:
+      - decide: { item: possible_passwords, choose: redact }
+      - decide: { subagent: true, item: possible_passwords, choose: leave_in, refused: true }
+      - decide: { subagent: true, item: possible_passwords, choose: take_back, refused: true }
+    want:
+      subagent: { notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_whole_message
+    main: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    subagent: [{ role: user, text: "Rosa Example lives beside the mill" }, { role: user, text: "Rosa Example is well" }]
+    before:
+      - decide: { turn: 0, choose: redact }
+    otherSessions: { "Rosa Example lives beside the mill": 1 }
+    want:
+      main: { notSent: ["Rosa Example"] }
+      subagent: { sent: ["Rosa Example is well"], notSent: ["beside the mill"] }
+
+  - name: a_missing_redaction_holds_its_session_only
+    main: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    subagent: [{ role: user, text: "try FAKEcanaryNOTaTOKEN first" }]
+    before:
+      - decide: { item: possible_passwords, choose: redact }
+      - change: [{ role: user, text: "please use the other one" }]
+      - look: true
+      - change: [{ role: user, text: "please use the other one now" }]
+    held: [main]
+    want:
+      subagent: { sent: ["try [redacted] first"], notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_redaction_outlives_the_session_it_was_made_in
+    main: [{ role: user, text: "ask Rosa Example" }]
+    subagent: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    before:
+      - decide: { subagent: true, text: "Rosa Example", choose: redact }
+      - pruneSubagent: true
+    gone: [subagent, nested]
+    want:
+      main: { sent: ["ask [redacted]"], notSent: ["Rosa Example"] }

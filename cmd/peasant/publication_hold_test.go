@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
+	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
 )
@@ -24,12 +27,14 @@ func TestPushHoldsAnUndecidedPassword(t *testing.T) {
 	t.Parallel()
 	var fixture struct {
 		Cases []struct {
-			Name string   `yaml:"name"`
-			Text string   `yaml:"text"`
-			Args []string `yaml:"args"`
-			Sent bool     `yaml:"sent"`
-			Err  string   `yaml:"err"`
-			Says []string `yaml:"says"`
+			Name string `yaml:"name"`
+			Text string `yaml:"text"`
+			// Missing is a redacted text that is not in the session any more.
+			Missing string   `yaml:"missing"`
+			Args    []string `yaml:"args"`
+			Sent    bool     `yaml:"sent"`
+			Err     string   `yaml:"err"`
+			Says    []string `yaml:"says"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeFixtureYAML(publicationHoldYAML, &fixture); err != nil {
@@ -55,6 +60,9 @@ func TestPushHoldsAnUndecidedPassword(t *testing.T) {
 			writeTestCredentialsFor(t, dir, village.server.URL)
 			seedUploadableSession(t, dir, audienceSessionID)
 			seedEntryCarrying(t, dir, audienceSessionID, tc.Text)
+			if tc.Missing != "" {
+				redactWhatIsGone(t, dir, tc.Missing)
+			}
 			cfgPath := writeCfg(t, dir, "hold.yaml", fmt.Sprintf("version: 1\noutput:\n  basePath: %s\npush:\n  method: all\n  visibility: private\n", filepath.Join(dir, "peasant-sync")))
 			root := buildRootCommand()
 			var output bytes.Buffer
@@ -77,5 +85,22 @@ func TestPushHoldsAnUndecidedPassword(t *testing.T) {
 				t.Errorf("the push prints the possible password:\n%s", &output)
 			}
 		})
+	}
+}
+
+// redactWhatIsGone saves that the person redacted a text in a place that the
+// session does not have.
+func redactWhatIsGone(t *testing.T, dir, text string) {
+	t.Helper()
+	db, err := openPreparedStore(t, string(defaults.ResolveDBFilePathWith(dir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	choice := store.RedactionChoice{
+		Kind: store.ChoiceText, Decision: store.DecisionRedact, Text: db.RedactionKey().Text(text, false), Seen: []redactchoice.Anchor{{1}},
+	}
+	if err := db.SaveRedactionChoices(t.Context(), audienceSessionID, []store.RedactionChoice{choice}, nil, 1); err != nil {
+		t.Fatal(err)
 	}
 }

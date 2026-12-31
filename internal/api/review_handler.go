@@ -185,7 +185,7 @@ func (h *reviewHandler) answer(w http.ResponseWriter, r *http.Request, review pr
 // refuseReview answers with a code of the schema's closed set and the status it
 // carries.
 func refuseReview(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, privacyreview.ErrPasswordAlways) || errors.Is(err, privacyreview.ErrNoPlace) {
+	if refusesAnswer(err) {
 		writeAPIError(w, http.StatusBadRequest, err.Error(), "")
 		return
 	}
@@ -209,6 +209,13 @@ func refuseReview(w http.ResponseWriter, r *http.Request, err error) {
 	writeAPIError(w, code.HTTPStatus(), err.Error(), code.String())
 }
 
+// refusesAnswer reports whether an answer is one that a review never takes.
+func refusesAnswer(err error) bool {
+	return slices.ContainsFunc([]error{
+		privacyreview.ErrPasswordAlways, privacyreview.ErrRedactionStays, privacyreview.ErrMissingStays, privacyreview.ErrRedactedElsewhere,
+	}, func(refusal error) bool { return errors.Is(err, refusal) })
+}
+
 func reviewRefusalCode(err error) schema.PrivacyReviewErrorCode {
 	is := func(targets ...error) bool {
 		return slices.ContainsFunc(targets, func(target error) bool { return errors.Is(err, target) })
@@ -216,7 +223,7 @@ func reviewRefusalCode(err error) schema.PrivacyReviewErrorCode {
 	switch {
 	case is(store.ErrNoReview, privacyreview.ErrNoImage):
 		return schema.PrivacyReviewErrorNotFound
-	case is(push.ErrNotAsReviewed, store.ErrChoiceWithoutEntry):
+	case is(push.ErrNotAsReviewed, store.ErrRedactionMissing):
 		return schema.PrivacyReviewErrorLookAgain
 	case is(privacyreview.ErrNoItem, privacyreview.ErrTextNotFound, privacyreview.ErrBlankText):
 		return schema.PrivacyReviewErrorItemGone
@@ -330,7 +337,7 @@ func refuseApproval(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, push.ErrNotAsReviewed):
 		refuseSyncJob(w, schema.SyncJobErrorLookAgain, err.Error())
-	case errors.Is(err, privacyreview.ErrUndecided), errors.Is(err, store.ErrChoiceWithoutEntry):
+	case errors.Is(err, privacyreview.ErrUndecided), errors.Is(err, store.ErrRedactionMissing):
 		refuseSyncJob(w, schema.SyncJobErrorUndecided, err.Error())
 	default:
 		writeAPIError(w, http.StatusInternalServerError, err.Error(), "")

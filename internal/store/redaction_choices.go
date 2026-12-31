@@ -2,31 +2,29 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
-	"github.com/peasant-labs/schema"
 )
 
-// ChoiceKind is what a saved choice is about. It is a closed set.
+// ChoiceKind is what a person decided about. It is a closed set.
 type ChoiceKind string
 
 const (
-	// ChoiceText is a text, wherever it is in the session. Redacting one keeps
-	// the exact text, so it also covers messages that come later.
+	// ChoiceText is a text, wherever it is.
 	ChoiceText ChoiceKind = "text"
-	// ChoiceFinding is one thing the rules or the check found in one entry. The
-	// person leaves it in, or redacts its text wherever it is in the session. It
-	// keeps no text, so it is how a possible password is redacted.
-	ChoiceFinding ChoiceKind = "finding"
-	// ChoiceTurn is one whole entry.
-	ChoiceTurn ChoiceKind = "turn"
-	// ChoiceImage is one image, wherever it is in the session.
+	// ChoiceMessage is the whole text of a message, or of the input or the output
+	// of a tool. A person who redacts a turn redacts each of its texts.
+	ChoiceMessage ChoiceKind = "message"
+	// ChoiceImage is one image, wherever it is.
 	ChoiceImage ChoiceKind = "image"
 	// ChoiceAllImages is every image, one that comes later included.
 	ChoiceAllImages ChoiceKind = "all_images"
@@ -38,7 +36,7 @@ const (
 
 // AllChoiceKinds is the closed set of choice kinds.
 var AllChoiceKinds = []ChoiceKind{
-	ChoiceText, ChoiceFinding, ChoiceTurn, ChoiceImage, ChoiceAllImages, ChoiceInstructions, ChoiceMemory,
+	ChoiceText, ChoiceMessage, ChoiceImage, ChoiceAllImages, ChoiceInstructions, ChoiceMemory,
 }
 
 // Decision is one of the two answers a person gives.
@@ -52,37 +50,51 @@ const (
 // AllDecisions is the closed set of decisions.
 var AllDecisions = []Decision{DecisionRedact, DecisionLeaveIn}
 
-// NoEntryIndex is the EntryIndex of a choice whose entry is not in the
-// generation that was asked for.
-const NoEntryIndex = -1
-
 // RedactionChoice is one saved answer of a person about one session. Only the
-// fields its Kind uses are set.
+// fields its Kind uses are set. A text is there by its names only.
 type RedactionChoice struct {
-	// ID is set on a choice that was read. A choice that is taken back by its ID
-	// needs nothing else.
-	ID       int64
 	Kind     ChoiceKind
 	Decision Decision
-	// EntryIndex and FindingID name a finding, and EntryIndex alone a turn. For a
-	// text it is an entry that held it when it was chosen, or NoEntryIndex.
-	EntryIndex int
-	FindingID  string
-	// WasIndex is where the entry was, when EntryIndex is NoEntryIndex.
-	WasIndex int
-	// Text is the exact text of ChoiceText.
-	Text  string
+	// Text is for ChoiceText and ChoiceMessage.
+	Text  redactchoice.Text
 	Image redactchoice.ImageID
+	// Rule is what found a text that is left in, or "" for all of Peasant's own
+	// rules.
+	Rule string
+	// Seen is where something that is redacted was when the person last looked or
+	// published. A publish is refused when one of these places is gone.
+	Seen []redactchoice.Anchor
 }
 
-// validate checks an answer that is saved, or one that is taken back. A message
-// that is not in the copy any more can only be taken back.
-func (c RedactionChoice) validate(takenBack bool) error {
+// RedactionChoices are the choices that count in one session.
+type RedactionChoices struct {
+	// Own are those the person made in this session.
+	Own []RedactionChoice
+	// Elsewhere is what they redacted in another session of the same transcript:
+	// the main session or one of its subagent sessions.
+	Elsewhere []RedactionChoice
+}
+
+// name is the key of a choice within its session and kind.
+func (c RedactionChoice) name() []byte {
+	switch c.Kind {
+	case ChoiceText, ChoiceMessage:
+		return c.Text.Name[:]
+	case ChoiceImage:
+		return c.Image[:]
+	}
+	return []byte{}
+}
+
+// SameThing reports whether two choices are about the same text, image or kind
+// of file.
+func (c RedactionChoice) SameThing(o RedactionChoice) bool {
+	return c.Text.Name == o.Text.Name && c.Image == o.Image && (c.Kind == o.Kind || len(c.Text.Forms) > 0)
+}
+
+func (c RedactionChoice) validate() error {
 	refuse := func(why string) error {
 		return fmt.Errorf("store: a redaction choice of kind %q is not complete: %s; nothing was written", c.Kind, why)
-	}
-	if takenBack && c.ID != 0 {
-		return nil
 	}
 	if !slices.Contains(AllChoiceKinds, c.Kind) {
 		return refuse(fmt.Sprintf("the kind is not one of %v", AllChoiceKinds))
@@ -91,64 +103,32 @@ func (c RedactionChoice) validate(takenBack bool) error {
 		return refuse(fmt.Sprintf("the decision %q is not one of %v", c.Decision, AllDecisions))
 	}
 	switch c.Kind {
-	case ChoiceText:
-		if c.Text == "" {
-			return refuse("it has no text")
-		}
-	case ChoiceFinding:
-		if c.FindingID == "" || c.EntryIndex < 0 {
-			return refuse("it names no finding in an entry")
-		}
-	case ChoiceTurn:
-		if c.EntryIndex < 0 && (!takenBack || c.EntryIndex != NoEntryIndex) {
-			return refuse("it names no entry")
+	case ChoiceText, ChoiceMessage:
+		if len(c.Text.Forms) == 0 || c.Text.Whole != (c.Kind == ChoiceMessage) {
+			return refuse("it names no text")
 		}
 	case ChoiceImage:
 		if c.Image == (redactchoice.ImageID{}) {
 			return refuse("it names no image")
 		}
 	}
+	if c.Rule != "" && c.Decision == DecisionRedact {
+		return refuse("a redaction counts for every rule")
+	}
 	return nil
 }
 
-// where is the condition that finds the row of a choice, without its decision.
-func (c RedactionChoice) where(id schema.SessionID, rowsGeneration string, bodies map[int]int64) (string, []any, error) {
-	if c.ID != 0 {
-		return `session_id = ? AND choice_id = ?`, []any{string(id), c.ID}, nil
-	}
-	clause, args := `session_id = ? AND kind = ?`, []any{string(id), string(c.Kind)}
-	switch c.Kind {
-	case ChoiceText:
-		return clause + ` AND text = ?`, append(args, c.Text), nil
-	case ChoiceImage:
-		return clause + ` AND image_id = ?`, append(args, c.Image.String()), nil
-	case ChoiceFinding, ChoiceTurn:
-		if c.EntryIndex == NoEntryIndex {
-			return clause + ` AND NOT EXISTS (` + sqlChoiceEntryIndex("session_redaction_choices.body_id", "?") + `)`, append(args, rowsGeneration), nil
-		}
-		body, ok := bodies[c.EntryIndex]
-		if !ok {
-			return "", nil, fmt.Errorf("store: a redaction choice of session %s is about entry %d, which the reviewed copy does not hold in the database; nothing was written; read the session again and choose there", id, c.EntryIndex)
-		}
-		return clause + ` AND body_id = ? AND finding_id IS ?`, append(args, body, nullText(c.FindingID)), nil
-	}
-	return clause, args, nil
-}
-
-func nullText(text string) any {
-	if text == "" {
-		return nil
-	}
-	return text
-}
-
-// SaveRedactionChoices writes choices about a saved generation and takes back
-// others, together. A choice replaces the earlier one about the same thing.
-func (s *Store) SaveRedactionChoices(ctx context.Context, id ingest.SessionID, generationID string, chosen, takenBack []RedactionChoice, atMs int64) (txnErr error) {
-	for i, choice := range slices.Concat(takenBack, chosen) {
-		if err := choice.validate(i < len(takenBack)); err != nil {
+// SaveRedactionChoices writes choices, all or none. A choice to redact stays
+// until the person leaves that very text or image in. withdrawn are earlier
+// choices to leave something in that they take back; it is asked again.
+func (s *Store) SaveRedactionChoices(ctx context.Context, id ingest.SessionID, chosen, withdrawn []RedactionChoice, atMs int64) (txnErr error) {
+	for _, choice := range slices.Concat(withdrawn, chosen) {
+		if err := choice.validate(); err != nil {
 			return err
 		}
+	}
+	if slices.ContainsFunc(withdrawn, func(c RedactionChoice) bool { return c.Decision == DecisionRedact }) {
+		return errors.New("store: a choice to redact is not taken back; only leaving the text in ends it; nothing was written")
 	}
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
@@ -160,128 +140,145 @@ func (s *Store) SaveRedactionChoices(ctx context.Context, id ingest.SessionID, g
 		return err
 	}
 	defer endFn(&txnErr)
-	rowsGeneration, err := rowsGenerationIDOnConn(conn, id, generationID)
-	if err != nil {
-		return err
-	}
-	bodies, err := mainBodyIDsOnConn(conn, id, generationID)
-	if err != nil {
-		return err
-	}
-	for i, choice := range slices.Concat(takenBack, chosen) {
-		if i >= len(takenBack) {
-			choice.ID = 0
+	write := func(query string, args ...any) error {
+		if err := sqlitex.Execute(conn, query, &sqlitex.ExecOptions{Args: append([]any{string(id)}, args...)}); err != nil {
+			return fmt.Errorf("store: write a redaction choice of session %s: %w; nothing was written; retry", id, err)
 		}
-		clause, args, err := choice.where(id, rowsGeneration, bodies)
-		if err != nil {
+		return nil
+	}
+	for _, choice := range withdrawn {
+		if err := write(`DELETE FROM session_redaction_choices WHERE session_id = ?1 AND kind = ?2 AND name = ?3 AND decision = 'leave_in' AND rule = ?4`, string(choice.Kind), choice.name(), choice.Rule); err != nil {
 			return err
 		}
-		if err := sqlitex.Execute(conn, `DELETE FROM session_redaction_choices WHERE `+clause, &sqlitex.ExecOptions{Args: args}); err != nil {
-			return fmt.Errorf("store: replace a redaction choice of session %s: %w; nothing was written; retry", id, err)
+	}
+	for _, choice := range chosen {
+		// The same text can be redacted by itself and as a whole message. Leaving
+		// it in ends both, and redacting it ends every leave in.
+		other := DecisionRedact
+		if choice.Decision == DecisionRedact {
+			other = DecisionLeaveIn
 		}
-		if i < len(takenBack) {
-			continue
+		sameThing := `kind = ?2`
+		if choice.Kind == ChoiceText || choice.Kind == ChoiceMessage {
+			sameThing = `kind IN (?2, 'text', 'message')`
 		}
-		var body, entryIndex, image any
-		if choice.Kind == ChoiceFinding || choice.Kind == ChoiceTurn {
-			body = bodies[choice.EntryIndex]
+		if err := write(`DELETE FROM session_redaction_choices WHERE session_id = ?1 AND `+sameThing+` AND name = ?3 AND decision = ?4`, string(choice.Kind), choice.name(), string(other)); err != nil {
+			return err
 		}
-		if choice.Kind == ChoiceText && choice.EntryIndex != NoEntryIndex {
-			entryIndex = choice.EntryIndex
-		}
-		if choice.Kind == ChoiceImage {
-			image = choice.Image.String()
-		}
-		if err := sqlitex.Execute(conn, `INSERT INTO session_redaction_choices(session_id, kind, decision, body_id, entry_index, finding_id, text, image_id, chosen_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, &sqlitex.ExecOptions{
-			Args: []any{string(id), string(choice.Kind), string(choice.Decision), body, entryIndex, nullText(choice.FindingID), nullText(choice.Text), image, atMs},
-		}); err != nil {
-			return fmt.Errorf("store: write a redaction choice of session %s: %w; nothing was written; retry", id, err)
+		if err := write(`INSERT OR REPLACE INTO session_redaction_choices(session_id, kind, name, rule, decision, forms, seen, chosen_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+			string(choice.Kind), choice.name(), choice.Rule, string(choice.Decision), encodeMarks(choice.Text.Forms), encodeAnchors(choice.Seen), atMs); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// RedactionChoices returns the saved choices of a session, in the order they
-// were made. An EntryIndex is a position in the given generation. An entry
-// whose text that generation has in another place is found there. A choice about
-// an entry it does not have has NoEntryIndex.
-func (s *Store) RedactionChoices(ctx context.Context, id ingest.SessionID, generationID string) (choices []RedactionChoice, err error) {
+// RedactionChoices returns the choices that count in a session. They stay when
+// the session is pruned, and count again when it is read again.
+func (s *Store) RedactionChoices(ctx context.Context, id ingest.SessionID) (choices RedactionChoices, err error) {
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("store: take connection to read the redaction choices of session %s: %w", id, err)
+		return choices, fmt.Errorf("store: take connection to read the redaction choices of session %s: %w", id, err)
 	}
 	defer s.pool.Put(conn)
 	end := sqlitex.Save(conn)
 	defer end(&err)
-	return redactionChoicesOnConn(conn, id, generationID)
+	return redactionChoicesOnConn(conn, id)
 }
 
-func redactionChoicesOnConn(conn *sqlite.Conn, id ingest.SessionID, generationID string) (choices []RedactionChoice, err error) {
-	rowsGeneration, err := rowsGenerationIDOnConn(conn, id, generationID)
-	if err != nil {
-		return nil, err
+// sqlElsewhereRedacted selects the sessions of the same transcript in which the
+// person redacted something. It walks up from this session and from every session
+// with a redaction, which are few. Two sessions with an ancestor in common, or of
+// which one is above the other, belong to one transcript. UNION ends the walk at
+// a cycle.
+var sqlElsewhereRedacted = `WITH RECURSIVE chosen(session_id) AS (
+  SELECT DISTINCT session_id FROM session_redaction_choices WHERE decision = 'redact' AND length(name) > 0 AND session_id <> ?1
+), above(session_id, ancestor_id) AS (
+  SELECT ?1, ?1 WHERE EXISTS (SELECT 1 FROM chosen)
+  UNION SELECT session_id, session_id FROM chosen
+  UNION SELECT above.session_id, ` + LogicalParentSQL("s") + ` FROM above JOIN sessions s ON s.session_id = above.ancestor_id
+)
+SELECT other.session_id FROM above mine JOIN above other ON other.ancestor_id = mine.ancestor_id
+WHERE mine.session_id = ?1 AND other.session_id <> ?1`
+
+func redactionChoicesOnConn(conn *sqlite.Conn, id ingest.SessionID) (choices RedactionChoices, err error) {
+	const columns = `SELECT kind, name, rule, decision, forms, seen FROM session_redaction_choices WHERE `
+	read := func(into *[]RedactionChoice, where string) error {
+		return sqlitex.Execute(conn, columns+where+` ORDER BY chosen_at_ms, session_id, kind, name, rule`, &sqlitex.ExecOptions{
+			Args: []any{string(id)},
+			ResultFunc: func(stmt *sqlite.Stmt) error {
+				choice := RedactionChoice{Kind: ChoiceKind(stmt.ColumnText(0)), Rule: stmt.ColumnText(2), Decision: Decision(stmt.ColumnText(3))}
+				blob := func(at int) []byte {
+					raw := make([]byte, stmt.ColumnLen(at))
+					stmt.ColumnBytes(at, raw)
+					return raw
+				}
+				switch choice.Kind {
+				case ChoiceText, ChoiceMessage:
+					copy(choice.Text.Name[:], blob(1))
+					choice.Text.Whole, choice.Text.Forms = choice.Kind == ChoiceMessage, decodeMarks(blob(4))
+				case ChoiceImage:
+					copy(choice.Image[:], blob(1))
+				}
+				choice.Seen = decodeAnchors(blob(5))
+				*into = append(*into, choice)
+				return nil
+			},
+		})
 	}
-	err = sqlitex.Execute(conn, `SELECT c.kind, c.decision, c.finding_id, c.text, c.image_id,
-  (`+sqlChoiceEntryIndex("c.body_id", "?2")+`), c.choice_id,
-  COALESCE((SELECT entry_index FROM session_entry_bodies WHERE body_id = c.body_id), c.entry_index)
-FROM session_redaction_choices c WHERE c.session_id = ?1 ORDER BY c.choice_id`, &sqlitex.ExecOptions{
-		Args: []any{string(id), rowsGeneration},
-		ResultFunc: func(stmt *sqlite.Stmt) error {
-			choice := RedactionChoice{
-				ID: stmt.ColumnInt64(6), Kind: ChoiceKind(stmt.ColumnText(0)), Decision: Decision(stmt.ColumnText(1)),
-				FindingID: stmt.ColumnText(2), Text: stmt.ColumnText(3),
-			}
-			if choice.Kind == ChoiceImage {
-				image, err := redactchoice.ParseImageID(stmt.ColumnText(4))
-				if err != nil {
-					return err
-				}
-				choice.Image = image
-			}
-			if choice.Kind == ChoiceFinding || choice.Kind == ChoiceTurn {
-				choice.EntryIndex, choice.WasIndex = NoEntryIndex, NoEntryIndex
-				if stmt.ColumnType(7) != sqlite.TypeNull {
-					choice.WasIndex = stmt.ColumnInt(7)
-				}
-				if stmt.ColumnType(5) != sqlite.TypeNull {
-					choice.WasIndex = 0
-					choice.EntryIndex = stmt.ColumnInt(5)
-				}
-			}
-			if choice.Kind == ChoiceText {
-				if choice.EntryIndex = NoEntryIndex; stmt.ColumnType(7) != sqlite.TypeNull {
-					choice.EntryIndex = stmt.ColumnInt(7)
-				}
-			}
-			choices = append(choices, choice)
-			return nil
-		},
-	})
+	if err = read(&choices.Own, `session_id = ?1`); err == nil {
+		err = read(&choices.Elsewhere, `decision = 'redact' AND kind IN ('text','message','image') AND session_id IN (`+sqlElsewhereRedacted+`)`)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("store: read the redaction choices of session %s: %w", id, err)
+		return RedactionChoices{}, fmt.Errorf("store: read the redaction choices of session %s: %w", id, err)
 	}
 	return choices, nil
 }
 
-// sqlChoiceEntryIndex selects the position, in a generation, of the entry a
-// choice is about: the entry itself, or else the nearest one with its text.
-func sqlChoiceEntryIndex(bodyID, rowsGeneration string) string {
-	return `SELECT m.entry_index FROM session_entry_bodies o
-     JOIN session_entry_bodies n ON ` + sqlSameEntryText("n", "o") + `
-     JOIN session_generation_entries m ON m.session_id = n.session_id AND m.body_digest = n.body_digest AND m.partition_id = 0
-    WHERE o.body_id = ` + bodyID + ` AND m.generation_id = ` + rowsGeneration + `
-    ORDER BY n.body_id <> o.body_id, abs(n.entry_index - o.entry_index) LIMIT 1`
+// markSize is the size of a stored mark: its length, its start and its digest.
+const markSize = 8 + 4 + sha256.Size
+
+func encodeMarks(marks []redactchoice.Mark) []byte {
+	raw := make([]byte, 0, len(marks)*markSize)
+	for _, mark := range marks {
+		raw = binary.BigEndian.AppendUint64(raw, uint64(mark.Length))
+		raw = binary.BigEndian.AppendUint32(raw, mark.Start)
+		raw = append(raw, mark.Digest[:]...)
+	}
+	return raw
 }
 
-// sqlSameEntryText is the condition that two rows of session_entry_bodies hold
-// the same text. The position and the token counts of an entry can change when
-// a session is read again, and its text stays.
-func sqlSameEntryText(a, b string) string {
-	clause := a + `.session_id = ` + b + `.session_id`
-	for _, column := range []string{"entry_type", "role", "content_preview", "tool_input", "tool_output", "extra", "extra_verbatim"} {
-		clause += ` AND ` + a + `.` + column + ` IS ` + b + `.` + column
+func decodeMarks(raw []byte) (marks []redactchoice.Mark) {
+	for one := range slices.Chunk(raw, markSize) {
+		if len(one) == markSize {
+			marks = append(marks, redactchoice.Mark{Length: int(binary.BigEndian.Uint64(one)), Start: binary.BigEndian.Uint32(one[8:]), Digest: findings.Digest(one[12:])})
+		}
 	}
-	return clause
+	return marks
+}
+
+func encodeAnchors(anchors []redactchoice.Anchor) []byte {
+	raw := make([]byte, 0, len(anchors)*len(redactchoice.Anchor{}))
+	for _, anchor := range anchors {
+		raw = append(raw, anchor[:]...)
+	}
+	return raw
+}
+
+func decodeAnchors(raw []byte) (anchors []redactchoice.Anchor) {
+	for one := range slices.Chunk(raw, len(redactchoice.Anchor{})) {
+		if len(one) == len(redactchoice.Anchor{}) {
+			anchors = append(anchors, redactchoice.Anchor(one))
+		}
+	}
+	return anchors
+}
+
+func nullText(text string) any {
+	if text == "" {
+		return nil
+	}
+	return text
 }
 
 // SuggestionKind is what an agent suggests to redact. It is a closed set.

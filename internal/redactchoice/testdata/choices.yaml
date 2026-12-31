@@ -64,7 +64,7 @@ cases:
     patterns: ["help"]
     leaveIn: [{ text: "help@example.org", rule: email }]
     document: '{"text":"mail help@example.org"}'
-    want: '{"text":"mail [own]@example.org"}'
+    want: '{"text":"mail [redacted]"}'
 
   - name: a_match_of_the_persons_pattern_is_left_in
     patterns: ["Project Heron"]
@@ -81,6 +81,44 @@ cases:
     leaveIn: [{ text: "help@example.org" }]
     document: '{"text":"mail help@example.org"}'
     want: '{"text":"mail help@example.org"}'
+
+  - name: a_redacted_text_inside_a_text_left_in_hides_all_of_it
+    redact: ["Rosa"]
+    leaveIn: [{ text: "hunter2Rosa99", rule: some_check }]
+    document: '{"text":"the word hunter2Rosa99 and Rosa"}'
+    want: '{"text":"the word [redacted] and [redacted]"}'
+    broken: '{"text":"Rosa"}'
+
+  - name: a_match_that_cuts_a_text_left_in_hides_both
+    leaveIn: [{ text: "write to rosa", rule: "" }]
+    document: '{"text":"please write to rosa@example.org now"}'
+    want: '{"text":"please [redacted] now"}'
+
+  - name: a_match_inside_a_text_left_in_stays
+    leaveIn: [{ text: "pw rosa@example.org!", rule: some_check }]
+    document: '{"text":"it is pw rosa@example.org! and rosa@example.org"}'
+    want: '{"text":"it is pw rosa@example.org! and <EMAIL>"}'
+
+  - name: a_whole_message_is_redacted_where_it_is_quoted
+    redactWhole: ["my neighbour told me"]
+    document: '{"a":"my neighbour told me","b":"he said: my neighbour told me!","c":"{\"prompt\":\"my neighbour told me\"}","d":"my neighbour told men"}'
+    want: '{"a":"[redacted]","b":"he said: [redacted]!","c":"{\"prompt\":\"[redacted]\"}","d":"[redacted]n"}'
+    broken: '{"text":"my neighbour told me"}'
+
+  - name: a_text_as_the_rules_leave_it
+    redact: ["<EMAIL>123"]
+    document: '{"text":"it is help@example.org123"}'
+    want: '{"text":"it is [redacted]"}'
+
+  - name: a_very_short_message_is_not_looked_for_in_others
+    redactWhole: ["ok", "{}"]
+    document: '{"a":"ok","b":"it is ok","c":"{}","d":"use {} here"}'
+    want: '{"a":"[redacted]","b":"it is ok","c":"[redacted]","d":"use {} here"}'
+
+  - name: the_mark_of_a_redaction_is_not_a_text
+    redact: ["redacted", "Rosa"]
+    document: '{"text":"Rosa was redacted"}'
+    want: '{"text":"[redacted] was [redacted]"}'
 
   - name: a_value_under_a_secret_name_stays_redacted
     redact: ["blue"]

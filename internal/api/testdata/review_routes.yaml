@@ -52,21 +52,23 @@ cases:
     sent: ["[image redacted]"]
     notSent: ["data:image/png;base64,iVBOR"]
 
-  - name: a_redacted_message_that_changed_is_answered_again
+  - name: a_missing_redaction_is_answered
     messages: [{ role: user, text: "my neighbour told me a secret" }, { role: assistant, text: "I see" }]
     steps:
       - { do: start, status: 200 }
       - { do: choose, body: '{"answers":[{"turnPosition":0,"choice":"redact"}]}', status: 200 }
       - change: [{ role: user, text: "my neighbour told me a big secret" }, { role: assistant, text: "I see" }]
-      - { do: start, status: 200, has: ['"kind":"changed_message"', "a big secret"], hasNot: ['"choice"'] }
+      - { do: start, status: 200, has: ['"kind":"missing"', '"places":[]'], hasNot: ['"choice"', '"text":"my neighbour told me a big'] }
       - { do: result, status: 409, code: review_look_again }
       - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"aaaa"}]}', status: 409, code: sync_push_undecided }
-      - { do: choose, body: '{"answers":[{"itemId":"{{added}}","choice":"redact"}]}', status: 200, has: ['"choice":"redact"'], hasNot: ["changed_message"] }
+      - { do: choose, body: '{"answers":[{"itemId":"{{added}}","choice":"leave-in"}]}', status: 400, has: ["cannot be shown"] }
+      - { do: choose, body: '{"answers":[{"itemId":"{{added}}","choice":null}]}', status: 400 }
+      - { do: choose, body: '{"answers":[{"itemId":"{{added}}","choice":"redact"}]}', status: 200, hasNot: ['"kind":"missing"'] }
       - { do: result, status: 200 }
       - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 200, has: ['"new":1'] }
     uploads: 1
-    sent: ["I see"]
-    notSent: ["my neighbour"]
+    sent: ["I see", "a big secret"]
+    notSent: ["told me a secret"]
 
   - name: a_possible_password_is_not_saved_for_every_transcript
     messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN please" }]
