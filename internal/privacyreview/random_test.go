@@ -426,7 +426,7 @@ func (w *randomWorld) check(t *testing.T) {
 	}
 	// The review can ask about more: a text that the check knows in one message can
 	// stand in another one that it does not know.
-	if undecided > 0 && review.Undecided() == 0 {
+	if undecided > review.Undecided() {
 		t.Errorf("the review asks about %d possible passwords, and a publish about %d", review.Undecided(), undecided)
 		for i, state := range review.Sessions {
 			for _, item := range state.Items {
