@@ -17,6 +17,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
 )
@@ -157,6 +158,35 @@ func RedactExported[T any](value T, redactor redact.JSONRedactor, what string) (
 	redacted, err := push.RedactDocument(value, redactor, what, defaults.SessionDetailDocumentCapBytes)
 	if err != nil {
 		return redacted, fmt.Errorf("export: %w; nothing exported", err)
+	}
+	return redacted, nil
+}
+
+// RedactAnnotations hides in exported annotations what publishing them hides,
+// with the same code. types are the annotation types of the store. The name of
+// a type Peasant defines stays, because `peasant annotate import` reads it. The
+// name of a type a person defined is text, and is redacted.
+func RedactAnnotations(annotations []ExportedAnnotation, types []store.AnnotationTypeRow, redactor redact.JSONRedactor) ([]ExportedAnnotation, error) {
+	byName := make(map[string]store.AnnotationTypeRow, len(types))
+	for _, row := range types {
+		byName[row.TypeID] = row
+	}
+	redacted := make([]ExportedAnnotation, len(annotations))
+	for i, annotation := range annotations {
+		kind := byName[annotation.TypeID]
+		text, err := push.RedactAnnotationText(push.AnnotationText{
+			Value: annotation.Value, Reason: &annotation.Reason, AnnotatorName: annotation.Annotator,
+		}, kind.PermissibleValues(), redactor)
+		if err != nil {
+			return nil, fmt.Errorf("export: %w; nothing exported", err)
+		}
+		if kind.Origin != schema.OriginSystem {
+			if annotation.TypeID, err = RedactExported(annotation.TypeID, redactor, "annotation type"); err != nil {
+				return nil, err
+			}
+		}
+		annotation.Value, annotation.Reason, annotation.Annotator = text.Value, *text.Reason, text.AnnotatorName
+		redacted[i] = annotation
 	}
 	return redacted, nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,17 +30,17 @@ type annotationRepairFixtures struct {
 }
 
 type annotationRepairCase struct {
-	Name          string                            `yaml:"name"`
-	Annotator     string                            `yaml:"annotator"`
-	TypeID        string                            `yaml:"type_id"`
-	OldEntries    []annotationRepairEntry           `yaml:"old_entries"`
-	Target        annotationRepairTarget            `yaml:"target"`
-	NewEntries    []annotationRepairEntry           `yaml:"new_entries"`
-	WantState     store.AnnotationTargetAnchorState `yaml:"want_state"`
-	WantStart     int                               `yaml:"want_start"`
-	WantEnd       int                               `yaml:"want_end"`
-	WantNoTarget  bool                              `yaml:"want_no_target"`
-	WantPushError bool                              `yaml:"want_push_error"`
+	Name         string                            `yaml:"name"`
+	Annotator    string                            `yaml:"annotator"`
+	TypeID       string                            `yaml:"type_id"`
+	OldEntries   []annotationRepairEntry           `yaml:"old_entries"`
+	Target       annotationRepairTarget            `yaml:"target"`
+	NewEntries   []annotationRepairEntry           `yaml:"new_entries"`
+	WantState    store.AnnotationTargetAnchorState `yaml:"want_state"`
+	WantStart    int                               `yaml:"want_start"`
+	WantEnd      int                               `yaml:"want_end"`
+	WantNoTarget bool                              `yaml:"want_no_target"`
+	WantLost     bool                              `yaml:"want_lost"`
 	// WantStaysLocal: a push succeeds and sends nothing for this annotation.
 	WantStaysLocal bool `yaml:"want_stays_local"`
 }
@@ -103,7 +104,7 @@ func TestIndexSessionEntries_CarriesEntryAnnotationsAcrossAReindex(t *testing.T)
 	// annotation conversion path. A preserved target must remain publishable;
 	// merely retaining a child row is not enough if it no longer forms a valid
 	// wire target.
-	summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, push.AnnotationSelection{}, true, 1)
+	summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, annotationRedaction(t), push.AnnotationSelection{}, true, 1)
 	if err != nil {
 		t.Fatalf("dry-run annotation push after re-index: %v", err)
 	}
@@ -238,23 +239,21 @@ func TestIndexSessionEntries_TargetAnchorRepairFixtures(t *testing.T) {
 				assertReindexTargetSpan(t, s, annotationID, tc.WantStart, tc.WantEnd)
 			}
 			if tc.WantStaysLocal {
-				summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, push.AnnotationSelection{}, true, 1)
+				summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, annotationRedaction(t), push.AnnotationSelection{}, true, 1)
 				if err != nil {
 					t.Fatalf("a private note with a lost target stopped the push: %v", err)
+				}
+				if len(summary.Lost) != 0 {
+					t.Errorf("a private note is named as not published: %+v", summary.Lost)
 				}
 				if summary.Total != 0 {
 					t.Fatalf("push selected %d annotation(s), want none: a private note never leaves this computer", summary.Total)
 				}
 			}
-			if tc.WantPushError {
-				_, err := push.PushAnnotationsSelected(context.Background(), nil, s, push.AnnotationSelection{}, true, 1)
-				if err == nil {
-					t.Fatal("push with unresolved target succeeded; want fail-closed error")
-				}
-				for _, want := range []string{annotationID, "unresolved annotation target", "how to fix"} {
-					if !strings.Contains(err.Error(), want) {
-						t.Errorf("push error does not contain %q:\n%v", want, err)
-					}
+			if tc.WantLost {
+				summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, annotationRedaction(t), push.AnnotationSelection{}, true, 1)
+				if err != nil || summary.Total != 0 || !slices.Equal(summary.Lost, []push.LostAnnotation{{ID: annotationID, SessionID: reindexSessionID}}) {
+					t.Fatalf("push with a lost message: %+v, err %v; want it left out and named", summary, err)
 				}
 				_, err = peasantExport.ExportAnnotations(context.Background(), s, reindexSessionID)
 				if err == nil {
@@ -323,7 +322,7 @@ func TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss(t *t
 	defer server.Close()
 
 	client := village.NewVillageClient(server.URL, "test-api-key", nil)
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, s, push.AnnotationSelection{}, false, 1)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, s, annotationRedaction(t), push.AnnotationSelection{}, false, 1)
 	if err != nil {
 		t.Fatalf("push after classifier target loss: %v", err)
 	}
@@ -495,6 +494,11 @@ func annotateReindexEntry(t *testing.T, s *store.Store, entryIndex, endIndex int
 
 func annotateReindexEntryWith(t *testing.T, s *store.Store, entryIndex, endIndex int, annotatorName, typeID string) string {
 	t.Helper()
+	return annotateSessionEntryWith(t, s, reindexSessionID, entryIndex, endIndex, annotatorName, typeID)
+}
+
+func annotateSessionEntryWith(t *testing.T, s *store.Store, sessionID string, entryIndex, endIndex int, annotatorName, typeID string) string {
+	t.Helper()
 	ctx := context.Background()
 	annotatorID, err := s.GetAnnotatorIDByName(ctx, annotatorName)
 	if err != nil || annotatorID == "" {
@@ -505,7 +509,7 @@ func annotateReindexEntryWith(t *testing.T, s *store.Store, entryIndex, endIndex
 		t.Fatalf("resolve annotation type %q: id=%q err=%v", typeID, annotationTypeID, err)
 	}
 	id, err := s.CreateEntryAnnotation(ctx, ingest.EntryAnnotationParams{
-		SessionID:        reindexSessionID,
+		SessionID:        sessionID,
 		EntryIndex:       entryIndex,
 		EndIndex:         endIndex,
 		AnnotatorID:      annotatorID,

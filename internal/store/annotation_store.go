@@ -251,13 +251,13 @@ SELECT ?1, ?2, ?3, ?4
 
 	// annotationPushRowColumns is the SELECT column list for an annotation push
 	// row, shared by active and retraction annotation queries. It
-	// matches the column layout scanAnnotationPushRow expects (cols 0-17):
+	// matches the column layout scanAnnotationPushRow expects (cols 0-20):
 	//  0: v.id                      (TEXT UUID)
 	//  1: v.target_kind             (TEXT)
 	//  2: v.target_session_id       (TEXT, nullable)
 	//  3: v.target_entry_session_id (TEXT, nullable)
-	//  4: v.target_entry_index      (INT, nullable)
-	//  5: v.target_entry_end_index  (INT, nullable)
+	//  4: v.target_entry_index      (INT, nullable; the last one when the turn is gone)
+	//  5: v.target_entry_end_index  (INT, nullable; same)
 	//  6: v.target_annotation_id    (TEXT UUID, nullable)
 	//  7: v.target_project_hash     (TEXT, nullable)
 	//  8: v.target_association_id   (TEXT, nullable)
@@ -270,21 +270,27 @@ SELECT ?1, ?2, ?3, ?4
 	// 15: v.annotator_name          (TEXT)
 	// 16: v.provenance              (TEXT JSON, nullable)
 	// 17: v.content_hash            (TEXT, nullable)
+	// 18: vdk.name                  (TEXT; value domain of the type)
+	// 19: t.value_constraint        (TEXT; JSON list for an enumerated domain)
+	// 20: v.annotator_kind          (TEXT)
 	annotationPushRowColumns = `
     v.id, v.target_kind,
 	    v.target_session_id, COALESCE(v.target_entry_session_id, ata.session_id),
-	    v.target_entry_index, v.target_entry_end_index,
+	    COALESCE(v.target_entry_index, IIF(ata.state <> 'resolved', ata.entry_index, NULL)),
+	    COALESCE(v.target_entry_end_index, IIF(ata.state <> 'resolved', ata.end_index, NULL)),
 	    v.target_annotation_id, v.target_project_hash, v.target_association_id,
 	    sca.session_id AS target_association_session_id,
     v.type_id, v.value, v.is_primary,
     v.confidence, v.reason, v.annotator_name,
-    v.provenance, v.content_hash`
+    v.provenance, v.content_hash,
+    vdk.name, t.value_constraint, v.annotator_kind`
 
 	annotationPushRowBase = `SELECT` + annotationPushRowColumns + `
 FROM annotations_with_target v
 LEFT JOIN session_commit_associations sca ON sca.association_id = v.target_association_id
 LEFT JOIN annotation_target_anchors ata ON ata.annotation_id = v.id
 JOIN annotation_types t ON t.type_id = v.type_id
+JOIN value_domain_kinds vdk ON vdk.id = t.value_domain_kind_id
 JOIN type_origins o ON o.id = t.origin_id
 WHERE o.name = 'system'`
 	annotationPushRowQueryTail = `
@@ -297,6 +303,13 @@ ORDER BY v.created_at DESC`
   AND v.superseded_by IS NULL
   AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
   AND COALESCE(ata.state, 'resolved') = 'resolved'` + annotationPushRowQueryTail
+
+	// sqlListLostAnnotations returns the ones of people whose message is no
+	// longer in the transcript.
+	sqlListLostAnnotations = annotationPushRowBase + `
+  AND v.superseded_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
+  AND ata.state = 'unresolved'` + annotationPushRowQueryTail
 
 	// sqlListSupersededAnnotations returns system-origin retraction candidates.
 	// Rows come from annotations superseded by another annotation, or active
@@ -1116,6 +1129,7 @@ func scanAnnotationPushRow(stmt *sqlite.Stmt) (ingest.AnnotationPushRow, error) 
 		Value:         stmt.ColumnText(11),
 		IsPrimary:     stmt.ColumnInt(12) != 0,
 		AnnotatorName: stmt.ColumnText(15),
+		AnnotatorKind: schema.AnnotatorKind(stmt.ColumnText(20)),
 	}
 
 	// target_session_id (col 2)
@@ -1179,8 +1193,26 @@ func scanAnnotationPushRow(stmt *sqlite.Stmt) (ingest.AnnotationPushRow, error) 
 		v := stmt.ColumnText(17)
 		row.ContentHash = &v
 	}
+	// value domain (cols 18-19)
+	row.PermissibleValues = permissibleValues(schema.ValueDomainKind(stmt.ColumnText(18)), stmt.ColumnText(19))
 
 	return row, nil
+}
+
+// permissibleValues returns the closed set of an enumerated annotation type. A
+// type without a readable set has none, so its values are treated as text.
+func permissibleValues(kind schema.ValueDomainKind, constraint string) []string {
+	var values []string
+	if kind != schema.DomainEnumerated || json.Unmarshal([]byte(constraint), &values) != nil {
+		return nil
+	}
+	return values
+}
+
+// PermissibleValues returns the closed set of the type, or nil when it takes
+// any text.
+func (r AnnotationTypeRow) PermissibleValues() []string {
+	return permissibleValues(r.ValueDomainKind, r.ValueConstraint)
 }
 
 // listAnnotationPushRows runs query (which MUST SELECT annotationPushRowColumns)

@@ -1,0 +1,158 @@
+# A person's annotation on the messages `from` up to `to` (not included) of
+# `before`. The session is read again as `gone`, and then as `back`. A message is
+# [words] or [words, id]. `lands` is where the annotation is at the end; without
+# it, the annotation must still be lost, because no place is certain. `part` is
+# the entry type and the part type of the messages in `parts`, by their words.
+# The words of such an entry come from its kind, so another one has the same.
+# `long` makes each message a long one: its words over and over up to three bytes
+# before the stored text is cut off, then `long`, then an end that is different
+# each time the session is read.
+requiredNames: [with_an_id, with_an_id_somewhere_else, with_an_id_and_the_words_under_another, without_an_id, without_an_id_somewhere_else, without_an_id_and_the_words_twice, on_several, on_several_without_ids, on_several_with_one_still_missing, on_several_no_longer_together, still_gone, replaced_at_the_same_place, another_attachment, attachment_with_its_id, another_image, another_omitted_result, another_control_record, another_message_with_an_image_left_out, another_long_message, another_long_message_cut_before_an_emoji, text_block_without_an_id, empty_message]
+cases:
+  - name: with_an_id
+    before: [[count the birds, a], [there are four, b], [thanks, c]]
+    from: 1
+    to: 2
+    gone: [[count the birds, a], [thanks, c]]
+    back: [[count the birds, a], [there are four, b], [thanks, c]]
+    lands: [1, 2]
+  - name: with_an_id_somewhere_else
+    before: [[count the birds, a], [there are four, b]]
+    from: 1
+    to: 2
+    gone: [[count the birds, a]]
+    back: [[count the birds, a], [now, d], [there are four, b]]
+    lands: [2, 3]
+  - name: with_an_id_and_the_words_under_another
+    before: [[count the birds, a], [there are four, b]]
+    from: 1
+    to: 2
+    gone: [[count the birds, a]]
+    back: [[count the birds, a], [there are four, z]]
+  - name: without_an_id
+    before: [[count the birds], [there are four], [thanks]]
+    from: 1
+    to: 2
+    gone: [[count the birds], [thanks]]
+    back: [[count the birds], [there are four], [thanks]]
+    lands: [1, 2]
+  - name: without_an_id_somewhere_else
+    before: [[count the birds], [there are four], [thanks]]
+    from: 1
+    to: 2
+    gone: [[count the birds], [thanks]]
+    back: [[count the birds], [thanks], [there are four]]
+  - name: without_an_id_and_the_words_twice
+    before: [[count the birds], [yes], [thanks]]
+    from: 1
+    to: 2
+    gone: [[count the birds], [thanks]]
+    back: [[count the birds], [yes], [thanks], [yes]]
+  - name: on_several
+    before: [[count the birds, a], [there are four, b], [thanks, c], [bye, d]]
+    from: 0
+    to: 3
+    gone: [[count the birds, a], [bye, d]]
+    back: [[hello, h], [count the birds, a], [there are four, b], [thanks, c], [bye, d]]
+    lands: [1, 4]
+  - name: on_several_without_ids
+    before: [[count the birds], [there are four], [thanks]]
+    from: 0
+    to: 2
+    gone: [[count the birds], [thanks]]
+    back: [[count the birds], [there are four], [thanks]]
+    lands: [0, 2]
+  - name: on_several_with_one_still_missing
+    before: [[count the birds, a], [there are four, b], [thanks, c]]
+    from: 0
+    to: 3
+    gone: [[bye, d]]
+    back: [[count the birds, a], [thanks, c]]
+  - name: on_several_no_longer_together
+    before: [[count the birds, a], [there are four, b]]
+    from: 0
+    to: 2
+    gone: [[bye, d]]
+    back: [[count the birds, a], [wait, w], [there are four, b]]
+  - name: still_gone
+    before: [[count the birds, a], [there are four, b]]
+    from: 1
+    to: 2
+    gone: [[count the birds, a]]
+    back: [[count the birds, a], [thanks, c]]
+  - name: replaced_at_the_same_place
+    before: [[count the birds], [there are four]]
+    from: 1
+    to: 2
+    gone: [[count the birds], [paint the fence]]
+    back: [[count the birds], [paint the gate]]
+  - name: another_attachment
+    before: [[count the birds], [attachment], [thanks]]
+    parts: {attachment: [system, attachment]}
+    from: 1
+    to: 2
+    gone: [[count the birds], [thanks]]
+    back: [[count the birds], [attachment], [thanks]]
+  - name: attachment_with_its_id
+    before: [[count the birds, a], [attachment, b], [thanks, c]]
+    parts: {attachment: [system, attachment]}
+    from: 1
+    to: 2
+    gone: [[count the birds, a], [thanks, c]]
+    back: [[count the birds, a], [attachment, b], [thanks, c]]
+    lands: [1, 2]
+  - name: another_image
+    before: [[count the birds], [an image]]
+    parts: {an image: [image, image]}
+    from: 1
+    to: 2
+    gone: [[count the birds]]
+    back: [[count the birds], [an image]]
+  - name: another_omitted_result
+    before: [[count the birds], [left out]]
+    parts: {left out: [tool_result, ""]}
+    from: 1
+    to: 2
+    gone: [[count the birds]]
+    back: [[count the birds], [left out]]
+  - name: another_control_record
+    before: [[count the birds], [world_state]]
+    parts: {world_state: [system, world_state]}
+    from: 1
+    to: 2
+    gone: [[count the birds]]
+    back: [[count the birds], [world_state]]
+  - name: another_message_with_an_image_left_out
+    before: [[count the birds], ["[image omitted]"]]
+    from: 1
+    to: 2
+    gone: [[count the birds]]
+    back: [[count the birds], ["[image omitted]"]]
+  - name: another_long_message
+    before: [[count the birds], [there are four]]
+    long: " and"
+    from: 1
+    to: 2
+    gone: [[count the birds]]
+    back: [[count the birds], [there are four]]
+  - name: another_long_message_cut_before_an_emoji
+    before: [[count the birds], [there are four]]
+    long: "🐦"
+    from: 1
+    to: 2
+    gone: [[count the birds]]
+    back: [[count the birds], [there are four]]
+  - name: text_block_without_an_id
+    before: [[count the birds], [there are four]]
+    parts: {there are four: [text, text]}
+    from: 1
+    to: 2
+    gone: [[count the birds]]
+    back: [[count the birds], [there are four]]
+    lands: [1, 2]
+  - name: empty_message
+    before: [[count the birds], [""]]
+    from: 1
+    to: 2
+    gone: [[count the birds]]
+    back: [[count the birds], [""]]
