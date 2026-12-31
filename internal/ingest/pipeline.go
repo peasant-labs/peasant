@@ -3771,6 +3771,7 @@ func (p *Pipeline) classifyCapturedSession(ctx context.Context, session Discover
 				if err != nil {
 					return DiffUnchanged, err
 				}
+				p.keepStoredProject(ctx, session, meta)
 				if !identityMatchesLocation(meta, loc) {
 					return DiffUpdated, nil
 				}
@@ -4040,8 +4041,23 @@ const fileCaptureEvidenceSuffix = "--source-capture"
 func fileCaptureEvidenceName(sid SessionID) string { return string(sid) + fileCaptureEvidenceSuffix }
 
 // captureSession detaches source bytes and metadata before any managed writes.
-// Legacy mutable multi-file formats retain their existing reader limitations.
+// Every lane that reads a native source captures it here, so this is where a
+// session whose folder is gone keeps its stored project.
 func (p *Pipeline) captureSession(ctx context.Context, session DiscoveredSession) (*MaterializedTranscript, error) {
+	captured, err := p.captureNativeSession(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	if captured.Session != nil {
+		session = *captured.Session
+	}
+	p.keepStoredProject(ctx, session, captured.Metadata)
+	return captured, nil
+}
+
+// captureNativeSession reads the source. Legacy mutable multi-file formats
+// retain their existing reader limitations.
+func (p *Pipeline) captureNativeSession(ctx context.Context, session DiscoveredSession) (*MaterializedTranscript, error) {
 	factory, ok := p.adapters[session.Harness]
 	if !ok {
 		return nil, fmt.Errorf("no adapter for provider %s", session.Harness)

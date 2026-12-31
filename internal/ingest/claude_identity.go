@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -31,8 +32,18 @@ func mineClaudeIdentity(data []byte, evidence *ClaudeTranscriptEvidence) {
 		addClaudeIdentityRecord(value, evidence, spawnCalls)
 	}
 	complete := scanner.Err() == nil && len(scanner.Oversized()) == 0
-	evidence.NativeAgentValid = evidence.NativeAgentValid && evidence.NativeAgentID != "" && complete
+	finishClaudeAgentProof(evidence, complete)
 	SealClaudeIdentity(evidence)
+}
+
+// finishClaudeAgentProof settles the native proof once every record is read. A
+// line that may omit isSidechain never supplies the marker itself, so at least
+// one record must carry it. It reads the per-line list and runs before the seal.
+func finishClaudeAgentProof(evidence *ClaudeTranscriptEvidence, complete bool) {
+	marked := slices.ContainsFunc(evidence.Records, func(record ClaudeIdentityRecord) bool {
+		return record.Sidechain != nil && *record.Sidechain
+	})
+	evidence.NativeAgentValid = evidence.NativeAgentValid && evidence.NativeAgentID != "" && marked && complete
 }
 
 func beginClaudeIdentity(data []byte, evidence *ClaudeTranscriptEvidence) {
@@ -68,7 +79,7 @@ func addClaudeIdentityRecord(value map[string]any, evidence *ClaudeTranscriptEvi
 	sidechain, _ := value["isSidechain"].(bool)
 	// record.Sidechain stays the recorded coordinate (nil when absent); the
 	// effective marker below is the only thing the native-proof decision reads.
-	scopeProvesAgent := sidechain || (record.Sidechain == nil && claudeUnmarkedRequestRecordTypes[record.Type])
+	scopeProvesAgent := sidechain || (record.Sidechain == nil && !claudeRecordNeedsSidechainMarker(record.Type))
 	if agent == "" || !scopeProvesAgent {
 		evidence.NativeAgentValid = false
 	}

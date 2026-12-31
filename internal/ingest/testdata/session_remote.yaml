@@ -26,7 +26,23 @@ requiredNames:
   - explicit-recorded-remote-wins
   - explicit-recorded-remote-needs-no-directory-or-resolver
   - stored-remote-beats-the-explicit-remote
+  - changed-source-of-a-gone-folder-keeps-the-stored-remote
+  - changed-source-of-a-folder-that-is-there-does-not
 cases:
+  # The folder is gone, so git names no remote for it.
+  - name: changed-source-of-a-gone-folder-keeps-the-stored-remote
+    cwd: /work/deleted
+    storedRemote: https://github.com/example-org/stored.git
+    storedKnown: false
+    wantRemote: https://github.com/example-org/stored.git
+    askedDirs: [/work/deleted]
+  # The one folder every machine has.
+  - name: changed-source-of-a-folder-that-is-there-does-not
+    cwd: /
+    storedRemote: https://github.com/example-org/stored.git
+    storedKnown: false
+    wantRemote: ""
+    askedDirs: [/]
   - name: stored-remote-beats-the-directory
     cwd: /work/tool
     storedRemote: https://github.com/example-org/stored.git
