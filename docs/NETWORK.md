@@ -150,7 +150,7 @@ You can also add them in the web dashboard: open settings, find **redaction**, a
 - **`peasant export`, `peasant sessions review` and `peasant redact` use them too.**
 - **They match text only.** They do not change what an image shows.
 - **They do not cover labels and notes.** Annotations are published as you wrote them.
-- **A mistake stops a publish.** With an unknown category or a pattern that is not a valid regular expression, `peasant village push` and `peasant export` stop with an error, and nothing is published or exported. `peasant redact` and `peasant sessions review` do not stop: they give no warning and use the built-in rules only. Run `peasant export sessions --session <id>` once to check a new pattern.
+- **A mistake stops everything that redacts.** While `config.yaml` has a mistake, such as an unknown category or a pattern that is not a valid regular expression, `peasant village push`, `peasant export`, `peasant redact`, `peasant sessions review` and publishing from the web dashboard stop with an error. The error says which setting is wrong and does not print your pattern. A `git push` still goes through, and its hook publishes nothing.
 
 ### Take back a published transcript
 
