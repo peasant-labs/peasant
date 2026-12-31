@@ -1,0 +1,22 @@
+# The exact texts a finding gives, so a person can redact them. Every value is
+# made up. texts lists what is found in the text, whatever the kind. A finding
+# with no text is about the whole message, and messages counts those.
+cases:
+  - name: the_value_without_its_name
+    text: "use Bearer FAKEcanaryNOTaTOKEN now"
+    texts: [FAKEcanaryNOTaTOKEN]
+  - name: a_quoted_value_ends_at_the_quote
+    text: "curl -H 'Authorization: Bearer FAKEcanaryNOTaTOKEN' https://example.org"
+    texts: [FAKEcanaryNOTaTOKEN]
+  - name: a_match_that_stops_early_takes_the_whole_word
+    text: "see eyJGQUtFZmFrZUZB.eyJGQUtFZmFrZUZB.FAKEsignature-0123 there"
+    texts: [eyJGQUtFZmFrZUZB.eyJGQUtFZmFrZUZB.FAKEsignature-0123]
+  - name: every_way_an_address_is_written
+    text: "Rosa@Example.org and rosa@example.org"
+    texts: [Rosa@Example.org, rosa@example.org]
+  - name: a_link_without_the_full_stop
+    text: "it is at https://docs.google.com/document/d/FAKEdocumentIDfake/edit."
+    texts: [https://docs.google.com/document/d/FAKEdocumentIDfake/edit]
+  - name: a_private_key_is_the_whole_message
+    text: "-----BEGIN FAKE PRIVATE KEY-----"
+    messages: 1

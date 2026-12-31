@@ -48,17 +48,22 @@ const emailRule = "email"
 // hiddenKindOf returns the kind of one match. A category this version does not
 // know is an error: a count that leaves it out would be wrong.
 func hiddenKindOf(match redact.Match) (HiddenKind, error) {
-	if err := match.Category.Validate(); err != nil {
+	return HiddenKindOf(match.Rule, match.Category)
+}
+
+// HiddenKindOf returns the kind of what a rule redacts.
+func HiddenKindOf(rule string, category redact.Category) (HiddenKind, error) {
+	if err := category.Validate(); err != nil {
 		return "", err
 	}
 	switch {
-	case match.Rule == emailRule:
+	case rule == emailRule:
 		return HiddenEmails, nil
-	case match.Category == redact.CategorySecrets:
+	case category == redact.CategorySecrets:
 		return HiddenKeys, nil
-	case match.Category == redact.CategoryPaths:
+	case category == redact.CategoryPaths:
 		return HiddenPaths, nil
-	case match.Category == redact.CategoryPII:
+	case category == redact.CategoryPII:
 		return HiddenPersonal, nil
 	default:
 		return HiddenProject, nil

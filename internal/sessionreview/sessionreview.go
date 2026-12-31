@@ -136,6 +136,11 @@ type Finding struct {
 	Value [sha256.Size]byte
 	// Places holds one place per entry, in the order they were read.
 	Places []Place
+	// Texts holds the value as it is written in the transcript, one item for each
+	// way it is written. It is for the person's own review and for saving their
+	// choice: no log, command output or suggestion may carry it. It is empty when
+	// the finding is a whole file and not a value in the text.
+	Texts []string
 }
 
 // Image is one distinct image with every place it is in.
@@ -470,7 +475,7 @@ func (rv *Reviewer) reviewEntry(entry *schema.SessionEntry) {
 		input := take(*entry.ToolInput)
 		covered := false
 		if name, ok := credentialFileWrite(input); ok {
-			rv.add(place, KindCredentialFileOutput, ruleCredentialFileWrite, name+": written content="+masked, name+input)
+			rv.add(place, KindCredentialFileOutput, ruleCredentialFileWrite, name+": written content="+masked, name+input, "")
 			covered = true
 		}
 		rv.scan(place, reviewText(input), covered)
@@ -481,7 +486,7 @@ func (rv *Reviewer) reviewEntry(entry *schema.SessionEntry) {
 	output := reviewText(take(*entry.ToolOutput))
 	covered := false
 	if rule, preview, ok := credentialFileFinding(entry, output, rv.calls); ok {
-		rv.add(place, KindCredentialFileOutput, rule, preview, preview+output)
+		rv.add(place, KindCredentialFileOutput, rule, preview, preview+output, "")
 		covered = true
 	}
 	rv.scan(place, output, covered)
@@ -508,7 +513,7 @@ func (rv *Reviewer) scan(place Place, text string, covered bool) {
 
 // add records one hit. value is what was found: it makes a repeat of the same
 // value the same finding, and only its digest is kept.
-func (rv *Reviewer) add(place Place, kind FindingKind, rule, preview, value string) {
+func (rv *Reviewer) add(place Place, kind FindingKind, rule, preview, value, text string) {
 	key := findingKey{kind: kind, rule: rule}
 	advisory := Advisory(kind, rule)
 	if advisory && place.Part == PartDetails {
@@ -523,7 +528,11 @@ func (rv *Reviewer) add(place Place, kind FindingKind, rule, preview, value stri
 		rv.byKey[key] = index
 		rv.findings = append(rv.findings, Finding{Kind: kind, Rule: rule, Preview: clampPreview(preview), Advisory: advisory, Value: key.value})
 	}
-	rv.findings[index].Places = addPlace(rv.findings[index].Places, place)
+	finding := &rv.findings[index]
+	finding.Places = addPlace(finding.Places, place)
+	if text != "" && !advisory && !slices.Contains(finding.Texts, text) {
+		finding.Texts = append(finding.Texts, text)
+	}
 }
 
 func (rv *Reviewer) assignments(place Place, text string) []span {
@@ -534,7 +543,7 @@ func (rv *Reviewer) assignments(place Place, text string) []span {
 			continue
 		}
 		preview := previewName(name) + "=" + masked + " " + lengthClass(len(value))
-		rv.add(place, KindCredentialAssignment, ruleCredentialNameValue, preview, value)
+		rv.add(place, KindCredentialAssignment, ruleCredentialNameValue, preview, value, value)
 		spans = append(spans, span{match[0], match[1]})
 	}
 	for _, match := range passwordAssignmentPattern.FindAllStringSubmatchIndex(text, -1) {
@@ -552,7 +561,7 @@ func (rv *Reviewer) assignments(place Place, text string) []span {
 		// cut at a symbol. It is one value, so it is one finding.
 		if !slices.ContainsFunc(spans, func(s span) bool { return match[2] >= s.start && match[2] < s.end }) {
 			preview := previewName(name) + "=" + masked + " " + lengthClass(len(value))
-			rv.add(place, KindCredentialAssignment, ruleCredentialNameValue, preview, value)
+			rv.add(place, KindCredentialAssignment, ruleCredentialNameValue, preview, value, value)
 		}
 		spans = append(spans, span{match[0], match[1]})
 	}
@@ -563,7 +572,7 @@ func (rv *Reviewer) assignments(place Place, text string) []span {
 			continue
 		}
 		preview := command + " -p" + masked + " " + lengthClass(len(value))
-		rv.add(place, KindCredentialAssignment, ruleInlinePassword, preview, value)
+		rv.add(place, KindCredentialAssignment, ruleInlinePassword, preview, value, value)
 		spans = append(spans, span{match[0], match[1]})
 	}
 	return spans
@@ -786,7 +795,7 @@ func (rv *Reviewer) emails(place Place, text string) {
 		if rv.owners[lower] || strings.HasPrefix(lower, "git@") {
 			continue
 		}
-		rv.add(place, KindForeignEmail, ruleForeignEmail, maskEmail(address), lower)
+		rv.add(place, KindForeignEmail, ruleForeignEmail, maskEmail(address), lower, address)
 	}
 }
 
@@ -823,7 +832,7 @@ func (rv *Reviewer) links(place Place, text string) []span {
 		if index < 0 {
 			continue
 		}
-		rv.add(place, KindShareableDocumentLink, ShareableHosts[index].Rule, maskHost(ShareableHosts[index], host)+"/"+firstSegment(parsed.EscapedPath())+"/"+masked, host+target)
+		rv.add(place, KindShareableDocumentLink, ShareableHosts[index].Rule, maskHost(ShareableHosts[index], host)+"/"+firstSegment(parsed.EscapedPath())+"/"+masked, host+target, strings.TrimRight(text[loc[0]:loc[1]], ".,;"))
 		spans = append(spans, span{loc[0], loc[1]})
 	}
 	return spans
@@ -852,28 +861,55 @@ func (rv *Reviewer) residuePassthrough(place Place, text string, spans []span) {
 		if slices.ContainsFunc(spans, func(s span) bool { return warning.Location >= s.start && warning.Location < s.end }) {
 			continue
 		}
-		rv.add(place, KindRedactionResidue, warning.RuleID, warning.RuleID+": "+masked, residueValue(warning, text))
+		value, exact := residueValue(warning, text)
+		rv.add(place, KindRedactionResidue, warning.RuleID, warning.RuleID+": "+masked, value, writtenValue(warning.RuleID, exact, text[warning.Location:]))
 	}
 }
 
 // maxResidueValue bounds how much of a hit is read to tell two values apart.
 const maxResidueValue = 4096
 
+// valueName is what stands before the value in a match of a residue rule that
+// needs a name beside it. The value alone can be elsewhere in the session too.
+var valueName = regexp.MustCompile(`(?i)^(?:(?:api[_-]?key|apikey|AccountKey|/:_authToken)\s*[=:]\s*|(?:Authorization:\s*)?(?:Bearer|Basic(?:\s+auth)?)\s+)`)
+
+// residuePrivateKey matches only the first line of a key.
+const residuePrivateKey = "residue_private_key"
+
+// writtenValue is the text a person redacts for a residue match: the value
+// without the name before it, up to where the word it is in ends. rest is the
+// text from the match on. A match that is not the whole secret has none, so the
+// message is redacted instead.
+func writtenValue(rule, matched, rest string) string {
+	if matched == "" || rule == residuePrivateKey {
+		return ""
+	}
+	start := len(valueName.FindString(matched))
+	end := len(matched)
+	if strings.ContainsAny(matched[start:], " \t\n") || !strings.HasPrefix(rest, matched) {
+		return matched
+	}
+	for end < len(rest) && !strings.ContainsRune(" \t\r\n\"'`,;<>()[]{}\\", rune(rest[end])) {
+		end++
+	}
+	return rest[start:end]
+}
+
 // residueValue is the text a residue rule hit. A warning holds only where the
 // hit starts, so the rule's pattern is matched there again. When it does not
 // match on the cut text, the place itself stands for the value, so the hit is
 // still reported on its own.
-func residueValue(warning redact.ResidueWarning, text string) string {
+func residueValue(warning redact.ResidueWarning, text string) (value, exact string) {
 	rest := text[warning.Location:min(len(text), warning.Location+maxResidueValue)]
 	for _, rule := range redact.ResidueRules {
 		if rule.ID != warning.RuleID {
 			continue
 		}
 		if loc := rule.Pattern.FindStringIndex(rest); loc != nil && loc[0] == 0 {
-			return rest[:loc[1]]
+			return rest[:loc[1]], rest[:loc[1]]
 		}
 	}
-	return fmt.Sprintf("%d %s", warning.Location, rest[:min(len(rest), 64)])
+	return fmt.Sprintf("%d %s", warning.Location, rest[:min(len(rest), 64)]), ""
 }
 
 // clampPreview cuts a preview to redact.PreviewMaxLength bytes on a rune
