@@ -248,6 +248,7 @@ type publicationsCase struct {
 	SignedOut      bool                                 `yaml:"signedOut"`
 	VillageDown    bool                                 `yaml:"villageDown"`
 	TranscriptGone bool                                 `yaml:"transcriptGone"`
+	GoneCheckFails bool                                 `yaml:"goneCheckFails"`
 	VillagePublic  bool                                 `yaml:"villagePublic"`
 	Query          struct {
 		SessionIDs string `yaml:"sessionIds"`
@@ -317,6 +318,9 @@ func runPublicationsCase(t *testing.T, c publicationsCase) {
 	if c.TranscriptGone {
 		world.village.DeleteTranscript(schema.TranscriptID(insideSessionID))
 	}
+	if c.GoneCheckFails {
+		world.village.AnswerSkipGate(http.StatusInternalServerError)
+	}
 	if c.VillageDown {
 		world.village.Close()
 	}
@@ -364,5 +368,37 @@ func runPublicationsCase(t *testing.T, c publicationsCase) {
 				t.Errorf("rows[%d] audience member %+v, want %v", i, member, want.Audience)
 			}
 		}
+	}
+}
+
+// TestSyncPushOfADeletedTranscript publishes two sessions, deletes one
+// transcript on the site, and publishes them again: a list leaves the deleted
+// one out and says why, and its own page publishes it as a new one.
+func TestSyncPushOfADeletedTranscript(t *testing.T) {
+	t.Parallel()
+	world := newPublishingWorld(t)
+	for _, id := range []string{insideSessionID, outsideSessionID} {
+		world.publish(t, id, "platform")
+	}
+	world.village.DeleteTranscript(schema.TranscriptID(insideSessionID))
+	before := len(world.village.Publishes())
+
+	status, body := world.request(t, http.MethodPost, defaults.RouteSyncPush.String(), schema.SyncPushRequest{SessionIDs: []string{insideSessionID, outsideSessionID}})
+	var list schema.SyncPushResponse
+	decodeContract(t, status, body, &list)
+	if len(world.village.Publishes()) != before || list.Sessions[0].Status != schema.SyncPushSessionHeld || list.Sessions[1].Status != schema.SyncPushSessionSkipped {
+		t.Fatalf("a list published a deleted transcript or left out more: %s", body)
+	}
+	want := "nothing was sent: you deleted its transcript from peasant online; to publish it again, publish it from its own page"
+	if got := list.Sessions[0].Steps[0].Reason; got != want {
+		t.Fatalf("reason = %q, want %q", got, want)
+	}
+
+	page := world.publish(t, insideSessionID)
+	if page.New != 1 || page.Sessions[0].Status != schema.SyncPushSessionNew {
+		t.Fatalf("publishing from the session's own page = %+v, want a new transcript", page)
+	}
+	if readers := world.village.Audience(schema.TranscriptID(insideSessionID)); len(readers) != 0 {
+		t.Fatalf("the new transcript has the old readers: %v", readers)
 	}
 }

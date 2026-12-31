@@ -22,7 +22,7 @@ const FAILING_SCANS = ['failure', 'too-large', 'matches-then-failure']
 const SCAN = [...PASSING_SCANS, ...FAILING_SCANS]
 const PUSH = /^(published|pending|approval|unauthorized|held|content-failed|cancelled|(stopped|stopped-once|skipped):.+)$/
 const STEP = /^(arrive|open|connect|publish|retry|rescan|add .+|remove .+)$/
-const AUDIENCE_READ = ['ok', 'unreachable', 'missing', 'failed']
+const AUDIENCE_READ = ['ok', 'unreachable', 'deleted', 'failed']
 const BAR_STATES = ['not-published', 'publishing', 'published', 'new-turns', 'auto-publish', 'outside-lists']
 const ACTIONS = ['publish', 'update', 'manage']
 
@@ -430,7 +430,8 @@ export function createPublishWorld(fixture, entry, { sessionId, turns }) {
         if (include !== null && include !== 'audience') return refuse(400, `query field "include" is ${JSON.stringify(include)}, and the only value it takes is "audience".`, 'publications_include_unknown')
         if (include === 'audience' && signedIn && publication.state === 'published') {
           if (entry.publication.audienceRead === 'unreachable') return refuse(502, 'The publication state could not name who can read the transcript because Village could not be read.', 'village_unreachable')
-          if (entry.publication.audienceRead === 'missing') return refuse(502, `Village no longer holds transcript ${FIXTURE_TRANSCRIPT_ID}, which this computer's receipt names. Run 'peasant village push --force' choosing only this session to publish it again.`, 'village_transcript_missing')
+          // The server found that the owner deleted the transcript, until a publish makes a new one.
+          if (entry.publication.audienceRead === 'deleted' && pushes === 0) Object.assign(publication, { state: 'unpublished', publishedAt: undefined, audience: [] })
         }
         return { status: 200, json: { publications: [publicationRow(include === 'audience')] } }
       }

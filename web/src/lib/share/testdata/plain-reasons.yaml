@@ -35,8 +35,8 @@ cases:
     message: "this collective only takes sessions from its own repositories.\nwhat: the repository is not listed"
     reason: this collective only takes sessions from its own repositories
   - name: remedy-command
-    message: 'peasant online no longer holds this transcript: run peasant village push --force for this session'
-    reason: 'peasant online no longer holds this transcript: run peasant village push --force for this session'
+    message: 'this session could not be read: run peasant harvest --force for this session'
+    reason: 'this session could not be read: run peasant harvest --force for this session'
   - name: technical-tail
     message: 'sharing with this collective failed, so it cannot read the transcript: village answered 502'
     reason: sharing with this collective failed, so it cannot read the transcript
