@@ -51,6 +51,29 @@ var contractMembers = map[string]bool{
 // document relies on.
 const modelMember = observedModelKey
 
+// contractNames is the closed list of names in an open part that Peasant writes
+// there itself or reads back. Every other name is a word of the session, such as
+// a key of a structured output, and is redacted like a value. A test holds the
+// list against the types Peasant writes.
+var contractNames = map[string]bool{
+	"attachment": true, "attachmentType": true, "bytes": true, "cache_read": true, "cache_write": true,
+	"cacheRead": true, "cacheWrite": true, "cacheWrite1h": true, "claude_summary": true, "command_args": true,
+	"command_name": true, "compactMetadata": true, "completeness": true, "cost": true, "cumulativeDroppedTokens": true,
+	"customType": true, "data": true, "durationMs": true, "entryRef": true, "git_remote": true, "harness": true,
+	"id": true, "input": true, "jsonPointer": true, "kind": true, "limitBytes": true, "line": true, "messageRole": true,
+	"metadata": true, "model_id": true, "namespace": true, "omittedRecord": true, "output": true, "ownerId": true,
+	"payload": true, "payloadText": true, "position": true, "postTokens": true, "preTokens": true, "public": true,
+	"rawBytes": true, "reason": true, "reasoning": true, "recordIndex": true, "retainedUnknown": true, "scope": true,
+	"sequence": true, "session_name": true, "sessionName": true, "source": true, "sourceEntryRef": true,
+	"sourceId": true, "sourceRef": true, "sourceType": true, "subagent_role": true, "thinking_level": true,
+	"thinking_level_raw": true, "tokens": true, "tokens_reasoning": true, "toolCallId": true, "total": true,
+	"totalTokens": true, "trigger": true, "turnIndex": true, "type": true, "usage": true,
+}
+
+// IsContractName reports whether a name in an open part is one that Peasant
+// writes or reads back.
+func IsContractName(name string) bool { return contractNames[name] }
+
 // longIdentifier is the length from which the value of an identifier member of
 // an agent program is taken for one. A shorter one can be a name.
 const longIdentifier = 16

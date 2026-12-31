@@ -481,6 +481,74 @@ cases:
       - pruneSubagent: true
     want: { approve: look_again }
 
+  - name: a_session_that_says_more_after_its_subagent_was_pruned_waits
+    messages: [{ role: user, text: "hello" }]
+    subagent: [{ role: user, text: "the code is 471147" }]
+    steps:
+      - decide: { text: "471147", choose: redact, subagent: true }
+      - pruneSubagent: true
+      - alone: true
+      - grow: [{ role: user, text: "about 471147" }]
+    want: { approve: look_again, newMessages: 1, waits: [main] }
+
+  - name: the_review_of_a_session_that_said_more_ends
+    messages: [{ role: user, text: "hello" }]
+    subagent: [{ role: user, text: "the code is 471147" }]
+    steps:
+      - decide: { text: "471147", choose: redact, subagent: true }
+      - pruneSubagent: true
+      - alone: true
+      - grow: [{ role: user, text: "about 471147" }]
+      - look: true
+      - decide: { forgotten: true, choose: redact, refused: true }
+      - decide: { text: "471147", choose: redact }
+      - decide: { forgotten: true, done: true }
+      - result: true
+      - grow: [{ role: user, text: "and 471147 again" }]
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["about [redacted]", "and [redacted] again"], notSent: ["471147"] }
+
+  - name: the_end_for_the_session_is_none_for_its_subagent
+    messages: [{ role: user, text: "hello" }]
+    subagent: [{ role: user, text: "the code is 471147" }]
+    steps:
+      - decide: { text: "471147", choose: redact, subagent: true }
+      - pruneSubagent: true
+      - alone: true
+      - grow: [{ role: user, text: "about a mill" }]
+      - look: true
+      - decide: { forgotten: true, done: true }
+      - result: true
+      - changeSubagent: [{ role: user, text: "the code is 471147" }]
+    want: { approve: ok, waits: [subagent] }
+
+  - name: the_end_where_the_text_stood_is_one_for_the_transcript
+    messages: [{ role: user, text: "hello" }]
+    subagent: [{ role: user, text: "the code is 471147" }]
+    steps:
+      - decide: { text: "471147", choose: redact, subagent: true }
+      - pruneSubagent: true
+      - changeSubagent: [{ role: user, text: "the code is 471147" }]
+      - look: true
+      - decide: { text: "471147", choose: redact, subagent: true }
+      - decide: { forgotten: true, done: true, subagent: true }
+      - grow: [{ role: user, text: "about 471147" }]
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["about [redacted]", "the code is [redacted]"], notSent: ["471147"] }
+
+  - name: a_new_subagent_after_a_prune_waits
+    messages: [{ role: user, text: "the code is 471147" }]
+    subagent: [{ role: user, text: "hello" }]
+    steps:
+      - pruneSubagent: true
+      - decide: { text: "471147", choose: redact }
+      - prune: true
+      - changeSubagent: [{ role: user, text: "about 471147" }]
+      - look: true
+    want: { approve: missing, waits: [main, subagent], open: { added: 1 } }
+
   - name: a_pruned_subagent_leaves_the_redaction_where_the_text_stands
     messages: [{ role: user, text: "hello there" }]
     subagent: [{ role: user, text: "the code is 471147" }]
@@ -827,3 +895,12 @@ cases:
       - look: true
       - result: true
     want: { approve: ok, sent: ["[redacted] tr[redacted][redacted]"], notSent: ["a tr", "[r["], always: [e], everywhere: [e] }
+
+  - name: a_name_in_what_a_program_recorded_for_every_transcript
+    messages: [{ role: assistant, text: "done", extra: '{"model_id":"claude-fake-1","answer":{"acme-secret":3,"Project Heron":4}}' }, { role: user, text: "about Project Heron" }]
+    steps:
+      - setting: acme-secret
+      - look: true
+      - decide: { text: "Project Heron", choose: redact }
+      - result: true
+    want: { approve: ok, sent: ["about [redacted]", "claude-fake-1"], notSent: ["acme-secret", "Heron"], always: [acme-secret] }

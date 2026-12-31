@@ -80,6 +80,20 @@ type RedactionChoices struct {
 	files []fileChoice
 }
 
+// Held returns the choices to look for in the session: its own, and what a prune
+// made Peasant forget in another session of the transcript when this one came
+// later and nobody has gone through it.
+func (c RedactionChoices) Held() []RedactionChoice {
+	held := slices.Clone(c.Own)
+	for _, choice := range c.Elsewhere {
+		if choice.Text.IsForgotten() && len(choice.Seen) > 0 && !slices.ContainsFunc(held, choice.SameThing) {
+			choice.Seen = []redactchoice.Anchor{notLookedAt}
+			held = append(held, choice)
+		}
+	}
+	return held
+}
+
 // name is the key of a choice within its session and kind.
 func (c RedactionChoice) name() []byte {
 	switch c.Kind {
@@ -128,7 +142,8 @@ type SessionChoices struct {
 	SessionID ingest.SessionID
 	Chosen    []RedactionChoice
 	// Withdrawn are earlier choices to leave something in that are taken back, so
-	// that it is asked again.
+	// that it is asked again, and forgotten redactions of which the person says
+	// that they have made them again.
 	Withdrawn []RedactionChoice
 }
 
@@ -160,6 +175,12 @@ func (s *Store) SaveRedactionChoices(ctx context.Context, decided []SessionChoic
 	// session of the same request stays.
 	for _, one := range decided {
 		for _, choice := range one.Withdrawn {
+			if choice.Text.IsForgotten() {
+				if err := endForgottenOnConn(conn, one.SessionID, choice, atMs); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := writeChoiceOnConn(conn, one.SessionID, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND kind = ?2 AND name = ?3 AND rule = ?4 AND decision = ?5`, string(choice.Kind), choice.name(), choice.Rule, string(choice.Decision)); err != nil {
 				return err
 			}
@@ -211,6 +232,17 @@ func endRedactionOnConn(conn *sqlite.Conn, id ingest.SessionID, choice Redaction
 		where = `(session_id = ?1 OR session_id IN (` + sqlElsewhereRedacted + `))`
 	}
 	return writeChoiceOnConn(conn, id, `DELETE FROM session_redaction_choices WHERE `+where+` AND `+choice.sameKinds()+` AND name = ?3 AND decision = 'redact'`, string(choice.Kind), choice.name())
+}
+
+// endForgottenOnConn notes that the person has gone through a session after a
+// prune. Where the text stood they have redacted it again, and that counts in
+// the whole transcript. Another session only no longer waits itself.
+func endForgottenOnConn(conn *sqlite.Conn, id ingest.SessionID, choice RedactionChoice, atMs int64) error {
+	if slices.Contains(choice.Seen, stoodHere) {
+		return endRedactionOnConn(conn, id, choice)
+	}
+	choice.Seen = nil
+	return putChoiceOnConn(conn, id, choice, atMs)
 }
 
 // putRedactionOnConn writes a choice to redact, which ends every choice to leave
