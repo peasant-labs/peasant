@@ -2,55 +2,27 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/peasant-labs/peasant/internal/defaults"
+	"gopkg.in/yaml.v3"
 )
 
 // unitRun is what running the service unit produced.
 type unitRun struct {
 	harvestExit int
-	redactRan   bool
-	redactExit  int
-	output      string
+	// stopPostExits holds the exit status of each ExecStopPost= line. Only a
+	// unit written by an older version has one.
+	stopPostExits []int
+	output        string
 }
-
-// failed reports whether systemd would leave the unit failed. A oneshot
-// fails when ExecStart= fails or when an ExecStopPost= without a "-" prefix
-// fails (systemd v257 src/core/service.c: service_sigchld_event in
-// SERVICE_STOP_POST passes the control process result to
-// service_enter_signal, which records it when the result is still success).
-func (r unitRun) failed() bool { return r.result() != "success" }
-
-// result is the unit's Result= property. systemd keeps the first failure:
-// service_enter_signal and service_enter_dead only overwrite a success, so
-// when harvest and redact both fail the unit records harvest's failure and
-// redact's exit status reaches only the journal.
-func (r unitRun) result() string {
-	if r.firstFailure() == "" {
-		return "success"
-	}
-	return "exit-code"
-}
-
-// firstFailure names the step whose failure the unit result records: the
-// first one that failed, or "" when none did.
-func (r unitRun) firstFailure() string {
-	switch {
-	case r.harvestExit != 0:
-		return "harvest"
-	case r.redactRan && r.redactExit != 0:
-		return "redact"
-	}
-	return ""
-}
-
-// ExecMainStatus is always ExecStart='s exit code, even when only
-// ExecStopPost= failed.
-func (r unitRun) execMainStatus() int { return r.harvestExit }
 
 // systemdEnvValue unquotes one Environment= value: C escapes \\ and \"
 // inside double quotes and %% for a literal %.
@@ -80,25 +52,20 @@ func systemdEnvValue(t *testing.T, quoted string) string {
 // oneshot: ExecStart=, then every ExecStopPost= whether ExecStart= failed or
 // not, each in a subprocess whose environment is only HOME, PATH and the
 // unit's Environment= lines (the user manager's environment, not the test's).
-// The unit names the real peasant binary, so this is the production path.
-func runServiceUnit(t *testing.T, unitText, home string) unitRun {
-	t.Helper()
-	return runServiceUnitWith(t, unitText, home, nil)
-}
-
-// runServiceUnitWith is runServiceUnit with afterHarvest called between
-// ExecStart= and ExecStopPost=, so a test can make only redact fail.
-func runServiceUnitWith(t *testing.T, unitText, home string, afterHarvest func()) unitRun {
+// systemd adds SERVICE_RESULT, EXIT_CODE and EXIT_STATUS for ExecStopPost=
+// (systemd.exec(5)). The unit names the real peasant binary, so this is the
+// production path. afterHarvest runs between the two steps and may be nil.
+func runServiceUnit(t *testing.T, unitText, home string, afterHarvest func()) unitRun {
 	t.Helper()
 	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
 	for _, value := range unitDirectiveValues(unitText, "Environment=") {
 		env = append(env, systemdEnvValue(t, value))
 	}
 	var out bytes.Buffer
-	exec1 := func(line string) int {
+	exec1 := func(line string, extraEnv ...string) int {
 		words := splitSystemdExec(t, line)
 		cmd := exec.Command(words[0], words[1:]...)
-		cmd.Env = env
+		cmd.Env = append(append([]string{}, env...), extraEnv...)
 		cmd.Stdout = &out
 		cmd.Stderr = &out
 		err := cmd.Run()
@@ -119,9 +86,13 @@ func runServiceUnitWith(t *testing.T, unitText, home string, afterHarvest func()
 	if afterHarvest != nil {
 		afterHarvest()
 	}
+	result := "success"
+	if run.harvestExit != 0 {
+		result = "exit-code"
+	}
 	for _, line := range unitDirectiveValues(unitText, "ExecStopPost=") {
-		run.redactRan = true
-		run.redactExit = exec1(line)
+		run.stopPostExits = append(run.stopPostExits, exec1(line,
+			defaults.EnvSystemdServiceResult.String()+"="+result, "EXIT_CODE=exited", "EXIT_STATUS="+strconv.Itoa(run.harvestExit)))
 	}
 	run.output = out.String()
 	return run
@@ -150,7 +121,9 @@ func transcriptCopies(t *testing.T, root string) []string {
 	return copies
 }
 
-func assertCopiesRedacted(t *testing.T, root string) {
+// assertCopiesAsRecorded requires at least one copy, each with the text the
+// session was recorded with.
+func assertCopiesAsRecorded(t *testing.T, root string) {
 	t.Helper()
 	copies := transcriptCopies(t, root)
 	if len(copies) == 0 {
@@ -161,133 +134,149 @@ func assertCopiesRedacted(t *testing.T, root string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if bytes.Contains(data, []byte(serviceSeededToken)) {
-			t.Errorf("%s still holds the seeded token", path)
+		if !bytes.Contains(data, []byte(serviceSeededToken)) {
+			t.Errorf("%s no longer holds the text it was recorded with", path)
 		}
 	}
 }
 
-// TestServiceUnitRedactsWhenHarvestFails: one corrupt session makes harvest
-// exit 1. The copies harvest did write must still be redacted, and the unit
-// must still report failure.
-func TestServiceUnitRedactsWhenHarvestFails(t *testing.T) {
-	t.Parallel()
-	h, home, src := installServiceForE2E(t, "")
-	bad := filepath.Join(src, "-svc-demo", "22222222-2222-4222-8222-222222222222.jsonl")
-	if err := os.WriteFile(bad, []byte("{not json\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	run := runServiceUnit(t, h.read(t, serviceUnitName), home)
-	if run.harvestExit == 0 {
-		t.Fatalf("harvest succeeded with a corrupt session; the test needs it to fail:\n%s", run.output)
-	}
-	if !run.redactRan || run.redactExit != 0 || !strings.Contains(run.output, "redacted 1 session(s)") {
-		t.Fatalf("redact after a failed harvest: ran=%v exit=%d\n%s", run.redactRan, run.redactExit, run.output)
-	}
-	if !run.failed() {
-		t.Error("the unit reported success after harvest failed")
-	}
-	assertCopiesRedacted(t, filepath.Join(home, "peasant", "peasant-sync"))
-}
-
-// lockCopyDirs makes every session directory holding a peasant-sync copy
-// read-only, so redact's temp-file write fails, and restores it on cleanup.
-func lockCopyDirs(t *testing.T, root string) {
+// storedFiles reads every file below the data directory, the database and its
+// write-ahead log included.
+func storedFiles(t *testing.T, root string) map[string]string {
 	t.Helper()
-	copies := transcriptCopies(t, root)
-	if len(copies) == 0 {
-		t.Fatal("harvest wrote no copies to lock")
-	}
-	for _, c := range copies {
-		dir := filepath.Dir(c)
-		if err := os.Chmod(dir, 0o500); err != nil {
-			t.Fatal(err)
+	files := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
 		}
-		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	}
-}
-
-// TestServiceUnitFailsWhenRedactFails: harvest succeeds, then redact cannot
-// write the copy. systemd marks the unit failed (Result=exit-code) while
-// ExecMainStatus stays harvest's 0.
-func TestServiceUnitFailsWhenRedactFails(t *testing.T) {
-	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores the read-only directory this test relies on")
-	}
-	h, home, _ := installServiceForE2E(t, "")
-	sync := filepath.Join(home, "peasant", "peasant-sync")
-	run := runServiceUnitWith(t, h.read(t, serviceUnitName), home, func() { lockCopyDirs(t, sync) })
-	if run.harvestExit != 0 {
-		t.Fatalf("harvest failed; the test needs it to succeed:\n%s", run.output)
-	}
-	if !run.redactRan || run.redactExit == 0 {
-		t.Fatalf("redact into a read-only directory: ran=%v exit=%d\n%s", run.redactRan, run.redactExit, run.output)
-	}
-	if !run.failed() || run.result() != "exit-code" || run.firstFailure() != "redact" {
-		t.Errorf("unit after a failed redact: failed=%v Result=%s first=%q, want failed, exit-code, redact",
-			run.failed(), run.result(), run.firstFailure())
-	}
-	if run.execMainStatus() != 0 {
-		t.Errorf("ExecMainStatus = %d, want harvest's 0", run.execMainStatus())
-	}
-}
-
-// TestServiceUnitBothFailRecordsHarvest: harvest fails on a corrupt session
-// and redact fails too. The unit result records harvest's failure only.
-func TestServiceUnitBothFailRecordsHarvest(t *testing.T) {
-	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores the read-only directory this test relies on")
-	}
-	h, home, src := installServiceForE2E(t, "")
-	bad := filepath.Join(src, "-svc-demo", "22222222-2222-4222-8222-222222222222.jsonl")
-	if err := os.WriteFile(bad, []byte("{not json\n"), 0o600); err != nil {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[path] = string(data)
+		return nil
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	sync := filepath.Join(home, "peasant", "peasant-sync")
-	run := runServiceUnitWith(t, h.read(t, serviceUnitName), home, func() { lockCopyDirs(t, sync) })
-	if run.harvestExit == 0 || !run.redactRan || run.redactExit == 0 {
-		t.Fatalf("want both steps to fail: harvest %d, redact ran=%v exit %d\n%s",
-			run.harvestExit, run.redactRan, run.redactExit, run.output)
+	return files
+}
+
+func assertSameFiles(t *testing.T, before, after map[string]string) {
+	t.Helper()
+	for path, data := range before {
+		if got, ok := after[path]; !ok || got != data {
+			t.Errorf("%s changed (still there: %v)", path, ok)
+		}
 	}
-	if run.result() != "exit-code" || run.firstFailure() != "harvest" || run.execMainStatus() != run.harvestExit {
-		t.Errorf("Result=%s first=%q ExecMainStatus=%d, want exit-code, harvest, %d",
-			run.result(), run.firstFailure(), run.execMainStatus(), run.harvestExit)
+	for path := range after {
+		if _, ok := before[path]; !ok {
+			t.Errorf("%s was added", path)
+		}
 	}
 }
 
-// TestServiceUnitHarvestAndRedactAgreeThroughUnitEnv: no --output anywhere.
-// Harvest and redact must find the same copies through the unit's own
-// Environment= and directory flags, with the default and a custom basePath.
-func TestServiceUnitHarvestAndRedactAgreeThroughUnitEnv(t *testing.T) {
+// storedText is the full text the database holds for the session.
+func storedText(t *testing.T, h *serviceHarness, sid string) string {
+	t.Helper()
+	cmd := exec.Command(h.exe, "--data-dir", h.dir, "--config-dir", h.dir, "--state-dir", h.dir,
+		"export", "sessions", "--session", sid, "--stdout", "--unredacted")
+	cmd.Env = []string{"HOME=" + h.dir, "PATH=/usr/bin:/bin"}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("export the stored session: %v", err)
+	}
+	return string(out)
+}
+
+// TestServiceUnitKeepsTheOriginal: the copy and the database keep the recorded
+// text over two runs, the second one after the harness deleted its own file.
+// Before, the first run redacted the copy and the second run read that copy
+// back into the database, so the recorded text was gone everywhere.
+func TestServiceUnitKeepsTheOriginal(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name     string
-		basePath func(home string) string
-	}{
-		{"default peasant-sync under the data dir", nil},
-		{"custom output.basePath", func(home string) string { return filepath.Join(home, "custom out", "sync") }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	h, home, src := installServiceForE2E(t, "")
+	unit := h.read(t, serviceUnitName)
+	sync := filepath.Join(home, "peasant", "peasant-sync")
+	if run := runServiceUnit(t, unit, home, nil); run.harvestExit != 0 {
+		t.Fatalf("first run: harvest exit %d\n%s", run.harvestExit, run.output)
+	}
+	assertCopiesAsRecorded(t, sync)
+	if err := os.RemoveAll(filepath.Join(src, "-svc-demo")); err != nil {
+		t.Fatal(err)
+	}
+	if run := runServiceUnit(t, unit, home, nil); run.harvestExit != 0 {
+		t.Fatalf("second run: harvest exit %d\n%s", run.harvestExit, run.output)
+	}
+	assertCopiesAsRecorded(t, sync)
+	if !strings.Contains(storedText(t, h, serviceSessionID), serviceSeededToken) {
+		t.Error("the database no longer holds the recorded text")
+	}
+}
+
+//go:embed testdata/service_installed_units.yaml
+var serviceInstalledUnitsYAML []byte
+
+type serviceInstalledUnitCase struct {
+	Name         string `yaml:"name"`
+	Unit         string `yaml:"unit"`
+	BreaksConfig bool   `yaml:"breaks_config"`
+}
+
+func loadServiceInstalledUnitCases(t *testing.T) []serviceInstalledUnitCase {
+	t.Helper()
+	var f struct {
+		RequiredNames []string                   `yaml:"required_names"`
+		Cases         []serviceInstalledUnitCase `yaml:"cases"`
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(serviceInstalledUnitsYAML))
+	dec.KnownFields(true)
+	if err := dec.Decode(&f); err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, tc := range f.Cases {
+		names[tc.Name] = true
+	}
+	for _, name := range f.RequiredNames {
+		if !names[name] {
+			t.Errorf("service_installed_units.yaml lost the case %q", name)
+		}
+	}
+	return f.Cases
+}
+
+// TestInstalledServiceUnitNoLongerRewrites: the unit an older version wrote
+// stays on the computer after an update. Its redact line must succeed, change
+// no stored file and no byte of the database, and say so in the journal.
+func TestInstalledServiceUnitNoLongerRewrites(t *testing.T) {
+	t.Parallel()
+	for _, tc := range loadServiceInstalledUnitCases(t) {
+		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			h := newServiceHarness(t, "home dir")
-			home := h.dir
-			sync := filepath.Join(home, "peasant", "peasant-sync")
-			config := ""
-			if tc.basePath != nil {
-				sync = tc.basePath(home)
-				config = "output:\n  basePath: " + sync + "\n"
+			h, home, _ := installServiceForE2E(t, "output: {}\n")
+			unit := strings.NewReplacer("{{EXE}}", h.exe, "{{DIR}}", home).Replace(tc.Unit)
+			store := filepath.Join(home, "peasant")
+			var before map[string]string
+			run := runServiceUnit(t, unit, home, func() {
+				if tc.BreaksConfig {
+					if err := os.WriteFile(filepath.Join(store, "config.yaml"), []byte("redaction: [\n"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before = storedFiles(t, store)
+			})
+			if run.harvestExit != 0 {
+				t.Fatalf("harvest exit %d\n%s", run.harvestExit, run.output)
 			}
-			h, home, _ = installServiceForE2EIn(t, h, config)
-			run := runServiceUnit(t, h.read(t, serviceUnitName), home)
-			if run.failed() || run.redactExit != 0 {
-				t.Fatalf("unit run failed (harvest %d, redact %d):\n%s", run.harvestExit, run.redactExit, run.output)
+			if len(run.stopPostExits) != 1 || run.stopPostExits[0] != 0 {
+				t.Errorf("redact step exits = %v, want one success\n%s", run.stopPostExits, run.output)
 			}
-			if !strings.Contains(run.output, "redacted 1 session(s)") {
-				t.Fatalf("redact did not find the harvested copy:\n%s", run.output)
+			if !strings.Contains(run.output, serviceRedactRetired) {
+				t.Errorf("the journal does not say why nothing was redacted:\n%s", run.output)
 			}
-			assertCopiesRedacted(t, sync)
+			assertSameFiles(t, before, storedFiles(t, store))
+			assertCopiesAsRecorded(t, filepath.Join(store, "peasant-sync"))
 		})
 	}
 }

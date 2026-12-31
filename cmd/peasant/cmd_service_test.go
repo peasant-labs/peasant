@@ -20,8 +20,6 @@ import (
 type serviceUnitCase struct {
 	Name            string       `yaml:"name"`
 	Args            []string     `yaml:"args"`
-	RedactArgs      []string     `yaml:"redact_args"`
-	ExecStartRedact string       `yaml:"exec_start_redact"`
 	Interval        string       `yaml:"interval"`
 	OnCalendar      string       `yaml:"on_calendar"`
 	RandomizedDelay string       `yaml:"randomized_delay"`
@@ -140,7 +138,7 @@ func TestServiceUnitsRenderFixture(t *testing.T) {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
 			schedule := serviceSchedule{interval: mustDuration(t, tc.Interval), calendar: tc.OnCalendar, randomizedDelay: mustDuration(t, tc.RandomizedDelay)}
-			units := renderServiceUnits(serviceInvocation{harvest: tc.Args, redact: tc.RedactArgs, env: tc.Environment}, schedule)
+			units := renderServiceUnits(serviceInvocation{harvest: tc.Args, env: tc.Environment}, schedule)
 			var envLines []string
 			for _, line := range unitSection(units.Service, "Service") {
 				if strings.HasPrefix(line, "Environment=") {
@@ -161,12 +159,8 @@ func TestServiceUnitsRenderFixture(t *testing.T) {
 			if starts := execStartsOf(units.Service); len(starts) != 1 {
 				t.Errorf("ExecStart lines = %q, want harvest only", starts)
 			}
-			stopPost := unitDirectiveValues(units.Service, "ExecStopPost=")
-			if tc.RedactArgs == nil && len(stopPost) != 0 {
+			if stopPost := unitDirectiveValues(units.Service, "ExecStopPost="); len(stopPost) != 0 {
 				t.Errorf("ExecStopPost = %q, want none", stopPost)
-			}
-			if tc.RedactArgs != nil && (len(stopPost) != 1 || stopPost[0] != tc.ExecStartRedact) {
-				t.Errorf("redact ExecStopPost = %q, want %q", stopPost, tc.ExecStartRedact)
 			}
 			if got := splitSystemdExec(t, execStartOf(units.Service)); strings.Join(got, "\x00") != strings.Join(tc.Args, "\x00") {
 				t.Errorf("ExecStart does not round-trip: got %q want %q", got, tc.Args)
@@ -281,18 +275,11 @@ func TestServiceInstallDryRunMatchesWrittenUnits(t *testing.T) {
 	}
 	global := []string{"--data-dir", h.dir, "--config-dir", h.dir, "--state-dir", h.dir}
 	unit := h.read(t, serviceUnitName)
-	steps := map[string][]string{
-		"ExecStart=":    append([]string{h.exe, "harvest"}, global...),
-		"ExecStopPost=": append(append([]string{h.exe, "redact"}, global...), "--all"),
+	if post := unitDirectiveValues(unit, "ExecStopPost="); len(post) != 0 {
+		t.Errorf("ExecStopPost = %q, want none", post)
 	}
-	for directive, want := range steps {
-		lines := unitDirectiveValues(unit, directive)
-		if len(lines) != 1 {
-			t.Fatalf("%s lines = %q, want exactly one", directive, lines)
-		}
-		if got := splitSystemdExec(t, lines[0]); strings.Join(got, "\x00") != strings.Join(want, "\x00") {
-			t.Errorf("%s args = %q, want %q", directive, got, want)
-		}
+	if got, want := splitSystemdExec(t, execStartOf(unit)), append([]string{h.exe, "harvest"}, global...); strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("ExecStart args = %q, want %q", got, want)
 	}
 	for _, env := range []defaults.EnvVar{defaults.EnvXDGDataHome, defaults.EnvXDGConfigHome, defaults.EnvXDGStateHome} {
 		name := env.String()
@@ -310,11 +297,14 @@ func TestServiceInstallDryRunMatchesWrittenUnits(t *testing.T) {
 // serviceSeededToken is a fake GitHub token the redact rules catch.
 const serviceSeededToken = "ghp_0123456789abcdef0123456789abcdef0123"
 
+// serviceSessionID is the session writeServiceClaudeSession records.
+const serviceSessionID = "11111111-1111-4111-8111-111111111111"
+
 // writeServiceClaudeSession writes a minimal Claude Code transcript whose
 // user turn carries serviceSeededToken.
 func writeServiceClaudeSession(t *testing.T, dir, project string) string {
 	t.Helper()
-	sid := "11111111-1111-4111-8111-111111111111"
+	sid := serviceSessionID
 	projectDir := filepath.Join(dir, "-svc-"+project)
 	if err := os.MkdirAll(projectDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -330,19 +320,21 @@ func writeServiceClaudeSession(t *testing.T, dir, project string) string {
 	return sid
 }
 
-func TestServiceInstallNoRedactRendersHarvestOnly(t *testing.T) {
+// TestServiceInstallNoRedactChangesNothing: --no-redact stays accepted for the
+// scripts that pass it, and the units are the same with and without it.
+func TestServiceInstallNoRedactChangesNothing(t *testing.T) {
 	t.Parallel()
 	h := newServiceHarness(t, "home")
-	if out, err := h.run(t, "install", "--no-redact"); err != nil {
-		t.Fatalf("install: %v\n%s", err, out)
+	plain, err := h.run(t, "install", "--dry-run")
+	if err != nil {
+		t.Fatalf("install --dry-run: %v\n%s", err, plain)
 	}
-	unit := h.read(t, serviceUnitName)
-	starts := execStartsOf(unit)
-	if len(starts) != 1 || splitSystemdExec(t, starts[0])[1] != "harvest" {
-		t.Errorf("--no-redact ExecStart lines = %q, want harvest only", starts)
+	withFlag, err := h.run(t, "install", "--dry-run", "--no-redact")
+	if err != nil {
+		t.Fatalf("install --dry-run --no-redact: %v\n%s", err, withFlag)
 	}
-	if post := unitDirectiveValues(unit, "ExecStopPost="); len(post) != 0 {
-		t.Errorf("--no-redact ExecStopPost = %q, want none", post)
+	if plain != withFlag {
+		t.Errorf("--no-redact changed the units:\n--- without\n%s\n--- with\n%s", plain, withFlag)
 	}
 }
 

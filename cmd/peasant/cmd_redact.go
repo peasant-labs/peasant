@@ -66,6 +66,11 @@ func BuildRedactCommand() *cobra.Command {
 		Long: "Apply redaction to locally stored transcripts. Sessions already redacted at the current level are skipped unless content has changed (stale).\n\n" +
 			customPatternsHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Before the settings, the database and the files are opened.
+			if runByInstalledService(cmd, all) {
+				fmt.Fprintln(cmd.OutOrStdout(), serviceRedactRetired)
+				return nil
+			}
 			// --sessions-from replaces --session and --all; the resolver
 			// refuses a combination and an empty list, so a list never widens.
 			fromList, fromSet, fromErr := clicontract.ResolveSessionsFrom(cmd)
