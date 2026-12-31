@@ -16,6 +16,27 @@ import (
 //go:embed testdata/text_members.manifest.yaml
 var textMembersYAML []byte
 
+// schemaNode is what the test reads of a part of the published schema.
+type schemaNode struct {
+	Ref        string                 `json:"$ref"`
+	AnyOf      []schemaNode           `json:"anyOf"`
+	OneOf      []schemaNode           `json:"oneOf"`
+	AllOf      []schemaNode           `json:"allOf"`
+	Items      *schemaNode            `json:"items"`
+	Properties map[string]*schemaNode `json:"properties"`
+	Type       json.RawMessage        `json:"type"`
+	Enum       json.RawMessage        `json:"enum"`
+	Const      json.RawMessage        `json:"const"`
+	Pattern    string                 `json:"pattern"`
+	Format     string                 `json:"format"`
+}
+
+func (n schemaNode) isString() bool { return strings.Contains(string(n.Type), `"string"`) }
+
+func (n schemaNode) constrained() bool {
+	return len(n.Enum)+len(n.Const)+len(n.Pattern)+len(n.Format) > 0
+}
+
 // TestEveryPublishedMemberIsKnown reads the published schema. A member with a
 // closed set of words, a pattern or a format is never a text of the session, and
 // a new member has to be put on one side.
@@ -27,7 +48,7 @@ func TestEveryPublishedMemberIsKnown(t *testing.T) {
 	}
 	var spec struct {
 		Components struct {
-			Schemas map[string]map[string]any `json:"schemas"`
+			Schemas map[string]*schemaNode `json:"schemas"`
 		} `json:"components"`
 	}
 	if err := json.Unmarshal(schema.VillageAPISpecJSON(), &spec); err != nil {
@@ -35,40 +56,29 @@ func TestEveryPublishedMemberIsKnown(t *testing.T) {
 	}
 	// constrained says of each string member whether the schema restricts it.
 	constrained, seen := map[string]bool{}, map[string]bool{}
-	var walk func(node map[string]any, member string)
-	walk = func(node map[string]any, member string) {
-		if ref, ok := node["$ref"].(string); ok {
-			name := ref[strings.LastIndex(ref, "/")+1:]
+	var walk func(node *schemaNode, member string)
+	walk = func(node *schemaNode, member string) {
+		if node.Ref != "" {
+			name := node.Ref[strings.LastIndex(node.Ref, "/")+1:]
 			node = spec.Components.Schemas[name]
-			if key := name + " " + member; node == nil || seen[key] {
+			key := name + " " + member
+			if node == nil || seen[key] {
 				return
-			} else {
-				seen[key] = true
 			}
+			seen[key] = true
 		}
-		for _, kind := range []string{"anyOf", "oneOf", "allOf"} {
-			list, _ := node[kind].([]any)
-			for _, one := range list {
-				walk(one.(map[string]any), member)
-			}
+		for _, one := range slices.Concat(node.AnyOf, node.OneOf, node.AllOf) {
+			walk(&one, member)
 		}
-		if items, ok := node["items"].(map[string]any); ok {
-			walk(items, member)
+		if node.Items != nil {
+			walk(node.Items, member)
 		}
-		raw, _ := json.Marshal(node["type"])
-		if member != "" && strings.Contains(string(raw), `"string"`) {
-			is := false
-			for _, rule := range []string{"enum", "const", "pattern", "format"} {
-				_, has := node[rule]
-				is = is || has
-			}
-			constrained[member] = constrained[member] || is
+		if member != "" && node.isString() {
+			constrained[member] = constrained[member] || node.constrained()
 		}
-		properties, _ := node["properties"].(map[string]any)
-		for name, one := range properties {
-			// Which program published it and what it cost hold no text at all.
-			if name != "client" && name != "cost" {
-				walk(one.(map[string]any), name)
+		for name, one := range node.Properties {
+			if redactchoice.HoldsText(name) {
+				walk(one, name)
 			}
 		}
 	}
@@ -76,7 +86,7 @@ func TestEveryPublishedMemberIsKnown(t *testing.T) {
 		if spec.Components.Schemas[root] == nil {
 			t.Fatalf("the published schema has no %s", root)
 		}
-		walk(map[string]any{"$ref": "#/components/schemas/" + root}, "")
+		walk(spec.Components.Schemas[root], "")
 	}
 	var found []string
 	for _, member := range slices.Sorted(maps.Keys(constrained)) {
