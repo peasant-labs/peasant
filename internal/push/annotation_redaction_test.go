@@ -297,6 +297,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 		Retired      []string `yaml:"retired"`
 		Lost         []string `yaml:"lost"`
 		Said         *int     `yaml:"said"`
+		Unseen       bool     `yaml:"unseen"`
 		Patterns     []string `yaml:"patterns"`
 		Only         []string `yaml:"only"`
 		OldVersion   bool     `yaml:"oldVersion"`
@@ -401,7 +402,9 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 					for _, id := range s.Only {
 						selection.IDs[id+"-0"] = true
 					}
-					summary, err := push.PushAnnotationsSelected(t.Context(), client, rows, annotationRedactionIn(t, stateDir, s.Patterns...), selection, false, 1)
+					redaction := annotationRedactionIn(t, stateDir, s.Patterns...)
+					redaction.LostUnseen = s.Unseen
+					summary, err := push.PushAnnotationsSelected(t.Context(), client, rows, redaction, selection, false, 1)
 					if (err != nil) != (s.FailAfter > 0 || s.Refuse) {
 						t.Fatalf("step %d: %v", number+1, err)
 					}

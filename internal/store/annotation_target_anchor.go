@@ -102,6 +102,10 @@ func upsertAnnotationTargetAnchorOnConn(conn *sqlite.Conn, annotationID, session
 			return fmt.Errorf("store: persist resolved annotation target anchor for %s: no session entry exists at %s[%d,%d); what: Peasant tried to mark an annotation target resolved without a durable entry anchor; why: the target row and session_entries projection are inconsistent; where: annotation_target_anchors write; when: annotation creation or re-index repair; user impact: push/export is refused rather than publishing a guessed target; how to fix: re-run ingest for the session, then recreate the annotation if it is still missing", annotationID, sessionID, start, end)
 		}
 	}
+	return writeAnnotationTargetAnchorOnConn(conn, annotationID, sessionID, start, end, state, anchor)
+}
+
+func writeAnnotationTargetAnchorOnConn(conn *sqlite.Conn, annotationID, sessionID string, start, end int, state AnnotationTargetAnchorState, anchor entryTargetAnchor) error {
 	var startArg, endArg any
 	if end > start {
 		startArg = start

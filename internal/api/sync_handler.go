@@ -1043,7 +1043,7 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	// outside what they chose to share.
 	if !published.Unanswered() {
 		// They are redacted with the engine the transcripts of this request used.
-		redaction := push.AnnotationRedaction{Redactor: redactor, Sent: push.NewSentAnnotations(h.stateDir(), creds), ConfigFile: h.configPath}
+		redaction := push.AnnotationRedaction{Redactor: redactor, Sent: push.NewSentAnnotations(h.stateDir(), creds), ConfigFile: h.configPath, LostUnseen: true}
 		annotations, err := push.PushAnnotationsSelected(ctx, client, h.store, redaction, published.Annotations(), false, push.DefaultConcurrency)
 		reportUnpublishedAnnotations(&published, annotations, err)
 	}

@@ -523,6 +523,11 @@ func annotateReindexEntry(t *testing.T, s *store.Store, entryIndex, endIndex int
 
 func annotateReindexEntryWith(t *testing.T, s *store.Store, entryIndex, endIndex int, annotatorName, typeID string) string {
 	t.Helper()
+	return annotateSessionEntryWith(t, s, reindexSessionID, entryIndex, endIndex, annotatorName, typeID)
+}
+
+func annotateSessionEntryWith(t *testing.T, s *store.Store, sessionID string, entryIndex, endIndex int, annotatorName, typeID string) string {
+	t.Helper()
 	ctx := context.Background()
 	annotatorID, err := s.GetAnnotatorIDByName(ctx, annotatorName)
 	if err != nil || annotatorID == "" {
@@ -533,7 +538,7 @@ func annotateReindexEntryWith(t *testing.T, s *store.Store, entryIndex, endIndex
 		t.Fatalf("resolve annotation type %q: id=%q err=%v", typeID, annotationTypeID, err)
 	}
 	id, err := s.CreateEntryAnnotation(ctx, ingest.EntryAnnotationParams{
-		SessionID:        reindexSessionID,
+		SessionID:        sessionID,
 		EntryIndex:       entryIndex,
 		EndIndex:         endIndex,
 		AnnotatorID:      annotatorID,
