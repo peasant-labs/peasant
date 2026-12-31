@@ -128,6 +128,8 @@ type world struct {
 	service  *privacyreview.Service
 	messages []message
 	copies   int
+	// subagents are published with the session.
+	subagents []string
 }
 
 func newWorld(t *testing.T, messages []message) *world {
@@ -142,6 +144,7 @@ func newWorld(t *testing.T, messages []message) *world {
 			patterns, err := config.CustomPatternsToUserPatterns(w.config(t).Redaction.CustomPatterns)
 			return privacyreview.Rules{Policy: store.CurrentRedactionPolicy(redact.Standard, patterns, redact.XDGPaths{})}, err
 		},
+		Subagents: func(context.Context, string) ([]string, error) { return w.subagents, nil },
 		SaveAlways: func(ctx context.Context, text string) error {
 			_, err := config.AddExactText(ctx, w.settings, text, time.Now().Add(time.Second))
 			return err
@@ -166,8 +169,13 @@ func (w *world) config(t *testing.T) *config.Config {
 // save stores the messages as a harvest does.
 func (w *world) save(t *testing.T) {
 	t.Helper()
+	w.saveAs(t, reviewedSession, w.messages)
+}
+
+func (w *world) saveAs(t *testing.T, id schema.SessionID, messages []message) {
+	t.Helper()
 	meta := ingest.NewUnifiedMetadata()
-	meta.SessionID, meta.HostSlug, meta.ModelHarness, meta.Model = reviewedSession, testutil.TestHostSlug, schema.HarnessClaudeCode, testutil.TestModel
+	meta.SessionID, meta.HostSlug, meta.ModelHarness, meta.Model = id, testutil.TestHostSlug, schema.HarnessClaudeCode, testutil.TestModel
 	ingested := int64(1740312400000 + w.copies)
 	meta.Timestamp = ingest.TimestampInfo{Start: 1740312000000, End: 1740312360000 + int64(w.copies), Ingested: &ingested}
 	meta.Project = ingest.ProjectInfo{Hash: testutil.TestProjectHash, Name: "tools", FilePath: "/srv/tools"}
@@ -180,7 +188,7 @@ func (w *world) save(t *testing.T) {
 		value = testutil.FillImages(value)
 		return &value
 	}
-	for _, m := range w.messages {
+	for _, m := range messages {
 		parent := len(entries)
 		entries = append(entries, schema.SessionEntry{EntryType: schema.EntryTypeText, Role: m.Role, ContentPreview: text(m.Text)})
 		if m.Tool == "" {
@@ -235,11 +243,8 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 			t.Fatalf("the answer %+v gives %v", d, err)
 		}
 	case step.Suggest != nil:
-		suggestion := store.RedactionSuggestion{Kind: store.SuggestText, Text: step.Suggest.Text, Reason: step.Suggest.Reason}
-		if step.Suggest.Turn != nil {
-			suggestion.Kind, suggestion.EntryIndex = store.SuggestTurn, *step.Suggest.Turn
-		}
-		if n, err := w.service.Suggest(t.Context(), reviewedSession, string(schema.HarnessCodex), []store.RedactionSuggestion{suggestion}); err != nil || n != 1 {
+		suggestion := privacyreview.AgentSuggestion{Text: step.Suggest.Text, Turn: step.Suggest.Turn, Reason: step.Suggest.Reason}
+		if n, err := w.service.FromAgent(t.Context(), reviewedSession, string(schema.HarnessCodex), []privacyreview.AgentSuggestion{suggestion}); err != nil || n != 1 {
 			t.Fatalf("%d suggestions were saved: %v", n, err)
 		}
 	case step.Grow != nil:

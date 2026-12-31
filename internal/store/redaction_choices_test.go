@@ -522,7 +522,7 @@ func runSuggestionsKeptApart(t *testing.T, s *choiceStore) {
 	before, detail := s.publication(t)
 	want := s.everySuggestion()
 	for _, wantAdded := range []int{len(want), 0} {
-		added, err := s.AddRedactionSuggestions(t.Context(), s.id, projectionFirst, want, 6)
+		added, err := s.AddRedactionSuggestions(t.Context(), []store.SessionSuggestions{{SessionID: s.id, GenerationID: projectionFirst, Suggestions: want}}, 6)
 		if err != nil || added != wantAdded {
 			t.Fatalf("%d suggestions were added, %v; want %d", added, err, wantAdded)
 		}
@@ -544,7 +544,7 @@ func runSuggestionsKeptApart(t *testing.T, s *choiceStore) {
 
 func runDeletedSessionTakesEverything(t *testing.T, s *choiceStore) {
 	s.save(t, projectionFirst, s.everyKind(t), nil)
-	if _, err := s.AddRedactionSuggestions(t.Context(), s.id, projectionFirst, s.everySuggestion(), 6); err != nil {
+	if _, err := s.AddRedactionSuggestions(t.Context(), []store.SessionSuggestions{{SessionID: s.id, GenerationID: projectionFirst, Suggestions: s.everySuggestion()}}, 6); err != nil {
 		t.Fatal(err)
 	}
 	s.review(t)

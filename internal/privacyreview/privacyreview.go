@@ -224,7 +224,8 @@ type Store interface {
 	RedactionChoices(ctx context.Context, id ingest.SessionID, generationID string) ([]store.RedactionChoice, error)
 	SaveRedactionChoices(ctx context.Context, id ingest.SessionID, generationID string, chosen, takenBack []store.RedactionChoice, atMs int64) error
 	RedactionSuggestions(ctx context.Context, id ingest.SessionID, generationID string) ([]store.RedactionSuggestion, error)
-	AddRedactionSuggestions(ctx context.Context, id ingest.SessionID, generationID string, suggestions []store.RedactionSuggestion, atMs int64) (int, error)
+	HasLostChoices(ctx context.Context, id ingest.SessionID) (bool, error)
+	AddRedactionSuggestions(ctx context.Context, all []store.SessionSuggestions, atMs int64) (int, error)
 	SetAgentState(ctx context.Context, id ingest.SessionID, state store.AgentState, agent string) error
 	RedactionFindings(ctx context.Context, id ingest.SessionID, policyDigest string) (map[findings.Digest]findings.Record, error)
 	StoreRedactedProjection(ctx context.Context, p store.RedactedProjection, records []findings.Record) error

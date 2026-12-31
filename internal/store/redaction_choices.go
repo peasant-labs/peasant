@@ -310,19 +310,38 @@ type RedactionSuggestion struct {
 	Agent string
 }
 
-// AddRedactionSuggestions writes suggestions about a saved generation and
-// returns how many are new. One that is already there is not written again.
-func (s *Store) AddRedactionSuggestions(ctx context.Context, id ingest.SessionID, generationID string, suggestions []RedactionSuggestion, atMs int64) (added int, txnErr error) {
+// SessionSuggestions are suggestions about one saved generation of a session.
+type SessionSuggestions struct {
+	SessionID    ingest.SessionID
+	GenerationID string
+	Suggestions  []RedactionSuggestion
+}
+
+// AddRedactionSuggestions writes suggestions, of one session or of several,
+// together, and returns how many are new. One that is already there is not
+// written again.
+func (s *Store) AddRedactionSuggestions(ctx context.Context, all []SessionSuggestions, atMs int64) (added int, txnErr error) {
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("store: take connection to save suggestions for session %s: %w; nothing was written", id, err)
+		return 0, fmt.Errorf("store: take connection to save suggestions: %w; nothing was written", err)
 	}
 	defer s.pool.Put(conn)
-	endFn, err := beginWrite(conn, "save suggestions for session "+id.String())
+	endFn, err := beginWrite(conn, "save suggestions")
 	if err != nil {
 		return 0, err
 	}
 	defer endFn(&txnErr)
+	for _, one := range all {
+		n, err := addSuggestionsOnConn(conn, one.SessionID, one.GenerationID, one.Suggestions, atMs)
+		if err != nil {
+			return 0, err
+		}
+		added += n
+	}
+	return added, nil
+}
+
+func addSuggestionsOnConn(conn *sqlite.Conn, id ingest.SessionID, generationID string, suggestions []RedactionSuggestion, atMs int64) (added int, err error) {
 	bodies, err := mainBodyIDsOnConn(conn, id, generationID)
 	if err != nil {
 		return 0, err
