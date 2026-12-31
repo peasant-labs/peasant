@@ -92,7 +92,18 @@ func TestSentAnnotationsRecord(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, sentAnnotationsFile)
 	record := NewSentAnnotations(defaults.StateDirPath(dir), &auth.Credentials{VillageURL: "https://village.example", UserID: "one"})
-	if err := record.add([]sentAnnotation{{AnnotationID: "a", ContentHash: "hash"}, {AnnotationID: "a", SearchedFor: record.account}}); err != nil {
+	if err := record.add([]sentAnnotation{{AnnotationID: "a", ContentHash: hashOnTurn(1)}, {AnnotationID: "a", SearchedFor: record.account}}); err != nil {
+		t.Fatal(err)
+	}
+	// A crash can cut a line short. That is no damage: nothing was sent for it.
+	cut, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cut.WriteString("\n{\"annotationId\":\"b\",\"content"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cut.Close(); err != nil {
 		t.Fatal(err)
 	}
 	// An older copy of the file can be open to everyone.
@@ -109,6 +120,9 @@ func TestSentAnnotationsRecord(t *testing.T) {
 	}
 	if os.PathSeparator == '/' && info.Mode().Perm() != defaults.PrivateFilePerm {
 		t.Errorf("mode %o, want %o", info.Mode().Perm(), defaults.PrivateFilePerm)
+	}
+	if kept, _ := filepath.Glob(path + ".*"); len(kept) != 0 {
+		t.Errorf("a line cut short set the record aside: %q", kept)
 	}
 	// Another account can hold copies this search did not look at.
 	other, err := NewSentAnnotations(defaults.StateDirPath(dir), &auth.Credentials{VillageURL: "https://village.example", UserID: "two"}).load()

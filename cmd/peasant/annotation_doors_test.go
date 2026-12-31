@@ -34,17 +34,20 @@ type annotationDoorsFixture struct {
 	Published []string `yaml:"published"`
 	Hidden    []string `yaml:"hidden"`
 	Cases     []struct {
-		Name  string         `yaml:"name"`
-		Doors []audienceDoor `yaml:"doors"`
+		Name          string         `yaml:"name"`
+		Doors         []audienceDoor `yaml:"doors"`
+		DamagedRecord bool           `yaml:"damagedRecord"`
 	} `yaml:"cases"`
 	RequiredFailures []string `yaml:"requiredFailures"`
 	Failures         []struct {
-		Name           string         `yaml:"name"`
-		Doors          []audienceDoor `yaml:"doors"`
-		UnusableRecord bool           `yaml:"unusableRecord"`
-		SiteRefuses    bool           `yaml:"siteRefuses"`
-		SiteFailsEach  bool           `yaml:"siteFailsEach"`
-		Says           string         `yaml:"says"`
+		Name          string         `yaml:"name"`
+		Doors         []audienceDoor `yaml:"doors"`
+		RecordMode    *os.FileMode   `yaml:"recordMode"`
+		SiteRefuses   bool           `yaml:"siteRefuses"`
+		SiteFailsEach bool           `yaml:"siteFailsEach"`
+		Says          string         `yaml:"says"`
+		SaysAgain     string         `yaml:"saysAgain"`
+		Cause         string         `yaml:"cause"`
 	} `yaml:"failures"`
 }
 
@@ -194,12 +197,27 @@ func TestAnnotationsAreRedactedThroughEveryDoor(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 			village, doors := seedAnnotationDoors(t, fixture, annotationDoorsPattern)
+			record := sentAnnotationsPath(doors)
+			if c.DamagedRecord {
+				if err := os.MkdirAll(record, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			for number, door := range c.Doors {
 				_, before := village.snapshot()
 				failed, said := doors.run(t, audienceRun{Door: door})
 				held, requests := village.snapshot()
 				if failed {
 					t.Fatalf("door %s failed: %s", door, said)
+				}
+				if c.DamagedRecord {
+					if kept, _ := filepath.Glob(record + ".damaged-*"); len(kept) != 1 || strings.Contains(said, filepath.Base(record)) {
+						t.Errorf("the damaged record is kept as %q, and the door said\n%s", kept, said)
+					}
+					note, err := os.ReadFile(filepath.Join(filepath.Dir(record), "logs", "sent-annotations.log"))
+					if err != nil || strings.Count(string(note), "was damaged") != 1 {
+						t.Errorf("the log says %q, err %v", note, err)
+					}
 				}
 				if want := slices.Sorted(slices.Values(fixture.Published)); !slices.Equal(held, want) {
 					t.Fatalf("after door %s the site holds\n%q\nwant\n%q\n%s", door, held, want, said)
@@ -242,9 +260,14 @@ func TestAnnotationsStayHereWhileTheSettingsAreBroken(t *testing.T) {
 	}
 }
 
+func sentAnnotationsPath(doors *audienceDoors) string {
+	return filepath.Join(string(defaults.ResolveStateDirPathWith(doors.dir)), "sent-annotations.jsonl")
+}
+
 // TestAnnotationsThatWereNotPublishedAreReported publishes a session whose
-// transcript goes out and whose annotations do not. Every door has to say so,
-// in words for a person: the cause belongs in the log.
+// transcript goes out and whose annotations do not. Every door has to say so
+// once, in words for a person and true for that publish. The cause belongs in
+// the log.
 func TestAnnotationsThatWereNotPublishedAreReported(t *testing.T) {
 	t.Parallel()
 	fixture := loadAnnotationDoorsFixture(t)
@@ -252,38 +275,63 @@ func TestAnnotationsThatWereNotPublishedAreReported(t *testing.T) {
 		for _, door := range c.Doors {
 			t.Run(c.Name+"/"+string(door), func(t *testing.T) {
 				t.Parallel()
+				if c.RecordMode != nil && os.Geteuid() == 0 {
+					t.Skip("root may open every file")
+				}
 				village, doors := seedAnnotationDoors(t, fixture, annotationDoorsPattern)
 				village.refuse, village.failEach = c.SiteRefuses, c.SiteFailsEach
-				state := string(defaults.ResolveStateDirPathWith(doors.dir))
-				record := filepath.Join(state, "sent-annotations.jsonl")
-				if c.UnusableRecord {
-					if err := os.MkdirAll(record, 0o700); err != nil {
+				record := sentAnnotationsPath(doors)
+				logDir := filepath.Join(filepath.Dir(record), "logs")
+				if c.RecordMode != nil {
+					if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(record, nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Chmod(record, *c.RecordMode); err != nil {
 						t.Fatal(err)
 					}
 				}
-				failed, said := doors.run(t, audienceRun{Door: door})
-				if want := strings.Replace(c.Says, "RECORD", record, 1); !failed || !strings.Contains(said, want) {
-					t.Errorf("failed = %v, the door said\n%s\nwant\n%s", failed, said, want)
-				}
-				if !c.UnusableRecord {
-					return
-				}
-				cause := "read " + record + ": "
-				if strings.Contains(said, cause) {
-					t.Errorf("the door said the cause:\n%s", said)
-				}
-				if logs, _ := filepath.Glob(filepath.Join(state, "logs", "push--error--*.log")); len(logs) == 1 {
-					log, err := os.ReadFile(logs[0])
-					if err != nil || !strings.Contains(string(log), cause) {
-						t.Errorf("the log has no cause, err %v:\n%s", err, log)
+				for _, says := range []string{c.Says, c.SaysAgain} {
+					if err := os.RemoveAll(logDir); err != nil {
+						t.Fatal(err)
 					}
-				} else if door != audienceDoorWeb {
-					t.Errorf("%d push error logs, want 1", len(logs))
+					failed, said := doors.run(t, audienceRun{Door: door})
+					if door == audienceDoorWeb {
+						said = strings.ReplaceAll(said, `\n`, "\n")
+					}
+					logs, _ := filepath.Glob(filepath.Join(logDir, "push--error--*.log"))
+					if door == audienceDoorWeb != (len(logs) == 0) || len(logs) > 1 {
+						t.Fatalf("%d push error logs", len(logs))
+					}
+					want := strings.Replace(says, "RECORD", record, 1)
+					if door != audienceDoorWeb {
+						want = "Error: " + want // the helper says the returned error too
+					}
+					if len(logs) == 1 {
+						want = strings.Replace(want, "LOG", logs[0], 1)
+					}
+					if !failed || strings.Count(said, want) != 1 {
+						t.Errorf("failed = %v, the door said\n%s\nwant once\n%s", failed, said, want)
+					}
+					if c.Cause == "" || len(logs) == 0 {
+						continue
+					}
+					text, err := os.ReadFile(logs[0])
+					if err != nil || !strings.Contains(string(text), c.Cause) {
+						t.Errorf("the log has no cause, err %v:\n%s", err, text)
+					}
+					for _, hidden := range fixture.Hidden {
+						if strings.Contains(string(text), hidden) {
+							t.Errorf("the log shows %q:\n%s", hidden, text)
+						}
+					}
 				}
 				if door != audienceDoorCLI {
 					return
 				}
-				if _, said := doors.run(t, audienceRun{Door: door, Flags: []string{"--json"}}); !strings.Contains(said, `"cause": "read `) {
+				if _, said := doors.run(t, audienceRun{Door: door, Flags: []string{"--json"}}); !strings.Contains(said, `"cause": "`) {
 					t.Errorf("--json has no cause:\n%s", said)
 				}
 			})

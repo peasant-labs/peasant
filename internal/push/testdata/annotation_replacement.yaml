@@ -6,7 +6,8 @@
 # `oldVersion` is a push by a version that sent the stored text. `manifestDown: true`
 # answers the manifest request with an error. `forget` loses the local record of
 # sent annotations first. `computer` names the one that pushes: each has a record
-# of its own. `only` selects annotations by id. The annotation named
+# of its own. `damage` spoils every line with a hash in one file of the record or
+# in `both`, and leaves the other lines. `only` selects annotations by id. The annotation named
 # `session_scope` has the type metadata.session_scope. `total` and `retracted`
 # are what the push counts. `lost` takes the turn away from the retired ones.
 #
@@ -38,6 +39,9 @@ requiredNames:
   - rule_based_retired_when_the_record_is_lost
   - second_computer_with_the_same_redacted_text
   - second_computer_that_sent_it_too
+  - damaged_record_before_a_pattern_change
+  - damaged_copy_before_a_pattern_change
+  - both_damaged_with_a_raw_copy_on_another_turn
   - session_scope_is_retracted_and_never_sent
   - session_scope_on_a_site_that_dropped_it
   - session_scope_without_a_manifest
@@ -66,6 +70,22 @@ annotations:
 # Those with the type of a session outcome.
 outcomes: {own_old: true, own_new: true, person_old: true, imported_old: true}
 cases:
+  - name: damaged_record_before_a_pattern_change
+    steps:
+      - {active: [bird], patterns: [bluefinch], site: [the <OWN> release]}
+      - {active: [bird], patterns: [release], damage: record, site: [the bluefinch <OWN>]}
+      - {active: [bird], patterns: [the], site: [<OWN> bluefinch release]}
+  - name: damaged_copy_before_a_pattern_change
+    steps:
+      - {active: [bird], patterns: [bluefinch], site: [the <OWN> release]}
+      - {active: [bird], patterns: [release], damage: copy, site: [the bluefinch <OWN>]}
+      - {active: [bird], patterns: [the], site: [<OWN> bluefinch release]}
+  # The search for other turns was done and its find was lost, so it runs again.
+  - name: both_damaged_with_a_raw_copy_on_another_turn
+    steps:
+      - {active: [scope], oldVersion: true, turn: 3, site: [worked in /Users/dana/code/demo]}
+      - {active: [scope], turn: 9, refuse: true, site: [worked in /Users/dana/code/demo]}
+      - {active: [scope], turn: 9, damage: both, site: [worked in /Users/<USER>/code/demo]}
   - name: raw_copy_is_replaced
     steps:
       - {active: [scope, plain], oldVersion: true, site: [worked in /Users/dana/code/demo, all tests pass]}

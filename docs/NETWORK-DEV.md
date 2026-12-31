@@ -119,7 +119,10 @@ same request that sends the new form:
 - the hash of the stored text, which versions before the redaction published
 - the forms an earlier set of patterns produced, from `sent-annotations.jsonl` in the state
   directory (`push/sent_annotations.go`, mode 0600). Lines are written before anything is sent,
-  and only for an annotation whose text redaction changed
+  and only for an annotation whose text redaction changed. Each line is also in
+  `sent-annotations-copy.jsonl`. A damaged file is renamed to `<name>.damaged-<time>` and
+  rebuilt from every readable line of both. When neither file was whole, completed searches
+  are forgotten and run again
 - the unredacted copy on another turn, when a re-index moved the annotation after it was
   published. Active and retired annotations are both searched for. The turn is part of the
   hash, so the push tries the first 50,000 turns against the manifest

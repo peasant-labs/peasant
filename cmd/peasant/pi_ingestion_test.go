@@ -225,8 +225,8 @@ func TestPiHarvestCommonModes(t *testing.T) {
 			if len(detail.Turns) != 3 || detail.Harness != schema.HarnessPi || len(detail.NativeMetadata) != 1 {
 				t.Fatalf("incomplete native detail: %+v", detail)
 			}
-			if tc.Redact && strings.Contains(detail.Turns[0].Content, "synthetic@example.com") {
-				t.Fatal("managed reindex resurrected pre-redaction content")
+			if tc.Redact && !strings.Contains(detail.Turns[0].Content, "synthetic@example.com") {
+				t.Fatal("managed reindex read the redacted copy over the recorded text")
 			}
 			if tc.LongText > 0 && strings.Count(detail.Turns[0].Content, "native pipeline body") != tc.LongText {
 				t.Fatal("source-backed full-content overlay truncated the native body")

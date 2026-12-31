@@ -1024,23 +1024,21 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 // reportUnpublishedAnnotations puts annotations that were not published in the
 // answer and in the log. Only the log has the annotation and the cause.
 func reportUnpublishedAnnotations(published *push.SharePublishResult, annotations *push.AnnotationPushSummary, err error) {
-	const retry = "annotations weren't published. Publish again to retry."
 	if err == nil {
 		if len(annotations.FailedSessions) > 0 {
-			slog.Warn("publish: annotations were not published", "count", annotations.Errors)
-			published.AnnotationsFailed(annotations.FailedSessions, retry)
+			err = fmt.Errorf("peasant online refused %d annotation(s)", annotations.Errors)
+			slog.Warn("publish: annotations were not published", "error", err)
+			published.AnnotationsFailed(annotations.FailedSessions, err)
 		}
 		return
 	}
-	reason := retry
 	attributes := []any{"error", err}
 	if stopped, ok := errors.AsType[*push.AnnotationsNotPublished](err); ok {
-		reason = stopped.Error()
-		attributes = append(attributes, "annotation_id", stopped.AnnotationID, "cause", stopped.Cause)
+		attributes = append(attributes, "annotation_id", stopped.AnnotationID)
 	}
 	slog.Warn("publish: annotations were not published", attributes...)
 	if failed, ok := errors.AsType[*push.AnnotationPushError](err); ok {
-		published.AnnotationsFailed(failed.Sessions, reason)
+		published.AnnotationsFailed(failed.Sessions, err)
 	}
 }
 
