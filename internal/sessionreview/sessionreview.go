@@ -513,7 +513,13 @@ func (rv *Reviewer) scan(place Place, text string, covered bool) {
 
 // add records one hit. value is what was found: it makes a repeat of the same
 // value the same finding, and only its digest is kept.
+// RedactedMark is what readers see in place of a text a person redacted.
+const RedactedMark = "[redacted]"
+
 func (rv *Reviewer) add(place Place, kind FindingKind, rule, preview, value, text string) {
+	if strings.Contains(text, RedactedMark) {
+		return // the value is gone, and only the words beside it still match
+	}
 	key := findingKey{kind: kind, rule: rule}
 	advisory := Advisory(kind, rule)
 	if advisory && place.Part == PartDetails {
@@ -884,15 +890,19 @@ func writtenValue(rule, matched, rest string) string {
 	if matched == "" || rule == residuePrivateKey {
 		return ""
 	}
-	start := len(valueName.FindString(matched))
-	end := len(matched)
-	if strings.ContainsAny(matched[start:], " \t\n") || !strings.HasPrefix(rest, matched) {
+	name := valueName.FindString(matched)
+	if strings.ContainsAny(matched[len(name):], " \t\n") || !strings.HasPrefix(rest, matched) {
 		return matched
 	}
-	for end < len(rest) && !strings.ContainsRune(" \t\r\n\"'`,;<>()[]{}\\", rune(rest[end])) {
+	end := len(matched)
+	for name == "" && end < len(rest) && !strings.ContainsRune(" \t\r\n\"'`,;<>()[]{}\\", rune(rest[end])) {
 		end++
 	}
-	return rest[start:end]
+	value := rest[len(name):end]
+	if quote := strings.IndexAny(value, "\"'`\\"); quote > 0 {
+		value = value[:quote]
+	}
+	return strings.TrimRight(value, ",;)")
 }
 
 // residueValue is the text a residue rule hit. A warning holds only where the

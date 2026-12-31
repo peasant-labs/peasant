@@ -20,7 +20,7 @@ import (
 // What readers see in place of something a person redacted. The rules keep
 // their own markers.
 const (
-	TextPlaceholder  = "[redacted]"
+	TextPlaceholder  = sessionreview.RedactedMark
 	ImagePlaceholder = "[image redacted]"
 )
 
