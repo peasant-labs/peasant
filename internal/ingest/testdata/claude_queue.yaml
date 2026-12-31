@@ -13,17 +13,26 @@ requiredNames:
   - withdrawn
   - withdrawn-word-inside-another-message
   - withdrawn-line-of-a-text-the-harness-wrote
+  - withdrawn-line-of-a-delivered-notification
   - withdrawn-text-that-a-tool-printed
   - withdrawn-text-that-the-agent-wrote
   - withdrawn-beside-a-delivered-one
   - withdrawn-text-that-quotes-a-command
   - notification-never-delivered
   - teammate-message-never-delivered
+  - notifications-never-delivered-together
+  - notification-with-a-prompt-after-it
+  - notification-with-a-prompt-between-two
+  - teammate-message-with-a-prompt-after-it
+  - notification-that-is-not-closed
+  - attachment-of-a-notification-with-a-prompt-after-it
+  - attachment-that-quotes-a-command
   - reminder-with-a-prompt-after-it
   - unknown-tag-never-delivered
   - cut-off-before-the-delivery
   - the-same-file-after-the-delivery
   - oversized-attachment
+  - delivered-by-an-author-that-is-not-known
   - content-that-is-no-text
   - no-text-at-all
 cases:
@@ -79,6 +88,12 @@ cases:
       - '{"type":"queue-operation","operation":"enqueue","content":"run the synthetic tests"}'
       - '{"type":"user","isMeta":true,"message":{"role":"user","content":"Base directory for this skill: /workspace\nrun the synthetic tests\ndone"}}'
       - '{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"run the synthetic tests"}}'
+  - name: withdrawn-line-of-a-delivered-notification
+    kept: [run the synthetic tests]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"run the synthetic tests"}'
+      - '{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>\nrun the synthetic tests\n</task-notification>","commandMode":"task-notification"}}'
+      - '{"type":"user","message":{"role":"user","content":"<task-notification>\nrun the synthetic tests\n</task-notification>"}}'
   - name: withdrawn-text-that-a-tool-printed
     kept: [synthetic output]
     lines:
@@ -107,6 +122,36 @@ cases:
   - name: teammate-message-never-delivered
     lines:
       - '{"type":"queue-operation","operation":"enqueue","content":"<teammate-message teammate_id=\"synthetic\">done</teammate-message>"}'
+  - name: notifications-never-delivered-together
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>done</task-notification>\n<task-notification>done</task-notification> <system-reminder>synthetic</system-reminder>\n"}'
+  - name: notification-with-a-prompt-after-it
+    kept: ["forget the synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>done</task-notification>\nforget the synthetic timer"}'
+  - name: notification-with-a-prompt-between-two
+    kept: ["forget the synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>done</task-notification>forget the synthetic timer<task-notification>done</task-notification>"}'
+  - name: teammate-message-with-a-prompt-after-it
+    kept: ["forget the synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<teammate-message teammate_id=\"synthetic\">done</teammate-message> forget the synthetic timer"}'
+  - name: notification-that-is-not-closed
+    kept: ["forget the synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>forget the synthetic timer"}'
+  # The attachment names no author, and a reader sees it without its text.
+  - name: attachment-of-a-notification-with-a-prompt-after-it
+    kept: ["forget the synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>done</task-notification>\nforget the synthetic timer"}'
+      - '{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>done</task-notification>\nforget the synthetic timer","commandMode":"prompt"}}'
+  - name: attachment-that-quotes-a-command
+    kept: ["why does it print"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"why does it print <command-name>/clear</command-name> here"}'
+      - '{"type":"attachment","attachment":{"type":"queued_command","prompt":"why does it print <command-name>/clear</command-name> here","commandMode":"prompt"}}'
   - name: reminder-with-a-prompt-after-it
     kept: ["forget the synthetic timer"]
     lines:
@@ -125,12 +170,16 @@ cases:
       - '{"type":"queue-operation","operation":"dequeue"}'
       - '{"type":"user","message":{"role":"user","content":"add a synthetic timer"}}'
       - '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}'
-  # The entry of an attachment this large keeps its size and not its prompt.
   - name: oversized-attachment
-    kept: [add a synthetic timer]
     lines:
       - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
       - '{"type":"attachment","attachment":{"type":"queued_command","prompt":"add a synthetic timer","padding":"@oversized@"}}'
+  # A reader sees this attachment without its text.
+  - name: delivered-by-an-author-that-is-not-known
+    kept: [add a synthetic timer]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+      - '{"type":"attachment","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"synthetic-future-origin"}}}'
   - name: content-that-is-no-text
     kept: [synthetic block]
     lines:
