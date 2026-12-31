@@ -60,6 +60,7 @@ tables:
   - pending_recounts
   - projects
   - publication_attempt_diagnostics
+  - published_transcripts
   - pulled_annotations
   - pulled_transcripts
   - push_log

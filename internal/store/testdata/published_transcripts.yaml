@@ -1,0 +1,60 @@
+# The transcripts a computer published, by site, account and session.
+#
+# receipts are the publication receipts of an older store, before the upgrade.
+# saved are transcripts saved after it. prune deletes the session here, and
+# again reads it once more with the same id. want is the whole table afterwards.
+cases:
+  - name: receipts_are_taken_over
+    receipts:
+      - { origin: "https://village.test", owner: u-1, session: s-1, project: p-1, transcript: t-1, updated: 10 }
+      - { origin: "https://village.test", owner: u-2, session: s-1, project: p-1, transcript: t-2, updated: 10 }
+      - { origin: "https://other.test", owner: u-1, session: s-2, project: p-1, transcript: t-3, updated: 10 }
+    want:
+      - { origin: "https://village.test", owner: u-1, session: s-1, transcript: t-1 }
+      - { origin: "https://village.test", owner: u-2, session: s-1, transcript: t-2 }
+      - { origin: "https://other.test", owner: u-1, session: s-2, transcript: t-3 }
+
+  - name: the_newest_receipt_of_a_moved_session_wins
+    receipts:
+      - { origin: "https://village.test", owner: u-1, session: s-1, project: p-1, transcript: t-new, updated: 20 }
+      - { origin: "https://village.test", owner: u-1, session: s-1, project: p-2, transcript: t-old, updated: 10 }
+    want:
+      - { origin: "https://village.test", owner: u-1, session: s-1, transcript: t-new }
+
+  - name: a_store_without_receipts_starts_empty
+    want: []
+
+  - name: a_pruned_session_is_remembered_when_it_comes_back
+    receipts:
+      - { origin: "https://village.test", owner: u-1, session: s-1, project: p-1, transcript: t-1, updated: 10 }
+    prune: s-1
+    again: true
+    want:
+      - { origin: "https://village.test", owner: u-1, session: s-1, transcript: t-1 }
+
+  - name: a_second_publish_replaces_the_first
+    receipts:
+      - { origin: "https://village.test", owner: u-1, session: s-1, project: p-1, transcript: t-1, updated: 10 }
+    saved:
+      - { origin: "https://village.test", owner: u-1, session: s-1, transcript: t-2, keepPrivate: true }
+    want:
+      - { origin: "https://village.test", owner: u-1, session: s-1, transcript: t-2, keepPrivate: true }
+
+  - name: keep_private_survives_a_prune
+    saved:
+      - { origin: "https://village.test", owner: u-1, session: s-1, transcript: t-2, keepPrivate: true }
+    prune: s-1
+    want:
+      - { origin: "https://village.test", owner: u-1, session: s-1, transcript: t-2, keepPrivate: true }
+
+  - name: sharing_ends_keep_private
+    saved:
+      - { origin: "https://village.test", owner: u-1, session: s-1, transcript: t-2, keepPrivate: true }
+      - { origin: "https://village.test", owner: u-1, session: s-1, transcript: t-2 }
+    want:
+      - { origin: "https://village.test", owner: u-1, session: s-1, transcript: t-2 }
+
+  - name: an_incomplete_transcript_is_refused
+    saved:
+      - { origin: "https://village.test", owner: u-1, session: s-1, refused: true }
+    want: []

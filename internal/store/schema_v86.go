@@ -36,8 +36,19 @@ const redactedProjectionSchemaVersion = 86
 // generation, which a sweep then keeps, the rules, the choices and the digest of
 // the result. It holds no text, and it goes when the review ends.
 //
-// The step creates empty tables, writes no row and rewrites none. IF NOT
-// EXISTS makes the step safe on a database that already has them.
+// published_transcripts names the transcript each session was last published as,
+// by site and account. A publication receipt goes with its session. This row
+// stays, so a transcript the person deleted online is still known as deleted when
+// the session is pruned and read again. It therefore has no foreign key. It keeps
+// four values of the receipt and nothing of the session: no text, title, project
+// or address. keep_private is 1 while a session that was published again after
+// such a deletion was not shared by the person. The project is not part of the
+// key, because village keys a transcript by its owner and session; a session that
+// moved to another project can have two receipts, and the newest one counts.
+//
+// The step fills published_transcripts from the receipts. The other tables start
+// empty, and no existing row changes. IF NOT EXISTS and OR IGNORE make the step
+// safe on a database that already has them.
 //
 // The redaction_level set mirrors redact.AllRedactionLevels and the
 // engine_identity set mirrors redact.AllEngines. SQLite cannot alter a CHECK,
@@ -128,4 +139,21 @@ BEGIN
   WHERE body_id = old.body_id;
   DELETE FROM session_redaction_choices WHERE kind = 'finding' AND body_id IS NULL AND session_id = old.session_id;
 END;
+
+CREATE TABLE IF NOT EXISTS published_transcripts (
+  village_origin TEXT NOT NULL,
+  owner_user_id  TEXT NOT NULL,
+  session_id     TEXT NOT NULL,
+  transcript_id  TEXT NOT NULL,
+  keep_private   INTEGER NOT NULL DEFAULT 0 CHECK(keep_private IN (0,1)),
+  PRIMARY KEY (village_origin, owner_user_id, session_id)
+) STRICT;
+
+INSERT OR IGNORE INTO published_transcripts (village_origin, owner_user_id, session_id, transcript_id)
+SELECT village_origin, owner_user_id, session_id, remote_transcript_id FROM (
+  SELECT village_origin, owner_user_id, session_id, remote_transcript_id, row_number() OVER (
+    PARTITION BY village_origin, owner_user_id, session_id
+    ORDER BY remote_updated_at DESC, published_at DESC, remote_transcript_id DESC) AS newest
+  FROM session_publications)
+WHERE newest = 1;
 `

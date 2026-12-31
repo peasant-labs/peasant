@@ -504,6 +504,15 @@ CREATE TABLE publication_attempt_diagnostics (
   FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
 ) STRICT;
 
+CREATE TABLE published_transcripts (
+  village_origin TEXT NOT NULL,
+  owner_user_id  TEXT NOT NULL,
+  session_id     TEXT NOT NULL,
+  transcript_id  TEXT NOT NULL,
+  keep_private   INTEGER NOT NULL DEFAULT 0 CHECK(keep_private IN (0,1)),
+  PRIMARY KEY (village_origin, owner_user_id, session_id)
+) STRICT;
+
 CREATE TABLE pulled_annotations (
     village_host      TEXT NOT NULL,
     content_hash      TEXT NOT NULL,
