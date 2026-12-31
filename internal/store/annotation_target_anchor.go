@@ -54,12 +54,10 @@ JOIN annotations a ON a.id = ata.annotation_id
 JOIN annotators ann ON ann.id = a.annotator_id
 JOIN annotator_kinds ak ON ak.id = ann.kind_id
 JOIN annotation_types t ON t.id = a.annotation_type_id
-JOIN type_origins o ON o.id = t.origin_id
 WHERE ata.state = 'unresolved'
   AND a.superseded_by IS NULL
   AND a.retired_at IS NULL
   AND (? = '' OR ata.session_id = ?)
-  AND (? = 0 OR o.name = 'system')
 ORDER BY ata.session_id, ata.annotation_id`
 )
 
@@ -104,6 +102,10 @@ func upsertAnnotationTargetAnchorOnConn(conn *sqlite.Conn, annotationID, session
 			return fmt.Errorf("store: persist resolved annotation target anchor for %s: no session entry exists at %s[%d,%d); what: Peasant tried to mark an annotation target resolved without a durable entry anchor; why: the target row and session_entries projection are inconsistent; where: annotation_target_anchors write; when: annotation creation or re-index repair; user impact: push/export is refused rather than publishing a guessed target; how to fix: re-run ingest for the session, then recreate the annotation if it is still missing", annotationID, sessionID, start, end)
 		}
 	}
+	return writeAnnotationTargetAnchorOnConn(conn, annotationID, sessionID, start, end, state, anchor)
+}
+
+func writeAnnotationTargetAnchorOnConn(conn *sqlite.Conn, annotationID, sessionID string, start, end int, state AnnotationTargetAnchorState, anchor entryTargetAnchor) error {
 	var startArg, endArg any
 	if end > start {
 		startArg = start
@@ -151,24 +153,13 @@ func (s *Store) ListUnresolvedAnnotationTargetAnchors(ctx context.Context, sessi
 	}
 	defer s.pool.Put(conn)
 
-	return listUnresolvedAnnotationTargetAnchorsOnConn(conn, sessionID, everyTypeOrigin)
+	return listUnresolvedAnnotationTargetAnchorsOnConn(conn, sessionID)
 }
 
-// unresolvedAnchorScope says whose unresolved targets a read lists.
-type unresolvedAnchorScope int
-
-const (
-	everyTypeOrigin unresolvedAnchorScope = iota
-	// pushedTypeOrigins lists only what a push can send. An annotation of a type
-	// the user writes stays on this computer, so a lost target on one must not
-	// stop the session's other annotations.
-	pushedTypeOrigins
-)
-
-func listUnresolvedAnnotationTargetAnchorsOnConn(conn *sqlite.Conn, sessionID string, scope unresolvedAnchorScope) ([]ingest.AnnotationTargetAnchorRow, error) {
+func listUnresolvedAnnotationTargetAnchorsOnConn(conn *sqlite.Conn, sessionID string) ([]ingest.AnnotationTargetAnchorRow, error) {
 	var rows []ingest.AnnotationTargetAnchorRow
 	if err := sqlitex.ExecuteTransient(conn, sqlListUnresolvedAnnotationTargetAnchors, &sqlitex.ExecOptions{
-		Args: []any{sessionID, sessionID, int(scope)},
+		Args: []any{sessionID, sessionID},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			row := ingest.AnnotationTargetAnchorRow{
 				AnnotationID:  stmt.ColumnText(0),
