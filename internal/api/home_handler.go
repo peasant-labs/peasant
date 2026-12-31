@@ -63,11 +63,12 @@ type syncHomePageReader struct {
 	config     *config.Config
 	publishing *publishingHandler
 	account    *auth.Credentials
+	sync       *syncHandler
 	resolver   ingest.RepositoryIdentityResolver
 }
 
 func (h *homeHandler) newReader(q schema.LocalSyncSessionsQuery) *syncHomePageReader {
-	return &syncHomePageReader{db: h.reader, query: q, config: h.sync.currentConfig(), publishing: h.publishing, account: h.publishing.signedIn(), resolver: h.resolver}
+	return &syncHomePageReader{db: h.reader, query: q, config: h.sync.currentConfig(), publishing: h.publishing, account: h.publishing.signedIn(), sync: h.sync, resolver: h.resolver}
 }
 
 func projectValue(p *schema.ProjectHash) string {
@@ -436,6 +437,7 @@ func (r *syncHomePageReader) hydrate(ctx context.Context, ids []string) ([]schem
 	if err != nil {
 		return nil, err
 	}
+	lacks := r.sync.lackingMessages(ctx, r.db, ids)
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -444,7 +446,7 @@ func (r *syncHomePageReader) hydrate(ctx context.Context, ids []string) ([]schem
 		if !ok {
 			return nil, fmt.Errorf("api.syncHomePageReader: session %q changed during hydration; no page returned; restart traversal", id)
 		}
-		status, hold := computeSyncStatus(row.Sync, false, push.PublicationMetadataReady(metadata[id]))
+		status, hold := computeSyncStatus(row.Sync, false, push.PublicationMetadataReady(metadata[id]), lacks[id] > 0)
 		_, summary, err := buildSyncGroupedRow(syncSessionEntry{row: row.Sync, status: status, hold: hold, identity: parentByID[id]}, names.of(row.Sync.ProjectHash, row.Sync.ProjectName), evidence[id], previews[id], teammateFor(teammates, id), ownerFor(owners, id))
 		if err != nil {
 			return nil, err

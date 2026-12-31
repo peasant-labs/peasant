@@ -1,0 +1,65 @@
+# A session is harvested and published, read again by a build that shows the
+# prompts a person typed while the agent worked, and published again. `published`
+# is what the transcript held the first time, `now` what it holds the second time.
+# `@origin@` is what a prompt says about its author: at first an author this build
+# doesn't know, which leaves the prompt unread the way an older build did.
+# `@later@` is a time after the first publish. `messages` is how many of them the
+# published version lacks, `uploads` whether there is an update at all.
+requiredNames:
+  - two-messages
+  - one-message
+  - a-message-typed-after-publishing
+  - one-missing-and-one-typed-after-publishing
+  - only-an-image
+  - only-a-line-that-is-known-now
+  - nothing-new
+  - read-again-before-publishing-without-a-log
+  - the-saved-copy-is-gone
+  - the-harvest-log-is-gone
+  - the-published-reading-had-fewer-entries
+  - the-published-reading-had-more-entries
+  - confirmed-in-the-terminal
+cases:
+  - {name: two-messages, published: [question, first, reply, second, answer], messages: 2, uploads: true}
+  - {name: one-message, published: [question, first, reply], messages: 1, uploads: true}
+  - {name: a-message-typed-after-publishing, published: [question, reply], now: [question, reply, later, answer], uploads: true}
+  - {name: one-missing-and-one-typed-after-publishing, published: [question, first, reply], now: [question, first, reply, later, answer], messages: 1, uploads: true}
+  # An image isn't shown, so nothing is added.
+  - {name: only-an-image, published: [question, image, reply], uploads: true}
+  - {name: only-a-line-that-is-known-now, published: [question, unknown, reply], now: [question, known, reply], uploads: true}
+  - {name: nothing-new, published: [question, reply]}
+  # The harvest that read the prompt was stopped before it wrote its log, and the
+  # session was published after it.
+  - {name: read-again-before-publishing-without-a-log, published: [question, first, reply], lose: log-of-the-last-harvest, uploads: true}
+  - {name: the-saved-copy-is-gone, published: [question, first, reply], lose: saved-copy, uploads: true}
+  - {name: the-harvest-log-is-gone, published: [question, first, reply], lose: harvest-log, uploads: true}
+  # The place of the prompt and its time disagree, so it isn't counted.
+  - {name: the-published-reading-had-fewer-entries, published: [question, first, reply], lose: entries-of-the-published-reading, uploads: true}
+  - {name: the-published-reading-had-more-entries, published: [question, reply], now: [question, reply, later, answer], lose: none-but-more-entries-of-the-published-reading, uploads: true}
+  - {name: confirmed-in-the-terminal, published: [question, first, reply], messages: 1, confirms: true}
+# The flags that make a push ask before it publishes.
+questions:
+  - [--visibility=public]
+  - [--collective=research]
+wording:
+  ask:
+    1: ["publishing again will add 1 message that isn't in the online version yet.", "you typed it while Claude was still working."]
+    2: ["publishing again will add 2 messages that aren't in the online version yet.", "you typed them while Claude was still working."]
+  done:
+    1: ["1 message was added to the online version.", "you typed it while Claude was still working."]
+    2: ["2 messages were added to the online version.", "you typed them while Claude was still working."]
+session: 11111111-1111-4111-8111-111111111111
+unread: '{"kind":"synthetic-unknown"}'
+read: '{"kind":"human"}'
+lines:
+  question: '{"type":"user","uuid":"q","message":{"role":"user","content":"synthetic question"},"timestamp":"2026-01-01T00:00:00Z",@envelope@}'
+  first: '{"type":"attachment","uuid":"p1","attachment":{"type":"queued_command","prompt":"walrus blue instead","commandMode":"prompt","origin":@origin@},"timestamp":"2026-01-01T00:00:01Z",@envelope@}'
+  reply: '{"type":"assistant","uuid":"r","message":{"id":"m1","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"synthetic reply"}]},"timestamp":"2026-01-01T00:00:02Z",@envelope@}'
+  second: '{"type":"attachment","uuid":"p2","attachment":{"type":"queued_command","prompt":"and a smaller hat","commandMode":"prompt","origin":@origin@},"timestamp":"2026-01-01T00:00:03Z",@envelope@}'
+  image: '{"type":"attachment","uuid":"p3","attachment":{"type":"queued_command","prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}],"commandMode":"prompt","origin":@origin@},"timestamp":"2026-01-01T00:00:01Z",@envelope@}'
+  unknown: '{"type":"synthetic-unknown","timestamp":"2026-01-01T00:00:01Z",@envelope@}'
+  known: '{"type":"data-flow-records","v":1,"records":[],"timestamp":"2026-01-01T00:00:01Z",@envelope@}'
+  later: '{"type":"attachment","uuid":"p4","attachment":{"type":"queued_command","prompt":"one more thing","commandMode":"prompt","origin":@origin@},"timestamp":"@later@",@envelope@}'
+  answer: '{"type":"assistant","uuid":"a","message":{"id":"m2","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"synthetic answer"}]},"timestamp":"@later@",@envelope@}'
+  after: '{"type":"assistant","uuid":"z","message":{"id":"m3","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"synthetic last reply"}]},"timestamp":"@later@",@envelope@}'
+envelope: '"sessionId":"11111111-1111-4111-8111-111111111111","cwd":"/workspace"'

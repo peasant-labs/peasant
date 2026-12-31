@@ -51,7 +51,7 @@ func TestSyncParentProjection(t *testing.T) {
 			if tc.Unresolved {
 				wantUnresolved = &tc.Unresolved
 			}
-			entries, err := loadSyncEntries(t.Context(), db)
+			entries, err := loadSyncEntries(t.Context(), db, noSessions)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -97,7 +97,7 @@ func TestSyncSessionListNeverLoadsTranscriptBundles(t *testing.T) {
 		ListEntriesErr:    errors.New("list must not read transcript entries"),
 		PublicationInputs: map[ingest.SessionID]ingest.PublicationInputBundle{testutil.TestSessionUUID: {Metadata: schema.UnifiedMetadata{Model: testutil.TestModel}, Readiness: ingest.PublicationReady}},
 	}
-	entries, err := loadSyncEntries(t.Context(), db)
+	entries, err := loadSyncEntries(t.Context(), db, noSessions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestSyncSessionListNeverLoadsTranscriptBundles(t *testing.T) {
 		t.Fatalf("sync entries %+v calls=%d/%d/%d", entries, db.PublicationMetadataCalls, db.PublicationInputCalls, db.ListEntriesCalls)
 	}
 	db.PublicationInputErr = errors.New("database unavailable")
-	entries, err = loadSyncEntries(t.Context(), db)
+	entries, err = loadSyncEntries(t.Context(), db, noSessions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,3 +113,6 @@ func TestSyncSessionListNeverLoadsTranscriptBundles(t *testing.T) {
 		t.Fatalf("database failure not held: %+v", entries)
 	}
 }
+
+// noSessions is the answer for sessions whose published version lacks nothing.
+func noSessions([]string) map[string]int { return nil }
