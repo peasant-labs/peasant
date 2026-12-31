@@ -336,7 +336,7 @@ func runPushProfileFixture(t *testing.T, tc pushProfileCase) pushProfileEvidence
 	}
 	if tc.Annotations {
 		annotationStore := &stubAnnotationStore{rows: []ingest.AnnotationPushRow{newSessionAnnotationRow(tc.Sessions[0], testutil.TestTypeIDSessionOutcome, "success")}}
-		summary, err := push.PushAnnotationsSelected(ctx, client, annotationStore, push.AnnotationSelection{}, false, 1)
+		summary, err := push.PushAnnotationsSelected(ctx, client, annotationStore, annotationRedaction(t), push.AnnotationSelection{}, false, 1)
 		if err != nil {
 			t.Fatal(err)
 		}

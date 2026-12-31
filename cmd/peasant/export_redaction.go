@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/export"
+	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/redact"
 	"github.com/spf13/cobra"
 )
@@ -80,4 +82,16 @@ func redactExported[T any](r exportRedaction, value T, what string) (T, error) {
 		return value, nil
 	}
 	return export.RedactExported(value, r.redactor, what)
+}
+
+// annotations hides what the run hides in exported annotations.
+func (r exportRedaction) annotations(ctx context.Context, db *store.Store, annotations []export.ExportedAnnotation) ([]export.ExportedAnnotation, error) {
+	if r.fullText() {
+		return annotations, nil
+	}
+	types, err := db.ListAnnotationTypes(ctx, "", "")
+	if err != nil {
+		return nil, err
+	}
+	return export.RedactAnnotations(annotations, types, r.redactor)
 }

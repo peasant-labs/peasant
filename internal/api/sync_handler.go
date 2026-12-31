@@ -1018,10 +1018,38 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	// sessions; an annotation on any other session, or on no session at all, is
 	// outside what they chose to share.
 	if !published.Unanswered() {
-		_, _ = push.PushAnnotationsSelected(ctx, client, h.store, published.Annotations(), false, push.DefaultConcurrency)
+		// They are redacted with the engine the transcripts of this request used.
+		redaction := push.AnnotationRedaction{Redactor: redactor, Sent: push.NewSentAnnotations(h.stateDir(), creds), ConfigFile: h.configPath}
+		annotations, err := push.PushAnnotationsSelected(ctx, client, h.store, redaction, published.Annotations(), false, push.DefaultConcurrency)
+		reportUnpublishedAnnotations(&published, annotations, err)
 	}
 
 	_ = json.NewEncoder(w).Encode(published.Response)
+}
+
+// reportUnpublishedAnnotations puts annotations that were not published in the
+// answer and in the log. Only the log has the annotation and the cause.
+func reportUnpublishedAnnotations(published *push.SharePublishResult, annotations *push.AnnotationPushSummary, err error) {
+	if err == nil && len(annotations.Lost) > 0 {
+		// The contract has no field to say this on a session that was published.
+		slog.Warn("publish: annotations were not published because their message is gone", "annotations", annotations.Lost)
+	}
+	if err == nil {
+		if len(annotations.FailedSessions) > 0 {
+			err = fmt.Errorf("peasant online refused %d annotation(s)", annotations.Errors)
+			slog.Warn("publish: annotations were not published", "error", err)
+			published.AnnotationsFailed(annotations.FailedSessions, err)
+		}
+		return
+	}
+	attributes := []any{"error", err}
+	if stopped, ok := errors.AsType[*push.AnnotationsNotPublished](err); ok {
+		attributes = append(attributes, "annotation_id", stopped.AnnotationID)
+	}
+	slog.Warn("publish: annotations were not published", attributes...)
+	if failed, ok := errors.AsType[*push.AnnotationPushError](err); ok {
+		published.AnnotationsFailed(failed.Sessions, err)
+	}
 }
 
 // syncPushInvalidRequestCode marks a push request the typed contract refuses.
