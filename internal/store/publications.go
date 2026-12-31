@@ -130,6 +130,24 @@ func (s *Store) Publication(ctx context.Context, origin, owner string, projectHa
 	return out, nil
 }
 
+// MarkTranscriptsDeleted records that an account's transcripts were deleted: the
+// column with a transcript's address is emptied. The receipt itself stays, so
+// it is still known that the session was published. Publishing it again writes
+// the new address.
+func (s *Store) MarkTranscriptsDeleted(ctx context.Context, origin, owner string, ids []schema.TranscriptID) error {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return fmt.Errorf("mark deleted transcripts: acquire SQLite connection: %w", err)
+	}
+	defer s.pool.Put(conn)
+	for _, id := range ids {
+		if err := sqlitex.ExecuteTransient(conn, `UPDATE session_publications SET transcript_url='' WHERE village_origin=? AND owner_user_id=? AND remote_transcript_id=?`, &sqlitex.ExecOptions{Args: []any{origin, owner, id.String()}}); err != nil {
+			return fmt.Errorf("mark transcript %s as deleted: %w", id, err)
+		}
+	}
+	return nil
+}
+
 // HasPublication reports whether the store holds a publication receipt for the
 // session, from any Village origin and owner and under any project hash.
 // SavePublication writes a receipt only after Village confirmed the publish, so

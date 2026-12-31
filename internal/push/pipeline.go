@@ -1570,6 +1570,10 @@ func (p *Pipeline) pushSession(
 	if statusCode == 200 {
 		status = PushStatusUpdated
 	}
+	if receipt.Created || previous != nil && receipt.TranscriptID != previous.Receipt.TranscriptID {
+		// The old transcript was deleted, so this is a whole new one.
+		added = 0
+	}
 
 	return SessionPushResult{
 		SessionID:            sess.SessionID,
