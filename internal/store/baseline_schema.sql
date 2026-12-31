@@ -1143,8 +1143,9 @@ CREATE TABLE "session_relationship_evidence" (
 CREATE TABLE session_reviews (
   session_id     TEXT NOT NULL PRIMARY KEY,
   generation_id  TEXT NOT NULL,
-  input          BLOB NOT NULL CHECK(length(input) > 0),
   policy_digest  TEXT NOT NULL CHECK(length(policy_digest) = 64),
+  choices_digest TEXT NOT NULL CHECK(choices_digest IN ('','none') OR length(choices_digest) = 64),
+  output_digest  TEXT NOT NULL CHECK(length(output_digest) IN (0,64)),
   reviewed_at_ms INTEGER NOT NULL CHECK(reviewed_at_ms >= 0),
   agent_state    TEXT NOT NULL CHECK(agent_state IN ('not_asked','waiting','reading','done','stopped')),
   agent          TEXT NOT NULL,

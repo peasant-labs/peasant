@@ -9,12 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/redact"
 )
 
 //go:embed testdata/redaction_choices.yaml
@@ -55,7 +57,9 @@ func TestRedactionChoices(t *testing.T) {
 		"a_redacted_message_is_not_in_a_publication":     runRedactedMessageNotPublished,
 		"a_choice_changes_the_set":                       runChoiceChangesSet,
 		"the_reviewed_copy_stays":                        runReviewedCopyStays,
-		"only_the_active_copy_is_reviewed":               runOnlyActiveCopyReviewed,
+		"a_second_review_replaces_the_first":             runReviewReplaced,
+		"new_and_changed_messages":                       runReviewChanges,
+		"nothing_is_reviewed":                            runNoReview,
 		"suggestions_are_kept_apart":                     runSuggestionsKeptApart,
 		"a_deleted_session_takes_everything":             runDeletedSessionTakesEverything,
 	}
@@ -295,11 +299,45 @@ func runChoiceChangesSet(t *testing.T, s *choiceStore) {
 	}
 }
 
-func (s *choiceStore) review(t *testing.T, generationID string) error {
+func (s *choiceStore) review(t *testing.T) store.SessionReview {
 	t.Helper()
-	return s.SaveSessionReview(t.Context(), store.SessionReview{
-		SessionID: s.id, GenerationID: generationID, Input: []byte(`{}`), PolicyDigest: strings.Repeat("a", 64), ReviewedAtMs: 7,
+	review, err := s.StartSessionReview(t.Context(), s.id, strings.Repeat("a", 64), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return review
+}
+
+// reviewed reads the copy under review.
+func (s *choiceStore) reviewed(t *testing.T, withChoices bool) *push.ReviewedCopy {
+	t.Helper()
+	reviewed, err := push.LoadReviewedCopy(t.Context(), s, string(s.id), withChoices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reviewed
+}
+
+// output builds what publishing the copy under review would send, and names it.
+func (s *choiceStore) output(t *testing.T) (*push.Publication, string) {
+	t.Helper()
+	policy := s.fixture.policy(t)
+	redactor, err := redact.NewRedactor(policy.Level, policy.CustomPatterns, policy.XDG)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewed := s.reviewed(t, true)
+	publication, err := push.BuildPublication(t.Context(), push.PublicationSource{
+		Input: reviewed.Input, Detail: reviewed.Detail, Emit: defaults.PublishSchemaVersion, Redactor: redactor,
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := publication.OutputDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return publication, digest.String()
 }
 
 func (s *choiceStore) saved(t *testing.T, generationID string) bool {
@@ -308,26 +346,38 @@ func (s *choiceStore) saved(t *testing.T, generationID string) bool {
 }
 
 func runReviewedCopyStays(t *testing.T, s *choiceStore) {
-	if err := s.review(t, projectionFirst); err != nil {
-		t.Fatal(err)
+	s.save(t, projectionFirst, s.everyKind(t), nil)
+	if review := s.review(t); review.GenerationID != projectionFirst || review.AgentState != store.AgentNotAsked || review.OutputDigest != "" {
+		t.Fatalf("the review is %+v", review)
 	}
+	first, want := s.output(t)
 	s.activate(t, s.fixture, projectionSecond, 3, 0, choicePerson)
 	s.sweep(t)
-	snapshot, err := s.ReviewedSnapshot(t.Context(), s.id, projectionFirst)
-	if err != nil {
-		t.Fatalf("the reviewed copy cannot be read after a sweep: %v", err)
+	second, got := s.output(t)
+	if got != want {
+		t.Errorf("after the session grew, the reviewed copy gives another result:\n%s\nwant\n%s", second.Transcript, first.Transcript)
 	}
-	if !snapshot.FullContentVerified || len(snapshot.Main.Entries) != len(s.fixture.Turn) {
-		t.Errorf("the reviewed copy has %d entries, want %d in full", len(snapshot.Main.Entries), len(s.fixture.Turn))
+	if counted, shown := second.Request.Stats.TurnCount, len(s.reviewed(t, true).Detail.Turns); counted != shown {
+		t.Errorf("the reviewed copy counts %d turns and shows %d", counted, shown)
 	}
-	if review, ok, err := s.SessionReview(t.Context(), s.id); err != nil || !ok || review.GenerationID != projectionFirst || review.AgentState != store.AgentNotAsked {
-		t.Fatalf("the review is %+v, %t, %v", review, ok, err)
+	if raw := s.reviewed(t, false); !raw.Input.Choices.Empty() || !strings.Contains(jsonText(t, raw.Detail), "Please check") {
+		t.Error("the reviewed copy as recorded is not whole")
+	}
+	s.save(t, projectionSecond, []store.RedactionChoice{{Kind: store.ChoiceText, Decision: store.DecisionRedact, Text: "handler"}}, nil)
+	if _, other := s.output(t); other == want {
+		t.Error("another choice gives the same result")
 	}
 	if err := s.SetAgentState(t.Context(), s.id, store.AgentReading, "codex"); err != nil {
 		t.Fatal(err)
 	}
-	if review, _, err := s.SessionReview(t.Context(), s.id); err != nil || review.AgentState != store.AgentReading || review.Agent != "codex" {
+	if review, err := s.SessionReview(t.Context(), s.id); err != nil || review.AgentState != store.AgentReading || review.Agent != "codex" {
 		t.Errorf("the agent state is %+v, %v", review, err)
+	}
+	if err := s.SetReviewOutput(t.Context(), s.id, strings.Repeat("b", 64), store.NoRedactionChoices, want); err != nil {
+		t.Fatal(err)
+	}
+	if review, err := s.SessionReview(t.Context(), s.id); err != nil || review.OutputDigest != want || review.ChoicesDigest != store.NoRedactionChoices || review.PolicyDigest != strings.Repeat("b", 64) {
+		t.Errorf("the noted result is %+v, %v", review, err)
 	}
 	if err := s.DeleteSessionReview(t.Context(), s.id); err != nil {
 		t.Fatal(err)
@@ -339,24 +389,48 @@ func runReviewedCopyStays(t *testing.T, s *choiceStore) {
 	if s.saved(t, projectionFirst) {
 		t.Error("the sweep keeps a copy that nobody reviews")
 	}
-	if err := s.SetAgentState(t.Context(), s.id, store.AgentDone, ""); !errors.Is(err, store.ErrNoReview) {
-		t.Errorf("an agent state without a review = %v, want ErrNoReview", err)
+}
+
+func runReviewChanges(t *testing.T, s *choiceStore) {
+	s.review(t)
+	want := func(want store.ReviewChanges) {
+		t.Helper()
+		if got, err := s.ReviewChanges(t.Context(), s.id); err != nil || got != want {
+			t.Fatalf("the session differs from the review by %+v, %v; want %+v", got, err, want)
+		}
+	}
+	want(store.ReviewChanges{})
+	s.activate(t, s.fixture, projectionSecond, 3, 0, choicePerson)
+	want(store.ReviewChanges{NewMessages: 4})
+	s.activate(t, s.fixture, "projection-third", 1, 0, "other.person@example.test")
+	want(store.ReviewChanges{Changed: true})
+}
+
+func runReviewReplaced(t *testing.T, s *choiceStore) {
+	s.review(t)
+	s.activate(t, s.fixture, projectionSecond, 2, 0, choicePerson)
+	if review := s.review(t); review.GenerationID != projectionSecond {
+		t.Fatalf("the second review is of %s, want the copy that is active", review.GenerationID)
+	}
+	s.sweep(t)
+	if s.saved(t, projectionFirst) {
+		t.Error("the sweep keeps the copy of the review that was replaced")
 	}
 }
 
-func runOnlyActiveCopyReviewed(t *testing.T, s *choiceStore) {
+func runNoReview(t *testing.T, s *choiceStore) {
 	if err := s.DeleteSessionReview(t.Context(), s.id); err != nil {
-		t.Fatal(err)
+		t.Errorf("ending a review that does not exist = %v", err)
 	}
-	s.activate(t, s.fixture, projectionSecond, 2, 0, choicePerson)
-	if err := s.review(t, projectionFirst); !errors.Is(err, store.ErrGenerationNotActive) {
-		t.Fatalf("a review of an older copy = %v, want ErrGenerationNotActive", err)
+	_, reviewErr := s.SessionReview(t.Context(), s.id)
+	_, readErr := push.LoadReviewedCopy(t.Context(), s, string(s.id), true)
+	for name, err := range map[string]error{"review": reviewErr, "read": readErr, "agent": s.SetAgentState(t.Context(), s.id, store.AgentDone, "")} {
+		if !errors.Is(err, store.ErrNoReview) {
+			t.Errorf("%s without a review = %v, want ErrNoReview", name, err)
+		}
 	}
-	if _, ok, err := s.SessionReview(t.Context(), s.id); ok || err != nil {
-		t.Fatalf("a refused review was saved: %t, %v", ok, err)
-	}
-	if err := s.review(t, projectionSecond); err != nil {
-		t.Fatal(err)
+	if _, err := s.StartSessionReview(t.Context(), s.id, "", 7); err == nil {
+		t.Error("a review with no policy was started")
 	}
 }
 
@@ -397,9 +471,7 @@ func runDeletedSessionTakesEverything(t *testing.T, s *choiceStore) {
 	if _, err := s.AddRedactionSuggestions(t.Context(), s.id, projectionFirst, s.everySuggestion(), 6); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.review(t, projectionFirst); err != nil {
-		t.Fatal(err)
-	}
+	s.review(t)
 	if _, err := s.PruneSessions(t.Context(), []ingest.SessionID{s.id}); err != nil {
 		t.Fatal(err)
 	}

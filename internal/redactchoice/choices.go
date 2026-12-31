@@ -53,8 +53,9 @@ type Set struct {
 	AllImages bool
 	// KeepImages holds the images AllImages does not cover.
 	KeepImages []ImageID
-	// Turns holds the positions of the entries that are redacted whole.
-	Turns []int
+	// Turns holds the positions of the entries that are redacted whole, and
+	// KeepTurns those an agent suggested to redact and the person leaves in.
+	Turns, KeepTurns []int
 	// Include and LeaveOut name the kinds of files a harness put into the
 	// session, such as its instruction files, that the person decided about.
 	Include, LeaveOut []string
@@ -62,7 +63,7 @@ type Set struct {
 
 // Empty reports whether the set changes nothing.
 func (s Set) Empty() bool {
-	return len(s.Redact)+len(s.LeaveIn)+len(s.Images)+len(s.KeepImages)+len(s.Turns)+len(s.Include)+len(s.LeaveOut) == 0 && !s.AllImages
+	return len(s.Redact)+len(s.LeaveIn)+len(s.Images)+len(s.KeepImages)+len(s.Turns)+len(s.KeepTurns)+len(s.Include)+len(s.LeaveOut) == 0 && !s.AllImages
 }
 
 // Digest names the set: none, or 64 lowercase hex characters. It does not
@@ -89,11 +90,15 @@ func (s Set) Digest(none string) string {
 	add("images", names(s.Images))
 	add("keep-images", names(s.KeepImages))
 	add("all-images", []string{fmt.Sprint(s.AllImages)})
-	turns := make([]string, len(s.Turns))
-	for i, turn := range s.Turns {
-		turns[i] = fmt.Sprint(turn)
+	positions := func(turns []int) []string {
+		out := make([]string, len(turns))
+		for i, turn := range turns {
+			out[i] = fmt.Sprint(turn)
+		}
+		return out
 	}
-	add("turns", turns)
+	add("turns", positions(s.Turns))
+	add("keep-turns", positions(s.KeepTurns))
 	add("include", s.Include)
 	add("leave-out", s.LeaveOut)
 	return findings.DigestOf("peasant/redaction-choices/v1", values...).String()
@@ -184,6 +189,12 @@ func writtenForms(text string) []string {
 	}
 	slices.Sort(forms)
 	return slices.Compact(forms)
+}
+
+// Holds reports whether text holds part, as it is or as it is written inside a
+// JSON string.
+func Holds(text, part string) bool {
+	return part != "" && slices.ContainsFunc(writtenForms(part), func(form string) bool { return strings.Contains(text, form) })
 }
 
 func jsonForm(text string, escapeHTML bool) string {
@@ -437,6 +448,15 @@ func joined(spans []span) []span {
 		out = append(out, s)
 	}
 	return out
+}
+
+// Mask returns text without the texts a person redacted. It runs no rule.
+func Mask(text string, redacted []string) string {
+	r := &Redactor{}
+	for _, chosen := range redacted {
+		r.forms = append(r.forms, writtenForms(chosen)...)
+	}
+	return r.replaceForms(text)
 }
 
 func (r *Redactor) replaceForms(text string) string {

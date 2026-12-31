@@ -84,13 +84,15 @@ func RedactionSetOf(choices []RedactionChoice, entries []schema.SessionEntry) (r
 				set.LeaveIn = append(set.LeaveIn, text)
 			}
 		case ChoiceTurn:
-			if !redacts {
-				continue
-			}
-			if _, ok := byIndex[choice.EntryIndex]; !ok {
+			_, ok := byIndex[choice.EntryIndex]
+			switch {
+			case redacts && !ok:
 				return redactchoice.Set{}, ErrChoiceWithoutEntry
+			case redacts:
+				set.Turns = append(set.Turns, choice.EntryIndex)
+			case ok:
+				set.KeepTurns = append(set.KeepTurns, choice.EntryIndex)
 			}
-			set.Turns = append(set.Turns, choice.EntryIndex)
 		case ChoiceImage:
 			if redacts {
 				set.Images = append(set.Images, choice.Image)

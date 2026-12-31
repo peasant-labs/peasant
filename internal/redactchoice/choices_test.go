@@ -140,7 +140,7 @@ func TestSetDigest(t *testing.T) {
 	sets := []redactchoice.Set{
 		{}, {Redact: []string{"a"}}, {LeaveIn: []string{"a"}}, {Redact: []string{"a", "b"}}, {Redact: []string{"ab"}},
 		{Images: []redactchoice.ImageID{image}}, {KeepImages: []redactchoice.ImageID{image}}, {AllImages: true},
-		{Turns: []int{1}}, {Turns: []int{2}}, {Include: []string{"memory"}}, {LeaveOut: []string{"memory"}}, {LeaveOut: []string{"instructions"}},
+		{Turns: []int{1}}, {Turns: []int{2}}, {KeepTurns: []int{1}}, {Include: []string{"memory"}}, {LeaveOut: []string{"memory"}}, {LeaveOut: []string{"instructions"}},
 	}
 	var digests []string
 	for _, set := range sets {

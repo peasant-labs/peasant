@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
 	"github.com/peasant-labs/schema"
 )
@@ -60,6 +61,23 @@ func (s *Store) readCommittedPublicationInput(ctx context.Context, id ingest.Ses
 	defer s.pool.Put(conn)
 	end := sqlitex.Save(conn)
 	defer end(&err)
+	if input, err = s.committedPublicationInputOnConn(ctx, conn, id, selection); err != nil || input.Readiness != ingest.PublicationReady {
+		return input, err
+	}
+	return input, applySavedChoicesOnConn(conn, id, generationIDOf(input), &input)
+}
+
+// generationIDOf returns the managed generation an input was read from, or "".
+func generationIDOf(input ingest.PublicationInputBundle) string {
+	if input.Generation == nil {
+		return ""
+	}
+	return input.Generation.GenerationID
+}
+
+// committedPublicationInputOnConn composes the input as it is recorded, without
+// what the person chose.
+func (s *Store) committedPublicationInputOnConn(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID, selection ingest.SessionReadSelection) (input ingest.PublicationInputBundle, err error) {
 	input, err = s.loadPublicationInputOnConn(ctx, conn, id, selection)
 	if err != nil || input.Readiness != ingest.PublicationReady {
 		return input, err
@@ -83,7 +101,7 @@ func (s *Store) readCommittedPublicationInput(ctx context.Context, id ingest.Ses
 			value := schema.SessionID(*parent)
 			input.Metadata.ParentUUID = &value
 		}
-		return input, applySavedChoicesOnConn(conn, id, "", &input)
+		return input, nil
 	}
 	if !s.GenerationSnapshotsSupported() {
 		return input, fmt.Errorf("store: session %s has an active generation but managed content support is not configured; no committed publication can be read; open the store with WithGenerationArtifacts", id)
@@ -121,5 +139,5 @@ func (s *Store) readCommittedPublicationInput(ctx context.Context, id ingest.Ses
 		meta.ParentUUID = &parent
 	}
 	input.Generation = &snapshot
-	return input, applySavedChoicesOnConn(conn, id, snapshot.GenerationID, &input)
+	return input, nil
 }

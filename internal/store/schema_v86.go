@@ -32,8 +32,9 @@ const redactedProjectionSchemaVersion = 86
 // session_redaction_suggestions holds what an agent proposed. Nothing that is
 // published depends on it.
 //
-// session_reviews holds the copy a person looks at before publishing. A sweep
-// keeps its generation.
+// session_reviews names what a person looked at before publishing: the
+// generation, which a sweep then keeps, the rules, the choices and the digest of
+// the result. It holds no text, and it goes when the review ends.
 //
 // The step creates empty tables, writes no row and rewrites none. IF NOT
 // EXISTS makes the step safe on a database that already has them.
@@ -104,8 +105,9 @@ CREATE INDEX IF NOT EXISTS idx_redaction_suggestions_body ON session_redaction_s
 CREATE TABLE IF NOT EXISTS session_reviews (
   session_id     TEXT NOT NULL PRIMARY KEY,
   generation_id  TEXT NOT NULL,
-  input          BLOB NOT NULL CHECK(length(input) > 0),
   policy_digest  TEXT NOT NULL CHECK(length(policy_digest) = 64),
+  choices_digest TEXT NOT NULL CHECK(choices_digest IN ('','none') OR length(choices_digest) = 64),
+  output_digest  TEXT NOT NULL CHECK(length(output_digest) IN (0,64)),
   reviewed_at_ms INTEGER NOT NULL CHECK(reviewed_at_ms >= 0),
   agent_state    TEXT NOT NULL CHECK(agent_state IN ('not_asked','waiting','reading','done','stopped')),
   agent          TEXT NOT NULL,

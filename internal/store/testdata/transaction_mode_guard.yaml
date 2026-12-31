@@ -28,10 +28,15 @@ deferredBegins:
     mode: read-only
     reason: reads the suggestions and the entries they are about in one snapshot
   - file: session_review.go
-    function: Store.ReviewedSnapshot
+    function: Store.ReviewChanges
     begin: sqlitex.Save
     mode: read-only
-    reason: reads the reviewed generation in one snapshot
+    reason: compares the reviewed generation with the active one in one snapshot
+  - file: session_review.go
+    function: Store.reviewedPublicationInput
+    begin: sqlitex.Save
+    mode: read-only
+    reason: reads the review and its generation in one snapshot
   - file: annotation_run_state.go
     function: Store.GetAnnotationRunInputs
     begin: sqlitex.Save

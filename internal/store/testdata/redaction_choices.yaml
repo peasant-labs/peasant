@@ -30,10 +30,17 @@ cases:
     asserts: The set a publication is built with is different after each choice.
   - name: the_reviewed_copy_stays
     asserts: >-
-      A sweep keeps the copy under review while the session grows, and removes
-      it after the review has ended.
-  - name: only_the_active_copy_is_reviewed
-    asserts: A review cannot start on an older copy, and ending a review that does not exist is not an error.
+      While the session grows and is swept, the reviewed copy gives the same
+      result, with the counts of the reviewed messages. The review names the
+      result and holds no text. The copy can be swept after the review ended.
+  - name: a_second_review_replaces_the_first
+    asserts: A new review is of the copy that is active then, and the older copy can be swept.
+  - name: new_and_changed_messages
+    asserts: >-
+      Messages that come later are counted, and a changed reviewed message is
+      reported. Tool calls and results are not messages.
+  - name: nothing_is_reviewed
+    asserts: Without a review there is no reviewed copy to read, and ending one is not an error.
   - name: suggestions_are_kept_apart
     asserts: A suggestion is saved once and changes no set and no publication.
   - name: a_deleted_session_takes_everything
