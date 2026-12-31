@@ -55,10 +55,20 @@ requiredSessions:
   - stew
   - rice
   - rice-worktree-inside
+  - rice-worktree-beside
+  - rice-subagent-in-deleted-stock
   - stock
+  - stock-subagent
   - tea-subfolder
   - tea-worktree-in-rice
   - pots
+  - bean
+  - bean-subfolder
+  - bean-worktree-beside
+  - bean-other-clone
+  - stock-worktree-beside
+  - plum
+  - plum-subfolder
 requiredStoredNames:
   - a-worktree-that-was-removed
   - a-project-that-was-removed
@@ -70,7 +80,13 @@ requiredStoredNames:
   - session-files-in-another-place
   - a-harness-that-saved-none
   - a-project-whose-remote-was-renamed
+  - a-removed-repository-in-a-folder-the-project-once-held
   - a-renamed-project-with-a-removed-subfolder-only
+  - a-renamed-project-with-another-clone-of-the-earlier-remote
+  - the-other-clone-of-the-earlier-remote
+  - a-removed-repository-beside-a-saved-selection
+  - a-repository-that-became-part-of-the-project
+  - a-renamed-project-without-a-worktree
 repositories:
   - {folder: code/recipes, remote: "https://github.com/example/recipes.git"}
   - {folder: copies/recipes, remote: "git@github.com:example/recipes.git"}
@@ -79,16 +95,22 @@ repositories:
   - {folder: code/soup, remote: "https://github.com/example/soup.git", tracks: "https://github.com/other-person/soup.git"}
   - {folder: notes/stew, remote: "https://github.com/example/stew.git"}
   - {folder: copies/soup, remote: "https://github.com/example/soup.git"}
-  - {folder: code/rice, remote: "https://github.com/example/rice.git"}
+  - {folder: code/rice, remote: "https://github.com/example/rice.git", commits: vendor/stock/list.txt}
   - {folder: code/rice/vendor/stock, remote: "https://github.com/example/stock.git"}
   - {folder: code/tea, remote: "https://github.com/example/tea.git", commits: app/list.txt}
   - {folder: code/tea/vendor/pots, remote: "https://github.com/example/pots.git"}
+  - {folder: code/bean, remote: "https://github.com/example/bean.git", commits: app/list.txt}
+  - {folder: code/plum, remote: "https://github.com/example/plum.git", commits: app/list.txt}
+  - {folder: copies/bean, remote: "https://github.com/example/bean.git"}
   - {folder: code/bare.git, bare: true}
 worktrees:
   - {folder: trees/fix-card, of: code/recipes}
   - {folder: code/recipes/fix-soup, of: code/soup}
   - {folder: code/rice/.trees/fix-lid, of: code/rice}
+  - {folder: trees/rice, of: code/rice}
   - {folder: code/rice/fix-tea, of: code/tea}
+  - {folder: trees/bean, of: code/bean}
+  - {folder: trees/stock, of: code/rice/vendor/stock}
   - {folder: trees/bare-one, of: code/bare.git}
   - {folder: trees/bare-two, of: code/bare.git}
 folders: [code/recipes/app, code/empty, notes, notes/plans]
@@ -138,6 +160,16 @@ sessions:
   - {name: tea-subfolder, id: 10000000-0000-4000-8000-000000000017, harness: claude-code, folder: code/tea/app}
   - {name: tea-worktree-in-rice, id: 10000000-0000-4000-8000-000000000018, harness: claude-code, folder: code/rice/fix-tea}
   - {name: pots, id: 10000000-0000-4000-8000-000000000019, harness: claude-code, folder: code/tea/vendor/pots}
+  - {name: rice-worktree-beside, id: 10000000-0000-4000-8000-00000000001a, harness: claude-code, folder: trees/rice}
+  - {name: rice-subagent-in-deleted-stock, id: agent-c3, harness: claude-code, folder: code/rice/vendor/stock, parent: 10000000-0000-4000-8000-000000000014}
+  - {name: stock-subagent, id: agent-d4, harness: claude-code, folder: code/rice/vendor/stock, parent: 10000000-0000-4000-8000-000000000016}
+  - {name: bean, id: 10000000-0000-4000-8000-00000000001b, harness: claude-code, folder: code/bean}
+  - {name: bean-subfolder, id: 10000000-0000-4000-8000-00000000001c, harness: claude-code, folder: code/bean/app}
+  - {name: bean-worktree-beside, id: 10000000-0000-4000-8000-00000000001d, harness: claude-code, folder: trees/bean}
+  - {name: bean-other-clone, id: 10000000-0000-4000-8000-00000000001e, harness: claude-code, folder: copies/bean}
+  - {name: plum, id: 10000000-0000-4000-8000-000000000020, harness: claude-code, folder: code/plum}
+  - {name: plum-subfolder, id: 10000000-0000-4000-8000-000000000021, harness: claude-code, folder: code/plum/app}
+  - {name: stock-worktree-beside, id: 10000000-0000-4000-8000-00000000001f, harness: claude-code, folder: trees/stock}
 # Each of these harvests everything first. Then the removed folders go, every
 # session file gets a newer time, or goes too when sourcesGone is set, and the
 # project is harvested, twice. `renames` gives a repository another remote first.
@@ -160,6 +192,7 @@ storedCases:
     removes: [notes/stew]
     project: "{home}/notes"
     reports: [notes, notes-subfolder]
+    prints: "1 session from a deleted folder was left out, because Peasant can't tell whether it belongs to this project. Harvest without --project to include it.\n"
   - name: a-removed-repository-named-itself
     removes: [notes/stew]
     project: "{home}/notes/stew"
@@ -181,21 +214,63 @@ storedCases:
     project: "{home}/code/recipes/vendor/sauces"
     args: [--harness, codex]
     prints: "No codex sessions found for ~/code/recipes/vendor/sauces.\n"
-  # A project keeps the sessions of its removed folders, which are stored under
-  # its earlier remote. The other removed ones inside it were another project's.
-  # Here a session that worked in the project's own folder has that remote too.
+  # A project keeps the sessions of its removed folders, inside it and beside it,
+  # which are stored under its earlier remote. Peasant knows that because a session
+  # in the project's own folder has that remote too. The removed worktree of tea is
+  # tea's, which is still there. Nothing says whose the removed stock was.
   - name: a-project-whose-remote-was-renamed
     renames: code/rice
-    removes: [code/rice/.trees/fix-lid, code/rice/fix-tea, code/rice/vendor/stock]
+    removes: [code/rice/.trees/fix-lid, trees/rice, code/rice/fix-tea, code/rice/vendor/stock]
     project: "{home}/code/rice"
-    reports: [rice, rice-worktree-inside]
+    reports: &rice [rice, rice-worktree-inside, rice-worktree-beside, rice-subagent-in-deleted-stock]
     moves: [rice]
-  # And here only the history of the repository knows the removed folder.
+    prints: &two "2 sessions from deleted folders were left out, because Peasant can't tell whether they belong to this project. Harvest without --project to include them.\n"
+  # The repository once held the folder that was a repository of its own later.
+  - name: a-removed-repository-in-a-folder-the-project-once-held
+    removes: [code/rice/vendor/stock]
+    project: "{home}/code/rice"
+    reports: *rice
+    prints: *two
+  # No session worked in the project's own folder, so nothing says it was renamed.
   - name: a-renamed-project-with-a-removed-subfolder-only
     renames: code/tea
     removes: [code/tea/app, code/rice/fix-tea, code/tea/vendor/pots]
     project: "{home}/code/tea"
-    reports: [tea-subfolder]
+    prints: "No sessions found for ~/code/tea.\n2 sessions from deleted folders were left out, because Peasant can't tell whether they belong to this project. Harvest without --project to include them.\n"
+  # Another clone still has the earlier remote, and it can have been the one the
+  # removed worktree belonged to. The removed subfolder was the project's.
+  - name: a-renamed-project-with-another-clone-of-the-earlier-remote
+    renames: code/bean
+    removes: [code/bean/app, trees/bean]
+    project: "{home}/code/bean"
+    reports: [bean, bean-subfolder]
+    moves: [bean]
+    prints: &one "1 session from a deleted folder was left out, because Peasant can't tell whether it belongs to this project. Harvest without --project to include it.\n"
+  - name: the-other-clone-of-the-earlier-remote
+    renames: code/bean
+    removes: [code/bean/app, trees/bean]
+    project: "{home}/copies/bean"
+    reports: [bean-other-clone, bean-subfolder, bean-worktree-beside]
+  # A plain harvest would keep to the selection.
+  - name: a-removed-repository-beside-a-saved-selection
+    selected: rice
+    removes: [code/rice/vendor/stock]
+    project: "{home}/code/rice"
+    reports: *rice
+    prints: "2 sessions from deleted folders were left out, because Peasant can't tell whether they belong to this project. Harvest with --all instead of --project to include them.\n"
+  # The project took the folder of another repository in. That one's worktree
+  # beside the project was never the project's.
+  - name: a-repository-that-became-part-of-the-project
+    removes: [code/rice/vendor/stock/.git, trees/stock]
+    project: "{home}/code/rice"
+    reports: [rice, rice-worktree-inside, rice-worktree-beside, rice-subagent-in-deleted-stock, stock, stock-subagent]
+    moves: [stock, stock-subagent, rice-subagent-in-deleted-stock]
+  - name: a-renamed-project-without-a-worktree
+    renames: code/plum
+    removes: [code/plum/app]
+    project: "{home}/code/plum"
+    reports: [plum, plum-subfolder]
+    moves: [plum]
 cases:
   - name: the-project-folder
     args: [--project, "{home}/code/recipes"]
@@ -259,7 +334,7 @@ cases:
     harvests: *recipes
     neverPrints: ["left out"]
   - name: no-project-harvests-everything
-    harvests: [recipes, recipes-subagent-in-garden, recipes-subfolder, recipes-worktree, recipes-gone-subfolder, recipes-other-clone, recipes-gone-clone, sauces, recipes-old, garden, garden-subagent-in-recipes, garden-codex, notes, notes-subfolder, sauces-gone-worktree, bare-one, bare-two, soup, soup-other-clone, soup-worktree-in-recipes, stew, rice, rice-worktree-inside, stock, tea-subfolder, tea-worktree-in-rice, pots]
+    harvests: [recipes, recipes-subagent-in-garden, recipes-subfolder, recipes-worktree, recipes-gone-subfolder, recipes-other-clone, recipes-gone-clone, sauces, recipes-old, garden, garden-subagent-in-recipes, garden-codex, notes, notes-subfolder, sauces-gone-worktree, bare-one, bare-two, soup, soup-other-clone, soup-worktree-in-recipes, stew, rice, rice-worktree-inside, stock, tea-subfolder, tea-worktree-in-rice, pots, rice-worktree-beside, rice-subagent-in-deleted-stock, stock-subagent, bean, bean-subfolder, bean-worktree-beside, bean-other-clone, stock-worktree-beside, plum, plum-subfolder]
   - name: a-branch-that-tracks-a-fork
     args: [--project, "{home}/code/soup"]
     harvests: [soup, soup-other-clone, soup-worktree-in-recipes]

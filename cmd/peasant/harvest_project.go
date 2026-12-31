@@ -65,6 +65,8 @@ type harvestProject struct {
 	worktrees ingest.RepositoryCohortKey
 	// harness is the one harness the run looks at, or "" for every one.
 	harness string
+	// selection is whether a saved selection limits a harvest of everything.
+	selection bool
 
 	git harvestProjectGit
 	// gone is whether the folder the flag names is not there any more.
@@ -76,9 +78,14 @@ type harvestProject struct {
 	// Sessions share folders and repositories, and each answer is a git process.
 	repositories map[string]autopublish.Repository
 	owned        map[string]bool
-	formerly     map[string]bool
-	// found is whether a discovered session belongs to the project.
-	found bool
+	// worked are the folders sessions worked in, by remote, and holders what
+	// they say about the remotes asked for so far.
+	worked  map[string]map[string]bool
+	holders map[string]remoteHolders
+	// found is whether a discovered session belongs to the project, and unsure
+	// how many were left out because they may.
+	found  bool
+	unsure int
 }
 
 // checkHarvestProjectFlags refuses the flags --project cannot be combined with.
@@ -101,7 +108,7 @@ func newHarvestProject(ctx context.Context, git harvestProjectGit, raw string) (
 	if err != nil {
 		return nil, err
 	}
-	project := &harvestProject{folder: folder, gone: folderIsGone(folder), git: git, repositories: map[string]autopublish.Repository{}, owned: map[string]bool{}, formerly: map[string]bool{}}
+	project := &harvestProject{folder: folder, gone: folderIsGone(folder), git: git, repositories: map[string]autopublish.Repository{}, owned: map[string]bool{}}
 	repo, err := autopublish.Resolve(ctx, git, folder, true)
 	if err != nil {
 		// Gone, or not in a repository: the folder is all there is to go by.
@@ -147,16 +154,23 @@ func (p *harvestProject) cover(ctx context.Context, sessions []ingest.Discovered
 	for _, session := range sessions {
 		byID[session.SessionID] = session
 	}
-	covered := make(map[ingest.SessionID]bool)
+	p.recordFolders(sessions)
+	covered, unsure := make(map[ingest.SessionID]bool), make(map[ingest.SessionID]bool)
 	for _, session := range sessions {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !covered[session.SessionID] && p.holds(ctx, startingSession(session, byID)) {
+		if covered[session.SessionID] || unsure[session.SessionID] {
+			continue
+		}
+		switch p.place(ctx, startingSession(session, byID)) {
+		case inProject:
 			covered[session.SessionID] = true
+		case maybeInProject:
+			unsure[session.SessionID] = true
 		}
 	}
-	p.found = len(covered) > 0
+	p.found, p.unsure = len(covered) > 0, len(unsure)
 	return covered, nil
 }
 
@@ -174,61 +188,131 @@ func startingSession(session ingest.DiscoveredSession, byID map[ingest.SessionID
 	return session
 }
 
-// holds reports whether the session was recorded in the project.
-func (p *harvestProject) holds(ctx context.Context, session ingest.DiscoveredSession) bool {
-	folder, remote := ingest.SessionProjectDirectory(session), session.RecordedRemote
-	// What the store recorded holds after the session file changed too: a session
-	// keeps the project it was recorded in.
-	stored := p.known[session.SessionID.String()]
+// projectPlace says how a session stands to the project.
+type projectPlace int
+
+const (
+	outsideProject projectPlace = iota
+	inProject
+	// maybeInProject is a session of a deleted folder that can have been the
+	// project's or another repository's. It is left out, and counted.
+	maybeInProject
+)
+
+// place reports whether the session was recorded in the project.
+func (p *harvestProject) place(ctx context.Context, session ingest.DiscoveredSession) projectPlace {
+	folder, remote := p.recordedFolder(session), p.recordedRemote(session)
 	if folder == "" {
-		folder = stored.WorkingDirectory()
-	}
-	if remote == "" {
-		remote = stored.GitRemote
-	}
-	if folder == "" {
-		return p.names(remote)
+		had := p.repositoriesWith(ctx, remote)
+		return placeIf(p.names(remote) || had.project && !had.other)
 	}
 	repo := p.repository(ctx, folder)
 	if repo.Gone == "" {
-		return p.owns(ctx, repo)
+		return placeIf(p.owns(ctx, repo))
 	}
 	if p.names(remote) {
-		return true
+		return inProject
 	}
 	gone := physicalFolder(repo.Gone)
-	if projectRemote(remote) != "" && !p.gone && folderIsGone(folder) && !p.formerlyNamed(ctx, remote) && !p.tracked(ctx, gone) {
-		// A deleted folder below the project can have been a worktree or a
-		// repository of another one. The recorded remote says so, unless the
-		// project had that remote before or the folder was part of it.
-		return false
+	inside := p.heldFolder(ctx, gone)
+	if projectRemote(remote) == "" || p.gone || !folderIsGone(folder) {
+		return placeIf(inside)
 	}
-	return p.heldFolder(ctx, gone)
+	// The folder was deleted, and the session has a remote the project hasn't
+	// now. It can be the project's own from before a rename, or the one of a
+	// worktree or a repository that stood here.
+	had := p.repositoriesWith(ctx, remote)
+	partOfProject := inside && (had.project || had.other) && p.tracked(ctx, gone)
+	switch {
+	case had.project && (!had.other || partOfProject):
+		return inProject
+	case had.project || partOfProject:
+		return maybeInProject
+	case had.other:
+		return outsideProject
+	case inside:
+		return maybeInProject
+	}
+	return outsideProject
 }
 
-// formerlyNamed reports whether the project had this remote before it got the
-// one it has now. A session with that remote then worked in a folder that is
-// still there and is the project's.
-func (p *harvestProject) formerlyNamed(ctx context.Context, remote string) bool {
-	former := projectRemote(remote)
-	named, asked := p.formerly[former]
-	if asked {
-		return named
+func placeIf(held bool) projectPlace {
+	if held {
+		return inProject
+	}
+	return outsideProject
+}
+
+// recordedFolder is the folder a session worked in. What the store recorded
+// holds after the session file changed too: a session keeps the project it was
+// recorded in.
+func (p *harvestProject) recordedFolder(session ingest.DiscoveredSession) string {
+	if folder := ingest.SessionProjectDirectory(session); folder != "" {
+		return folder
+	}
+	return p.known[session.SessionID.String()].WorkingDirectory()
+}
+
+func (p *harvestProject) recordedRemote(session ingest.DiscoveredSession) string {
+	if session.RecordedRemote != "" {
+		return session.RecordedRemote
+	}
+	return p.known[session.SessionID.String()].GitRemote
+}
+
+// remoteHolders says which repositories that are still there had a remote.
+type remoteHolders struct {
+	// project is whether the project had it: a session with that remote worked
+	// in its own folder. A folder below it proves nothing, because another
+	// repository can have stood there.
+	project bool
+	// other is whether a repository of another project has it now.
+	other bool
+}
+
+func (p *harvestProject) repositoriesWith(ctx context.Context, remote string) remoteHolders {
+	if p.worked == nil {
+		p.recordFolders(nil)
+	}
+	remote = projectRemote(remote)
+	if holders, asked := p.holders[remote]; asked || remote == "" {
+		return holders
+	}
+	var holders remoteHolders
+	for folder := range p.worked[remote] {
+		repo := p.repository(ctx, folder)
+		switch {
+		case repo.Gone != "":
+		case p.owns(ctx, repo):
+			holders.project = holders.project || sameFolder(physicalFolder(repo.Root), physicalFolder(folder))
+		case !holders.other:
+			full, err := autopublish.Resolve(ctx, p.git, repo.Root, true)
+			holders.other = err == nil && slices.Contains(projectRemotes(full), remote)
+		}
+	}
+	p.holders[remote] = holders
+	return holders
+}
+
+// recordFolders notes in which folders sessions with each remote worked.
+func (p *harvestProject) recordFolders(sessions []ingest.DiscoveredSession) {
+	p.worked, p.holders = map[string]map[string]bool{}, map[string]remoteHolders{}
+	note := func(remote, folder string) {
+		if remote = projectRemote(remote); remote == "" || folder == "" {
+			return
+		}
+		if p.worked[remote] == nil {
+			p.worked[remote] = map[string]bool{}
+		}
+		p.worked[remote][folder] = true
 	}
 	for _, session := range p.known {
-		if projectRemote(session.GitRemote) != former {
-			continue
-		}
-		for _, folder := range []string{session.GitWorktree, session.CanonicalCwd} {
-			if folder == "" || named {
-				continue
-			}
-			repo := p.repository(ctx, folder)
-			named = repo.Gone == "" && p.owns(ctx, repo)
-		}
+		note(session.GitRemote, session.GitWorktree)
+		note(session.GitRemote, session.CanonicalCwd)
 	}
-	p.formerly[former] = named
-	return named
+	for _, session := range sessions {
+		note(p.recordedRemote(session), p.recordedFolder(session))
+	}
 }
 
 // tracked reports whether a folder that is gone was once part of the repository
@@ -312,6 +396,23 @@ func (p *harvestProject) bareWorktrees(ctx context.Context, repo autopublish.Rep
 	return identity.CohortKey
 }
 
+// leftOut says how many sessions the run left out because Peasant can't tell
+// whose they are, or "" for none. A harvest without --project keeps to the saved
+// selection, which can leave the same sessions out, so --all is named then.
+func (p *harvestProject) leftOut() string {
+	instead := "without --project"
+	if p.selection {
+		instead = "with --all instead of --project"
+	}
+	switch p.unsure {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf("1 session from a deleted folder was left out, because Peasant can't tell whether it belongs to this project. Harvest %s to include it.", instead)
+	}
+	return fmt.Sprintf("%d sessions from deleted folders were left out, because Peasant can't tell whether they belong to this project. Harvest %s to include them.", p.unsure, instead)
+}
+
 // nothingFound says that the run found no session of the project, or "" when it
 // found one. It names the harness of a run that looked at one, a project whose
 // sessions are saved already, and a folder that is not there when no session,
@@ -359,7 +460,7 @@ func (p *harvestProject) savedSessions(ctx context.Context) []ingest.SessionID {
 		if _, parent, err := p.saved.LookupSessionLocation(ctx, id); err == nil && parent != "" {
 			continue
 		}
-		if p.holds(ctx, ingest.DiscoveredSession{SessionID: id}) {
+		if p.place(ctx, ingest.DiscoveredSession{SessionID: id}) == inProject {
 			saved = append(saved, id)
 		}
 	}

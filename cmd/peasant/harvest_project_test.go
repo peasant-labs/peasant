@@ -85,12 +85,14 @@ type harvestProjectStoredCase struct {
 	SourcesGone bool     `yaml:"sourcesGone"`
 	// Renames is a repository that gets another remote, and Moves the sessions
 	// that are stored under it then.
-	Renames string   `yaml:"renames"`
-	Moves   []string `yaml:"moves"`
-	Project string   `yaml:"project"`
-	Args    []string `yaml:"args"`
-	Reports []string `yaml:"reports"`
-	Prints  string   `yaml:"prints"`
+	Renames string `yaml:"renames"`
+	// Selected is the one session a selection saved after that harvest keeps.
+	Selected string   `yaml:"selected"`
+	Moves    []string `yaml:"moves"`
+	Project  string   `yaml:"project"`
+	Args     []string `yaml:"args"`
+	Reports  []string `yaml:"reports"`
+	Prints   string   `yaml:"prints"`
 }
 
 func loadHarvestProjectFixture(t *testing.T) harvestProjectFixture {
@@ -226,6 +228,13 @@ func newHarvestProjectHome(t *testing.T, fixture harvestProjectFixture) harvestP
 func (h harvestProjectHome) install(t *testing.T, fixture harvestProjectFixture, selected string) harvestProjectHome {
 	t.Helper()
 	h.dir = t.TempDir()
+	h.config = filepath.Join(h.dir, string(defaults.Config.FileName))
+	h.configure(t, fixture, selected)
+	return h
+}
+
+func (h harvestProjectHome) configure(t *testing.T, fixture harvestProjectFixture, selected string) {
+	t.Helper()
 	cfg := config.BaseConfig()
 	cfg.Output.BasePath = filepath.Join(h.dir, "managed")
 	for _, harness := range defaults.AllHarnesses {
@@ -240,11 +249,9 @@ func (h harvestProjectHome) install(t *testing.T, fixture harvestProjectFixture,
 			defaults.HarnessClaudeCode.String(): {Sessions: []string{fixture.id(t, selected)}},
 		}}
 	}
-	h.config = filepath.Join(h.dir, string(defaults.Config.FileName))
 	if err := config.SaveAtomic(h.config, cfg); err != nil {
 		t.Fatal(err)
 	}
-	return h
 }
 
 // record writes the session's file the way its harness does. The fixture holds
@@ -426,6 +433,9 @@ func TestHarvestProjectReadsTheStore(t *testing.T) {
 				if out, err := exec.Command("git", "-C", folder, "remote", "set-url", "origin", "https://github.com/example/renamed.git").CombinedOutput(); err != nil {
 					t.Fatalf("rename the remote: %v\n%s", err, out)
 				}
+			}
+			if c.Selected != "" {
+				computer.configure(t, fixture, c.Selected)
 			}
 			moves := fixture.ids(t, c.Moves)
 			projects := computer.projects(t)

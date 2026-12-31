@@ -711,6 +711,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 
 	if project != nil {
 		project.harness = flags.sourceHarness
+		project.selection = cfg.Selection.Mode == config.SelectionModeSelected
 		pipelineCfg.CoverSessions = project.cover
 	}
 
@@ -839,8 +840,11 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 	facts := harvestReportFacts{mode: options.mode, dryRun: options.flags.dryRun, includeActive: options.flags.includeActive, args: harvestProjectArgs(options.flags)}
 	if options.project != nil {
 		facts.nothingFound = options.project.nothingFound(cmd.Context())
-		if !short && facts.nothingFound != "" {
-			fmt.Fprintln(cmd.ErrOrStderr(), facts.nothingFound)
+		facts.leftOut = options.project.leftOut()
+		for _, line := range []string{facts.nothingFound, facts.leftOut} {
+			if !short && line != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), line)
+			}
 		}
 	}
 	if result.Summary.StoreError != nil {

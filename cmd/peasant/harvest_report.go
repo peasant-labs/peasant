@@ -24,6 +24,8 @@ type harvestReportFacts struct {
 	args string
 	// nothingFound replaces the line of a run that found no session.
 	nothingFound string
+	// leftOut is the line about sessions that may be the project's.
+	leftOut string
 }
 
 // printHarvestReport says what a harvest did in a few lines: what was indexed,
@@ -43,6 +45,9 @@ func printHarvestReport(w io.Writer, result *ingest.PipelineResult, facts harves
 	}
 	if s.ExcludedBySelection > 0 {
 		fmt.Fprintf(w, "%s left out, because you didn't choose %s. `peasant config` changes that.\n", countIs(s.ExcludedBySelection), plural(s.ExcludedBySelection, "it", "them"))
+	}
+	if facts.leftOut != "" {
+		fmt.Fprintln(w, facts.leftOut)
 	}
 	if s.ContentCaptureRemaining > 0 {
 		fmt.Fprintf(w, "%s without %s full text yet. the next harvest continues, or run `peasant harvest index`.\n", countIs(s.ContentCaptureRemaining), plural(s.ContentCaptureRemaining, "its", "their"))
