@@ -69,6 +69,8 @@ type sentAnnotation struct {
 type sentRecord struct {
 	hashes   map[string][]string
 	searched map[string]bool
+	// known are hashes of annotations a push leaves as they are on Village.
+	known    map[string]bool
 	saidLost map[string]bool
 }
 
@@ -99,7 +101,7 @@ func (s SentAnnotations) load() (sentRecord, error) {
 		whole = whole || file.exists && !file.damaged
 		damaged = damaged || file.damaged
 	}
-	record := sentRecord{hashes: map[string][]string{}, searched: map[string]bool{}, saidLost: map[string]bool{}}
+	record := sentRecord{hashes: map[string][]string{}, searched: map[string]bool{}, known: map[string]bool{}, saidLost: map[string]bool{}}
 	entries := known[:0:0]
 	seen := map[sentAnnotation]bool{}
 	for _, entry := range known {
