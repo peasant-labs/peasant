@@ -29,6 +29,7 @@ type annotationDoorsFixture struct {
 		Annotator string `yaml:"annotator"`
 		Value     string `yaml:"value"`
 		Reason    string `yaml:"reason"`
+		Local     bool   `yaml:"local"`
 	} `yaml:"stored"`
 	Published []string `yaml:"published"`
 	Hidden    []string `yaml:"hidden"`
@@ -171,6 +172,9 @@ func seedAnnotationDoors(t *testing.T, fixture annotationDoorsFixture, settings 
 			SessionID: &session, AnnotatorID: annotator, AnnotationTypeID: annotationType, Value: stored.Value, Reason: &stored.Reason,
 		}); err != nil {
 			t.Fatal(err)
+		}
+		if stored.Local {
+			continue
 		}
 		raw := schema.AnnotationPushItem{TargetKind: schema.TargetSession, SessionID: &session, TypeID: stored.Type, Value: stored.Value, Reason: &stored.Reason, AnnotatorName: stored.Annotator}
 		raw.ContentHash = raw.ComputeContentHash()

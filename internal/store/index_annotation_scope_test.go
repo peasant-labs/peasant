@@ -76,7 +76,7 @@ func TestIndexFormatAnnotationPushValidatesOnlySelectedCoordinates(t *testing.T)
 			if err := db.IndexSessionEntries(ctx, unsupported, batchTestEntries(unsupported, "newer", 1)); err != nil {
 				t.Fatal(err)
 			}
-			annotator, err := db.GetAnnotatorIDByName(ctx, "frustration-classifier")
+			annotator, err := db.GetAnnotatorIDByName(ctx, "human-web")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -63,13 +63,15 @@ type sentAnnotation struct {
 type sentRecord struct {
 	hashes   map[string][]string
 	searched map[string]bool
+	// known are hashes of annotations a push leaves as they are on Village.
+	known map[string]bool
 }
 
 // load returns the recorded hashes of each annotation, and those whose copies
 // were looked for on this account. A line that a crash cut short is skipped:
 // its annotation was not sent, because a push records first.
 func (s SentAnnotations) load() (sentRecord, error) {
-	record := sentRecord{hashes: map[string][]string{}, searched: map[string]bool{}}
+	record := sentRecord{hashes: map[string][]string{}, searched: map[string]bool{}, known: map[string]bool{}}
 	info, err := os.Stat(s.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return record, nil

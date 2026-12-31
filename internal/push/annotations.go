@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/peasant-labs/peasant/internal/clicommand"
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/perf"
 	"github.com/peasant-labs/peasant/internal/village"
@@ -213,7 +214,7 @@ func (r *annotationReader) IncludesAnnotation(row ingest.AnnotationPushRow) bool
 	if !r.sessionMatches(row) {
 		return false
 	}
-	if row.TypeID != sessionScopeType {
+	if row.TypeID != sessionScopeType && !isShelved(row) {
 		r.sessions[annotationRowSession(row)] = true
 	}
 	if r.IsEmpty() {
@@ -384,7 +385,8 @@ func PushAnnotations(
 //   - Queries all non-superseded annotations; filters to system type_ids only
 //     (the village rejects unknown type_ids); never sends metadata.session_scope,
 //     which stays on this computer; drops annotations the selection
-//     excludes; redacts the text of the rest with the engine the transcripts
+//     excludes; leaves the rule-based annotations on the village as they are
+//     while defaults.AutomaticAnnotations is off; redacts the text of the rest with the engine the transcripts
 //     use, and computes each ContentHash (SHA3-256 of canonical JSON) over the
 //     redacted form. When one cannot be redacted, nothing is sent.
 //   - dryRun: redacts too, so it fails where a real push would, and returns the
@@ -468,7 +470,8 @@ func PushAnnotationsSelected(
 	items := make([]schema.AnnotationPushItem, 0, len(rows))
 	published := make([]publishedAnnotation, 0, len(rows))
 	var unpublishable []UnpublishableAnnotation
-	var withheld []string // hashes of annotations that stay on this computer
+	var withheld []string                  // hashes of annotations that stay on this computer
+	var shelved []ingest.AnnotationPushRow // rule-based annotations while they are off
 	for _, row := range rows {
 		// Apply the repository/session boundary before validation. A malformed
 		// annotation that cannot be attributed to this repository is outside a
@@ -476,6 +479,10 @@ func PushAnnotationsSelected(
 		// not leak into that hook's report merely because validation happens before
 		// content hashing.
 		if !selection.sessionMatches(row) {
+			continue
+		}
+		if isShelved(row) {
+			shelved = append(shelved, row)
 			continue
 		}
 		item, err := annotationRowToPushItem(row)
@@ -526,12 +533,17 @@ func PushAnnotationsSelected(
 	// from unrelated repositories during a repository-scoped hook run.
 	eligibleSuperseded := superseded[:0]
 	for _, row := range superseded {
-		if selection.sessionMatches(row) {
-			eligibleSuperseded = append(eligibleSuperseded, row)
+		if !selection.sessionMatches(row) {
+			continue
 		}
+		if isShelved(row) {
+			shelved = append(shelved, row)
+			continue
+		}
+		eligibleSuperseded = append(eligibleSuperseded, row)
 	}
 	superseded = eligibleSuperseded
-	if len(items) == 0 && len(superseded) == 0 && len(withheld) == 0 {
+	if len(items) == 0 && len(superseded) == 0 && len(withheld) == 0 && len(shelved) == 0 {
 		return summary, nil
 	}
 
@@ -543,6 +555,13 @@ func PushAnnotationsSelected(
 	// Server-authoritative skip-gate: fetch the manifest once. On any
 	// failure, manifestOK is false ⇒ push everything (fail-safe).
 	manifest, manifestOK := resolveManifestSet(ctx, client)
+
+	replacements, replaced, err := replaceShelved(shelved, reader, record, manifest)
+	if err != nil {
+		return nil, err
+	}
+	items, published = append(items, replacements...), append(published, replaced...)
+	summary.Total = len(items)
 
 	// Before anything is sent, remember the forms a later push cannot compute
 	// again, so it can still find and replace them.
@@ -721,6 +740,43 @@ func retiredAnnotations(rows []ingest.AnnotationPushRow) []*retiredAnnotation {
 	return retired
 }
 
+// isShelved reports whether row is a rule-based annotation while those are off.
+func isShelved(row ingest.AnnotationPushRow) bool {
+	return !defaults.AutomaticAnnotations && defaults.IsAutomaticAnnotation(row.TypeID, row.AnnotatorName, row.AnnotatorKind)
+}
+
+// replaceShelved keeps the rule-based annotations on Village as they are while
+// they are off: it adds none and removes none, also when the local copy was
+// superseded, retired or lost its turn. It returns only those that Village
+// holds in a form redaction changes, to be replaced. Without the manifest it
+// cannot tell which Village holds, so it returns none.
+func replaceShelved(rows []ingest.AnnotationPushRow, reader *annotationReader, record sentRecord, manifest map[string]bool) (items []schema.AnnotationPushItem, published []publishedAnnotation, err error) {
+	for _, row := range rows {
+		item, err := annotationRowToPushItem(row)
+		if err != nil {
+			continue
+		}
+		stored := item.ComputeContentHash()
+		older := append([]string{stored}, record.hashes[row.ID]...)
+		if !slices.ContainsFunc(older, func(hash string) bool { return manifest[hash] }) {
+			continue
+		}
+		sent, err := reader.redact(row, item)
+		if err != nil {
+			return nil, nil, err
+		}
+		// The search for older copies must not take these for unknown ones.
+		for _, hash := range older {
+			record.known[hash] = true
+		}
+		if slices.ContainsFunc(older, func(hash string) bool { return hash != sent.ContentHash && manifest[hash] }) {
+			items = append(items, sent)
+			published = append(published, publishedAnnotation{row: row, item: item, stored: stored, sent: sent.ContentHash})
+		}
+	}
+	return items, published, nil
+}
+
 // recordSent adds to record the forms of this push that a later one could not
 // compute again, and returns them for the record on disk.
 //
@@ -773,6 +829,9 @@ func findOlderCopies(ctx context.Context, published []publishedAnnotation, retir
 		}
 	}
 	for hash := range reader.kept {
+		explain(hash)
+	}
+	for hash := range record.known {
 		explain(hash)
 	}
 	for _, annotation := range published {

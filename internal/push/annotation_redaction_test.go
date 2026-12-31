@@ -269,6 +269,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 		Computer     string   `yaml:"computer"`
 		NoUpload     bool     `yaml:"noUpload"`
 		Turn         *int     `yaml:"turn"`
+		Lost         bool     `yaml:"lost"`
 		FailAfter    int      `yaml:"failAfter"`
 		Held         int      `yaml:"held"`
 		RawLeft      int      `yaml:"rawLeft"`
@@ -305,9 +306,18 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 			for number := range max(copies, 1) {
 				row := newSessionAnnotationRow(fmt.Sprintf("session-%d", number), "quality.free_text", text)
 				row.ID = fmt.Sprintf("%s-%d", id, number)
-				row.AnnotatorKind = schema.AnnotatorHuman
-				if strings.HasPrefix(id, "rule_") {
-					row.AnnotatorKind = schema.AnnotatorRule
+				row.AnnotatorKind = schema.AnnotatorRule
+				switch maker, _, _ := strings.Cut(id, "_"); maker {
+				case "own":
+					row.TypeID, row.AnnotatorName = testutil.TestTypeIDSessionOutcome, "outcome-classifier"
+				case "imported":
+					row.TypeID, row.AnnotatorName = testutil.TestTypeIDSessionOutcome, "made-up-classifier"
+				case "rule":
+				default:
+					row.AnnotatorKind = schema.AnnotatorHuman
+				}
+				if strings.HasPrefix(id, "person_") {
+					row.TypeID = testutil.TestTypeIDSessionOutcome
 				}
 				if turn != nil {
 					end := *turn + 1
@@ -333,6 +343,13 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 			for number, s := range c.Steps {
 				stateDir := filepath.Join(computers, "computer-"+s.Computer)
 				rows := &stubAnnotationStore{rows: rowsNamed(t, s.Active, c.Copies, s.Turn), superseded: rowsNamed(t, s.Retired, c.Copies, s.Turn)}
+				if s.Lost {
+					for i := range rows.superseded {
+						hash := storedForm(rows.superseded[i]).ContentHash
+						rows.superseded[i].ContentHash = &hash
+						rows.superseded[i].EntryIndex, rows.superseded[i].EntryEndIndex = nil, nil
+					}
+				}
 				site.manifestDown, site.failAfter, site.uploads = s.ManifestDown, s.FailAfter, 0
 				if s.OldVersion {
 					pushAsStored(t, client, rows.rows)
@@ -390,21 +407,26 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 	}
 }
 
+// storedForm is a row as versions before the redaction sent it.
+func storedForm(row ingest.AnnotationPushRow) schema.AnnotationPushItem {
+	item := schema.AnnotationPushItem{
+		TargetKind: row.TargetKind, SessionID: row.SessionID, TypeID: row.TypeID, Value: row.Value,
+		IsPrimary: row.IsPrimary, AnnotatorName: row.AnnotatorName,
+	}
+	if row.TargetKind == schema.TargetEntry {
+		item.SessionID = nil
+		item.EntryTarget = &schema.AnnotationEntryTarget{SessionID: *row.SessionID, EntryIndex: *row.EntryIndex, EndIndex: *row.EntryEndIndex}
+	}
+	item.ContentHash = item.ComputeContentHash()
+	return item
+}
+
 // pushAsStored sends rows the way versions before the redaction did.
 func pushAsStored(t *testing.T, client *village.VillageClient, rows []ingest.AnnotationPushRow) {
 	t.Helper()
 	var request schema.AnnotationPushRequest
 	for _, row := range rows {
-		item := schema.AnnotationPushItem{
-			TargetKind: row.TargetKind, SessionID: row.SessionID, TypeID: row.TypeID, Value: row.Value,
-			IsPrimary: row.IsPrimary, AnnotatorName: row.AnnotatorName,
-		}
-		if row.TargetKind == schema.TargetEntry {
-			item.SessionID = nil
-			item.EntryTarget = &schema.AnnotationEntryTarget{SessionID: *row.SessionID, EntryIndex: *row.EntryIndex, EndIndex: *row.EntryEndIndex}
-		}
-		item.ContentHash = item.ComputeContentHash()
-		request.Annotations = append(request.Annotations, item)
+		request.Annotations = append(request.Annotations, storedForm(row))
 	}
 	if _, _, err := client.UploadAnnotations(t.Context(), request); err != nil {
 		t.Fatal(err)

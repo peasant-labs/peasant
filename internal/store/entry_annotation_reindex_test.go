@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,7 +85,7 @@ func TestIndexSessionEntries_CarriesEntryAnnotationsAcrossAReindex(t *testing.T)
 
 	seedReindexSession(t, s)
 	indexReindexEntries(t, s, 4)
-	annotationID := annotateReindexEntry(t, s, 1, 2)
+	annotationID := annotateReindexEntryWith(t, s, 1, 2, "human-web", reindexTypeID)
 
 	if got := entryTargetCount(t, s, annotationID); got != 1 {
 		t.Fatalf("seeded annotation has %d target row(s), want 1", got)
@@ -270,8 +271,23 @@ func TestIndexSessionEntries_TargetAnchorRepairFixtures(t *testing.T) {
 	}
 }
 
+// TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss re-indexes a session whose
+// published annotation loses its turn. An agent's is retracted. A rule-based one
+// stays on village while automatic annotations are off.
 func TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss(t *testing.T) {
 	t.Parallel()
+	t.Run("agent", func(t *testing.T) {
+		t.Parallel()
+		runPushAfterTargetLoss(t, "judge-agent", 1)
+	})
+	t.Run("rule", func(t *testing.T) {
+		t.Parallel()
+		runPushAfterTargetLoss(t, reindexAnnotator, 0)
+	})
+}
+
+func runPushAfterTargetLoss(t *testing.T, annotator string, wantRetracted int) {
+	t.Helper()
 	s := openTestStore(t)
 	seedReindexSession(t, s)
 	indexReindexCustomEntries(t, s, []schema.SessionEntry{
@@ -279,7 +295,16 @@ func TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss(t *t
 		reindexContentEntry(1, "stale classifier target"),
 		reindexContentEntry(2, "charlie"),
 	})
-	annotationID := annotateReindexEntry(t, s, 1, 2)
+	if annotator != reindexAnnotator {
+		model, provider := "judge-model", "judge-provider"
+		if err := s.EnsureModelMinimal(t.Context(), model, provider); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateAnnotator(t.Context(), store.CreateAnnotatorParams{Kind: schema.AnnotatorAgent, Name: annotator, DisplayName: annotator, ModelID: &model, ProviderKey: &provider}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	annotationID := annotateReindexEntryWith(t, s, 1, 2, annotator, reindexTypeID)
 	oldItem := schema.AnnotationPushItem{
 		TargetKind: schema.TargetEntry,
 		EntryTarget: &schema.AnnotationEntryTarget{
@@ -289,7 +314,7 @@ func TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss(t *t
 		},
 		TypeID:        reindexTypeID,
 		Value:         "detected",
-		AnnotatorName: reindexAnnotator,
+		AnnotatorName: annotator,
 	}
 	oldHash := oldItem.ComputeContentHash()
 	if err := s.UpdateContentHash(context.Background(), annotationID, oldHash); err != nil {
@@ -327,11 +352,12 @@ func TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss(t *t
 	if err != nil {
 		t.Fatalf("push after classifier target loss: %v", err)
 	}
-	if summary.Retracted != 1 {
-		t.Fatalf("retracted count = %d, want 1", summary.Retracted)
+	var wantHashes []string
+	if wantRetracted > 0 {
+		wantHashes = []string{oldHash}
 	}
-	if len(received.Retractions) != 1 || received.Retractions[0] != oldHash {
-		t.Fatalf("wire retractions = %v, want [%s]", received.Retractions, oldHash)
+	if summary.Retracted != wantRetracted || !slices.Equal(received.Retractions, wantHashes) {
+		t.Fatalf("retracted %d, wire retractions %v; want %d and %v", summary.Retracted, received.Retractions, wantRetracted, wantHashes)
 	}
 	if len(received.Annotations) != 0 {
 		t.Fatalf("active annotations sent after classifier target loss = %d, want 0", len(received.Annotations))

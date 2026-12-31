@@ -6,10 +6,14 @@
 # `oldVersion` is a push by a version that sent the stored text. `manifestDown: true`
 # answers the manifest request with an error. `forget` loses the local record of
 # sent annotations first. `computer` names the one that pushes: each has a record
-# of its own. An annotation whose name starts with `rule_` was made by a rule,
-# every other one by a person. `only` selects annotations by id. The annotation named
+# of its own. `only` selects annotations by id. The annotation named
 # `session_scope` has the type metadata.session_scope. `total` and `retracted`
-# are what the push counts.
+# are what the push counts. `lost` takes the turn away from the retired ones.
+#
+# The start of a name says who made the annotation. `own_…` ones are session
+# outcomes by Peasant's own rule, `imported_…` ones are session outcomes by a rule
+# of another tool, and `rule_…` ones are free text by a rule. A person made all
+# others, and the `person_…` ones are session outcomes too.
 requiredNames:
   - raw_copy_is_replaced
   - raw_copy_of_a_retired_annotation_is_retracted
@@ -37,6 +41,16 @@ requiredNames:
   - session_scope_is_retracted_and_never_sent
   - session_scope_on_a_site_that_dropped_it
   - session_scope_without_a_manifest
+  - rule_based_new_one_is_not_sent
+  - rule_based_published_one_stays_after_retirement
+  - rule_based_published_one_stays_after_a_newer_one
+  - rule_based_published_one_stays_after_it_moved
+  - rule_based_published_one_stays_after_it_lost_its_turn
+  - rule_based_published_one_is_still_redacted
+  - rule_based_without_a_manifest
+  - rule_based_selected_by_id_is_not_sent
+  - imported_rule_annotation_is_sent_and_retracted
+  - a_persons_annotation_of_the_same_type_is_sent_and_retracted
 annotations:
   scope: worked in /Users/dana/code/demo
   rule_scope: worked in /Users/dana/code/demo
@@ -45,6 +59,10 @@ annotations:
   mail_new: ask robin@example.com
   plain: all tests pass
   session_scope: /Users/dana/code/demo/src
+  own_old: resolved
+  own_new: partial
+  person_old: failed
+  imported_old: failed
 cases:
   - name: raw_copy_is_replaced
     steps:
@@ -170,3 +188,46 @@ cases:
       - {active: [session_scope, plain], oldVersion: true, site: [/Users/dana/code/demo/src, all tests pass]}
       - {active: [session_scope], manifestDown: true, total: 0, retracted: 0, noUpload: true, site: [/Users/dana/code/demo/src, all tests pass]}
       - {active: [session_scope, plain], total: 1, retracted: 1, site: [all tests pass]}
+  - name: rule_based_new_one_is_not_sent
+    steps:
+      - {active: [own_old, plain], total: 1, retracted: 0, site: [all tests pass]}
+      - {active: [own_old, plain], total: 1, retracted: 0, noUpload: true, site: [all tests pass]}
+  - name: rule_based_published_one_stays_after_retirement
+    steps:
+      - {active: [own_old], oldVersion: true, site: [resolved]}
+      - {active: [own_old], total: 0, retracted: 0, noUpload: true, site: [resolved]}
+      - {retired: [own_old], total: 0, retracted: 0, noUpload: true, site: [resolved]}
+  - name: rule_based_published_one_stays_after_a_newer_one
+    steps:
+      - {active: [own_old], oldVersion: true, site: [resolved]}
+      - {active: [own_new], retired: [own_old], total: 0, retracted: 0, noUpload: true, site: [resolved]}
+  - name: rule_based_published_one_stays_after_it_moved
+    steps:
+      - {active: [own_old], turn: 3, oldVersion: true, site: [resolved]}
+      - {active: [own_old], turn: 7, total: 0, retracted: 0, noUpload: true, site: [resolved]}
+  - name: rule_based_published_one_stays_after_it_lost_its_turn
+    steps:
+      - {active: [own_old, person_old], turn: 3, oldVersion: true, site: [resolved, failed]}
+      - {retired: [own_old, person_old], turn: 3, lost: true, retracted: 1, site: [resolved]}
+  - name: rule_based_published_one_is_still_redacted
+    steps:
+      - {active: [own_old, own_new], oldVersion: true, site: [resolved, partial]}
+      - {active: [own_old], retired: [own_new], patterns: [resolved, partial], total: 2, retracted: 2, site: [<OWN>]}
+      - {active: [own_old], retired: [own_new], patterns: [resolved, partial], total: 0, retracted: 0, noUpload: true, site: [<OWN>]}
+      - {active: [own_old], retired: [own_new], total: 2, retracted: 1, site: [resolved, partial]}
+  - name: rule_based_without_a_manifest
+    steps:
+      - {active: [own_old], oldVersion: true, site: [resolved]}
+      - {active: [own_new], retired: [own_old], manifestDown: true, total: 0, retracted: 0, noUpload: true, site: [resolved]}
+  - name: rule_based_selected_by_id_is_not_sent
+    steps:
+      - {active: [own_old, plain], only: [own_old], total: 0, retracted: 0, noUpload: true, site: []}
+  - name: a_persons_annotation_of_the_same_type_is_sent_and_retracted
+    steps:
+      - {active: [person_old], total: 1, site: [failed]}
+      - {retired: [person_old], total: 0, retracted: 1, site: []}
+  # `annotate import` takes the kind `rule` with any annotator name and text.
+  - name: imported_rule_annotation_is_sent_and_retracted
+    steps:
+      - {active: [imported_old], total: 1, site: [failed]}
+      - {retired: [imported_old], total: 0, retracted: 1, site: []}
