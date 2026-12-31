@@ -590,3 +590,27 @@ cases:
       - result: true
       - changeSubagent: [{ role: user, text: "ask Rosa E." }]
     want: { approve: ok, waits: [subagent] }
+
+  - name: a_short_text_for_every_transcript_and_what_a_program_recorded
+    messages: [{ role: assistant, text: "a note, to help@example.org", extra: '{"model_id":"claude-fake-1","cost":0.47,"note":"a, b"}' }]
+    steps:
+      - setting: ","
+      - look: true
+      - decide: { item: redacted, part: help, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["a note[redacted] to help@example.org", "claude-fake-1"], notSent: ["a, b"], always: [","], everywhere: [","] }
+
+  - name: a_text_beside_a_redacted_message_is_no_question
+    messages: [{ role: assistant, text: "fix the parser", extra: '{"note":"Bearer FAKEcanaryNOTaTOKEN"}' }]
+    steps:
+      - decide: { item: possible_passwords, choose: leave_in }
+      - decide: { turn: 0, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: ["fix the parser", FAKEcanaryNOTaTOKEN], states: { FAKEcanaryNOTaTOKEN: redact } }
+
+  - name: a_rule_that_matches_into_an_escape
+    messages: [{ role: assistant, text: "done", tool: Bash, call: c1, input: '{"body":"{\"body\":\"{\\\"note\\\":\\\"password: hunter2FAKEcanary99\\\"}\"}"}', output: "ok" }]
+    steps:
+      - decide: { item: redacted, part: hunter2, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["password: hunter2FAKEcanary99"], states: { hunter2FAKEcanary99: leave_in } }

@@ -598,10 +598,15 @@ func (f *copyFacts) findingsWith(session string, set redactchoice.Set, ownerEmai
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range f.entries {
+	without, err := set.RedactMessages(f.entries)
+	if err != nil {
+		return nil, err
+	}
+	for i, entry := range f.entries {
 		if !changed[entry.EntryIndex] {
 			continue
 		}
+		entry.Extra = without[i].Extra // a message that is redacted whole has none
 		for _, text := range []**string{&entry.ContentPreview, &entry.ToolInput, &entry.ToolOutput} {
 			if *text != nil {
 				result := read(**text).Result()
@@ -886,8 +891,13 @@ func (f *copyFacts) findingsOf(session string, check privacycheck.Session) (item
 		}
 		code := privacycheck.DecisionOf(finding)
 		item := Item{
-			SessionID: session, Group: groupOf(code), Kind: string(code), Rule: finding.Rule, Preview: finding.Preview, texts: finding.Texts,
+			SessionID: session, Group: groupOf(code), Kind: string(code), Rule: finding.Rule, Preview: finding.Preview,
 			checked: true, live: true,
+		}
+		for _, text := range finding.Texts {
+			if text = redactchoice.Matched(text); !slices.Contains(item.texts, text) {
+				item.texts = append(item.texts, text)
+			}
 		}
 		item.ID = itemID(session, item.Group, finding.Rule, hex.EncodeToString(finding.Value[:]))
 		for _, place := range finding.Places {
@@ -895,8 +905,8 @@ func (f *copyFacts) findingsOf(session string, check privacycheck.Session) (item
 				item.Places = append(item.Places, f.place(place.EntryIndex))
 			}
 		}
-		if len(finding.Texts) > 0 {
-			item.Text = finding.Texts[0]
+		if len(item.texts) > 0 {
+			item.Text = item.texts[0]
 		} else if item = f.wholeMessage(item, item.Places); len(item.texts) == 0 {
 			continue // it is about no text and no message, so nothing can be chosen
 		}
@@ -968,11 +978,24 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 		entry := byIndex[record.EntryIndex]
 		for _, field := range store.AllEntryFields {
 			source := field.Of(entry)
-			for _, finding := range record.FindingsOf(string(field)) {
+			list := record.FindingsOf(string(field))
+			if record.Uncovered {
+				// What the rules do to the entry cannot be written as findings, for
+				// example because of its extra document. Its texts are read again.
+				end := 0
+				for _, match := range engine.Detect(source) {
+					if match.Offset >= end {
+						end = match.Offset + match.Length
+						list = append(list, findings.Finding{Span: findings.Span{Offset: match.Offset, Length: match.Length}, Rule: match.Rule, Category: match.Category})
+					}
+				}
+			}
+			for _, finding := range list {
 				if finding.Offset+finding.Length > len(source) {
 					return nil, fmt.Errorf("list what the rules redact in session %s: a stored finding is outside its text; run `peasant harvest index --force` to read the session again", id)
 				}
-				text := source[finding.Offset : finding.Offset+finding.Length]
+				match := source[finding.Offset : finding.Offset+finding.Length]
+				text := redactchoice.Matched(match)
 				key := value{finding.Rule, text}
 				n, known := index[key]
 				if !known {
@@ -985,7 +1008,7 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 					items = append(items, Item{
 						ID: itemID(string(id), GroupRedacted, finding.Rule, text), SessionID: string(id), Group: GroupRedacted, Kind: string(kind),
 						Rule: finding.Rule, Text: text, texts: []string{text},
-						Replacement: engine.Redact(text, []redact.Match{{Rule: finding.Rule, Category: finding.Category, Offset: 0, Length: len(text), MatchedText: text}}),
+						Replacement: engine.Redact(match, []redact.Match{{Rule: finding.Rule, Category: finding.Category, Offset: 0, Length: len(match), MatchedText: match}}),
 					})
 				}
 				items[n].Places = append(items[n].Places, facts.place(record.EntryIndex))

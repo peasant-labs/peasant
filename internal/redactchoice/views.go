@@ -2,6 +2,7 @@ package redactchoice
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -15,26 +16,45 @@ type view struct {
 	// from and to are where each byte of text is in the text as recorded. They
 	// are nil for that text itself.
 	from, to []int32
+	// documents are the parts of text that are a JSON document, and escapes is
+	// where the text as recorded has the escapes in them. A letter or a digit of
+	// an escape is not one of the session.
+	documents, escapes []span
 }
 
 // deepest is how many times escapes are undone.
 const deepest = 6
 
-// viewsOf returns every way a text reads. In a JSON document the recorded text
-// is left out when it has escapes: the n of \n is no letter of the session.
+// viewsOf returns every way a text reads.
 func viewsOf(text string) []view {
-	views := []view{{text: text}}
+	first := view{text: text}
+	if isDocument(text) {
+		first.documents = []span{{0, len(text)}}
+	}
+	views := []view{first}
 	for range deepest {
-		next, changed := views[len(views)-1].unescaped()
+		last := &views[len(views)-1]
+		next, changed := last.unescaped()
 		if !changed {
 			break
 		}
 		views = append(views, next)
 	}
-	if len(views) > 1 && isDocument(text) {
-		return views[1:]
-	}
 	return views
+}
+
+// cuts reports whether a place in the text as recorded starts or ends inside an
+// escape of a document, in any of the views.
+func cuts(views []view, at span) bool {
+	for _, v := range views {
+		for _, edge := range []int{at.start, at.end} {
+			n := sort.Search(len(v.escapes), func(i int) bool { return v.escapes[i].end > edge })
+			if n < len(v.escapes) && v.escapes[n].start < edge {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // at returns the place in the recorded text of the bytes from start to end.
@@ -45,20 +65,40 @@ func (v view) at(start, end int) span {
 	return span{int(v.from[start]), int(v.to[end-1])}
 }
 
-// unescaped undoes the escapes of a JSON string once.
-func (v view) unescaped() (view, bool) {
+// unescaped undoes the escapes of a JSON string once, and notes the escapes of
+// the documents in v.
+func (v *view) unescaped() (view, bool) {
 	if !strings.Contains(v.text, `\`) {
 		return view{}, false
 	}
 	next := view{from: make([]int32, 0, len(v.text)), to: make([]int32, 0, len(v.text))}
 	var out strings.Builder
-	changed := false
+	changed, document := false, 0
+	// quote is where the string that is being read starts in the next view.
+	quote := -1
 	for i := 0; i < len(v.text); {
+		for document < len(v.documents) && v.documents[document].end <= i {
+			document, quote = document+1, -1
+		}
+		inside := document < len(v.documents) && v.documents[document].start <= i
 		said, length := escape(v.text[i:])
 		if length == 0 {
 			said, length = v.text[i:i+1], 1
+			if inside && said == `"` {
+				if quote < 0 {
+					quote = out.Len() + 1
+				} else {
+					if whole := out.String(); isDocument(whole[quote:]) {
+						next.documents = append(next.documents, span{quote, len(whole)})
+					}
+					quote = -1
+				}
+			}
 		} else {
 			changed = true
+			if inside {
+				v.escapes = append(v.escapes, v.at(i, i+length))
+			}
 		}
 		at := v.at(i, i+length)
 		out.WriteString(said)
@@ -161,7 +201,8 @@ func where(text, part string) (places []span) {
 		return nil
 	}
 	forms := Forms(part)
-	for _, view := range viewsOf(text) {
+	views := viewsOf(text)
+	for _, view := range views {
 		for _, form := range forms {
 			for from := 0; ; {
 				at := strings.Index(view.text[from:], form)
@@ -169,7 +210,7 @@ func where(text, part string) (places []span) {
 					break
 				}
 				place := view.at(from+at, from+at+len(form))
-				if !inMark(text, place) {
+				if !cuts(views, place) && !inMark(text, place) {
 					places = append(places, place)
 				}
 				from += at + 1

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -36,6 +38,13 @@ func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, o
 	// document. Read as text, a short one would also be found in its names.
 	recorded := extra
 	chosen, _ := redactor.(*redactchoice.Redactor)
+	if chosen != nil && !chosen.HasChoices() {
+		// The rules, and patterns that are no words of the document, need no care.
+		redacted, ok, err := redactEntryExtra(chosen.Rules, extra)
+		if err == nil && ok && sameMemberNames(*redacted, *extra) {
+			return redacted, ok, nil
+		}
+	}
 	if chosen != nil {
 		text := chosen.Extra(*extra)
 		extra, redactor = &text, chosen.Rules
@@ -101,39 +110,36 @@ func RedactEntryExtra(redactor redact.JSONRedactor, extra *string) (*string, err
 	return &text, nil
 }
 
-// sameMemberNames reports whether two texts are JSON documents with the same
-// member names and numbers in the same order.
+// sameMemberNames reports whether two texts are JSON documents that differ in
+// their strings only: the names of the members and the numbers are the same.
 func sameMemberNames(a, b string) bool {
-	left, right := json.NewDecoder(strings.NewReader(a)), json.NewDecoder(strings.NewReader(b))
-	left.UseNumber()
-	right.UseNumber()
-	var name bool
-	var inObject []bool
-	for {
-		one, errOne := left.Token()
-		other, errOther := right.Token()
-		if errOne != nil || errOther != nil {
-			return errors.Is(errOne, io.EOF) && errors.Is(errOther, io.EOF)
-		}
-		if delim, ok := one.(json.Delim); ok {
-			if one != other {
-				return false
-			}
-			switch delim {
-			case '{', '[':
-				inObject = append(inObject, delim == '{')
-			default:
-				inObject = inObject[:len(inObject)-1]
-			}
-			name = len(inObject) > 0 && inObject[len(inObject)-1]
-			continue
-		}
-		_, isText := one.(string)
-		if (name || !isText) && one != other {
-			return false
-		}
-		name = len(inObject) > 0 && inObject[len(inObject)-1] && !name
+	decode := func(text string) (value any, err error) {
+		decoder := json.NewDecoder(strings.NewReader(text))
+		decoder.UseNumber()
+		err = decoder.Decode(&value)
+		return value, err
 	}
+	left, err := decode(a)
+	if err != nil || !json.Valid([]byte(a)) {
+		return false
+	}
+	right, err := decode(b)
+	return err == nil && sameShape(left, right)
+}
+
+func sameShape(a, b any) bool {
+	switch a := a.(type) {
+	case string:
+		_, ok := b.(string)
+		return ok
+	case []any:
+		b, ok := b.([]any)
+		return ok && slices.EqualFunc(a, b, sameShape)
+	case map[string]any:
+		b, ok := b.(map[string]any)
+		return ok && maps.EqualFunc(a, b, sameShape)
+	}
+	return a == b
 }
 
 // redactEntryExtras redacts the Extra of every entry not in skip as a JSON

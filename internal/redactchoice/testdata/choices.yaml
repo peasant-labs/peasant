@@ -189,6 +189,11 @@ cases:
     want: '{"role": "user", "hash": "nnn1", "toolInput": "{\"a\":\"o[redacted]e\\ntwo\",\"b\":[true,\"[redacted]\",\"[redacted]\"]}"}'
 
 
+  - name: an_escape_in_a_document_in_a_document
+    redact: ["7", "\\"]
+    document: '{"role": "user", "toolInput": "{\"body\":\"{\\\"to\\\":\\\"\\\\u0070at 7\\\",\\\"dir\\\":\\\"C:\\\\\\\\new\\\"}\"}"}'
+    want: '{"role": "user", "toolInput": "{\"body\":\"{\\\"to\\\":\\\"\\\\u0070at [redacted]\\\",\\\"dir\\\":\\\"C:[redacted]new\\\"}\"}"}'
+
   - name: words_of_the_contract_stay
     redact: ["private", "peasant"]
     document: '{"visibilityIntent": "private", "client": {"name": "peasant", "version": "1.0.0"}, "project": {"hash": "abc123", "name": "peasant"}, "kind": "private", "content": "private to peasant"}'

@@ -71,11 +71,13 @@ func eachPublished(t *testing.T, publication *push.Publication, visit func(membe
 	}
 }
 
+// withoutMarks replaces the marks that stand for something redacted.
+var withoutMarks = strings.NewReplacer(redactchoice.TextPlaceholder, "¤", redactchoice.ImagePlaceholder, "¤")
+
 // saidIn returns the texts of the session in what is published, without the
 // marks of what was redacted. Of a document in extra only the values count.
 func saidIn(t *testing.T, members map[string]bool, publication *push.Publication) []string {
 	t.Helper()
-	marks := strings.NewReplacer(redactchoice.TextPlaceholder, "¤", redactchoice.ImagePlaceholder, "¤")
 	var texts []string
 	eachPublished(t, publication, func(member, text string) {
 		if !members[member] || strings.TrimPrefix(text, "project-") == string(testutil.TestProjectHash)[:12] {
@@ -86,12 +88,12 @@ func saidIn(t *testing.T, members map[string]bool, publication *push.Publication
 			delete(document, "model_id")
 			for _, value := range document {
 				if inner, ok := value.(string); ok {
-					texts = append(texts, marks.Replace(inner))
+					texts = append(texts, withoutMarks.Replace(inner))
 				}
 			}
 			return
 		}
-		texts = append(texts, marks.Replace(text))
+		texts = append(texts, withoutMarks.Replace(text))
 	})
 	return texts
 }
