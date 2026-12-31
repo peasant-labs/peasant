@@ -1071,6 +1071,28 @@ CREATE TABLE session_publications (
   FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
 ) STRICT;
 
+CREATE TABLE session_redacted_projections (
+  session_id              TEXT NOT NULL PRIMARY KEY,
+  generation_id           TEXT NOT NULL,
+  redaction_policy_digest TEXT NOT NULL CHECK(length(redaction_policy_digest) = 64),
+  choices_digest          TEXT NOT NULL CHECK(choices_digest = 'none' OR length(choices_digest) = 64),
+  redaction_level         TEXT NOT NULL CHECK(redaction_level IN ('minimal','standard','maximum')),
+  rule_set_version        TEXT NOT NULL,
+  engine_identity         TEXT NOT NULL CHECK(engine_identity IN ('go-re2','go-regexp')),
+  output_digest           TEXT NOT NULL CHECK(length(output_digest) = 64),
+  created_at_ms           INTEGER NOT NULL CHECK(created_at_ms >= 0),
+  FOREIGN KEY (session_id, generation_id)
+    REFERENCES session_generations(session_id, generation_id) ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE session_redaction_findings (
+  body_id       INTEGER PRIMARY KEY REFERENCES session_entry_bodies(body_id) ON DELETE CASCADE,
+  policy_digest BLOB NOT NULL CHECK(length(policy_digest) = 32),
+  source_digest BLOB NOT NULL CHECK(length(source_digest) = 32),
+  output_digest BLOB NOT NULL CHECK(length(output_digest) = 32),
+  findings      BLOB CHECK(findings IS NULL OR length(findings) > 0)
+) STRICT;
+
 CREATE TABLE "session_relationship_evidence" (
   session_id      TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
   generation_id   TEXT NOT NULL,
@@ -2379,4 +2401,4 @@ DELETE FROM "session_search_fts_data";
 INSERT INTO "session_search_fts_data" ("id", "block") VALUES (1, X'000000000000');
 INSERT INTO "session_search_fts_data" ("id", "block") VALUES (10, X'00000000000000');
 
-PRAGMA user_version = 85;
+PRAGMA user_version = 86;

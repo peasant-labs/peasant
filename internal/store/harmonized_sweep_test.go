@@ -790,7 +790,7 @@ func marshalGenerationForDir(t *testing.T, v2 indexformat.V2) ([]byte, error) {
 }
 
 // TestReclaimTableInventoryMatchesFormatDelete pins the reclaim alignment:
-// the shared generation-scoped inventory holds exactly the seventeen
+// the shared generation-scoped inventory holds exactly the eighteen
 // tables, every one has a report field, and the representation replacement
 // clears every one of them behaviorally — reclaim never leaves rows for a
 // new table.
@@ -811,6 +811,7 @@ func TestReclaimTableInventoryMatchesFormatDelete(t *testing.T) {
 		"session_projection_entries",
 		"session_projection_generations",
 		"session_projection_sections",
+		"session_redacted_projections",
 		"session_relationship_evidence",
 		"session_section_native_metadata",
 	}
