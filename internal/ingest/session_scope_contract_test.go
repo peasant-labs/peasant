@@ -278,7 +278,7 @@ var scopeClosedSets = []struct {
 		valid:  []string{"include", "exclude"},
 		parse: func(name string) (any, error) {
 			switch name {
-			case "include":
+			case relatedPolicyInclude:
 				return ingest.RelatedInclude, nil
 			case "exclude":
 				return ingest.RelatedExclude, nil
@@ -517,9 +517,12 @@ func sessionScopeIDs(raw []string) []ingest.SessionID {
 	return ids
 }
 
+// relatedPolicyInclude is the name the contract fixture gives RelatedInclude.
+const relatedPolicyInclude = "include"
+
 func sessionScopeRelatedPolicy(raw string) (ingest.RelatedPolicy, error) {
 	switch raw {
-	case "include":
+	case relatedPolicyInclude:
 		return ingest.RelatedInclude, nil
 	case "exclude":
 		return ingest.RelatedExclude, nil
