@@ -3,6 +3,7 @@ package push_test
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -47,7 +48,7 @@ func annotationRedactionIn(t *testing.T, stateDir string, patterns ...string) pu
 	if err != nil {
 		t.Fatal(err)
 	}
-	return push.AnnotationRedaction{Redactor: redactor, Sent: push.NewSentAnnotations(defaults.StateDirPath(stateDir))}
+	return push.AnnotationRedaction{Redactor: redactor, Sent: push.NewSentAnnotations(defaults.StateDirPath(stateDir), nil), ConfigFile: "/made-up/config.yaml"}
 }
 
 // annotationSite is a stand-in that keeps annotations by content hash, as
@@ -155,6 +156,8 @@ type annotationRedactionFixture struct {
 		NoRecord       bool   `yaml:"noRecord"`
 		BrokenRecord   bool   `yaml:"brokenRecord"`
 		DryRun         bool   `yaml:"dryRun"`
+		Says           string `yaml:"says"`
+		Names          bool   `yaml:"names"`
 	} `yaml:"refusals"`
 	Selections []struct {
 		Text     string `yaml:"text"`
@@ -263,6 +266,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 		OldVersion   bool     `yaml:"oldVersion"`
 		ManifestDown bool     `yaml:"manifestDown"`
 		Forget       bool     `yaml:"forget"`
+		Computer     string   `yaml:"computer"`
 		NoUpload     bool     `yaml:"noUpload"`
 		Turn         *int     `yaml:"turn"`
 		FailAfter    int      `yaml:"failAfter"`
@@ -301,6 +305,10 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 			for number := range max(copies, 1) {
 				row := newSessionAnnotationRow(fmt.Sprintf("session-%d", number), "quality.free_text", text)
 				row.ID = fmt.Sprintf("%s-%d", id, number)
+				row.AnnotatorKind = schema.AnnotatorHuman
+				if strings.HasPrefix(id, "rule_") {
+					row.AnnotatorKind = schema.AnnotatorRule
+				}
 				if turn != nil {
 					end := *turn + 1
 					row.TargetKind, row.EntryIndex, row.EntryEndIndex = schema.TargetEntry, turn, &end
@@ -321,8 +329,9 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 			for _, text := range c.Others {
 				site.held["other-"+text] = schema.AnnotationPushItem{Value: text}
 			}
-			stateDir := t.TempDir()
+			computers := t.TempDir()
 			for number, s := range c.Steps {
+				stateDir := filepath.Join(computers, "computer-"+s.Computer)
 				rows := &stubAnnotationStore{rows: rowsNamed(t, s.Active, c.Copies, s.Turn), superseded: rowsNamed(t, s.Retired, c.Copies, s.Turn)}
 				site.manifestDown, site.failAfter, site.uploads = s.ManifestDown, s.FailAfter, 0
 				if s.OldVersion {
@@ -370,7 +379,13 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 					t.Fatalf("after step %d the site holds %q, want %q", number+1, held, want)
 				}
 			}
-			assertRecordHoldsNoText(t, stateDir, fixture.Annotations)
+			records, err := filepath.Glob(filepath.Join(computers, "*"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, stateDir := range records {
+				assertRecordHoldsNoText(t, stateDir, fixture.Annotations)
+			}
 		})
 	}
 }
@@ -423,8 +438,8 @@ func (reshapingRedactor) RedactJSON(any) any { return []any{} }
 func TestPushAnnotations_SendsNothingWithoutRedaction(t *testing.T) {
 	t.Parallel()
 	const private = "ask dana@example.com"
-	unusable := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(unusable, nil, 0o600); err != nil {
+	unusable := t.TempDir()
+	if err := os.Mkdir(filepath.Join(unusable, "sent-annotations.jsonl"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range loadAnnotationRedactionFixture(t).Refusals {
@@ -439,15 +454,23 @@ func TestPushAnnotations_SendsNothingWithoutRedaction(t *testing.T) {
 			case c.NoRecord:
 				redaction.Sent = push.SentAnnotations{}
 			case c.BrokenRecord:
-				redaction.Sent = push.NewSentAnnotations(defaults.StateDirPath(unusable))
+				redaction.Sent = push.NewSentAnnotations(defaults.StateDirPath(unusable), nil)
 			}
 			requests := 0
 			server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests++ }))
 			defer server.Close()
 			rows := &stubAnnotationStore{rows: []ingest.AnnotationPushRow{newSessionAnnotationRow(testutil.TestSessionUUID, "quality.free_text", private)}}
 			_, err := push.PushAnnotationsSelected(t.Context(), village.NewVillageClient(server.URL, testAPIKey, nil), rows, redaction, push.AnnotationSelection{}, c.DryRun, 1)
-			if err == nil || !strings.Contains(err.Error(), "annotations were not sent") || strings.Contains(err.Error(), "dana") {
-				t.Errorf("err = %v; want a refusal that does not repeat the text", err)
+			says := strings.Replace(c.Says, "RECORD", filepath.Join(unusable, "sent-annotations.jsonl"), 1)
+			if err == nil || !strings.HasSuffix(err.Error(), says) {
+				t.Errorf("err = %v\nwant   %s", err, says)
+			}
+			stopped, ok := errors.AsType[*push.AnnotationsNotPublished](err)
+			if ok != strings.HasPrefix(c.Says, "annotations") {
+				t.Errorf("err is %T", err)
+			}
+			if ok && (stopped.Cause == nil || strings.Contains(stopped.Cause.Error(), "dana") || (stopped.AnnotationID == rows.rows[0].ID) != c.Names) {
+				t.Errorf("the log gets annotation %q and cause %v", stopped.AnnotationID, stopped.Cause)
 			}
 			if requests != 0 {
 				t.Errorf("%d requests reached the site", requests)

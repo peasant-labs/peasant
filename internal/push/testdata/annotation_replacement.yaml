@@ -5,7 +5,9 @@
 #
 # `oldVersion` is a push by a version that sent the stored text. `manifestDown: true`
 # answers the manifest request with an error. `forget` loses the local record of
-# sent annotations first. `only` selects annotations by id. The annotation named
+# sent annotations first. `computer` names the one that pushes: each has a record
+# of its own. An annotation whose name starts with `rule_` was made by a rule,
+# every other one by a person. `only` selects annotations by id. The annotation named
 # `session_scope` has the type metadata.session_scope. `total` and `retracted`
 # are what the push counts.
 requiredNames:
@@ -25,11 +27,19 @@ requiredNames:
   - nothing_changed_sends_nothing
   - replacements_leave_with_their_own_request
   - raw_copy_on_another_turn_is_replaced
+  - raw_copy_on_another_turn_of_a_retired_annotation
+  - raw_copy_on_another_turn_after_a_failed_manifest
+  - raw_copy_on_a_late_turn_is_replaced
+  - pattern_removed_and_added_again_after_the_search
+  - rule_based_retired_when_the_record_is_lost
+  - second_computer_with_the_same_redacted_text
+  - second_computer_that_sent_it_too
   - session_scope_is_retracted_and_never_sent
   - session_scope_on_a_site_that_dropped_it
   - session_scope_without_a_manifest
 annotations:
   scope: worked in /Users/dana/code/demo
+  rule_scope: worked in /Users/dana/code/demo
   bird: the bluefinch release
   mail_old: ask dana@example.com
   mail_new: ask robin@example.com
@@ -70,10 +80,26 @@ cases:
     steps:
       - {active: [bird], patterns: [finch], site: [the blue<OWN> release]}
       - {active: [plain], retired: [bird], patterns: [bluefinch], site: [all tests pass]}
+  # Without the record, the redacted copy can be another computer's.
   - name: retired_when_the_record_is_lost
     steps:
       - {active: [scope], site: [worked in /Users/<USER>/code/demo]}
-      - {active: [plain], retired: [scope], forget: true, site: [all tests pass]}
+      - {active: [plain], retired: [scope], forget: true, site: [worked in /Users/<USER>/code/demo, all tests pass]}
+  - name: rule_based_retired_when_the_record_is_lost
+    steps:
+      - {active: [rule_scope], site: [worked in /Users/<USER>/code/demo]}
+      - {active: [plain], retired: [rule_scope], forget: true, site: [all tests pass]}
+  - name: second_computer_with_the_same_redacted_text
+    steps:
+      - {computer: one, active: [mail_old], turn: 2, site: [ask <EMAIL>]}
+      - {computer: two, active: [mail_new], turn: 2, noUpload: true, site: [ask <EMAIL>]}
+      - {computer: two, active: [plain], retired: [mail_new], turn: 2, site: [ask <EMAIL>, all tests pass]}
+  - name: second_computer_that_sent_it_too
+    steps:
+      - {computer: two, active: [mail_new], turn: 2, site: [ask <EMAIL>]}
+      - {computer: one, active: [mail_old], turn: 2, noUpload: true, site: [ask <EMAIL>]}
+      - {computer: two, retired: [mail_new], turn: 2, site: []}
+      - {computer: one, active: [mail_old], turn: 2, site: [ask <EMAIL>]}
   - name: retired_with_the_same_redacted_text_as_an_active_one
     steps:
       - {active: [mail_old], site: [ask <EMAIL>]}
@@ -109,6 +135,27 @@ cases:
       - {active: [mail_old, plain], turn: 3, oldVersion: true, site: [ask dana@example.com, all tests pass]}
       - {active: [mail_old], turn: 7, site: [ask <EMAIL>, all tests pass]}
       - {active: [mail_old], turn: 9, patterns: [ask], site: [<OWN> <EMAIL>, all tests pass]}
+  - name: raw_copy_on_another_turn_of_a_retired_annotation
+    steps:
+      - {active: [mail_old], turn: 3, oldVersion: true, site: [ask dana@example.com]}
+      - {retired: [mail_old], turn: 7, retracted: 1, site: []}
+  - name: raw_copy_on_another_turn_after_a_failed_manifest
+    steps:
+      - {active: [mail_old], turn: 3, oldVersion: true, site: [ask dana@example.com]}
+      - {active: [mail_old], turn: 7, manifestDown: true, site: [ask dana@example.com, ask <EMAIL>]}
+      - {active: [mail_old], turn: 7, site: [ask <EMAIL>]}
+  - name: raw_copy_on_a_late_turn_is_replaced
+    steps:
+      - {active: [mail_old], turn: 30000, oldVersion: true, site: [ask dana@example.com]}
+      - {active: [mail_old], turn: 7, site: [ask <EMAIL>]}
+  # `others` makes the first push search. The search is not repeated, so the
+  # record has to name the unredacted copy the second push sends.
+  - name: pattern_removed_and_added_again_after_the_search
+    others: [written elsewhere]
+    steps:
+      - {active: [bird], turn: 3, patterns: [bluefinch], site: [written elsewhere, the <OWN> release]}
+      - {active: [bird], turn: 3, site: [written elsewhere, the bluefinch release]}
+      - {active: [bird], turn: 9, patterns: [bluefinch], site: [written elsewhere, the <OWN> release]}
   - name: session_scope_is_retracted_and_never_sent
     steps:
       - {active: [session_scope, plain], oldVersion: true, site: [/Users/dana/code/demo/src, all tests pass]}

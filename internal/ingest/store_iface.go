@@ -1413,6 +1413,7 @@ type AnnotationPushRow struct {
 	Confidence           *float64
 	Reason               *string
 	AnnotatorName        string
+	AnnotatorKind        schema.AnnotatorKind // decides publication; never on the wire
 	Provenance           *schema.Provenance
 	ContentHash          *string // Pre-computed if available, nil otherwise.
 }

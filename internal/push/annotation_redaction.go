@@ -93,6 +93,8 @@ type AnnotationRedaction struct {
 	Redactor redact.JSONRedactor
 	// Sent remembers the redacted forms this computer sent.
 	Sent SentAnnotations
+	// ConfigFile is where the person's own patterns are, for a refusal to name.
+	ConfigFile string
 }
 
 // annotationRedactor redacts the annotations of one push run. Many of them

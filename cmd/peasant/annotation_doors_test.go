@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
@@ -35,6 +36,15 @@ type annotationDoorsFixture struct {
 		Name  string         `yaml:"name"`
 		Doors []audienceDoor `yaml:"doors"`
 	} `yaml:"cases"`
+	RequiredFailures []string `yaml:"requiredFailures"`
+	Failures         []struct {
+		Name           string         `yaml:"name"`
+		Doors          []audienceDoor `yaml:"doors"`
+		UnusableRecord bool           `yaml:"unusableRecord"`
+		SiteRefuses    bool           `yaml:"siteRefuses"`
+		SiteFailsEach  bool           `yaml:"siteFailsEach"`
+		Says           string         `yaml:"says"`
+	} `yaml:"failures"`
 }
 
 func loadAnnotationDoorsFixture(t *testing.T) annotationDoorsFixture {
@@ -50,6 +60,13 @@ func loadAnnotationDoorsFixture(t *testing.T) annotationDoorsFixture {
 	if err := testutil.ValidateRequiredNames(testutil.RequiredNamesManifest{RequiredNames: fixture.RequiredNames}, names, "annotation doors"); err != nil {
 		t.Fatal(err)
 	}
+	names = nil
+	for _, c := range fixture.Failures {
+		names = append(names, c.Name)
+	}
+	if err := testutil.ValidateRequiredNames(testutil.RequiredNamesManifest{RequiredNames: fixture.RequiredFailures}, names, "annotation failures"); err != nil {
+		t.Fatal(err)
+	}
 	return fixture
 }
 
@@ -59,6 +76,9 @@ type annotationVillage struct {
 	mu       sync.Mutex
 	held     map[string]schema.AnnotationPushItem
 	requests []string
+	// refuse answers an upload with an error, and failEach reports an error
+	// for each annotation in it.
+	refuse, failEach bool
 }
 
 func newAnnotationVillage(t *testing.T) (*annotationVillage, *httptest.Server) {
@@ -89,6 +109,18 @@ func newAnnotationVillage(t *testing.T) (*annotationVillage, *httptest.Server) {
 			t.Error(err)
 		}
 		v.requests = append(v.requests, string(body))
+		if v.refuse {
+			http.Error(w, "made-up failure", http.StatusBadRequest)
+			return
+		}
+		if v.failEach {
+			response := schema.AnnotationPushResponse{Errors: len(request.Annotations)}
+			for _, item := range request.Annotations {
+				response.Results = append(response.Results, schema.AnnotationPushResult{ContentHash: item.ContentHash, Status: schema.PushStatusError, Error: "made-up failure"})
+			}
+			_ = json.NewEncoder(w).Encode(response)
+			return
+		}
 		for _, item := range request.Annotations {
 			v.held[item.ContentHash] = item
 		}
@@ -203,5 +235,54 @@ func TestAnnotationsStayHereWhileTheSettingsAreBroken(t *testing.T) {
 				t.Errorf("annotations were sent: %q", requests)
 			}
 		})
+	}
+}
+
+// TestAnnotationsThatWereNotPublishedAreReported publishes a session whose
+// transcript goes out and whose annotations do not. Every door has to say so,
+// in words for a person: the cause belongs in the log.
+func TestAnnotationsThatWereNotPublishedAreReported(t *testing.T) {
+	t.Parallel()
+	fixture := loadAnnotationDoorsFixture(t)
+	for _, c := range fixture.Failures {
+		for _, door := range c.Doors {
+			t.Run(c.Name+"/"+string(door), func(t *testing.T) {
+				t.Parallel()
+				village, doors := seedAnnotationDoors(t, fixture, annotationDoorsPattern)
+				village.refuse, village.failEach = c.SiteRefuses, c.SiteFailsEach
+				state := string(defaults.ResolveStateDirPathWith(doors.dir))
+				record := filepath.Join(state, "sent-annotations.jsonl")
+				if c.UnusableRecord {
+					if err := os.MkdirAll(record, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				failed, said := doors.run(t, audienceRun{Door: door})
+				if want := strings.Replace(c.Says, "RECORD", record, 1); !failed || !strings.Contains(said, want) {
+					t.Errorf("failed = %v, the door said\n%s\nwant\n%s", failed, said, want)
+				}
+				if !c.UnusableRecord {
+					return
+				}
+				cause := "read " + record + ": "
+				if strings.Contains(said, cause) {
+					t.Errorf("the door said the cause:\n%s", said)
+				}
+				if logs, _ := filepath.Glob(filepath.Join(state, "logs", "push--error--*.log")); len(logs) == 1 {
+					log, err := os.ReadFile(logs[0])
+					if err != nil || !strings.Contains(string(log), cause) {
+						t.Errorf("the log has no cause, err %v:\n%s", err, log)
+					}
+				} else if door != audienceDoorWeb {
+					t.Errorf("%d push error logs, want 1", len(logs))
+				}
+				if door != audienceDoorCLI {
+					return
+				}
+				if _, said := doors.run(t, audienceRun{Door: door, Flags: []string{"--json"}}); !strings.Contains(said, `"cause": "read `) {
+					t.Errorf("--json has no cause:\n%s", said)
+				}
+			})
+		}
 	}
 }

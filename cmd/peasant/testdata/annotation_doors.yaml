@@ -15,3 +15,19 @@ cases:
   - {name: web, doors: [web]}
   # The second push through another door finds the first one's work done.
   - {name: repeat, doors: [cli, web, hook]}
+# The transcript is published and its annotations are not. `says` is part of what
+# the door answers, with RECORD as the path of the record of sent annotations.
+requiredFailures: [unusable_record, site_refuses_the_request, site_fails_each_annotation]
+failures:
+  - name: unusable_record
+    doors: [cli, hook, web]
+    unusableRecord: true
+    says: "annotations weren't published: Peasant can't read RECORD. Move that file away, then try again."
+  - name: site_refuses_the_request
+    doors: [web]
+    siteRefuses: true
+    says: "the transcript is online, but its annotations weren't published. Publish again to retry."
+  - name: site_fails_each_annotation
+    doors: [web]
+    siteFailsEach: true
+    says: "the transcript is online, but its annotations weren't published. Publish again to retry."

@@ -919,7 +919,8 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					func(ctx context.Context, published *push.PushResult) (*push.AnnotationPushSummary, error) {
 						selection := annotationSelectionForRun(annSelection, runCfg.FilterSessionIDs != nil || runCfg.PinnedSessionIDs != nil, published)
 						return push.PushAnnotationsSelected(ctx, client, db, push.AnnotationRedaction{
-							Redactor: pushRedactor, Sent: push.NewSentAnnotations(defaults.ResolveStateDirPathWith(stateDirOverride(cmd))),
+							Redactor: pushRedactor, Sent: push.NewSentAnnotations(defaults.ResolveStateDirPathWith(stateDirOverride(cmd)), creds),
+							ConfigFile: resolveConfigPath(cmd),
 						}, selection, dryRun, resolvedConcurrency)
 					},
 				)
@@ -1057,6 +1058,9 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// one, and gives the next command; a separate note here restated the
 				// same fact a third time.
 				if result.EmptyReason != "" {
+					if annErr != nil && !dryRun {
+						reportPushErrorLog(cmd, result, plan, annSummary, annErr, creds.VillageURL)
+					}
 					if jsonOutput {
 						return printPushJSONWithPlan(cmd.OutOrStdout(), result, annSummary, annErr, plan)
 					}
@@ -1116,11 +1120,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// (the summary only shows a count) and point the user at it. The path
 				// is announced on STDERR so it never pollutes --json/stdout.
 				if !dryRun && (runCounts(result, plan).Errors > 0 || annErr != nil) {
-					if logPath, logErr := writePushErrorLog(result, runCounts(result, plan), annSummary, annErr, creds.VillageURL, stateDirOverride(cmd)); logErr != nil {
-						fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not write push error log: %v\n", logErr)
-					} else {
-						fmt.Fprintf(cmd.ErrOrStderr(), "error details written to %s\n", logPath)
-					}
+					reportPushErrorLog(cmd, result, plan, annSummary, annErr, creds.VillageURL)
 				}
 
 				// Share failures are printed here, so the budget explanation below
@@ -1909,6 +1909,8 @@ type jsonAnnotResult struct {
 	Retracted     int                 `json:"retracted"`
 	Errors        int                 `json:"errors"`
 	Error         string              `json:"error,omitempty"`
+	AnnotationID  string              `json:"annotation_id,omitempty"`
+	Cause         string              `json:"cause,omitempty"`
 	SkipReason    string              `json:"skip_reason,omitempty"`
 	Unpublishable []jsonUnpublishable `json:"unpublishable,omitempty"`
 }
@@ -2055,11 +2057,15 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 				Recovery:      ann.Recovery(),
 			})
 		}
-		if annErr != nil {
-			out.Annotations.Error = annErr.Error()
+	}
+	if annErr != nil {
+		if out.Annotations == nil {
+			out.Annotations = &jsonAnnotResult{}
 		}
-	} else if annErr != nil {
-		out.Annotations = &jsonAnnotResult{Error: annErr.Error()}
+		out.Annotations.Error = annErr.Error()
+		if stopped, ok := errors.AsType[*push.AnnotationsNotPublished](annErr); ok {
+			out.Annotations.AnnotationID, out.Annotations.Cause = stopped.AnnotationID, stopped.Cause.Error()
+		}
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -2162,6 +2168,16 @@ func (l outputLevel) String() string {
 	}
 }
 
+// reportPushErrorLog writes the error log and names it on stderr.
+func reportPushErrorLog(cmd *cobra.Command, result *push.PushResult, plan *jsonPushPlan, annSummary *push.AnnotationPushSummary, annErr error, villageURL string) {
+	path, err := writePushErrorLog(result, runCounts(result, plan), annSummary, annErr, villageURL, stateDirOverride(cmd))
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not write push error log: %v\n", err)
+		return
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "error details written to %s\n", path)
+}
+
 // writePushErrorLog dumps per-session upload failures (status codes + server
 // bodies) and any annotation error to a timestamped log under the XDG state
 // directory, returning the file path. The default summary only shows an error
@@ -2208,6 +2224,9 @@ func writePushErrorLog(result *push.PushResult, counts pushCounts, annSummary *p
 	}
 	if annErr != nil {
 		fmt.Fprintf(&b, "\nannotations error: %v\n", annErr)
+		if stopped, ok := errors.AsType[*push.AnnotationsNotPublished](annErr); ok {
+			fmt.Fprintf(&b, "annotation: %s\ncause: %v\n", stopped.AnnotationID, stopped.Cause)
+		}
 	}
 
 	if err := os.WriteFile(path, []byte(b.String()), defaults.PrivateFilePerm); err != nil {

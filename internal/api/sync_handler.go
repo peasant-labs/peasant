@@ -1014,12 +1014,34 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	// sessions; an annotation on any other session, or on no session at all, is
 	// outside what they chose to share.
 	// They are redacted with the engine the transcripts of this request used.
-	redaction := push.AnnotationRedaction{Redactor: redactor, Sent: push.NewSentAnnotations(h.stateDir())}
-	if _, err := push.PushAnnotationsSelected(ctx, client, h.store, redaction, published.Annotations(), false, push.DefaultConcurrency); err != nil {
-		slog.Warn("publish: annotations were not published", "error", err)
-	}
+	redaction := push.AnnotationRedaction{Redactor: redactor, Sent: push.NewSentAnnotations(h.stateDir(), creds), ConfigFile: h.configPath}
+	annotations, err := push.PushAnnotationsSelected(ctx, client, h.store, redaction, published.Annotations(), false, push.DefaultConcurrency)
+	reportUnpublishedAnnotations(&published, annotations, err)
 
 	_ = json.NewEncoder(w).Encode(published.Response)
+}
+
+// reportUnpublishedAnnotations puts annotations that were not published in the
+// answer and in the log. Only the log has the annotation and the cause.
+func reportUnpublishedAnnotations(published *push.SharePublishResult, annotations *push.AnnotationPushSummary, err error) {
+	const retry = "annotations weren't published. Publish again to retry."
+	if err == nil {
+		if len(annotations.FailedSessions) > 0 {
+			slog.Warn("publish: annotations were not published", "count", annotations.Errors)
+			published.AnnotationsFailed(annotations.FailedSessions, retry)
+		}
+		return
+	}
+	reason := retry
+	attributes := []any{"error", err}
+	if stopped, ok := errors.AsType[*push.AnnotationsNotPublished](err); ok {
+		reason = stopped.Error()
+		attributes = append(attributes, "annotation_id", stopped.AnnotationID, "cause", stopped.Cause)
+	}
+	slog.Warn("publish: annotations were not published", attributes...)
+	if failed, ok := errors.AsType[*push.AnnotationPushError](err); ok {
+		published.AnnotationsFailed(failed.Sessions, reason)
+	}
 }
 
 // syncPushInvalidRequestCode marks a push request the typed contract refuses.

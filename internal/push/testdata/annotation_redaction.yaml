@@ -144,12 +144,22 @@ requiredRefusals:
   - no_record
   - unusable_record
 refusals:
-  - {name: no_redactor, noRedactor: true}
-  - {name: no_redactor_dry_run, noRedactor: true, dryRun: true}
-  - {name: broken_redactor, brokenRedactor: true}
-  - {name: broken_redactor_dry_run, brokenRedactor: true, dryRun: true}
-  - {name: no_record, noRecord: true}
-  - {name: unusable_record, brokenRecord: true}
+  # The first three are mistakes in the program, so no person's words for them.
+  - {name: no_redactor, noRedactor: true, says: the caller gave no redactor or no record}
+  - {name: no_redactor_dry_run, noRedactor: true, dryRun: true, says: the caller gave no redactor or no record}
+  - {name: no_record, noRecord: true, says: the caller gave no redactor or no record}
+  - name: broken_redactor
+    brokenRedactor: true
+    says: "annotations weren't published: one of your redaction patterns doesn't work on them. Fix it in /made-up/config.yaml, then try again."
+    names: true
+  - name: broken_redactor_dry_run
+    brokenRedactor: true
+    dryRun: true
+    says: "annotations weren't published: one of your redaction patterns doesn't work on them. Fix it in /made-up/config.yaml, then try again."
+    names: true
+  - name: unusable_record
+    brokenRecord: true
+    says: "annotations weren't published: Peasant can't read RECORD. Move that file away, then try again."
 # An annotation that says "ask dana@example.com", selected by the hash it has
 # with this text.
 selections:

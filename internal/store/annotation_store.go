@@ -251,13 +251,13 @@ SELECT ?1, ?2, ?3, ?4
 
 	// annotationPushRowColumns is the SELECT column list for an annotation push
 	// row, shared by active and retraction annotation queries. It
-	// matches the column layout scanAnnotationPushRow expects (cols 0-19):
+	// matches the column layout scanAnnotationPushRow expects (cols 0-20):
 	//  0: v.id                      (TEXT UUID)
 	//  1: v.target_kind             (TEXT)
 	//  2: v.target_session_id       (TEXT, nullable)
 	//  3: v.target_entry_session_id (TEXT, nullable)
-	//  4: v.target_entry_index      (INT, nullable)
-	//  5: v.target_entry_end_index  (INT, nullable)
+	//  4: v.target_entry_index      (INT, nullable; the last one when the turn is gone)
+	//  5: v.target_entry_end_index  (INT, nullable; same)
 	//  6: v.target_annotation_id    (TEXT UUID, nullable)
 	//  7: v.target_project_hash     (TEXT, nullable)
 	//  8: v.target_association_id   (TEXT, nullable)
@@ -272,16 +272,18 @@ SELECT ?1, ?2, ?3, ?4
 	// 17: v.content_hash            (TEXT, nullable)
 	// 18: vdk.name                  (TEXT; value domain of the type)
 	// 19: t.value_constraint        (TEXT; JSON list for an enumerated domain)
+	// 20: v.annotator_kind          (TEXT)
 	annotationPushRowColumns = `
     v.id, v.target_kind,
 	    v.target_session_id, COALESCE(v.target_entry_session_id, ata.session_id),
-	    v.target_entry_index, v.target_entry_end_index,
+	    COALESCE(v.target_entry_index, IIF(ata.state <> 'resolved', ata.entry_index, NULL)),
+	    COALESCE(v.target_entry_end_index, IIF(ata.state <> 'resolved', ata.end_index, NULL)),
 	    v.target_annotation_id, v.target_project_hash, v.target_association_id,
 	    sca.session_id AS target_association_session_id,
     v.type_id, v.value, v.is_primary,
     v.confidence, v.reason, v.annotator_name,
     v.provenance, v.content_hash,
-    vdk.name, t.value_constraint`
+    vdk.name, t.value_constraint, v.annotator_kind`
 
 	annotationPushRowBase = `SELECT` + annotationPushRowColumns + `
 FROM annotations_with_target v
@@ -1057,6 +1059,7 @@ func scanAnnotationPushRow(stmt *sqlite.Stmt) (ingest.AnnotationPushRow, error) 
 		Value:         stmt.ColumnText(11),
 		IsPrimary:     stmt.ColumnInt(12) != 0,
 		AnnotatorName: stmt.ColumnText(15),
+		AnnotatorKind: schema.AnnotatorKind(stmt.ColumnText(20)),
 	}
 
 	// target_session_id (col 2)

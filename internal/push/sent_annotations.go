@@ -2,14 +2,16 @@ package push
 
 import (
 	"bytes"
+	"crypto/sha3"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 
+	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/defaults"
 )
 
@@ -17,7 +19,8 @@ import (
 const sentAnnotationsFile = "sent-annotations.jsonl"
 
 // SentAnnotations remembers, for each annotation whose text redaction changed,
-// the content hashes of the forms this computer sent.
+// the content hashes of the forms this computer sent, and whether the older
+// copies of it on other turns were looked for.
 //
 // Village knows an annotation only by the hash of what it received. The hash of
 // the stored text can always be computed again, but the hash of a redacted form
@@ -25,42 +28,77 @@ const sentAnnotationsFile = "sent-annotations.jsonl"
 // old form would stay published beside the new one.
 //
 // It holds annotation ids and hashes, never text. An annotation that redaction
-// leaves as it is needs no record. The record names no account: a retraction
+// leaves as it is needs no record. The hashes name no account: a retraction
 // reaches only the annotations of the account that sends it.
-type SentAnnotations struct{ path string }
-
-// NewSentAnnotations returns the record kept in a peasant state directory.
-func NewSentAnnotations(stateDir defaults.StateDirPath) SentAnnotations {
-	return SentAnnotations{path: filepath.Join(string(stateDir), sentAnnotationsFile)}
+type SentAnnotations struct {
+	path string
+	// account is a hash of the Village and the user a push publishes to.
+	// Another account can hold other copies, so a search counts for one.
+	account string
 }
 
-// sentAnnotation is one line of the record.
+// NewSentAnnotations returns the record kept in a peasant state directory, for
+// a push with creds.
+func NewSentAnnotations(stateDir defaults.StateDirPath, creds *auth.Credentials) SentAnnotations {
+	if creds == nil {
+		creds = &auth.Credentials{}
+	}
+	account := sha3.Sum256([]byte(creds.VillageURL + "\n" + creds.UserID))
+	return SentAnnotations{
+		path:    filepath.Join(string(stateDir), sentAnnotationsFile),
+		account: hex.EncodeToString(account[:]),
+	}
+}
+
+// sentAnnotation is one line of the record: a form that was sent, or a search
+// that was completed.
 type sentAnnotation struct {
 	AnnotationID string `json:"annotationId"`
-	ContentHash  string `json:"contentHash"`
+	ContentHash  string `json:"contentHash,omitempty"`
+	// SearchedFor is the account whose copies on other turns were looked for.
+	SearchedFor string `json:"searchedFor,omitempty"`
 }
 
-// load returns the recorded hashes of each annotation. A line that a crash cut
-// short is skipped: its annotation was not sent, because a push records first.
-func (s SentAnnotations) load() (map[string][]string, error) {
-	if s.path == "" {
-		return nil, errors.New("no state directory was given")
+// sentRecord is the record as one push reads it.
+type sentRecord struct {
+	hashes   map[string][]string
+	searched map[string]bool
+}
+
+// load returns the recorded hashes of each annotation, and those whose copies
+// were looked for on this account. A line that a crash cut short is skipped:
+// its annotation was not sent, because a push records first.
+func (s SentAnnotations) load() (sentRecord, error) {
+	record := sentRecord{hashes: map[string][]string{}, searched: map[string]bool{}}
+	info, err := os.Stat(s.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return record, nil
+	}
+	if err != nil {
+		return record, err
+	}
+	if info.Mode().IsRegular() && info.Mode().Perm()&^defaults.PrivateFilePerm != 0 {
+		if err := os.Chmod(s.path, defaults.PrivateFilePerm); err != nil {
+			return record, err
+		}
 	}
 	raw, err := os.ReadFile(s.path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+	if err != nil {
+		return record, err
 	}
-	recorded := map[string][]string{}
 	for line := range bytes.Lines(raw) {
 		var entry sentAnnotation
-		if json.Unmarshal(line, &entry) != nil || entry.AnnotationID == "" || entry.ContentHash == "" {
+		if json.Unmarshal(line, &entry) != nil || entry.AnnotationID == "" {
 			continue
 		}
-		if !slices.Contains(recorded[entry.AnnotationID], entry.ContentHash) {
-			recorded[entry.AnnotationID] = append(recorded[entry.AnnotationID], entry.ContentHash)
+		if entry.ContentHash != "" && !slices.Contains(record.hashes[entry.AnnotationID], entry.ContentHash) {
+			record.hashes[entry.AnnotationID] = append(record.hashes[entry.AnnotationID], entry.ContentHash)
+		}
+		if entry.SearchedFor == s.account {
+			record.searched[entry.AnnotationID] = true
 		}
 	}
-	return recorded, nil
+	return record, nil
 }
 
 // add records annotations before they are sent. It appends in one write and does
@@ -90,9 +128,4 @@ func (s SentAnnotations) add(sent []sentAnnotation) (err error) {
 		return err
 	}
 	return file.Sync()
-}
-
-// failed is the refusal of a push that cannot read or write the record.
-func (s SentAnnotations) failed(err error) error {
-	return fmt.Errorf("annotations were not sent: the record of sent annotations (%s) could not be used: %w", s.path, err)
 }

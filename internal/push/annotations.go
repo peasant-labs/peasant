@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -42,6 +43,8 @@ type AnnotationPushSummary struct {
 	Retracted int
 	// Errors is the count of annotations that failed.
 	Errors int
+	// FailedSessions are the sessions of the annotations Errors counts.
+	FailedSessions map[string]bool
 	// SkipReason is non-empty when the entire annotation push was skipped
 	// (e.g., village server does not support annotation push). When set,
 	// the per-item counters (Created, Updated, etc.) are zero.
@@ -196,6 +199,10 @@ type annotationReader struct {
 	// the session scope, also of those the label selection leaves out. No
 	// retraction may name one of them.
 	kept map[string]bool
+	// sessions are those with an annotation in scope.
+	sessions map[string]bool
+	// configFile holds the person's patterns.
+	configFile string
 	// err is the first annotation that could not be redacted.
 	err error
 }
@@ -205,6 +212,9 @@ var _ ingest.AnnotationReadSelection = (*annotationReader)(nil)
 func (r *annotationReader) IncludesAnnotation(row ingest.AnnotationPushRow) bool {
 	if !r.sessionMatches(row) {
 		return false
+	}
+	if row.TypeID != sessionScopeType {
+		r.sessions[annotationRowSession(row)] = true
 	}
 	if r.IsEmpty() {
 		// Everything in scope is included. The push redacts it after the read,
@@ -239,7 +249,7 @@ func (r *annotationReader) IncludesRetraction(row ingest.AnnotationPushRow) bool
 func (r *annotationReader) redact(row ingest.AnnotationPushRow, item schema.AnnotationPushItem) (schema.AnnotationPushItem, error) {
 	sent, err := r.redactor.redact(item, row.PermissibleValues)
 	if err != nil {
-		err = annotationNotRedacted(row, err)
+		err = annotationNotRedacted(row, r.configFile, err)
 		if r.err == nil {
 			r.err = err
 		}
@@ -247,12 +257,6 @@ func (r *annotationReader) redact(row ingest.AnnotationPushRow, item schema.Anno
 	}
 	r.kept[sent.ContentHash] = true
 	return sent, nil
-}
-
-// annotationNotRedacted stops a push. One annotation whose text cannot be
-// redacted means the rules do not work, so none of the others is sent either.
-func annotationNotRedacted(row ingest.AnnotationPushRow, err error) error {
-	return fmt.Errorf("annotations were not sent: annotation %s could not be redacted: %w", row.ID, err)
 }
 
 // IsEmpty reports whether the LABEL selection (IDs/hashes) imposes no filter.
@@ -397,7 +401,8 @@ func PushAnnotations(
 //     Peasant published before it redacted annotations, or a form redacted with other
 //     patterns, which redaction.Sent remembers. Structurally cannot retract
 //     another machine's annotation (only hashes of OUR annotations that the
-//     server holds are emitted).
+//     server holds are emitted). Two machines can hold annotations with one
+//     redacted form, so that form is retracted only when this one sent it.
 //   - POSTs in batches of annotationBatchSize; the first batch is synchronous
 //     (so a 404 short-circuits cleanly and carries the retractions), the rest run
 //     bounded-parallel at `concurrency`.
@@ -427,11 +432,21 @@ func PushAnnotationsSelected(
 		span.End(outcome, nil)
 	}()
 	rec.Count(perf.CounterPushDBReads, 1, perf.UnitCount, nil)
-	if redaction.Redactor == nil {
-		return nil, errors.New("annotations were not sent: no redactor was given")
+	if redaction.Redactor == nil || redaction.Sent.path == "" {
+		return nil, errors.New("push.PushAnnotationsSelected: the caller gave no redactor or no record")
 	}
 	redactor := &annotationRedactor{engine: redaction.Redactor}
-	reader := &annotationReader{AnnotationSelection: selection, redactor: redactor, kept: map[string]bool{}}
+	reader := &annotationReader{
+		AnnotationSelection: selection, redactor: redactor, configFile: redaction.ConfigFile,
+		kept: map[string]bool{}, sessions: map[string]bool{},
+	}
+	// unsent narrows to the sessions of what is left to send.
+	unsent := reader.sessions
+	defer func() {
+		if resultErr != nil {
+			resultErr = &AnnotationPushError{Sessions: unsent, err: resultErr}
+		}
+	}()
 	snapshot, err := store.ReadAnnotationPushSnapshot(ctx, reader, !dryRun)
 	if err != nil {
 		return nil, fmt.Errorf("read selected annotation snapshot: %w", err)
@@ -491,7 +506,7 @@ func PushAnnotationsSelected(
 			continue
 		}
 		items = append(items, sent)
-		published = append(published, publishedAnnotation{id: row.ID, item: item, stored: stored, sent: sent.ContentHash})
+		published = append(published, publishedAnnotation{row: row, item: item, stored: stored, sent: sent.ContentHash})
 	}
 
 	summary := &AnnotationPushSummary{Total: len(items), Unpublishable: unpublishable}
@@ -520,9 +535,9 @@ func PushAnnotationsSelected(
 		return summary, nil
 	}
 
-	recorded, err := redaction.Sent.load()
+	record, err := redaction.Sent.load()
 	if err != nil {
-		return nil, redaction.Sent.failed(err)
+		return nil, redaction.Sent.unreadable(err)
 	}
 
 	// Server-authoritative skip-gate: fetch the manifest once. On any
@@ -531,8 +546,20 @@ func PushAnnotationsSelected(
 
 	// Before anything is sent, remember the forms a later push cannot compute
 	// again, so it can still find and replace them.
-	if err := redaction.Sent.add(recordAnnotations(published, recorded, manifest)); err != nil {
-		return nil, redaction.Sent.failed(err)
+	retired := retiredAnnotations(superseded)
+	added := recordSent(published, record, manifest)
+	if manifestOK {
+		found, err := findOlderCopies(ctx, published, retired, record, manifest, reader)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range found.searched {
+			added = append(added, sentAnnotation{AnnotationID: id, SearchedFor: redaction.Sent.account})
+		}
+		added = append(added, found.copies...)
+	}
+	if err := redaction.Sent.add(added); err != nil {
+		return nil, redaction.Sent.unwritable(err)
 	}
 
 	// Skip annotations the server already holds; the remainder is pushed.
@@ -566,7 +593,7 @@ func PushAnnotationsSelected(
 	// Village applies as one, so a failed request leaves the old one in place.
 	replaces := map[string][]string{}
 	for _, annotation := range published {
-		older := retract.accept(append([]string{annotation.stored}, recorded[annotation.id]...)...)
+		older := retract.accept(append([]string{annotation.stored}, record.hashes[annotation.row.ID]...)...)
 		if sending[annotation.sent] {
 			replaces[annotation.sent] = append(replaces[annotation.sent], older...)
 		} else {
@@ -575,8 +602,9 @@ func PushAnnotationsSelected(
 	}
 	if manifestOK {
 		retract.add(withheld...)
-		if err := retractSuperseded(retract, superseded, recorded, redactor); err != nil {
-			return nil, err
+		for _, old := range retired {
+			retract.add(old.forms...)
+			retract.add(record.hashes[old.row.ID]...)
 		}
 	}
 	// Nothing to upload and nothing to retract ⇒ done (no POST at all). This is
@@ -585,7 +613,22 @@ func PushAnnotationsSelected(
 		return summary, nil
 	}
 
-	return sendAnnotationBatches(ctx, client, summary, toSend, replaces, retract.hashes, concurrency)
+	// The session of each hash in the requests, to say whose annotations failed.
+	sessions := map[string]string{}
+	for _, annotation := range published {
+		session := annotationRowSession(annotation.row)
+		sessions[annotation.sent] = session
+		for _, hash := range replaces[annotation.sent] {
+			sessions[hash] = session
+		}
+	}
+	if len(toSend) > 0 {
+		unsent = map[string]bool{}
+		for _, item := range toSend {
+			unsent[sessions[item.ContentHash]] = true
+		}
+	}
+	return sendAnnotationBatches(ctx, client, summary, toSend, replaces, retract.hashes, sessions, concurrency)
 }
 
 func unresolvedAnnotationTargetError(rows []ingest.AnnotationTargetAnchorRow) error {
@@ -640,54 +683,149 @@ func describeUnpublishable(row ingest.AnnotationPushRow, err error) Unpublishabl
 // of that form and the hash of the form to send. The hashes are equal when
 // redaction changes nothing.
 type publishedAnnotation struct {
-	id           string
+	row          ingest.AnnotationPushRow
 	item         schema.AnnotationPushItem
 	stored, sent string
 }
 
-// recordAnnotations adds to recorded what it does not hold yet about the
-// annotations redaction changes, and returns it for the record on disk.
-func recordAnnotations(published []publishedAnnotation, recorded map[string][]string, manifest map[string]bool) []sentAnnotation {
+// retiredAnnotation is one this computer superseded or retired, or whose turn is gone.
+type retiredAnnotation struct {
+	row ingest.AnnotationPushRow
+	// item is nil when the row cannot be rendered.
+	item *schema.AnnotationPushItem
+	// forms are the hashes it can be published under.
+	forms []string
+}
+
+// retiredAnnotations renders the retired rows. A row whose turn is gone is
+// rendered with the last turn it had. A legacy row that cannot be rendered
+// still has its persisted content hash, the identity of a form that was
+// published.
+func retiredAnnotations(rows []ingest.AnnotationPushRow) []*retiredAnnotation {
+	retired := make([]*retiredAnnotation, 0, len(rows))
+	for _, row := range rows {
+		old := &retiredAnnotation{row: row}
+		if row.ContentHash != nil && *row.ContentHash != "" {
+			old.forms = append(old.forms, *row.ContentHash)
+		}
+		item, err := annotationRowToPushItem(row)
+		if err == nil {
+			old.item = &item
+			old.forms = append(old.forms, item.ComputeContentHash())
+		} else if len(old.forms) == 0 {
+			slog.Warn("annotation retraction skipped: the superseded annotation cannot be rendered and has no stored content hash",
+				"annotation_id", row.ID, "annotator", row.AnnotatorName, "error", err)
+		}
+		retired = append(retired, old)
+	}
+	return retired
+}
+
+// recordSent adds to record the forms of this push that a later one could not
+// compute again, and returns them for the record on disk.
+//
+// A redacted form of a person's or an agent's annotation that Village holds
+// already is not recorded: another computer may have sent it for an annotation
+// of its own that redacts to the same text, and a record allows a retraction.
+func recordSent(published []publishedAnnotation, record sentRecord, manifest map[string]bool) []sentAnnotation {
 	var added []sentAnnotation
 	for _, annotation := range published {
-		if annotation.sent == annotation.stored || slices.Contains(recorded[annotation.id], annotation.sent) {
+		id := annotation.row.ID
+		if slices.Contains(record.hashes[id], annotation.sent) {
 			continue
 		}
-		hashes := []string{annotation.sent}
-		if len(recorded[annotation.id]) == 0 {
-			hashes = append(hashes, copiesOnOtherTurns(annotation.item, manifest)...)
+		if annotation.sent == annotation.stored {
+			// The stored form can be computed again as long as the annotation
+			// stays on its turn. After the search for other turns, only the
+			// record finds it there.
+			if !record.searched[id] {
+				continue
+			}
+		} else if manifest[annotation.sent] && annotation.row.AnnotatorKind != schema.AnnotatorRule {
+			continue
 		}
-		for _, hash := range hashes {
-			added = append(added, sentAnnotation{AnnotationID: annotation.id, ContentHash: hash})
-		}
-		recorded[annotation.id] = append(recorded[annotation.id], hashes...)
+		record.hashes[id] = append(record.hashes[id], annotation.sent)
+		added = append(added, sentAnnotation{AnnotationID: id, ContentHash: annotation.sent})
 	}
 	return added
 }
 
-// movedTurnLimit is how far copiesOnOtherTurns looks. It takes a fraction of a
-// second, once for each annotation.
-const movedTurnLimit = 50_000
+// olderCopies is what findOlderCopies adds to the record on disk.
+type olderCopies struct {
+	copies   []sentAnnotation
+	searched []string
+}
 
-// copiesOnOtherTurns returns the hashes under which Village holds this exact
-// unredacted annotation on another turn of its session. A re-index can move an
-// annotation after an older version published it. Its old position is not kept,
-// but it is part of the hash, so it is found by trying each one.
-func copiesOnOtherTurns(item schema.AnnotationPushItem, manifest map[string]bool) []string {
-	if item.EntryTarget == nil || len(manifest) == 0 {
-		return nil
-	}
-	target := *item.EntryTarget
-	width := target.EndIndex - target.EntryIndex
-	item.EntryTarget = &target
-	var copies []string
-	for index := range movedTurnLimit {
-		target.EntryIndex, target.EndIndex = index, index+width
-		if hash := item.ComputeContentHash(); manifest[hash] {
-			copies = append(copies, hash)
+// findOlderCopies looks for published forms that neither the store nor the
+// record names, and adds them to record or to the forms of a retired
+// annotation. It works only while Village holds a hash this push cannot
+// account for. There are two kinds:
+//
+//   - the redacted form of a retired rule-based annotation whose record was
+//     lost. For a person's or an agent's annotation it would be a guess:
+//     another computer can have one with the same redacted text
+//   - the unredacted copy on another turn, for each annotation once
+func findOlderCopies(ctx context.Context, published []publishedAnnotation, retired []*retiredAnnotation, record sentRecord, manifest map[string]bool, reader *annotationReader) (olderCopies, error) {
+	unexplained := maps.Clone(manifest)
+	explain := func(hashes ...string) {
+		for _, hash := range hashes {
+			delete(unexplained, hash)
 		}
 	}
-	return copies
+	for hash := range reader.kept {
+		explain(hash)
+	}
+	for _, annotation := range published {
+		explain(annotation.stored)
+		explain(record.hashes[annotation.row.ID]...)
+	}
+	for _, old := range retired {
+		explain(old.forms...)
+		explain(record.hashes[old.row.ID]...)
+	}
+	var searches []*turnSearch
+	for _, annotation := range published {
+		if annotation.sent != annotation.stored && annotation.item.EntryTarget != nil && !record.searched[annotation.row.ID] {
+			searches = append(searches, &turnSearch{annotationID: annotation.row.ID, item: annotation.item})
+		}
+	}
+	for _, old := range retired {
+		if len(unexplained) == 0 {
+			break
+		}
+		if old.item == nil {
+			continue
+		}
+		sent, err := reader.redactor.redact(*old.item, old.row.PermissibleValues)
+		if err != nil {
+			return olderCopies{}, annotationNotRedacted(old.row, reader.configFile, err)
+		}
+		if old.row.AnnotatorKind == schema.AnnotatorRule {
+			old.forms = append(old.forms, sent.ContentHash)
+			explain(sent.ContentHash)
+		}
+		if sent.ContentHash != old.item.ComputeContentHash() && old.item.EntryTarget != nil && !record.searched[old.row.ID] {
+			searches = append(searches, &turnSearch{annotationID: old.row.ID, item: *old.item})
+		}
+	}
+	if len(unexplained) == 0 {
+		return olderCopies{}, nil
+	}
+	if err := searchTurns(ctx, searches, slices.Collect(maps.Keys(unexplained))); err != nil {
+		return olderCopies{}, err
+	}
+	var found olderCopies
+	for _, search := range searches {
+		id := search.annotationID
+		for _, hash := range search.copies {
+			record.hashes[id] = append(record.hashes[id], hash)
+			found.copies = append(found.copies, sentAnnotation{AnnotationID: id, ContentHash: hash})
+		}
+		if search.complete {
+			found.searched = append(found.searched, id)
+		}
+	}
+	return found, nil
 }
 
 // retractions decides which hashes one push asks Village to drop.
@@ -722,65 +860,6 @@ func (r *retractions) add(hashes ...string) {
 	r.hashes = append(r.hashes, r.accept(hashes...)...)
 }
 
-// unexplained reports whether Village holds a hash that is neither published by
-// an active annotation in scope nor retracted already.
-func (r *retractions) unexplained() bool {
-	for hash := range r.manifest {
-		if !r.kept[hash] && !r.seen[hash] {
-			return true
-		}
-	}
-	return false
-}
-
-// retractSuperseded retracts every form a LOCALLY-superseded annotation may
-// have been published in: its unredacted text, which an older version sent, and
-// its redacted forms. A legacy row whose target was later lost uses its
-// persisted content hash, the identity of the valid form that was published. A
-// manifest hash that is not among our superseded rows is never emitted, so a
-// retraction structurally cannot delete another machine's annotation.
-func retractSuperseded(retract *retractions, superseded []ingest.AnnotationPushRow, recorded map[string][]string, redactor *annotationRedactor) error {
-	type retired struct {
-		row  ingest.AnnotationPushRow
-		item schema.AnnotationPushItem
-	}
-	var rendered []retired
-	for _, row := range superseded {
-		retract.add(recorded[row.ID]...)
-		item, err := annotationRowToPushItem(row)
-		if err != nil {
-			// The row may have been valid when it was published and only lost its
-			// target during an older re-index. Its stored content hash is the
-			// durable identity of that already-published form and remains safe to
-			// intersect with the server manifest. Without one, there is no safe
-			// remote identity to retract.
-			if row.ContentHash == nil || *row.ContentHash == "" {
-				slog.Warn("annotation retraction skipped: the superseded annotation cannot be rendered and has no stored content hash",
-					"annotation_id", row.ID, "annotator", row.AnnotatorName, "error", err)
-				continue
-			}
-			retract.add(*row.ContentHash)
-			continue
-		}
-		retract.add(item.ComputeContentHash())
-		rendered = append(rendered, retired{row: row, item: item})
-	}
-	// The record already named the redacted forms. Redacting the retired rows
-	// again finds them also when the record was lost, and is needed only while
-	// Village holds an annotation this push cannot account for.
-	for _, old := range rendered {
-		if !retract.unexplained() {
-			break
-		}
-		sent, err := redactor.redact(old.item, old.row.PermissibleValues)
-		if err != nil {
-			return annotationNotRedacted(old.row, err)
-		}
-		retract.add(sent.ContentHash)
-	}
-	return nil
-}
-
 // sendAnnotationBatches POSTs toSend in batches of annotationBatchSize, carrying
 // retractions on the first request, and each hash of replaces in the request
 // that holds its replacement. The first batch is sent synchronously so a
@@ -794,6 +873,7 @@ func sendAnnotationBatches(
 	toSend []schema.AnnotationPushItem,
 	replaces map[string][]string,
 	retractions []string,
+	sessions map[string]string,
 	concurrency int,
 ) (*AnnotationPushSummary, error) {
 	if concurrency < 1 {
@@ -812,6 +892,7 @@ func sendAnnotationBatches(
 		batches = append(batches, []schema.AnnotationPushItem{}) // retraction-only request
 	}
 
+	summary.FailedSessions = map[string]bool{}
 	var mu sync.Mutex
 	accumulate := func(resp *schema.AnnotationPushResponse) {
 		if resp == nil {
@@ -823,6 +904,11 @@ func sendAnnotationBatches(
 		summary.Updated += resp.Updated
 		summary.Skipped += resp.Skipped
 		summary.Errors += resp.Errors
+		for _, result := range resp.Results {
+			if session := sessions[result.ContentHash]; session != "" && result.Status == schema.PushStatusError {
+				summary.FailedSessions[session] = true
+			}
+		}
 	}
 
 	// sendBatch issues one request. retract holds the retractions nothing
