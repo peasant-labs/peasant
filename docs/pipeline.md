@@ -120,7 +120,8 @@ The ingest implementation follows this sequence:
 
 1. Read the source transcript bytes from the provider path.
 2. Keep the bytes as recorded. Harvest does not redact them; redaction runs when
-   you publish or export, and when you run `peasant redact`.
+   you publish or export. `peasant redact` stores a list of what there is to
+   redact and changes neither the files nor the entries.
 3. Write the transcript to a temp directory under the output base.
 4. Copy any provider debug artifacts into the same temp directory.
 5. Compute transcript and metadata hashes from the final bytes.

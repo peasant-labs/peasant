@@ -1,10 +1,12 @@
 ## peasant redact
 
-Redact local transcripts
+Find what to redact in saved sessions
 
 ### Synopsis
 
-Apply redaction to locally stored transcripts. Sessions already redacted at the current level are skipped unless content has changed (stale).
+Find the keys, passwords, emails and other details to redact in saved sessions, and store a list of where they are. The sessions on this computer are not changed.
+
+You never have to run this. Peasant redacts what you publish or export in any case.
 
 Peasant can also hide words of your own, such as the code name of a project.
 Add them in the web dashboard (settings, redaction) or in config.yaml:
@@ -26,12 +28,12 @@ peasant redact [flags]
 ### Options
 
 ```
-      --all                    Redact all sessions
-      --dry-run                Show what would be redacted without modifying files
+      --all                    Read all saved sessions
+      --dry-run                Count the details and store nothing
   -h, --help                   help for redact
       --json                   Output results as JSON
       --level string           Override redaction level (standard)
-      --session strings        Session IDs to redact (repeatable)
+      --session strings        Session to read (repeatable)
       --sessions-from string   Read session ids from a file, or from standard input when the value is -. Accepts one id per line, a JSON array of ids, the JSON array that a --json listing prints, or a sessions review --json document, which gives only its clean sessions
 ```
 

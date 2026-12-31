@@ -60,7 +60,7 @@ func BuildConsentSummary(m Model, w WriteContext) (ConsentSummary, error) {
 	}
 	if consentFieldShown(m, FieldPrivacy, w) {
 		values = append(values, "publication privacy: "+strings.ToLower(cfg.Redaction.Level.String())+
-			" redaction; local imports remain original unless you run `peasant redact`")
+			" redaction; local imports remain original")
 	}
 	if consentFieldShown(m, FieldLicense, w) {
 		if cfg.Push.License == "" {

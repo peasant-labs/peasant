@@ -33,7 +33,7 @@ Then come three steps. A line at the top shows where you are, and a finished ste
    the log file, and lets you choose again.
 2. **Import & privacy.** Whether sessions on a new Git branch come in without asking, how long Claude
    Code keeps its sessions (when Claude Code is on this computer), and what redaction hides. Local
-   imports stay original unless you run `peasant redact`; redaction applies to what you publish.
+   imports stay original; redaction applies to what you publish or export.
 3. **Review & save.** Every answer, and `save`. Until then nothing is written. Leaving earlier asks
    first, and changes neither `config.yaml` nor Claude Code's settings.
 
