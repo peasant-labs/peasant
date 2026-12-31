@@ -4,18 +4,18 @@ Search indexed session text by relevance
 
 ### Synopsis
 
-Search ranked full-text over indexed transcript text, already redacted at
-ingest and potentially preview-capped. FTS matches whole tokens, not substrings
-or regular expressions. Quote multi-word queries. Session ids and project hashes
-resolve directly, ignoring scope filters with a warning.
+Search ranked full-text over indexed transcript text. The text is indexed as it
+was recorded: it is not redacted, and it may be preview-capped. FTS matches whole
+tokens, not substrings or regular expressions. Quote multi-word queries. Session
+ids and project hashes resolve directly, ignoring scope filters with a warning.
 
 At most 500 rows are returned per page; a larger --limit is clamped, and
 --offset addresses at most 5000 rows into the ranked stream. Unlike sessions
 list, --limit 0 is refused, and subagent sessions are never hidden. Scope filters
 narrow the ranked set before ranking; an identity query ignores them with a warning.
-A date-only --until covers that whole day. Output is local and receives no
-publish-time redaction pass. --json preserves the search payload (including
-score) alongside warnings and explicit empty reasons.
+A date-only --until covers that whole day. The output is not redacted, so it can
+hold secrets and personal details: read it before you pass it on. --json preserves
+the search payload (including score) alongside warnings and explicit empty reasons.
 
 ```
 peasant sessions search <query> [flags]

@@ -323,7 +323,8 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	// 2. Load config.
 	cfg, err := loadRunConfigForHarnessOnly(cmd, configPath, flags.dryRun, nativeHarness)
 	if err != nil {
-		return settingsError(configPath, err)
+		cmd.SilenceUsage = true
+		return settingsError(config.NothingHarvested, configPath, err)
 	}
 
 	// Refuse before touching anything, including in --dry-run: a dry run that

@@ -25,7 +25,7 @@ func runVerifyContent(cmd *cobra.Command, repair bool) error {
 	cfgPath := resolveConfigPath(cmd)
 	cfg, err := loadCommandConfig(cmd, cfgPath)
 	if err != nil {
-		return settingsError(cfgPath, err)
+		return settingsError("", cfgPath, err)
 	}
 	ownedRoot, err := ingest.NewResolvedPath(cfg.Output.BasePath)
 	if err != nil {

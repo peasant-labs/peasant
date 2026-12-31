@@ -60,6 +60,7 @@ func rootHelp() helpScreen {
 			{"every day", []helpRow{
 				{"peasant harvest", "index new sessions now"},
 				{"peasant open", "open this folder's newest session"},
+				{"peasant sessions review", "check sessions before you publish"},
 				{"peasant village push", "publish sessions"},
 				{"peasant config", "change settings"},
 				{"peasant upgrade", "update peasant"},
@@ -110,7 +111,11 @@ var rootHelpCommands = []helpGroup{
 	}},
 	{"peasant online", []helpRow{
 		{"village login", "log in"},
+		{"sessions review", "check sessions before you publish"},
 		{"village push", "publish sessions"},
+		{"village share", "share a published transcript"},
+		{"village unshare", "take a transcript out of a collective"},
+		{"village delete", "delete a transcript from peasant online"},
 	}},
 	{"this computer", []helpRow{
 		{"config", "change settings"},
@@ -194,6 +199,21 @@ func villagePushHelp() helpScreen {
 		closing: []string{"every flag and how it works  peasant village push --help --verbose"},
 	}
 }
+
+// customPatternsHelp says how a person adds redaction rules of their own. The
+// commands that apply or edit redaction settings share it.
+const customPatternsHelp = `Peasant can also hide words of your own, such as the code name of a project.
+Add them in the web dashboard (settings, redaction) or in config.yaml:
+
+  redaction:
+    custom_patterns:
+      - id: code-name              # a name of your choice, used once
+        category: project          # secrets, pii, paths or project
+        pattern: "(?i)bluefinch"   # a regular expression (Go syntax)
+        replacement: "<CODE_NAME>" # leave it empty to remove the match
+
+They apply to what you publish from then on, not to what is already published.
+They match text only, never what an image shows.`
 
 // setHelpScreen gives cmd a grouped help screen. Its subcommands keep Cobra's
 // own help. When full reports true, cmd prints Cobra's complete reference too:

@@ -25,6 +25,8 @@ type autoPublishHandler struct {
 	// config is the configuration the server applies, including every
 	// setting saved through the settings routes since it started.
 	config *liveConfig
+	// settingsPath is the settings file the hooks read. Empty reads none.
+	settingsPath string
 	// configHome is the XDG config root this server runs under; the rules
 	// file lives in its config directory.
 	configHome string
@@ -251,7 +253,16 @@ func (h *autoPublishHandler) handleInstall(w http.ResponseWriter, r *http.Reques
 		writeAPIError(w, http.StatusBadRequest, "No hook was installed for rule "+id+": "+err.Error()+".", autoPublishInvalidCode)
 		return
 	}
-	if cfg := h.config.load(); cfg != nil && !config.RedactionLevelSupported(cfg.Redaction.Level) {
+	// The hook reads the settings file itself, so a mistake there stops every
+	// upload it runs.
+	cfg := h.config.load()
+	if saved, err := readSettingsFile(config.AutomaticNotSetUp, h.settingsPath, config.Parse); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err.Error(), autoPublishInvalidCode)
+		return
+	} else if saved != nil {
+		cfg = saved
+	}
+	if cfg != nil && !config.RedactionLevelSupported(cfg.Redaction.Level) {
 		writeAPIError(w, http.StatusBadRequest, fmt.Sprintf("No hook was installed for rule %s because redaction.level is %q, which this version cannot apply, so every upload the hook runs would be refused. Set redaction.level to %s, then retry.", id, cfg.Redaction.Level, config.RecommendedRedactionLevel), autoPublishInvalidCode)
 		return
 	}

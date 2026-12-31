@@ -1,0 +1,44 @@
+# Keys that the redaction section does not have. shown is how the error writes the
+# key, and suggests is the setting it was meant to be, if any. The value is
+# "bluefinch" in every document, and an exact error proves that it stays out.
+value: bluefinch
+requiredNames:
+  - one-letter-missing
+  - hyphen-in-place-of-underscore
+  - no-underscore
+  - capitals
+  - two-letters-swapped
+  - three-letters-missing
+  - level-in-capitals
+  - level-letter-missing
+  - level-letter-added
+  - level-other-letter
+  - another-setting
+  - four-letters-missing
+  - one-word-of-the-setting
+  - two-letters-from-level
+  - empty
+  - other-alphabet
+  - control-characters
+  - sixty-characters
+  - sixty-one-characters
+cases:
+  - {name: one-letter-missing, key: custom_pattern, shown: '"custom_pattern"', suggests: custom_patterns}
+  - {name: hyphen-in-place-of-underscore, key: custom-patterns, shown: '"custom-patterns"', suggests: custom_patterns}
+  - {name: no-underscore, key: custompatterns, shown: '"custompatterns"', suggests: custom_patterns}
+  - {name: capitals, key: Custom_Patterns, shown: '"Custom_Patterns"', suggests: custom_patterns}
+  - {name: two-letters-swapped, key: costum_patterns, shown: '"costum_patterns"', suggests: custom_patterns}
+  - {name: three-letters-missing, key: custm_pattrn, shown: '"custm_pattrn"', suggests: custom_patterns}
+  - {name: level-in-capitals, key: LEVEL, shown: '"LEVEL"', suggests: level}
+  - {name: level-letter-missing, key: levl, shown: '"levl"', suggests: level}
+  - {name: level-letter-added, key: levels, shown: '"levels"', suggests: level}
+  - {name: level-other-letter, key: lebel, shown: '"lebel"', suggests: level}
+  - {name: another-setting, key: hide_names, shown: '"hide_names"'}
+  - {name: four-letters-missing, key: custmpattr, shown: '"custmpattr"'}
+  - {name: one-word-of-the-setting, key: patterns, shown: '"patterns"'}
+  - {name: two-letters-from-level, key: lable, shown: '"lable"'}
+  - {name: empty, key: "", shown: '""'}
+  - {name: other-alphabet, key: größe, shown: '"größe"'}
+  - {name: control-characters, key: "hide\u001b[31m\nnames", shown: '"hide\x1b[31m\nnames"'}
+  - {name: sixty-characters, key: hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh, shown: '"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh"'}
+  - {name: sixty-one-characters, key: hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh, shown: '"hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh…"'}

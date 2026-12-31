@@ -245,7 +245,7 @@ func (c *VillageClient) Publish(
 
 	if statusCode != http.StatusOK && statusCode != http.StatusCreated {
 		respBody, _ := io.ReadAll(resp.Body)
-		return nil, statusCode, fmt.Errorf("peasant online returned %d: %s", statusCode, string(respBody))
+		return nil, statusCode, refused("", statusCode, respBody)
 	}
 
 	var result ingest.PublishResult
@@ -436,7 +436,7 @@ func (c *VillageClient) sendPublish(req *http.Request, upload *uploadFollower, a
 	if !slices.Contains(accept, resp.StatusCode) {
 		outcome := attemptOutcome{retryable: retryableStatus(resp.StatusCode)}
 		outcome.retryAfter, outcome.hasRetryAfter = parseRetryAfter(resp.Header, c.retry.Now())
-		return nil, resp.StatusCode, outcome, fmt.Errorf("authoritative publish: peasant online returned %d: %s", resp.StatusCode, string(raw))
+		return nil, resp.StatusCode, outcome, refused("authoritative publish: ", resp.StatusCode, raw)
 	}
 	return raw, resp.StatusCode, attemptOutcome{}, nil
 }
@@ -464,7 +464,7 @@ func (c *VillageClient) UpdateOwner(ctx context.Context, id schema.TranscriptID,
 		return schema.OwnerTranscriptUpdateResponse{}, resp.StatusCode, fmt.Errorf("owner update: read terminal response: %w", readErr)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return schema.OwnerTranscriptUpdateResponse{}, resp.StatusCode, fmt.Errorf("owner update: peasant online returned %d: %s", resp.StatusCode, string(raw))
+		return schema.OwnerTranscriptUpdateResponse{}, resp.StatusCode, refused("owner update: ", resp.StatusCode, raw)
 	}
 	var result schema.OwnerTranscriptUpdateResponse
 	if err = json.Unmarshal(raw, &result); err != nil {
@@ -507,7 +507,7 @@ func (c *VillageClient) UploadAnnotations(
 
 	if statusCode != http.StatusOK && statusCode != http.StatusCreated {
 		respBody, _ := io.ReadAll(resp.Body)
-		return nil, statusCode, fmt.Errorf("peasant online returned %d: %s", statusCode, string(respBody))
+		return nil, statusCode, refused("", statusCode, respBody)
 	}
 
 	var result schema.AnnotationPushResponse
@@ -547,7 +547,7 @@ func (c *VillageClient) getSchemaVersion(ctx context.Context, operation clientOp
 
 	if statusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
-		return nil, statusCode, fmt.Errorf("peasant online returned %d: %s", statusCode, string(respBody))
+		return nil, statusCode, refused("", statusCode, respBody)
 	}
 
 	var result schema.SchemaVersionResponse
@@ -585,7 +585,7 @@ func (c *VillageClient) GetAnnotationManifest(ctx context.Context) (*schema.Anno
 
 	if statusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
-		return nil, statusCode, fmt.Errorf("peasant online returned %d: %s", statusCode, string(respBody))
+		return nil, statusCode, refused("", statusCode, respBody)
 	}
 
 	var result schema.AnnotationManifestResponse
@@ -630,7 +630,7 @@ func (c *VillageClient) GetPromptRequests(ctx context.Context) (*schema.VillageP
 
 	if statusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, statusCode, fmt.Errorf("peasant online returned %d: %s", statusCode, string(respBody))
+		return nil, statusCode, refused("", statusCode, respBody)
 	}
 
 	var result schema.VillagePromptRequestsResponse

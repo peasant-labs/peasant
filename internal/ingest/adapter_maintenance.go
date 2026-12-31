@@ -312,6 +312,42 @@ func (p *Pipeline) pairNeedsRepairIn(ctx context.Context, sid SessionID, snap lo
 	return artifact.ArtifactHash != *state.ArtifactHash, false
 }
 
+// savedPairIsAhead reports whether a saved pair that its row does not identify
+// is the finished work of a harvest that was stopped. A refresh installs the pair
+// before it records the row, so a stop between the two leaves a pair of a newer
+// adapter than the row's. Its checksums prove that both files are whole. A pair
+// an older adapter wrote, as a power loss or a restored backup can leave, is
+// never ahead, and neither is one without checksums.
+func (p *Pipeline) savedPairIsAhead(ctx context.Context, sid SessionID, metadataPath string, snap locationSnapshot) bool {
+	loc, stored := snap[sid]
+	if !stored {
+		if p.store == nil {
+			return false
+		}
+		locations, err := p.store.BulkLookupSessionLocations(ctx, []SessionID{sid})
+		if loc, stored = locations[sid]; err != nil || !stored {
+			return false
+		}
+	}
+	pair, err := readArtifactPair(p.fs, string(p.config.OutputDir), metadataPath, sid)
+	if err != nil || pair.Metadata.ContentHash == "" || pair.Metadata.MetadataHash == "" {
+		return false
+	}
+	saved := storedAdapterRevision(pair.Metadata.AdapterVersion)
+	return saved > storedAdapterRevision(loc.AdapterVersion) && saved <= p.versionTargets()[pair.Metadata.ModelHarness].AdapterVersion
+}
+
+// finishSavedPairEntry is the work for a session whose saved pair is ahead of
+// its row and whose original source is gone: the stored-metadata refresh the
+// stopped harvest did not record.
+func finishSavedPairEntry(session DiscoveredSession, metadataPath string) DiffEntry {
+	return DiffEntry{
+		Session: session, Status: DiffUpdated,
+		Decision:   RefreshDecision{Reason: RefreshReasonAdapterBehind, Lane: RefreshLaneStoredMetadata},
+		pairRepair: true, repairMetadataPath: metadataPath, savedPairAhead: true,
+	}
+}
+
 // pairSourceAvailable reports that the session's recorded native source is
 // still readable, so a native re-ingest can run.
 func (p *Pipeline) pairSourceAvailable(session DiscoveredSession) bool {
@@ -606,6 +642,8 @@ func (p *Pipeline) appendPairRepairWork(ctx context.Context, entries []DiffEntry
 			// the queued path would otherwise have done.
 			entries[outcome.queuedIndex].Decision = decideRefresh(refreshEvidence{StoredRow: true, PairMissing: true})
 			entries[outcome.queuedIndex].Status = DiffUpdated
+		case pairRepairFinishQueued:
+			entries[outcome.queuedIndex] = finishSavedPairEntry(entries[outcome.queuedIndex].Session, outcome.metadataPath)
 		case pairRepairAppend:
 			entries = append(entries, outcome.entry)
 		default:
@@ -622,9 +660,10 @@ func (p *Pipeline) appendPairRepairWork(ctx context.Context, entries []DiffEntry
 type pairRepairOutcomeKind int
 
 const (
-	pairRepairNone       pairRepairOutcomeKind = iota // no repair work
-	pairRepairMarkQueued                              // mark the already-queued entry
-	pairRepairAppend                                  // append a new repair entry
+	pairRepairNone         pairRepairOutcomeKind = iota // no repair work
+	pairRepairMarkQueued                                // mark the already-queued entry
+	pairRepairFinishQueued                              // finish the already-queued entry from its saved pair
+	pairRepairAppend                                    // append a new repair entry
 )
 
 // pairRepairOutcome carries one candidate's decision from a parallel worker
@@ -673,6 +712,9 @@ func (p *Pipeline) pairRepairDecision(ctx context.Context, sid SessionID, entrie
 		// damage verdict onto the existing entry so a database-first no-op
 		// cannot leave the damaged pair behind.
 		metadataPath, _ := p.storedMetadataPath(ctx, sid, snap)
+		if !p.pairSourceAvailable(entries[i].Session) && p.savedPairIsAhead(ctx, sid, metadataPath, snap) {
+			return pairRepairOutcome{kind: pairRepairFinishQueued, queuedIndex: i, metadataPath: metadataPath, damaged: true}
+		}
 		return pairRepairOutcome{kind: pairRepairMarkQueued, queuedIndex: i, metadataPath: metadataPath, damaged: true}
 	}
 	if repair, _ := p.pairNeedsRepairIn(ctx, sid, snap); !repair {
@@ -706,6 +748,9 @@ func (p *Pipeline) pairRepairDecision(ctx context.Context, sid SessionID, entrie
 		return pairRepairOutcome{damaged: true}
 	}
 	if !p.pairSourceAvailable(session) {
+		if p.savedPairIsAhead(ctx, sid, metadataPath, snap) {
+			return pairRepairOutcome{kind: pairRepairAppend, entry: finishSavedPairEntry(session, metadataPath), damaged: true}
+		}
 		source := session.SourcePath.String()
 		// The scope was applied immediately above, so this repair is this
 		// run's work and its failure is this run's failure.
@@ -802,6 +847,16 @@ func (p *Pipeline) processSession(ctx context.Context, entry DiffEntry, writeLan
 		metadataPath, pathErr = p.findMetadataPath(ctx, entry.Session)
 	}
 	decision := p.refreshDecisionForEntry(entry.Session, metadata, entry.Decision)
+	if entry.savedPairAhead {
+		finished := p.processRetainedSession(ctx, entry.Session, metadataPath, writeLane)
+		var insufficient *InsufficientRetainedInputError
+		if finished.result.Error == nil || !errors.As(finished.result.Error, &insufficient) {
+			p.markRefreshReason(entry.Session.SessionID, decision.OutcomeReason())
+			finished.result.Decision = decision
+			finished.managedGenerationRefresh = p.managedGenerationRefreshLane(entry.Session, decision)
+			return finished
+		}
+	}
 	// A forced run is an explicit manual refresh and tries native input first;
 	// routine version-driven maintenance prefers sufficient stored input.
 	storedInputReadable := metadataErr == nil && pathErr == nil && metadata != nil
