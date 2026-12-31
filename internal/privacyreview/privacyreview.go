@@ -24,6 +24,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/privacycheck"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/redactchoice"
+	"github.com/peasant-labs/peasant/internal/sessionreview"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
@@ -155,6 +156,7 @@ type SessionState struct {
 // Review is what a person looks at.
 type Review struct {
 	SessionID string
+	StartedAt time.Time
 	Sessions  []SessionState
 	Agent     store.AgentState
 	AgentName string
@@ -255,6 +257,38 @@ type Options struct {
 	Now         func() time.Time
 }
 
+// ChildReader reads the direct subagent sessions of a session.
+type ChildReader interface {
+	ChildSessionsForParent(ctx context.Context, parentID string) ([]store.ChildSessionRow, error)
+}
+
+// SubagentsOf lists every subagent session under a session, for
+// Options.Subagents.
+func SubagentsOf(db ChildReader) func(ctx context.Context, id string) ([]string, error) {
+	return func(ctx context.Context, id string) ([]string, error) {
+		seen, found := map[string]bool{id: true}, []string{id}
+		for at := 0; at < len(found); at++ {
+			children, err := db.ChildSessionsForParent(ctx, found[at])
+			if err != nil {
+				return nil, err
+			}
+			for _, child := range children {
+				if !seen[child.SessionID] {
+					seen[child.SessionID] = true
+					found = append(found, child.SessionID)
+				}
+			}
+		}
+		return found[1:], nil
+	}
+}
+
+// AgentPrompt is what a person gives any agent, so that it reads the session and
+// hands in suggestions.
+func AgentPrompt(id string) string {
+	return "Run `peasant sessions suggest --session " + id + "` and do what it prints."
+}
+
 // Service runs reviews.
 type Service struct {
 	db   Store
@@ -344,6 +378,7 @@ func (s *Service) Open(ctx context.Context, id string) (Review, error) {
 		}
 		if i == 0 {
 			review.Agent, review.AgentName = state.review.AgentState, state.review.Agent
+			review.StartedAt = time.UnixMilli(state.review.ReviewedAtMs).UTC()
 		}
 		review.Sessions = append(review.Sessions, state)
 	}
@@ -538,15 +573,27 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 	if err != nil {
 		return nil, err
 	}
-	publication, err := push.BuildPublication(ctx, push.PublicationSource{
+	source := push.PublicationSource{
 		Input: reviewed.Input, Detail: reviewed.Detail, Emit: defaults.PublishSchemaVersion, Fields: rules.Fields, Redactor: engine,
-	})
+	}
+	publication, err := push.BuildPublication(ctx, source)
+	var tooLarge *push.TooLargeToPublishError
+	withoutImages := errors.As(err, &tooLarge)
+	if withoutImages {
+		// It is read without its images, so the person can redact some of them
+		// and publish the rest.
+		source.Input.Choices = redactchoice.Set{AllImages: true}
+		publication, err = push.BuildPublication(ctx, source)
+	}
 	if err != nil {
 		return nil, err
 	}
 	session, err := privacycheck.Read(string(id), publication, s.opts.OwnerEmails)
 	if err != nil {
 		return nil, err
+	}
+	if withoutImages {
+		session.Images = facts.imagesIn()
 	}
 	facts.title, facts.attached = session.Title, session.AttachedImages
 	facts.addImages(string(id), session)
@@ -574,6 +621,67 @@ func itemID(session string, group Group, parts ...string) string {
 		fmt.Fprintf(sum, "%d:%s", len(part), part)
 	}
 	return hex.EncodeToString(sum.Sum(nil)[:16])
+}
+
+// imagesIn lists the images of the stored entries, for a session whose
+// publication is too large to be read with them.
+func (f *copyFacts) imagesIn() []sessionreview.Image {
+	var images []sessionreview.Image
+	at := map[redactchoice.ImageID]int{}
+	for _, entry := range f.entries {
+		for _, field := range store.AllEntryFields {
+			_, found := sessionreview.TakeImages(field.Of(entry))
+			for _, one := range found {
+				id := redactchoice.ImageID(one.Digest)
+				n, known := at[id]
+				if !known {
+					n, at[id] = len(images), len(images)
+					image := sessionreview.Image{EncodedImage: one}
+					if entry.ToolCallID != nil {
+						image.ToolCallID = *entry.ToolCallID
+					}
+					if entry.ToolNamesCSV != nil {
+						image.Tool = *entry.ToolNamesCSV
+					}
+					images = append(images, image)
+				}
+				images[n].Places = append(images[n].Places, sessionreview.Place{Part: sessionreview.PartTranscript, EntryIndex: entry.EntryIndex})
+			}
+		}
+	}
+	return images
+}
+
+// ErrNoImage says that the reviewed copy has no such image.
+var ErrNoImage = errors.New("this image is not in the session")
+
+// ImageData returns an image of the copy under review, for the person's own
+// page. sessionID is the session or the subagent session that holds it.
+func (s *Service) ImageData(ctx context.Context, sessionID string, id redactchoice.ImageID) (data []byte, mediaType string, err error) {
+	member, err := ingest.NewSessionID(sessionID)
+	if err != nil {
+		return nil, "", err
+	}
+	review, err := s.db.SessionReview(ctx, member)
+	if err != nil {
+		return nil, "", err
+	}
+	rules, policyDigest, err := s.rules()
+	if err != nil {
+		return nil, "", err
+	}
+	facts, err := s.copyFacts(ctx, member, review, rules, policyDigest)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, entry := range facts.entries {
+		for _, field := range store.AllEntryFields {
+			if data, mediaType, ok := sessionreview.ImageData(field.Of(entry), id); ok {
+				return data, mediaType, nil
+			}
+		}
+	}
+	return nil, "", ErrNoImage
 }
 
 func (f *copyFacts) addImages(session string, check privacycheck.Session) {
@@ -629,11 +737,21 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 	if err != nil {
 		return nil, err
 	}
-	redacted, err := recorder.RedactEntries(facts.entries, stored)
+	entries := facts.entries
+	redacted, err := recorder.RedactEntries(entries, stored)
+	var tooLarge *push.TooLargeToPublishError
+	withoutImages := errors.As(err, &tooLarge)
+	if withoutImages {
+		// The rules read it without its images. These results have other offsets
+		// than the stored text, so they are not stored.
+		if entries, err = push.WithoutImages(engine, entries); err == nil {
+			redacted, err = recorder.RedactEntries(entries, nil)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	if redacted.Scanned > 0 {
+	if redacted.Scanned > 0 && !withoutImages {
 		err := s.db.StoreRedactedProjection(ctx, store.RedactedProjection{
 			SessionID: id, GenerationID: generationID, RedactionPolicyDigest: policyDigest, ChoicesDigest: store.NoRedactionChoices,
 			RedactionLevel: rules.Policy.Level, RuleSetVersion: rules.Policy.RuleSetVersion, EngineIdentity: rules.Policy.EngineIdentity,
@@ -645,8 +763,8 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 			return nil, err
 		}
 	}
-	byIndex := make(map[int]schema.SessionEntry, len(facts.entries))
-	for _, entry := range facts.entries {
+	byIndex := make(map[int]schema.SessionEntry, len(entries))
+	for _, entry := range entries {
 		byIndex[entry.EntryIndex] = entry
 	}
 	type value struct{ rule, text string }

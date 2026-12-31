@@ -347,6 +347,16 @@ func (r *Redactor) touches(key, text string) bool {
 	return false
 }
 
+// TakeImages returns text without the data of the images the person redacted.
+func (r *Redactor) TakeImages(text string) string {
+	if !r.set.AllImages && len(r.images) == 0 {
+		return text
+	}
+	return sessionreview.ReplaceImages(text, func(image sessionreview.EncodedImage) (string, bool) {
+		return ImagePlaceholder, r.redactsImage(image)
+	})
+}
+
 func (r *Redactor) redactsImage(image sessionreview.EncodedImage) bool {
 	id := ImageID(image.Digest)
 	return r.images[id] || r.set.AllImages && !r.kept[id]

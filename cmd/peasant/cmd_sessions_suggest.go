@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -283,14 +282,8 @@ func openPrivacyReview(cmd *cobra.Command) (*privacyreview.Service, func(), erro
 		Policy: store.CurrentRedactionPolicy(built.Level, patterns, resolveXDGPaths(cmd)), Fields: built.Config.Push.Fields,
 	}
 	service, err := privacyreview.New(db, privacyreview.Options{
-		Rules: func() (privacyreview.Rules, error) { return rules, nil },
-		Subagents: func(ctx context.Context, id string) ([]string, error) {
-			tree, err := expandSubagents(ctx, db, []string{id}, false)
-			if err != nil {
-				return nil, err
-			}
-			return tree.ids()[1:], nil
-		},
+		Rules:     func() (privacyreview.Rules, error) { return rules, nil },
+		Subagents: privacyreview.SubagentsOf(db),
 	})
 	if err != nil {
 		db.Close()
