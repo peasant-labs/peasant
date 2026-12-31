@@ -97,3 +97,4 @@ requiredNames:
   - a_password_of_a_subagent_is_not_saved_in_the_settings
   - a_password_left_in_in_a_subagent_is_redacted_again
   - a_password_makes_no_session_wait_after_two_prunes
+  - a_password_without_a_digit_is_asked_about

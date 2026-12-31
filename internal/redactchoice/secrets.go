@@ -28,15 +28,15 @@ type Secret struct {
 const secretLength = 6
 
 // IsNoWord reports whether a value cannot be ordinary text, so it can be
-// redacted everywhere without asking: it is long enough, and has letters
-// together with digits or symbols.
+// redacted everywhere without asking: it is long enough, and has a letter and a
+// digit. With symbols alone it can be a name, such as Europe/Berlin.
 func IsNoWord(value string) bool {
-	letter, other := false, false
+	letter, digit := false, false
 	for _, char := range value {
 		letter = letter || unicode.IsLetter(char)
-		other = other || !unicode.IsLetter(char) && !unicode.IsSpace(char)
+		digit = digit || unicode.IsDigit(char)
 	}
-	return letter && other && utf8.RuneCountInString(value) >= secretLength
+	return letter && digit && utf8.RuneCountInString(value) >= secretLength
 }
 
 // secretIn finds the values in what a rule matches when that is more than the
