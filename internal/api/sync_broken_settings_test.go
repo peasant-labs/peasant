@@ -75,7 +75,7 @@ func TestSyncStopsOnBrokenSettings(t *testing.T) {
 					if err := json.Unmarshal(answer.Body.Bytes(), &refusal); err != nil || answer.Code != http.StatusInternalServerError {
 						t.Fatalf("%s = %d %s, want a refusal", door, answer.Code, answer.Body)
 					}
-					for _, want := range []string{tc.Refused, "no transcript was scanned or published", handler.configPath} {
+					for _, want := range []string{tc.Refused, "Nothing was published. There's a mistake in your settings file: ", ". Fix it in " + handler.configPath + ", then try again."} {
 						if !strings.Contains(refusal.Error, want) {
 							t.Errorf("the %s does not say %q: %s", door, want, refusal.Error)
 						}

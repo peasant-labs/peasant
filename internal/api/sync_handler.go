@@ -76,6 +76,9 @@ type syncHandler struct {
 	// too-large refusal without a session of that size.
 	reviewInputCapBytes int
 
+	// reviewed is what the publish holds each session's last scan to.
+	reviewed reviewedSessions
+
 	// signIn is how the last login started here ended.
 	signIn signInFailure
 	// login runs one browser login. Nil runs auth.LoginWith. A test replaces it,
@@ -140,27 +143,6 @@ func (h *syncHandler) currentConfig() *config.Config {
 // credentials loads the stored village credentials from configDir.
 func (h *syncHandler) credentials() (*auth.Credentials, error) {
 	return auth.LoadCredentialsFrom(h.configHome)
-}
-
-// checkSettingsFile refuses a scan or a publish while config.yaml cannot be
-// read. A person can edit the file by hand while the server runs. The server
-// would go on with the patterns it has, and the words the edit was meant to hide
-// would stay in without a word. A missing file is no mistake.
-func (h *syncHandler) checkSettingsFile() error {
-	if h.configPath == "" {
-		return nil
-	}
-	data, err := os.ReadFile(h.configPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err == nil {
-		_, err = config.ParseForBrowsing(data)
-	}
-	if err != nil {
-		return fmt.Errorf("your settings can't be used: %s; no transcript was scanned or published; fix %s and retry", strings.TrimPrefix(err.Error(), "config: "), discovery.DisplayFolder(h.configPath))
-	}
-	return nil
 }
 
 func syncUserPatterns(cfg *config.Config) ([]redact.UserPattern, error) {
@@ -348,11 +330,17 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	redactLevel := config.ResolveRedactionPolicy(requestedLevel).Effective
-	if err := h.checkSettingsFile(); err != nil {
+	cfg, err := h.redactionConfig()
+	if err != nil {
 		refuseScan(w, failedScan(err.Error()))
 		return
 	}
-	userPatterns, err := syncUserPatterns(h.currentConfig())
+	userPatterns, err := syncUserPatterns(cfg)
+	if err != nil {
+		refuseScan(w, failedScan(err.Error()))
+		return
+	}
+	settings, err := reviewSettingsOf(redactLevel, cfg)
 	if err != nil {
 		refuseScan(w, failedScan(err.Error()))
 		return
@@ -566,6 +554,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	h.reviewed.record(sessionID, settings)
 	data, _ := json.Marshal(resp)
 	w.Write(data)
 }
@@ -906,8 +895,7 @@ func ruleDescription(ruleID string) string {
 func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
 
-	cfg := h.currentConfig()
-	if cfg == nil {
+	if h.currentConfig() == nil {
 		writeAPIError(w, http.StatusServiceUnavailable, "store or config not available", "")
 		return
 	}
@@ -948,7 +936,8 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	level := config.ResolveRedactionPolicy(requestedLevel).Effective
-	if err := h.checkSettingsFile(); err != nil {
+	cfg, err := h.redactionConfig()
+	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -982,6 +971,18 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	redactor, err := redact.NewRedactor(level, userPatterns, xdg)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "create redactor: "+err.Error())
+		return
+	}
+
+	// What is sent is what the person was shown: the scan they saw used these
+	// same settings, or they scan again first.
+	settings, err := reviewSettingsOf(level, cfg)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := h.reviewed.check(req.SessionIDs, settings); err != nil {
+		writeAPIError(w, http.StatusConflict, err.Error(), "")
 		return
 	}
 

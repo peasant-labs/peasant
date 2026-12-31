@@ -1,0 +1,49 @@
+# config.yaml edited by hand while the server runs, around the scan a person
+# sees and the publish they start from it. ownWords is in the stored session.
+# atScan is config.yaml when the scan runs, atPublish when the publish arrives;
+# an empty one leaves the file as it is, and a case that starts empty has none.
+# notScanned skips the scan, as a page kept open over a restart does. second adds
+# a session no scan covers. refused is what the publish says; the test then scans
+# again and publishes. hidden is whether the words are out of what was sent.
+ownWords: synthetic turn
+requiredNames:
+  - pattern-added-before-the-scan
+  - pattern-added-after-the-scan
+  - pattern-removed-after-the-scan
+  - other-setting-changed-after-the-scan
+  - page-kept-open-over-a-restart
+  - one-session-not-scanned
+cases:
+  - name: pattern-added-before-the-scan
+    atScan: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: own, category: project, pattern: synthetic turn, replacement: <OWN>}]
+    hidden: true
+  - name: pattern-added-after-the-scan
+    atPublish: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: own, category: project, pattern: synthetic turn, replacement: <OWN>}]
+    refused: this session was not checked with the settings you have now, so nothing was published; re-scan it, then publish
+    hidden: true
+  - name: pattern-removed-after-the-scan
+    atScan: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: own, category: project, pattern: synthetic turn, replacement: <OWN>}]
+    atPublish: |
+      version: 1
+    refused: this session was not checked with the settings you have now, so nothing was published; re-scan it, then publish
+  - name: other-setting-changed-after-the-scan
+    atScan: |
+      version: 1
+    atPublish: |
+      version: 1
+      village: {url: "https://online.example.invalid"}
+  - name: page-kept-open-over-a-restart
+    notScanned: true
+    refused: this session was not checked with the settings you have now, so nothing was published; re-scan it, then publish
+  - name: one-session-not-scanned
+    second: true
+    refused: some of these sessions were not checked with the settings you have now, so nothing was published; go back and re-scan them, then publish

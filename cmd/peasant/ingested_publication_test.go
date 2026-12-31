@@ -273,6 +273,7 @@ func TestIngestedPublicationThroughCLIAndRegisteredShare(t *testing.T) {
 			if !bytes.Contains(statusBody, []byte(`"syncStatus":"synced"`)) {
 				t.Fatalf("publication receipt did not synchronize status: %s; CLI: %s %s", statusBody, out, stderr)
 			}
+			get(defaults.RouteSyncRedactions.String() + "?session_id=" + id) // the page scans before it offers a publish
 			request := fmt.Sprintf(`{"sessionIds":[%q]}`, id)
 			resp, err := http.Post(baseURL+defaults.RouteSyncPush.String(), "application/json", strings.NewReader(request))
 			if err != nil {

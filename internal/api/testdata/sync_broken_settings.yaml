@@ -43,4 +43,4 @@ cases:
     refused: the file is not valid YAML
   - name: unreadable-file
     folder: true
-    refused: "your settings can't be used: "
+    refused: There's a mistake in your settings file
