@@ -225,5 +225,5 @@ cases:
     patterns: ["acme-[a-z]+", "model|kind"]
     redact: ["Rosa"]
     document: '{"extra": "{\"kind\":\"x\",\"model_id\":\"m-1\",\"answer\":{\"Rosa Example\":1,\"acme-one\":3,\"acme-two\":4,\"help@example.org\":5,\"model\":6}}", "nativeMetadata": [{"data": {"acme-one": 1, "kind": 2}}]}'
-    want: '{"extra": "{\"kind\":\"x\",\"model_id\":\"m-1\",\"answer\":{\"<EMAIL>\":5,\"[own]\":3,\"[own]_\":4,\"[own]__\":6,\"[redacted] Example\":1}}", "nativeMetadata": [{"data": {"[own]": 1, "kind": 2}}]}'
+    want: '{"extra": "{\"answer\":{\"<EMAIL>\":5,\"[own]\":3,\"[own]_\":4,\"[own]__\":6,\"[redacted] Example\":1},\"kind\":\"x\",\"model_id\":\"m-1\"}", "nativeMetadata": [{"data": {"[own]": 1, "kind": 2}}]}'
     broken: '{"extra": "{\"answer\":{\"Rosa Example\":1}}"}'
