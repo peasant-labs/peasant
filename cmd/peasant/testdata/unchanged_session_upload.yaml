@@ -1,0 +1,41 @@
+# Published sessions that are read again, and what the next push uploads. Every
+# case harvests and publishes a main session, its subagent and a second session
+# to a stand-in server, reads them again, and pushes the way a person or a git
+# hook does. Then it pushes once more, which must upload nothing.
+#
+#   force    the second harvest runs with --force
+#   behind   the store looks like an older build indexed it, as after an update
+#   noEmail  git has no email, so every reading of a session gives a warning
+#   touched  the session files get a newer time without a change
+#   grows    the second session gets one more turn
+#   hook     the push carries the flags of an installed git hook
+#   uploads  the sessions the push after it sends
+requiredNames:
+  - harvested-with-force
+  - harvested-with-force-then-pushed-by-a-hook
+  - harvested-with-force-without-a-git-email
+  - harvested-with-force-after-a-new-turn
+  - read-again-after-an-update
+  - read-again-after-an-update-then-pushed-by-a-hook
+  - read-again-after-an-update-without-a-git-email
+  - read-again-after-an-update-and-a-new-turn
+  - files-with-a-newer-time
+cases:
+  - {name: harvested-with-force, force: true}
+  - {name: harvested-with-force-then-pushed-by-a-hook, force: true, hook: true}
+  - {name: harvested-with-force-without-a-git-email, force: true, noEmail: true}
+  - {name: harvested-with-force-after-a-new-turn, force: true, grows: true, uploads: [22222222-2222-4222-8222-222222222222]}
+  - {name: read-again-after-an-update, behind: true}
+  - {name: read-again-after-an-update-then-pushed-by-a-hook, behind: true, hook: true}
+  - {name: read-again-after-an-update-without-a-git-email, behind: true, noEmail: true}
+  - {name: read-again-after-an-update-and-a-new-turn, behind: true, grows: true, uploads: [22222222-2222-4222-8222-222222222222]}
+  - {name: files-with-a-newer-time, touched: true}
+# Each session, its file below the source folder, and the fields only it has.
+sessions:
+  - {id: 11111111-1111-4111-8111-111111111111, file: -app/11111111-1111-4111-8111-111111111111.jsonl, fields: '"sessionId":"11111111-1111-4111-8111-111111111111"'}
+  - {id: agent-abc123, file: -app/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl, fields: '"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true'}
+  - {id: 22222222-2222-4222-8222-222222222222, file: -app/22222222-2222-4222-8222-222222222222.jsonl, fields: '"sessionId":"22222222-2222-4222-8222-222222222222"'}
+lines:
+  - '{"type":"user","uuid":"1",@fields@,"cwd":@cwd@,"timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"synthetic question"}}'
+  - '{"type":"assistant","uuid":"2",@fields@,"cwd":@cwd@,"timestamp":"2026-01-01T00:00:01Z","message":{"id":"m1","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"synthetic reply"}]}}'
+newTurn: '{"type":"assistant","uuid":"3",@fields@,"cwd":@cwd@,"timestamp":"2026-01-01T00:00:02Z","message":{"id":"m2","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"synthetic last reply"}]}}'
