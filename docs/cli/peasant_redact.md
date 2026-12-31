@@ -6,6 +6,19 @@ Redact local transcripts
 
 Apply redaction to locally stored transcripts. Sessions already redacted at the current level are skipped unless content has changed (stale).
 
+Peasant can also hide words of your own, such as the code name of a project.
+Add them in the web dashboard (settings, redaction) or in config.yaml:
+
+  redaction:
+    custom_patterns:
+      - id: code-name              # a name of your choice, used once
+        category: project          # secrets, pii, paths or project
+        pattern: "(?i)bluefinch"   # a regular expression (Go syntax)
+        replacement: "<CODE_NAME>" # leave it empty to remove the match
+
+They apply to what you publish from then on, not to what is already published.
+They match text only, never what an image shows.
+
 ```
 peasant redact [flags]
 ```

@@ -63,7 +63,8 @@ func BuildRedactCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "redact",
 		Short: "Redact local transcripts",
-		Long:  "Apply redaction to locally stored transcripts. Sessions already redacted at the current level are skipped unless content has changed (stale).",
+		Long: "Apply redaction to locally stored transcripts. Sessions already redacted at the current level are skipped unless content has changed (stale).\n\n" +
+			customPatternsHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// --sessions-from replaces --session and --all; the resolver
 			// refuses a combination and an empty list, so a list never widens.

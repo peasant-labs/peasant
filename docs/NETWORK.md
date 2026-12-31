@@ -111,6 +111,68 @@ If a session contains something you do not want published, exclude it at the wiz
 
 > **Changed in this version.** Content used to be published exactly as recorded, and the levels below Maximum used to replace every fenced code block with a `<CODE_BLOCK>` placeholder — which removed the artifact without scanning what was inside it. Both are fixed: content is redacted, and code survives with matched tokens replaced.
 
+### What redaction does not catch
+
+Redaction matches text patterns. It does not know what a sentence means. These stay in unless a pattern of yours matches them:
+
+- names of people, places and companies
+- private talk, such as health, money or opinions
+- anything an image shows: faces, and text inside the picture
+
+An image attached to a message is not published. The transcript only says that an image was there. An image a tool returned, such as a screenshot, can be part of the tool's result, and is then published with it.
+
+`peasant sessions review --session <id>` looks for what redaction may have left in, before you publish. It does not look at images, and it does not look for names. See [`peasant sessions review`](sessions.md#peasant-sessions-review).
+
+### Your own redaction patterns
+
+You can add patterns that hide words the built-in rules do not know, such as the code name of a project. They are kept in `config.yaml`, in the config directory (`~/.config/peasant/` by default), under `redaction.custom_patterns`:
+
+```yaml
+redaction:
+  custom_patterns:
+    - id: code-name
+      category: project
+      pattern: "(?i)bluefinch"
+      replacement: "<CODE_NAME>"
+```
+
+| key | what it is |
+|---|---|
+| `id` | A name of your choice. Required. Use each name once. |
+| `category` | What kind of detail it is: `secrets`, `pii`, `paths` or `project`. Required. Reports count matches by category; the pattern works the same in each. |
+| `pattern` | A regular expression, in [Go's syntax](https://pkg.go.dev/regexp/syntax). `(?i)` at the start ignores upper and lower case. Required. |
+| `replacement` | The text to put in place of each match. Empty or left out removes the match. |
+
+You can also add them in the web dashboard: open settings, find **redaction**, and choose **add a pattern** under "your own patterns". The `peasant config` screen does not show them.
+
+- **They work on top of the built-in rules**, in the transcript and in the metadata published with it. That includes the project name, the git remote and the branch, which the built-in rules leave as they are.
+- **They apply to what you publish from then on.** A transcript that is already published stays as it is until you publish that session again.
+- **`peasant export`, `peasant sessions review` and `peasant redact` use them too.**
+- **They match text only.** They do not change what an image shows.
+- **They do not cover labels and notes.** Annotations are published as you wrote them.
+- **A mistake stops a publish.** With an unknown category or a pattern that is not a valid regular expression, `peasant village push` and `peasant export` stop with an error, and nothing is published or exported. `peasant redact` and `peasant sessions review` do not stop: they give no warning and use the built-in rules only. Run `peasant export sessions --session <id>` once to check a new pattern.
+
+### Take back a published transcript
+
+There are two ways: stop other people from reading it, or delete it from peasant online. Neither changes the session on your computer. Neither reaches copies that someone already downloaded, and a Creative Commons license you gave stays in force for them.
+
+**Make it private.** Only you can read it then, also when you shared it with a collective.
+
+- On its page on peasant online, open the **more** menu, choose **edit title**, set **visibility** to **private**, and save.
+- Or run `peasant village push --session <id> --visibility private`. This also covers the subagent sessions published with it; add `--without-subagents` to leave them out. If the session changed since you published it, the command publishes the new content too.
+
+**Take it back from one collective.** On its page, open the **more** menu, choose **manage access**, and remove the collective. A public transcript stays public.
+
+**Delete it.** Do this on peasant online. No `peasant` command deletes a published transcript.
+
+1. Open the account menu, then **profile**.
+2. Find the transcript in the list and choose the bin, "delete transcript".
+3. Answer **yes**.
+
+Deleting cannot be undone. The sessions of its subagents are transcripts of their own, so delete those too. Publishing the session again puts it back online, so check whether automatic publishing is on for its repository.
+
+`peasant prune` is something else: it removes sessions from this computer and leaves published transcripts online.
+
 ### Field Visibility Controls
 
 The following fields can be controlled from the push payload via `config.yaml`:
