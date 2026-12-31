@@ -57,6 +57,10 @@ type reviewStep struct {
 		Subagent bool `yaml:"subagent"`
 		// Missing answers the item about a redaction that is not where it was.
 		Missing bool `yaml:"missing"`
+		// Forgotten answers the item about short texts that a prune lost, and Done
+		// says there that the person has gone through the review.
+		Forgotten bool `yaml:"forgotten"`
+		Done      bool `yaml:"done"`
 		// Refused says that the answer is refused and changes nothing.
 		Refused bool `yaml:"refused"`
 	} `yaml:"decide"`
@@ -73,6 +77,7 @@ type reviewStep struct {
 	// ChangeSubagent replaces the messages of the subagent session.
 	ChangeSubagent []message `yaml:"changeSubagent"`
 	PruneSubagent  bool      `yaml:"pruneSubagent"`
+	Alone          bool      `yaml:"alone"`
 	Look           bool      `yaml:"look"`
 	Result         bool      `yaml:"result"`
 }
@@ -257,7 +262,7 @@ func (w *world) item(t *testing.T, subagent bool, group privacyreview.Group, par
 		session = 1
 	}
 	for _, item := range w.open(t).Sessions[session].Items {
-		if item.Group == group && item.Kind != privacyreview.KindMissing && strings.Contains(item.Text, part) {
+		if item.Group == group && strings.Contains(item.Text, part) {
 			found = append(found, item)
 		}
 	}
@@ -279,17 +284,18 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		if d.Subagent {
 			answer.SessionID = subagentSession
 		}
-		if d.Missing {
+		if d.Missing || d.Forgotten {
+			kind := map[bool]string{true: privacyreview.KindMissing, false: privacyreview.KindForgotten}[d.Missing]
 			for _, item := range w.open(t).Sessions[0].Items {
-				if item.Kind == privacyreview.KindMissing {
+				if item.Kind == kind {
 					answer.ItemID = item.ID
 				}
 			}
 			if answer.ItemID == "" {
-				t.Fatal("nothing is missing")
+				t.Fatalf("there is no item of the kind %s", kind)
 			}
 		}
-		if d.Choose != takeBack {
+		if answer.Done = d.Done; !d.Done && d.Choose != takeBack {
 			choice := store.Decision(d.Choose)
 			answer.Decision = &choice
 		}
@@ -331,6 +337,8 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		if pruned, err := w.db.PruneSessions(t.Context(), []ingest.SessionID{subagentSession}); err != nil || pruned.Deleted != 1 {
 			t.Fatalf("pruned %+v: %v", pruned, err)
 		}
+	case step.Alone:
+		w.subagents = nil
 	case step.Look:
 		if _, err := w.service.Start(t.Context(), reviewedSession); err != nil {
 			t.Fatal(err)

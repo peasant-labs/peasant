@@ -14,9 +14,11 @@
 #   grow     messages that come later, and a harvest reads them
 #   change   the text of one message, as when the session is read again
 #   changeSubagent  the same for the subagent session
+#   forgotten answers what a prune lost, and done says that the person is done
 #   setting  a setting that changes the rules, and dropSettings removes all
 #   prune    the session is pruned, and the next harvest reads it again.
 #            pruneSubagent does so for the subagent session, and it stays gone
+#   alone    the subagent session is not part of the review from now on
 #   look     the person starts a new review
 #   result   the person is shown what would be sent
 # After the steps, want says what holds:
@@ -428,15 +430,66 @@ cases:
     want: { approve: missing, open: { added: 1 } }
 
   - name: a_short_redaction_is_made_again_after_a_prune
-    messages: [{ role: user, text: "the code is 471147 for me" }]
+    messages: [{ role: user, text: "the code is 471147 for me, not Bearer FAKEcanaryNOTaTOKEN" }]
+    steps:
+      - decide: { text: "471147", choose: redact }
+      - decide: { item: possible_passwords, choose: leave_in }
+      - prune: true
+      - look: true
+      - decide: { forgotten: true, choose: redact, refused: true }
+      - decide: { forgotten: true, choose: leave_in, refused: true }
+      - decide: { text: "471147", choose: redact }
+      - decide: { forgotten: true, done: true, refused: true }
+      - decide: { item: possible_passwords, choose: leave_in }
+      - decide: { forgotten: true, choose: redact, refused: true }
+      - decide: { forgotten: true, done: true }
+      - result: true
+    want: { approve: ok, sent: ["for me"], notSent: ["471147"] }
+
+  - name: the_end_of_a_review_is_of_the_session_as_it_is_now
+    messages: [{ role: user, text: "the code is 471147" }]
     steps:
       - decide: { text: "471147", choose: redact }
       - prune: true
       - look: true
-      - decide: { text: "471147", choose: redact }
-      - decide: { missing: true, choose: redact }
+      - grow: [{ role: user, text: "471147 again" }]
+      - decide: { forgotten: true, done: true, refused: true }
+    want: { approve: missing, newMessages: 1, open: { added: 1 } }
+
+  - name: signs_only_are_not_redacted
+    messages: [{ role: user, text: "see [this]: a, b" }]
+    steps:
+      - decide: { text: ",", choose: redact, refused: true }
+      - decide: { text: "]: ", choose: redact, refused: true }
       - result: true
-    want: { approve: ok, sent: ["for me"], notSent: ["471147"] }
+    want: { approve: ok, sent: ["see [this]: a, b"] }
+
+  - name: a_name_after_a_sign_that_reads_as_an_escape
+    messages: [{ role: assistant, text: "done", tool: Bash, call: c1, input: '{"command":"ls"}', output: '["C:\temp\rosa"]' }]
+    steps:
+      - decide: { text: rosa, choose: redact }
+      - result: true
+    want: { approve: ok, sent: ["temp[redacted]"], notSent: [rosa, osa], states: { rosa: redact } }
+
+  - name: a_pruned_subagent_does_not_hold_the_session
+    messages: [{ role: user, text: "hello there" }]
+    subagent: [{ role: user, text: "the code is 471147" }]
+    steps:
+      - decide: { text: "471147", choose: redact, subagent: true }
+      - pruneSubagent: true
+    want: { approve: look_again }
+
+  - name: a_pruned_subagent_leaves_the_redaction_where_the_text_stands
+    messages: [{ role: user, text: "hello there" }]
+    subagent: [{ role: user, text: "the code is 471147" }]
+    steps:
+      - decide: { text: "471147", choose: redact, subagent: true }
+      - grow: [{ role: user, text: "it is 471147" }]
+      - pruneSubagent: true
+      - alone: true
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["it is [redacted]"], notSent: ["471147"] }
 
   - name: a_pattern_wins_over_a_text_left_in_without_a_rule
     messages: [{ role: user, text: "write to help@example.org" }]
@@ -617,5 +670,5 @@ cases:
   - name: a_part_of_a_finding_is_redacted
     messages: [{ role: assistant, text: "done", tool: Bash, call: c1, input: '{"dir":"\u002f\u0068\u006f\u006d\u0065\u002f\u0072\u006f\u0073\u0061\u002f\u0061\u0062\u0063\u0044\u0045\u0046\u0031\u0032\u0033\u0034\u0035\u0036\u0037\u0038\u0039\u0030"}', output: "ok" }]
     steps:
-      - decide: { text: "7", choose: redact }
-    want: { approve: look_again, open: { other: 1 }, states: { /home/rosa/abcDEF123456: open, /home/rosa/abcDEF1234567890: missing } }
+      - decide: { text: "890", choose: redact }
+    want: { approve: look_again, open: { other: 1 }, states: { /home/rosa/abcDEF1234567: open, /home/rosa/abcDEF1234567890: missing } }

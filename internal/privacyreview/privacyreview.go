@@ -136,7 +136,7 @@ type Item struct {
 	// standing says of each missing redaction whether its text is still somewhere
 	// in the transcript.
 	standing []bool
-	// missing are the redactions a KindMissing item is about.
+	// missing are the redactions a KindMissing or KindForgotten item is about.
 	missing []store.RedactionChoice
 }
 
@@ -147,9 +147,17 @@ type Item struct {
 // now, and leave in ends them.
 const KindMissing = "missing"
 
+// KindForgotten is the item that says that Peasant does not know any more which
+// short texts the person redacted, because the session was pruned. They redact
+// them again, and then say that they are done.
+const KindForgotten = "forgotten"
+
+// holds reports whether an item is one that keeps every publish back.
+func (i Item) holds() bool { return i.Kind == KindMissing || i.Kind == KindForgotten }
+
 // Blocks reports whether the item stops a publish by hand while it is
 // undecided.
-func (i Item) Blocks() bool { return i.Decision == nil && (i.Group.Blocks() || i.Kind == KindMissing) }
+func (i Item) Blocks() bool { return i.Decision == nil && (i.Group.Blocks() || i.holds()) }
 
 // rule names what found the item, for a choice about it.
 func (i Item) rule() string { return cmp.Or(i.Rule, redactchoice.NoRule) }
@@ -211,11 +219,11 @@ func (r Review) Undecided() int {
 	return total
 }
 
-// Missing says that something the person redacted is not where it was, so they
-// have to look again before anything is published.
+// Missing says that something the person redacted is not where it was, or was
+// forgotten, so they have to look again before anything is published.
 func (r Review) Missing() bool {
 	return slices.ContainsFunc(r.Sessions, func(s SessionState) bool {
-		return slices.ContainsFunc(s.Items, func(item Item) bool { return item.Kind == KindMissing })
+		return slices.ContainsFunc(s.Items, func(item Item) bool { return item.holds() })
 	})
 }
 
@@ -225,7 +233,7 @@ func (r Review) countOtherSessions() {
 		for i := range state.Items {
 			item := &state.Items[i]
 			redacted := func(text string) bool { return state.set.Redacts(text, item.turn) }
-			if item.Kind == KindMissing || item.Image != nil || !slices.ContainsFunc(item.texts, redacted) {
+			if item.holds() || item.Image != nil || !slices.ContainsFunc(item.texts, redacted) {
 				continue
 			}
 			for other, session := range r.Sessions {
@@ -252,6 +260,13 @@ var (
 	ErrNoItem = errors.New("this item is not in the review any more; look at the session again")
 	// ErrBlankText says that a person or an agent named no text.
 	ErrBlankText = errors.New("the text to redact is blank")
+	// ErrNoLetter refuses a text of signs only. The JSON of a tool is made of
+	// them, and could not be read any more.
+	ErrNoLetter = errors.New("a text to redact needs a letter or a digit; nothing was changed")
+	// ErrForgotten refuses to redact what Peasant does not know any more.
+	ErrForgotten = errors.New("Peasant does not know which short texts you redacted here before the session was pruned; redact each of them again, then say that you are done; nothing was changed")
+	// ErrNotDone refuses the end of a review in which something is open.
+	ErrNotDone = errors.New("something in this review still needs your decision; decide about it, then say that you are done; nothing was changed")
 	// ErrTextNotFound says that a text is nowhere in the reviewed copy.
 	ErrTextNotFound = errors.New("this text is not in the session")
 	// ErrPasswordAlways refuses to save a possible password in the settings.
@@ -471,9 +486,21 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	if state.Items, err = facts.itemsWith(string(id), found, set, suggestions, alwaysTexts(rules.Policy)); err != nil {
 		return SessionState{}, err
 	}
-	if len(missing) > 0 {
-		state.Items = append(state.Items, Item{ID: itemID(string(id), GroupAdded, KindMissing), SessionID: string(id), Group: GroupAdded, Kind: KindMissing, missing: missing})
+	var forgotten []store.RedactionChoice
+	missing = slices.DeleteFunc(missing, func(choice store.RedactionChoice) bool {
+		if choice.Text.IsForgotten() {
+			forgotten = append(forgotten, choice)
+			return true
+		}
+		return false
+	})
+	hold := func(kind string, lost []store.RedactionChoice) {
+		if len(lost) > 0 {
+			state.Items = append(state.Items, Item{ID: itemID(string(id), GroupAdded, kind), SessionID: string(id), Group: GroupAdded, Kind: kind, missing: lost})
+		}
 	}
+	hold(KindMissing, missing)
+	hold(KindForgotten, forgotten)
 	for _, choice := range choices.Own {
 		if choice.Kind == store.ChoiceAllImages {
 			state.AllImages = &choice.Decision

@@ -17,8 +17,8 @@ type view struct {
 	// are nil for that text itself.
 	from, to []int32
 	// documents are the parts of text that are a JSON document, and escapes is
-	// where the text as recorded has the escapes in them. A letter or a digit of
-	// an escape is not one of the session.
+	// where the text as recorded has the escapes in them. An escape is only
+	// redacted as a whole, so the document can still be read.
 	documents, escapes []span
 }
 
@@ -43,18 +43,24 @@ func viewsOf(text string) []view {
 	return views
 }
 
-// cuts reports whether a place in the text as recorded starts or ends inside an
-// escape of a document, in any of the views.
-func cuts(views []view, at span) bool {
-	for _, v := range views {
-		for _, edge := range []int{at.start, at.end} {
-			n := sort.Search(len(v.escapes), func(i int) bool { return v.escapes[i].end > edge })
-			if n < len(v.escapes) && v.escapes[n].start < edge {
-				return true
+// widened returns a place in the text as recorded with every escape of a
+// document that it starts or ends in. An agent program can write C:\temp\rosa into
+// JSON without care, and then the r of a name reads as a part of an escape.
+func widened(views []view, at span) span {
+	for {
+		before := at
+		for _, v := range views {
+			for _, edge := range []int{at.start, at.end} {
+				n := sort.Search(len(v.escapes), func(i int) bool { return v.escapes[i].end > edge })
+				if n < len(v.escapes) && v.escapes[n].start < edge {
+					at.start, at.end = min(at.start, v.escapes[n].start), max(at.end, v.escapes[n].end)
+				}
 			}
 		}
+		if at == before {
+			return at
+		}
 	}
-	return false
 }
 
 // at returns the place in the recorded text of the bytes from start to end.
@@ -209,8 +215,8 @@ func where(text, part string) (places []span) {
 				if at < 0 {
 					break
 				}
-				place := view.at(from+at, from+at+len(form))
-				if !cuts(views, place) && !inMark(text, place) {
+				place := widened(views, view.at(from+at, from+at+len(form)))
+				if !inMark(text, place) {
 					places = append(places, place)
 				}
 				from += at + 1
