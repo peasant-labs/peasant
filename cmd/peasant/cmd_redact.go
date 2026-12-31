@@ -68,7 +68,6 @@ func BuildRedactCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Before the settings, the database and the files are opened.
 			if runByInstalledService(cmd, all) {
-				fmt.Fprintln(cmd.OutOrStdout(), serviceRedactRetired)
 				return nil
 			}
 			// --sessions-from replaces --session and --all; the resolver

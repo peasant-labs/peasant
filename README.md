@@ -214,12 +214,8 @@ On Linux with systemd, `peasant service install` writes a user timer. Each run i
 `peasant harvest`, the same command you would run by hand.
 
 - Harvest imports new and changed sessions with your kickstart selection.
-- Sessions are saved as they were recorded. Peasant redacts them when you publish or export.
-- A timer from an older version also ran `peasant redact --all` after each harvest. After an
-  update that step does nothing and says so in the log, so you do not have to install the timer
-  again.
-- `--no-redact` is still accepted and does nothing.
-- The timer never publishes.
+- Your sessions are redacted with your redaction settings when you publish or export them.
+- The timer never publishes to the Village.
 
 ```bash
 peasant service install --dry-run           # print both unit files; change nothing

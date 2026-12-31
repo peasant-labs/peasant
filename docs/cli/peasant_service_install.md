@@ -5,7 +5,7 @@ Write and enable the peasant-harvest systemd user timer
 ### Synopsis
 
 Write peasant-harvest.service and peasant-harvest.timer, reload the user manager, and enable the timer.
-Each run is 'peasant harvest'. Sessions are saved as they were recorded; Peasant redacts them when you publish or export.
+Runs 'peasant harvest' on a schedule. Your sessions are redacted with your redaction settings when you publish or export them.
 The data, config, and state directories (and --config when given) are resolved now and written into the unit, so the timer harvests into the same store this command sees. Re-running install replaces the units.
 
 ```
@@ -18,7 +18,6 @@ peasant service install [flags]
       --dry-run                     Print the unit files and systemctl commands without changing anything
   -h, --help                        help for install
       --interval duration           Time between harvest runs (minimum 1m) (default 1h0m0s)
-      --no-redact                   Does nothing: the service only harvests. Kept so that older commands still work
       --on-calendar string          Run on a systemd calendar expression instead of an interval (e.g. 'hourly', '*-*-* 09:00')
       --randomized-delay duration   Random delay added to each run (0 disables) (default 5m0s)
       --source-harness string       Pass --source-harness to harvest: each run harvests only this harness, from its configured or default path unless --source-path is given

@@ -5,7 +5,7 @@ Run harvest on a schedule with a systemd user timer (Linux)
 ### Synopsis
 
 Install, inspect, or remove a systemd user timer that runs 'peasant harvest' on a schedule.
-Each run is the normal 'peasant harvest'. It never publishes.
+Runs 'peasant harvest' on a schedule. Your sessions are redacted with your redaction settings when you publish or export them.
 Units are written to $XDG_CONFIG_HOME/systemd/user (default ~/.config/systemd/user). To keep the timer running while you are logged out, run 'loginctl enable-linger'.
 
 ```

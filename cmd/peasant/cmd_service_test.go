@@ -320,6 +320,25 @@ func writeServiceClaudeSession(t *testing.T, dir, project string) string {
 	return sid
 }
 
+// TestServiceHelpSaysWhatARunDoes: the help of service and of install explain a
+// run with the same line, and neither names the flag without effect.
+func TestServiceHelpSaysWhatARunDoes(t *testing.T) {
+	t.Parallel()
+	const line = "\nRuns 'peasant harvest' on a schedule. Your sessions are redacted with your redaction settings when you publish or export them.\n"
+	h := newServiceHarness(t, "home")
+	service, serviceErr := h.run(t, "--help")
+	install, installErr := h.run(t, "install", "--help")
+	if err := errors.Join(serviceErr, installErr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(service, line) || !strings.Contains(install, line) {
+		t.Errorf("the help does not explain a run:\n%s\n%s", service, install)
+	}
+	if strings.Contains(service+install, "no-redact") {
+		t.Errorf("the help names --no-redact:\n%s\n%s", service, install)
+	}
+}
+
 // TestServiceInstallNoRedactChangesNothing: --no-redact stays accepted for the
 // scripts that pass it, and the units are the same with and without it.
 func TestServiceInstallNoRedactChangesNothing(t *testing.T) {

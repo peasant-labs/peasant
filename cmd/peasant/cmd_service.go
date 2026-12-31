@@ -39,9 +39,8 @@ const (
 	serviceStartupDelay = 2 * time.Minute
 )
 
-// serviceRedactRetired is what the redact line of an already installed unit
-// prints in the journal.
-const serviceRedactRetired = "nothing redacted: the background service only harvests now. your saved sessions stay as they are."
+// serviceRunHelp explains one run, in the help of service and of install.
+const serviceRunHelp = "Runs 'peasant harvest' on a schedule. Your sessions are redacted with your redaction settings when you publish or export them.\n"
 
 // systemctlRunner runs `systemctl --user <args>` and returns its combined
 // output. Tests inject a fake; production runs the real binary.
@@ -103,7 +102,7 @@ func buildServiceCommand(deps serviceDeps) *cobra.Command {
 		Use:   "service",
 		Short: "Run harvest on a schedule with a systemd user timer (Linux)",
 		Long: "Install, inspect, or remove a systemd user timer that runs 'peasant harvest' on a schedule.\n" +
-			"Each run is the normal 'peasant harvest'. It never publishes.\n" +
+			serviceRunHelp +
 			"Units are written to $XDG_CONFIG_HOME/systemd/user (default ~/.config/systemd/user). " +
 			"To keep the timer running while you are logged out, run 'loginctl enable-linger'.",
 	}
@@ -126,7 +125,7 @@ func buildServiceInstallCommand(deps serviceDeps) *cobra.Command {
 		Use:   "install",
 		Short: "Write and enable the peasant-harvest systemd user timer",
 		Long: "Write peasant-harvest.service and peasant-harvest.timer, reload the user manager, and enable the timer.\n" +
-			"Each run is 'peasant harvest'. Sessions are saved as they were recorded; Peasant redacts them when you publish or export.\n" +
+			serviceRunHelp +
 			"The data, config, and state directories (and --config when given) are resolved now and written into the unit, " +
 			"so the timer harvests into the same store this command sees. Re-running install replaces the units.",
 		Args: cobra.NoArgs,
@@ -140,7 +139,9 @@ func buildServiceInstallCommand(deps serviceDeps) *cobra.Command {
 	cmd.Flags().DurationVar(&flags.randomizedDelay, "randomized-delay", defaultServiceRandomizedDelay, "Random delay added to each run (0 disables)")
 	cmd.Flags().StringVar(&flags.sourceHarness, "source-harness", "", "Pass --source-harness to harvest: each run harvests only this harness, from its configured or default path unless --source-path is given")
 	cmd.Flags().StringVar(&flags.sourcePath, "source-path", "", "Pass --source-path to harvest, replacing the configured path of --source-harness (requires --source-harness)")
-	cmd.Flags().Bool("no-redact", false, "Does nothing: the service only harvests. Kept so that older commands still work")
+	// Accepted and without effect, so that a command somebody saved still runs.
+	cmd.Flags().Bool("no-redact", false, "No effect")
+	_ = cmd.Flags().MarkHidden("no-redact")
 	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "Print the unit files and systemctl commands without changing anything")
 	return cmd
 }

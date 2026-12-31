@@ -20,8 +20,9 @@ type unitRun struct {
 	harvestExit int
 	// stopPostExits holds the exit status of each ExecStopPost= line. Only a
 	// unit written by an older version has one.
-	stopPostExits []int
-	output        string
+	stopPostExits  []int
+	stopPostOutput string
+	output         string
 }
 
 // systemdEnvValue unquotes one Environment= value: C escapes \\ and \"
@@ -90,11 +91,13 @@ func runServiceUnit(t *testing.T, unitText, home string, afterHarvest func()) un
 	if run.harvestExit != 0 {
 		result = "exit-code"
 	}
+	harvestBytes := out.Len()
 	for _, line := range unitDirectiveValues(unitText, "ExecStopPost=") {
 		run.stopPostExits = append(run.stopPostExits, exec1(line,
 			defaults.EnvSystemdServiceResult.String()+"="+result, "EXIT_CODE=exited", "EXIT_STATUS="+strconv.Itoa(run.harvestExit)))
 	}
 	run.output = out.String()
+	run.stopPostOutput = run.output[harvestBytes:]
 	return run
 }
 
@@ -247,8 +250,8 @@ func loadServiceInstalledUnitCases(t *testing.T) []serviceInstalledUnitCase {
 }
 
 // TestInstalledServiceUnitNoLongerRewrites: the unit an older version wrote
-// stays on the computer after an update. Its redact line must succeed, change
-// no stored file and no byte of the database, and say so in the journal.
+// stays on the computer after an update. Its redact line must succeed, print
+// nothing, and change no stored file and no byte of the database.
 func TestInstalledServiceUnitNoLongerRewrites(t *testing.T) {
 	t.Parallel()
 	for _, tc := range loadServiceInstalledUnitCases(t) {
@@ -272,8 +275,8 @@ func TestInstalledServiceUnitNoLongerRewrites(t *testing.T) {
 			if len(run.stopPostExits) != 1 || run.stopPostExits[0] != 0 {
 				t.Errorf("redact step exits = %v, want one success\n%s", run.stopPostExits, run.output)
 			}
-			if !strings.Contains(run.output, serviceRedactRetired) {
-				t.Errorf("the journal does not say why nothing was redacted:\n%s", run.output)
+			if run.stopPostOutput != "" {
+				t.Errorf("the redact step printed %q, want nothing", run.stopPostOutput)
 			}
 			assertSameFiles(t, before, storedFiles(t, store))
 			assertCopiesAsRecorded(t, filepath.Join(store, "peasant-sync"))
