@@ -290,3 +290,18 @@ func TestReceiptRetryReopensAndClosesStorePerRun(t *testing.T) {
 		t.Fatalf("receipt retry store lifecycle opened=%d closed=%d, want 2/2", opened, closed)
 	}
 }
+
+// TestKickstartPublicationSaysWhatItLeftOut: a session whose transcript was
+// deleted is neither published nor failed, and the result says why.
+func TestKickstartPublicationSaysWhatItLeftOut(t *testing.T) {
+	t.Parallel()
+	result := &push.PushResult{Sessions: []push.SessionPushResult{{SessionID: "session-gone", Status: push.PushStatusHeld, LeftOut: push.LeftOutDeleted}}}
+	effects, retries, err := classifyKickstartPublication([]string{"session-gone"}, result, nil)
+	if err != nil || len(retries) != 0 || len(effects) != 1 {
+		t.Fatalf("effects = %+v, retries = %+v, err = %v", effects, retries, err)
+	}
+	want := "you deleted its transcript from peasant online; to publish it again, run 'peasant village push --session session-gone'"
+	if effects[0].Status != ftue.StatusSkipped || effects[0].SessionID != "session-gone" || effects[0].Detail != want {
+		t.Fatalf("effect = %+v, want it skipped with %q", effects[0], want)
+	}
+}

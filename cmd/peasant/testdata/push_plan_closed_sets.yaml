@@ -23,4 +23,6 @@ reasons:
   - no_metrics
   - no_model_reply
   - too_large_to_publish
+  - transcript_deleted
+  - parent_transcript_deleted
 rejected: ["x", "", "WILL_PUBLISH", "Unchanged"]

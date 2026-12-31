@@ -4,7 +4,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/schema"
 )
 
 // TestAnnotationSelectionForRun_ChooserScopesToPublishedSessions pins the CLI
@@ -26,5 +28,21 @@ func TestAnnotationSelectionForRun_ChooserScopesToPublishedSessions(t *testing.T
 	}
 	if unchanged := annotationSelectionForRun(labels, false, result); !reflect.DeepEqual(unchanged, labels) {
 		t.Fatalf("a run the chooser did not narrow must keep its selection; got %+v", unchanged)
+	}
+
+	// The note on a session left out after its transcript was deleted stays
+	// here, and the other notes still go.
+	left := "left-out"
+	result.Sessions = append(result.Sessions, push.SessionPushResult{SessionID: left, Status: push.PushStatusHeld, LeftOut: push.LeftOutDeleted})
+	scoped := annotationSelectionForRun(push.AnnotationSelection{}, false, result)
+	published := "published"
+	if scoped.IncludesRetraction(ingest.AnnotationPushRow{TargetKind: schema.TargetSession, SessionID: &left}) {
+		t.Error("a left-out session's annotation is sent")
+	}
+	if !scoped.IncludesRetraction(ingest.AnnotationPushRow{TargetKind: schema.TargetSession, SessionID: &published}) {
+		t.Error("another session's annotation is not sent")
+	}
+	if scoped.IncludesUnresolvedAnchor(ingest.AnnotationTargetAnchorRow{SessionID: left}) {
+		t.Error("a left-out session's annotation can stop the others")
 	}
 }

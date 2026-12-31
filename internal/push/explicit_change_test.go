@@ -63,7 +63,7 @@ func TestPipeline_UnreadableAttemptLedgerSavesNoReceipt(t *testing.T) {
 
 // TestPipeline_UnreadableReceiptHistorySendsNothing covers the read that tells
 // an update from a first publication before the upload. When it cannot be
-// read, the session fails before anything is sent: carrying on as "never
+// read, the run stops before anything is sent: carrying on as "never
 // published" would send the configured license to a transcript that may
 // already carry another one.
 func TestPipeline_UnreadableReceiptHistorySendsNothing(t *testing.T) {
@@ -76,11 +76,8 @@ func TestPipeline_UnreadableReceiptHistorySendsNothing(t *testing.T) {
 	}
 	publisher := &testutil.StubPublisher{}
 	var stderr bytes.Buffer
-	result, err := newTestPipeline(storeDouble, publisher, fs, baseTestConfig(), push.PipelineConfig{}, &stderr).Run(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Errors != 1 || len(publisher.AuthoritativeCalls) != 0 {
-		t.Fatalf("an unreadable receipt history must fail the session before any upload; result=%+v uploads=%d", result, len(publisher.AuthoritativeCalls))
+	_, err := newTestPipeline(storeDouble, publisher, fs, baseTestConfig(), push.PipelineConfig{}, &stderr).Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "receipt history unavailable") || len(publisher.AuthoritativeCalls) != 0 {
+		t.Fatalf("an unreadable receipt history must stop the run before any upload; err=%v uploads=%d", err, len(publisher.AuthoritativeCalls))
 	}
 }

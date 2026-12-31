@@ -1,0 +1,25 @@
+# Required-name manifest for testdata/push_deleted_transcripts.yaml.
+requiredNames:
+  - unnamed_push_leaves_out_changed_and_unchanged
+  - one_deleted_is_said_in_the_singular
+  - force_leaves_out
+  - json_names_the_reason
+  - dry_run_says_what_the_push_does
+  - rule_and_hook_leave_out
+  - never_published_asks_nothing
+  - named_unchanged_is_published_new_and_private
+  - named_changed_is_published_new_and_private
+  - named_under_a_rule_is_not_shared
+  - named_with_a_collective_is_shared_there
+  - named_dry_run_forecasts_new
+  - a_list_names_nothing
+  - subagents_follow_a_deleted_parent
+  - subagents_deleted_with_their_parent
+  - named_parent_brings_its_subagents
+  - deleted_subagent_leaves_its_parent_alone
+  - cannot_tell_site_error
+  - cannot_tell_older_site
+  - cannot_tell_login_refused
+  - cannot_tell_named
+  - offline
+  - another_account_publishes_its_own

@@ -539,6 +539,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					}
 					runCfg.FilterSessionIDs = expanded.ids()
 					runCfg.InheritSelection = expanded.inheritance()
+					runCfg.NamedSessionIDs = selection.Named
 				}
 
 				// Home paths and PII are stripped from metadata on the way out even
@@ -946,7 +947,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				var shared []schema.SyncPushSessionResult
 				var shareErr error
 				if len(autoPublish.collectives) > 0 && !dryRun {
-					shared, shareErr = push.RuleShare{Store: db, Village: pipeline.CollectiveSharer(client), Creds: creds, Retry: run.repositoryCommand() + " --force"}.Run(runCtx, result, autoPublish.collectives)
+					shared, shareErr = push.RuleShare{Store: db, Village: pipeline.CollectiveSharer(client), Creds: creds, Retry: run.repositoryCommand() + " --force", Rules: !explicitCollective}.Run(runCtx, result, autoPublish.collectives)
 				}
 
 				// The per-session plan of an explicit selection: one entry per
@@ -1177,7 +1178,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 	cmd.Flags().StringVar(&profileTrace, "profile-trace", "", "Write an optional JSONL trace of profile events to this file (mode 0600). Requires --profile-output and a distinct regular-file destination with an existing parent. JSON records an opaque trace reference, not the path; the actual path is printed to stderr unless --quiet.")
 	cmd.Flags().IntVar(&concurrency, "concurrency", 0, "Number of parallel uploads and HTTP connection-pool size. Must be >= 1. Overrides push.concurrency in config. Default: max(1, NumCPU/2) (tuned for steady-state re-push). For a one-time large COLD push, raise it to about 2x NumCPU and confirm throughput with --timing.")
 	cmd.Flags().StringVar(&repository, "repository", "", "Only push sessions carrying this Git repository's canonical project identity (a path). Peasant first uses the normalized checkout upstream remote when there is one it can normalize, then the normalized origin remote, so separate clones using the same remote share an identity. If neither is usable — including when there is no origin remote or a remote is a local path or file:// URL — identity instead comes from the worktree paths the sessions were recorded in, which belong to that directory alone. A repository nested inside another keeps its own identity and never inherits the outer one's. Which identity was used is printed when the push runs. Default: every configured session")
-	cmd.Flags().StringArrayVar(&sessionIDs, pushSessionFlag, nil, "Push only this session (repeatable; combines with --sessions-from). The selection is an AND with --repository, --source-harness, the saved selection and readiness; a session that fails one is reported, never sent. The subagent sessions of each named main session travel with it, nested ones included, and follow its saved-selection decision. Skips the push wizard. A real run refuses an id the local store does not hold")
+	cmd.Flags().StringArrayVar(&sessionIDs, pushSessionFlag, nil, "Push only this session (repeatable; combines with --sessions-from). The selection is an AND with --repository, --source-harness, the saved selection and readiness; a session that fails one is reported, never sent. The subagent sessions of each named main session travel with it, nested ones included, and follow its saved-selection decision. Skips the push wizard. A real run refuses an id the local store does not hold. After you deleted its transcript from peasant online, this is the only way for a push to publish a session again: it goes online as a new transcript, private unless you ask for something else")
 	clicontract.RegisterSessionsFrom(cmd)
 	cmd.Flags().StringArrayVar(&collectiveRefs, pushCollectiveFlag, nil, "Share each sent transcript with this collective: a name, UUID or page URL, as in village pull (repeatable; needs --session or --sessions-from). Publishes private and unlicensed and skips your auto-publish rules for the named sessions, so it asks for confirmation once unless --yes is given. A --dry-run reads the collective list to resolve the names, and the visibility of any transcript it would update, and writes nothing")
 	cmd.Flags().BoolVar(&withoutSubagents, pushWithoutSubagentsFlag, false, "Leave out the subagent sessions of the named main sessions, the whole tree; the plan counts them under subagentsOmitted")
@@ -1763,7 +1764,7 @@ func annotationSelectionForRun(selection push.AnnotationSelection, chooserNarrow
 	if chooserNarrowed {
 		return selection.WithinPublishedSessions(published)
 	}
-	return selection
+	return selection.WithoutLeftOut(published)
 }
 
 // failedSessions counts the sessions a run tried to send and could not: an
@@ -1931,6 +1932,9 @@ type jsonPushSession struct {
 	Title     string `json:"title,omitempty"`
 	Status    string `json:"status"`
 	Error     string `json:"error,omitempty"`
+	// LeftOut says why a held session was left out: transcript_deleted or
+	// parent_transcript_deleted.
+	LeftOut string `json:"left_out,omitempty"`
 	// RequiredCapabilities lists the exact receiver capability tokens this
 	// session's durable payload requires, derived locally without any network
 	// call. It is populated on a dry-run scan and on a real push; it describes
@@ -2021,6 +2025,7 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 			HostSlug:  sr.HostSlug,
 			Title:     sr.Title,
 			Status:    sr.Status.String(),
+			LeftOut:   string(sr.LeftOut),
 
 			UnreadParts: sr.UnreadParts,
 		}
@@ -2329,6 +2334,9 @@ func printPushSummary(w io.Writer, result *push.PushResult, counts pushCounts, d
 	}
 	if unread > 0 && !dryRun {
 		fmt.Fprintf(w, "Left out: %s\n", push.UnreadPartsText(unread))
+	}
+	for _, line := range push.LeftOutSummary(result) {
+		fmt.Fprintln(w, line)
 	}
 }
 

@@ -157,6 +157,35 @@ type AnnotationSelection struct {
 	// session, such as a project label or a review of another annotation, can
 	// describe sessions outside that choice.
 	SessionsOnly bool
+	// LeftOutSessionIDs are the sessions a run left out because their
+	// transcripts were deleted from Village. Their annotations stay here too.
+	LeftOutSessionIDs map[string]bool
+}
+
+// WithoutLeftOut keeps back the annotations of the sessions the run left out
+// because their transcripts were deleted.
+func (s AnnotationSelection) WithoutLeftOut(result *PushResult) AnnotationSelection {
+	if result == nil {
+		return s
+	}
+	left := map[string]bool{}
+	for _, session := range result.Sessions {
+		if session.LeftOut != "" {
+			left[session.SessionID] = true
+		}
+	}
+	if len(left) > 0 {
+		s.LeftOutSessionIDs = left
+	}
+	return s
+}
+
+// leftOut reports whether the row's target names a left-out session.
+func (s AnnotationSelection) leftOut(row ingest.AnnotationPushRow) bool {
+	if row.AssociationSessionID != nil && s.LeftOutSessionIDs[string(*row.AssociationSessionID)] {
+		return true
+	}
+	return row.SessionID != nil && s.LeftOutSessionIDs[*row.SessionID]
 }
 
 // WithinPublishedSessions narrows the selection to the sessions a run left on
@@ -238,6 +267,9 @@ func (s AnnotationSelection) storedLabelMatches(row ingest.AnnotationPushRow) bo
 }
 
 func (s AnnotationSelection) unresolvedAnchorMatches(row ingest.AnnotationTargetAnchorRow) bool {
+	if s.LeftOutSessionIDs[row.SessionID] {
+		return false
+	}
 	if s.SessionIDs != nil && !s.SessionIDs[row.SessionID] {
 		return false
 	}
@@ -271,6 +303,9 @@ func (s AnnotationSelection) attributionRequired() bool {
 // annotations would carry content the user's consent never covered. SessionsOnly
 // withholds it the same way, with no project identity to prove it by.
 func (s AnnotationSelection) sessionMatches(row ingest.AnnotationPushRow) bool {
+	if s.leftOut(row) {
+		return false
+	}
 	attributed := s.attributionRequired()
 	if s.SessionIDs == nil && !attributed {
 		return true

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	stdpath "path"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1311,6 +1312,26 @@ func (s *StubPushStore) PublishedToVillage(_ context.Context, origin, owner, ses
 	return false, nil
 }
 
+// SessionPublications returns, for each named session, the receipt on this
+// Village account that Village updated last, under any project identity.
+func (s *StubPushStore) SessionPublications(_ context.Context, origin, owner string, sessionIDs []string) (map[string]store.PublicationRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.PublishedToVillageErr != nil {
+		return nil, s.PublishedToVillageErr
+	}
+	out := map[string]store.PublicationRecord{}
+	for _, record := range s.Publications {
+		if record.VillageOrigin != origin || record.OwnerUserID != owner || !slices.Contains(sessionIDs, record.SessionID) {
+			continue
+		}
+		if latest, ok := out[record.SessionID]; !ok || record.Receipt.UpdatedAt > latest.Receipt.UpdatedAt {
+			out[record.SessionID] = record
+		}
+	}
+	return out, nil
+}
+
 // LatestSessionPublicationAttempt returns the most recently recorded attempt
 // for the session on this Village account, under any project identity, or nil
 // when none was recorded.
@@ -1482,6 +1503,30 @@ type StubPublisher struct {
 	SchemaVersionErr    error
 	SchemaVersionStatus int
 	SchemaVersionCalls  int
+
+	// DeletedTranscripts are the transcripts the village no longer holds; it
+	// answers for every other one it is asked about. HeldTranscriptsErr makes
+	// the question fail. HeldTranscriptsCalls counts the questions.
+	DeletedTranscripts   map[schema.TranscriptID]bool
+	HeldTranscriptsErr   error
+	HeldTranscriptsCalls int
+}
+
+// HeldTranscripts answers which of the asked transcripts the village holds.
+func (s *StubPublisher) HeldTranscripts(_ context.Context, ids []schema.TranscriptID) (map[schema.TranscriptID]bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.HeldTranscriptsCalls++
+	if s.HeldTranscriptsErr != nil {
+		return nil, s.HeldTranscriptsErr
+	}
+	held := map[schema.TranscriptID]bool{}
+	for _, id := range ids {
+		if !s.DeletedTranscripts[id] {
+			held[id] = true
+		}
+	}
+	return held, nil
 }
 
 // GetSchemaVersion is the village schema-version preflight double. Together with

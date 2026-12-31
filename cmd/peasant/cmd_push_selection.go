@@ -35,6 +35,8 @@ const (
 // given, without duplicates.
 type explicitSelection struct {
 	IDs []string
+	// Named are the ids given one by one with --session.
+	Named []string
 	// Warnings names the sessions a review document left out of the list.
 	Warnings []clicontract.Warning
 }
@@ -73,7 +75,16 @@ func resolveExplicitSelection(cmd *cobra.Command) (explicitSelection, bool, erro
 	// --session is the developer's own choice, so a session named there is not
 	// reported as left out, even when the document it also appears in dropped it.
 	warnings := slices.DeleteFunc(fromList.Warnings(), func(w clicontract.Warning) bool { return seen[w.SessionID] })
-	return explicitSelection{IDs: ids, Warnings: warnings}, true, nil
+	return explicitSelection{IDs: ids, Named: slices.Compact(trimmed(named)), Warnings: warnings}, true, nil
+}
+
+// trimmed returns the values without surrounding spaces.
+func trimmed(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		out = append(out, strings.TrimSpace(value))
+	}
+	return out
 }
 
 // selectedSession is one session the run is pinned to. Parent is the
@@ -317,13 +328,17 @@ const (
 	ReasonNoMetrics           PlanReason = "no_metrics"
 	ReasonNoModelReply        PlanReason = "no_model_reply"
 	ReasonTooLargeToPublish   PlanReason = "too_large_to_publish"
+	// The two reasons a run leaves a session out because its owner deleted a
+	// transcript carry the push package's own codes.
+	ReasonTranscriptDeleted       PlanReason = PlanReason(push.LeftOutDeleted)
+	ReasonParentTranscriptDeleted PlanReason = PlanReason(push.LeftOutParentDeleted)
 )
 
 // AllPlanReasons is the closed set of plan reasons.
 var AllPlanReasons = []PlanReason{
 	ReasonNotInStore, ReasonOutsideRepository, ReasonHarnessMismatch, ReasonBranchSelectionExcl, ReasonNeedsIngest,
 	ReasonCohortNotReady, ReasonLatestAttemptKept, ReasonUnchangedContent, ReasonTranscriptIsPublic, ReasonNoMetrics,
-	ReasonNoModelReply, ReasonTooLargeToPublish,
+	ReasonNoModelReply, ReasonTooLargeToPublish, ReasonTranscriptDeleted, ReasonParentTranscriptDeleted,
 }
 
 // NewPlanReason parses a reason, refusing any value outside the set.
@@ -517,6 +532,9 @@ func explainOne(id string, in planInputs, rows map[string]ingest.PushSessionRow,
 			entry.Verdict, entry.Detail = PlanHeld, sr.HeldReason
 			if in.autoPublish.heldPublic(id) {
 				entry.Reason = ReasonTranscriptIsPublic
+			}
+			if sr.LeftOut != "" {
+				entry.Reason, entry.Detail = PlanReason(sr.LeftOut), sr.LeftOut.Text("name it with --session")
 			}
 		default:
 			if reason, ok := push.NotReadyReasonOf(sr.Error); ok {

@@ -756,6 +756,9 @@ func (m WizardModel) journeyResultContent() string {
 		if effect.Repository != "" {
 			fmt.Fprintf(&b, " repository=%s", effect.Repository)
 		}
+		if effect.Status == StatusSkipped && effect.Detail != "" {
+			fmt.Fprintf(&b, "\n    %s", effect.Detail)
+		}
 		if effect.Receipt != nil {
 			renderAuthoritativeReceipt(&b, effect)
 		}

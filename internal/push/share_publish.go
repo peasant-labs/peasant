@@ -152,6 +152,12 @@ func (s SharePublish) Run(ctx context.Context, sessionIDs []string, changes Coll
 			return SharePublishResult{}, err
 		}
 	}
+	if len(sessionIDs) == 1 && (changes.empty() || len(changes.Add) > 0) {
+		// The person publishes this one session. A request for several is a
+		// list, and one that only takes readers away is not a publish, so
+		// neither puts a deleted transcript back online.
+		s.Pipeline.runCfg.NamedSessionIDs = sessionIDs
+	}
 	pushed, runErr := s.Pipeline.Run(ctx)
 	if runErr != nil && pushed == nil {
 		return SharePublishResult{}, runErr
@@ -216,6 +222,9 @@ type RuleShare struct {
 	// Retry is the command that publishes and shares again, named in the
 	// reason recorded for a failed share.
 	Retry string
+	// Rules says the collectives come from auto-publish rules, not from the
+	// person naming them for this run.
+	Rules bool
 }
 
 // Run shares each transcript the finished run sent (published or updated)
@@ -235,6 +244,11 @@ func (s RuleShare) Run(ctx context.Context, pushed *PushResult, collectives map[
 	var sent []string
 	updated := map[string]bool{}
 	for _, result := range pushed.Sessions {
+		if s.Rules && result.Republished {
+			// The person deleted its transcript and named it again. A rule they
+			// set up before is not a choice about the new transcript.
+			continue
+		}
 		if (result.Status == PushStatusNew || result.Status == PushStatusUpdated) && len(collectives[result.SessionID]) > 0 {
 			sent = append(sent, result.SessionID)
 			updated[result.SessionID] = result.Status == PushStatusUpdated
@@ -318,6 +332,9 @@ type contentOutcome struct {
 	// stoppedUnsent is that the person stopped the session before Village was
 	// asked to publish it.
 	stoppedUnsent bool
+	// leftOut is that the session was left out because its transcript, or its
+	// parent's, was deleted.
+	leftOut bool
 }
 
 func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *auth.Credentials, sessionIDs []string, pushed *PushResult, runErr error) (map[string]contentOutcome, map[string]store.SessionRow, error) {
@@ -380,6 +397,14 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 				content.Reason = "the session is held back; nothing was sent"
 				if result.HeldReason != "" {
 					content.Reason = "nothing was sent: " + result.HeldReason
+				}
+				if result.LeftOut != "" {
+					content.Reason = "nothing was sent: " + result.LeftOut.Text("publish it from its own page")
+					outcome.leftOut = true
+					if result.LeftOut == LeftOutDeleted {
+						// The receipt names a transcript nobody can reach.
+						outcome.transcript = nil
+					}
 				}
 			default:
 				outcome.status = schema.SyncPushSessionError
@@ -521,6 +546,9 @@ func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome conte
 			switch {
 			case stopped >= 0 || outcome.runStopped:
 				step.Outcome = schema.SyncPushStepNotAttempted
+			case outcome.leftOut:
+				step.Outcome = schema.SyncPushStepSkipped
+				step.Reason = "the session was not published, so there is nothing to share"
 			case outcome.status == schema.SyncPushSessionHeld:
 				step.Outcome = schema.SyncPushStepSkipped
 				step.Reason = "the session is held, so it was not shared; publish it again after ingest completes"
@@ -555,7 +583,7 @@ func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome conte
 // missingTranscriptReason explains a share change Village refused because the
 // transcript this computer's receipt names is gone from Village, for example
 // deleted there. An unchanged session is not uploaded again on its own.
-const missingTranscriptReason = "Peasant online no longer holds the transcript this computer's receipt names, for example because it was deleted on peasant online; run 'peasant village push --force' choosing only this session to publish it again, then change its collectives"
+const missingTranscriptReason = "Peasant online no longer holds the transcript this computer's receipt names, for example because it was deleted on peasant online; publish this session again, then change its collectives"
 
 func missingTranscriptFailureReason(err error) string {
 	var persistence *actionDiagnosticPersistenceError
