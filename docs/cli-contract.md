@@ -175,6 +175,11 @@ Every command that has `--yes` also accepts `-y`.
 a public push is refused before any request to peasant online, exits 3, and
 names `--yes` in the document's `refusal` field.
 
+A push by hand, without `--yes`, does not publish a session that holds a
+possible password you have not decided about. The other sessions are published,
+and the command exits 1. `peasant sessions review --details` lists what was
+found. Automatic publishing never holds a session for this.
+
 `village share` has no consent exception and follows the same order, with one
 difference: its refusal exits 3, like the other `village share` stops, and under
 `--json` it names `--yes` in the document's `refusal` field. A run with nothing
