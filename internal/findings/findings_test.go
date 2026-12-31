@@ -117,6 +117,15 @@ func TestApply(t *testing.T) {
 			if err != nil || got != c.Want {
 				t.Fatalf("Apply = %q, %v; want %q", got, err, c.Want)
 			}
+			applied := findings.Applied(list)
+			if got, err := findings.Apply(c.Source, applied); err != nil || got != c.Want {
+				t.Errorf("Apply of the applied findings = %q, %v; want %q", got, err, c.Want)
+			}
+			for i := 1; i < len(applied); i++ {
+				if applied[i].Offset < applied[i-1].Offset+applied[i-1].Length {
+					t.Errorf("finding %d of the applied ones starts inside the one before it", i)
+				}
+			}
 			record := findings.Record{Fields: []findings.Field{{Name: "toolOutput", Findings: list}}}
 			if len(list) == 0 {
 				record.Fields = nil

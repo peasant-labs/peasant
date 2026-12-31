@@ -100,10 +100,7 @@ func Apply(source string, list []Finding) (string, error) {
 	if len(list) == 0 {
 		return source, nil
 	}
-	if !slices.IsSortedFunc(list, Compare) {
-		list = slices.Clone(list)
-		slices.SortStableFunc(list, Compare)
-	}
+	list = sorted(list)
 	var out strings.Builder
 	out.Grow(len(source))
 	cursor := 0
@@ -124,4 +121,28 @@ func Apply(source string, list []Finding) (string, error) {
 	}
 	out.WriteString(source[cursor:])
 	return out.String(), nil
+}
+
+// Applied returns the findings Apply replaces: the list in order, without those
+// that start inside an earlier one.
+func Applied(list []Finding) []Finding {
+	applied := make([]Finding, 0, len(list))
+	cursor := 0
+	for _, f := range sorted(list) {
+		if f.Offset >= cursor {
+			applied = append(applied, f)
+			cursor = f.end()
+		}
+	}
+	return applied
+}
+
+// sorted returns the list in the order Apply reads it. It does not change list.
+func sorted(list []Finding) []Finding {
+	if slices.IsSortedFunc(list, Compare) {
+		return list
+	}
+	list = slices.Clone(list)
+	slices.SortStableFunc(list, Compare)
+	return list
 }
