@@ -81,6 +81,8 @@ type randomWorld struct {
 	// since. It is what the test knows, apart from the store.
 	redacted map[redaction]*remembered
 	members  map[string]bool
+	// leftIn are the texts the person left in and did not redact since.
+	leftIn map[string]bool
 	// chose is set by any redaction since everything was left in. An answer about a
 	// message can also be about how the rules left its text.
 	chose bool
@@ -112,7 +114,7 @@ func TestRandomReviews(t *testing.T) {
 			w := &randomWorld{
 				rng:      rand.New(rand.NewPCG(uint64(seed), 0)),
 				sessions: map[schema.SessionID][]message{}, removed: map[schema.SessionID][]message{},
-				redacted: map[redaction]*remembered{}, members: textMembers(t),
+				redacted: map[redaction]*remembered{}, members: textMembers(t), leftIn: map[string]bool{},
 			}
 			defer func() {
 				if t.Failed() {
@@ -430,6 +432,7 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 		return true
 	}
 	for _, one := range about {
+		w.leftIn[one.text] = *answer.Decision == store.DecisionLeaveIn
 		if *answer.Decision == store.DecisionRedact {
 			w.redacted[one] = &remembered{faded: map[schema.SessionID]bool{}, gone: map[schema.SessionID]bool{}}
 			continue
@@ -725,10 +728,15 @@ func (w *randomWorld) compare(t *testing.T, state privacyreview.SessionState, pu
 			continue // one letter is in every text
 		}
 		var texts []string
-		if item.Group != privacyreview.GroupRedacted || item.Decision != nil {
-			// What a rule redacts in a message can read differently in the title, and
-			// then the rule does not find it there.
+		if item.Decision == nil && item.Group != privacyreview.GroupRedacted {
 			texts = append(texts, outside...)
+		} else if item.Decision != nil {
+			// What a rule redacts in a message can read differently in the title, and
+			// then the rule does not find it there. What the person left in can be
+			// hidden in the message only because of what stands beside it.
+			if *item.Decision != store.DecisionRedact || !w.leftIn[plain(item.Text)] {
+				texts = append(texts, outside...)
+			}
 		}
 		for _, place := range item.Places {
 			texts = append(texts, sent[place.EntryIndex]...)

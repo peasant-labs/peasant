@@ -673,3 +673,12 @@ cases:
     steps:
       - decide: { text: "890", choose: redact }
     want: { approve: look_again, open: { other: 1 }, states: { /home/rosa/abcDEF1234567: open, /home/rosa/abcDEF1234567890: missing } }
+
+  - name: a_letter_for_every_transcript_beside_a_redacted_one
+    messages: [{ role: user, text: "a tree" }, { role: assistant, text: "done", tool: Bash, call: c1, input: '{"command":"a tree"}', output: "a tree" }]
+    steps:
+      - decide: { text: a, choose: redact }
+      - setting: e
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["[redacted] tr[redacted][redacted]"], notSent: ["a tr", "[r["], always: [e], everywhere: [e] }

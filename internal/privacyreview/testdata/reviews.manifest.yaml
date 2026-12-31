@@ -75,3 +75,4 @@ requiredNames:
   - a_name_after_a_sign_that_reads_as_an_escape
   - a_pruned_subagent_does_not_hold_the_session
   - a_pruned_subagent_leaves_the_redaction_where_the_text_stands
+  - a_letter_for_every_transcript_beside_a_redacted_one
