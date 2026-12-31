@@ -198,7 +198,7 @@ type FileReason string
 
 const (
 	// ReasonSameText is about files in one text with files that are left out.
-	ReasonSameText FileReason = "your agent stored instructions and memory as one text"
+	ReasonSameText FileReason = "your agent keeps instructions and memory in one text"
 	// ReasonUnclear is about files whose kind the agent does not name.
 	ReasonUnclear FileReason = "this could be memory"
 )

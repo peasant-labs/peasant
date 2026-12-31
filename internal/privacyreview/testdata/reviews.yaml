@@ -628,7 +628,7 @@ cases:
       sent: [tidy the desk]
       notSent: [water the plants, buy green tea]
       files:
-        instructions: { state: redact, reason: "Also left out, because your agent stored instructions and memory as one text: CLAUDE.md" }
+        instructions: { state: redact, reason: "Also left out, because your agent keeps instructions and memory in one text: CLAUDE.md" }
         memory: { state: open }
 
   - name: a_redaction_inside_included_files_holds

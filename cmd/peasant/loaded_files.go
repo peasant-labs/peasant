@@ -155,7 +155,7 @@ func (d fileDecision) words(dryRun bool) string {
 	}
 	switch {
 	case d.by == push.DecidedBefore:
-		what += " as you chose before"
+		what += " by your saved choice"
 	case d.by == push.DecidedBySetting:
 		what += " by your settings"
 	case d.by == push.DecidedByNobody && dryRun:
@@ -260,8 +260,30 @@ func (r loadedFilesReport) empty() bool {
 	return r.leftOut.List() == "" && r.included.List() == ""
 }
 
+// withoutAnswered returns the report without what the person chose in this run.
+// They know that, and nothing is left to do about it.
+func (r loadedFilesReport) withoutAnswered() loadedFilesReport {
+	all := r.decided
+	r.decided, r.leftOut, r.included = map[fileDecision]*loadedfiles.Found{}, loadedfiles.Found{}, loadedfiles.Found{}
+	for what, found := range all {
+		if what.by == push.DecidedNow && what.reason == "" {
+			continue
+		}
+		r.decided[what] = found
+		if what.included {
+			r.included.Merge(*found)
+		} else {
+			r.leftOut.Merge(*found)
+		}
+	}
+	return r
+}
+
 // print says what happened to the files, and how to change it.
 func (r loadedFilesReport) print(w io.Writer, command string, dryRun bool) {
+	if !dryRun {
+		r = r.withoutAnswered()
+	}
 	// Decisions that read the same share a line.
 	var lines []string
 	files := map[string]*loadedfiles.Found{}
@@ -282,9 +304,9 @@ func (r loadedFilesReport) print(w io.Writer, command string, dryRun bool) {
 	}
 	r.printDoubts(w, command)
 	if r.stillPublished > 0 {
-		transcripts := "1 transcript you published before still has such files, because it did not change since."
+		transcripts := "1 published transcript contains files your agent loaded, such as CLAUDE.md."
 		if r.stillPublished > 1 {
-			transcripts = fmt.Sprintf("%d transcripts you published before still have such files, because they did not change since.", r.stillPublished)
+			transcripts = fmt.Sprintf("%d published transcripts contain files your agent loaded, such as CLAUDE.md.", r.stillPublished)
 		}
 		fmt.Fprintf(w, "%s\nTo take them out: %s --session <id> --%s %s --%s %s\n", transcripts, command,
 			instructionsFlag, config.LoadedFileLeaveOut, memoryFlag, config.LoadedFileLeaveOut)
@@ -294,12 +316,12 @@ func (r loadedFilesReport) print(w io.Writer, command string, dryRun bool) {
 // printDoubts says where the harness wrote something this build does not know.
 func (r loadedFilesReport) printDoubts(w io.Writer, command string) {
 	if len(r.unknown) > 0 {
-		fmt.Fprintf(w, "Left out: data from your agent that peasant doesn't know (%s). It could hold such files.\n", strings.Join(r.unknown, ", "))
+		fmt.Fprintf(w, "Left out: data from your agent that peasant doesn't know (%s). It could be private.\n", strings.Join(r.unknown, ", "))
 		fmt.Fprintf(w, "To include it: %s --session %s --%s %s --%s %s\n", command, r.session(),
 			instructionsFlag, config.LoadedFileInclude, memoryFlag, config.LoadedFileInclude)
 	}
 	if r.unplaced {
-		fmt.Fprintln(w, "Your agent loaded AGENTS.md, but peasant can't find it in the transcript. Check the transcript for it.")
+		fmt.Fprintln(w, "Peasant can't find AGENTS.md in the transcript, so it could not leave it out. Check the transcript for it.")
 	}
 }
 

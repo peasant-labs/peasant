@@ -773,9 +773,8 @@ cases:
         wantOutputContains:
           - "Your agent loaded files that you may want to keep private: CLAUDE.md, 2 memory files."
           - "Publish them too? none, instructions, memory or all [none] "
-          - "Left out: 2 memory files"
-          - "Included: CLAUDE.md"
-          - " village push --session 0a0a0a0a-0000-4000-8000-00000000000a --instructions leave-out --memory include"
+        # The person just said it, so nothing repeats it.
+        wantOutputOmits: ["Left out", "Included", "To change that"]
       # Asked once: a later run keeps the choice.
       - args: [--json, --yes, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
         wantStdoutJSON: true
@@ -791,7 +790,10 @@ cases:
         tty: true
         stdin: "\n"
         wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
-        wantOutputContains: ["Publish it too? [y/N] ", "Left out: CLAUDE.md"]
+        wantOutputContains: ["Publish it too? [y/N] "]
+        wantOutputOmits: ["Left out", "To change that"]
+      - args: [--dry-run, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Dry run: would be left out by your saved choice: CLAUDE.md"]
 
   - name: loaded_files_nobody_to_ask
     seeds:
@@ -825,12 +827,16 @@ cases:
         tty: true
         stdin: "yes\nboth\nmemory\n"
         wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
-        wantOutputContains: ["Please answer none, instructions, memory or all.", "Left out: CLAUDE.md", "Included: 2 memory files"]
+        wantOutputContains: ["Please answer none, instructions, memory or all."]
+      - args: [--dry-run, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["would be left out by your saved choice: CLAUDE.md", "would be included by your saved choice: 2 memory files"]
       - args: [--visibility, private, --session, 0b0b0b0b-0000-4000-8000-00000000000b]
         tty: true
         stdin: "all\ny\n"
         wantPublished: [0b0b0b0b-0000-4000-8000-00000000000b]
-        wantOutputContains: ["Please answer y or n.", "Included: CLAUDE.md"]
+        wantOutputContains: ["Please answer y or n."]
+      - args: [--dry-run, --force, --session, 0b0b0b0b-0000-4000-8000-00000000000b]
+        wantOutputContains: ["would be included by your saved choice: CLAUDE.md"]
 
   - name: loaded_files_another_answer_and_then_nothing
     # The input ends without an answer, so nothing is saved.
@@ -858,7 +864,10 @@ cases:
         tty: true
         stdin: "all\n"
         wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
-        wantOutputContains: [Publish them too, "Included: CLAUDE.md, 2 memory files"]
+        wantOutputContains: [Publish them too]
+        wantOutputOmits: ["contains files your agent loaded"]
+      - args: [--dry-run, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["would be included by your saved choice: CLAUDE.md, 2 memory files"]
 
   - name: loaded_files_never_asked_with_json_or_yes
     # An answer waits at the terminal, and nobody reads it.
@@ -889,10 +898,10 @@ cases:
     runs:
       - args: [--yes, --instructions, include, --memory, leave-out, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
         wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
-        wantOutputContains: ["Left out: 2 memory files", "Included: CLAUDE.md"]
+        wantOutputOmits: ["Left out", "Included", "To change that"]
       - args: [--yes, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
         wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
-        wantOutputContains: ["Left out as you chose before: 2 memory files", "Included as you chose before: CLAUDE.md"]
+        wantOutputContains: ["Left out by your saved choice: 2 memory files", "Included by your saved choice: CLAUDE.md"]
       - args: [--yes, --session, 0b0b0b0b-0000-4000-8000-00000000000b]
         wantPublished: [0b0b0b0b-0000-4000-8000-00000000000b]
         wantOutputContains: ["Left out by your settings: CLAUDE.md", "Included by your settings: 2 memory files"]
@@ -906,7 +915,7 @@ cases:
     runs:
       - args: [--yes, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
         wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
-        wantOutputContains: ["Your agent loaded AGENTS.md, but peasant can't find it in the transcript. Check the transcript for it."]
+        wantOutputContains: ["Peasant can't find AGENTS.md in the transcript, so it could not leave it out. Check the transcript for it."]
       - args: [--dry-run, --json, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
         wantStdoutJSON: true
         wantOutputContains: ['"loaded_files_not_found": true']
@@ -919,7 +928,7 @@ cases:
       - args: [--dry-run, --instructions, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
         wantOutputContains:
           - "Dry run: would be left out unless you include them: 1 memory file"
-          - "Dry run: would also be left out, because your agent stored instructions and memory as one text: CLAUDE.md"
+          - "Dry run: would also be left out, because your agent keeps instructions and memory in one text: CLAUDE.md"
           - "--instructions include --memory include"
         wantOutputOmits: [would be included]
       - args: [--visibility, private, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
@@ -927,19 +936,18 @@ cases:
         stdin: "instructions\n"
         wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
         wantOutputContains:
-          - "Left out: 1 memory file"
-          - "Also left out, because your agent stored instructions and memory as one text: CLAUDE.md"
+          - "Also left out, because your agent keeps instructions and memory in one text: CLAUDE.md"
           - "--instructions include --memory include"
         wantOutputOmits: ["Included"]
       - args: [--dry-run, --json, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
         wantStdoutJSON: true
-        wantOutputContains: ['"reason": "your agent stored instructions and memory as one text"', '"included": false', '--instructions include --memory include"']
+        wantOutputContains: ['"reason": "your agent keeps instructions and memory in one text"', '"included": false', '--instructions include --memory include"']
         wantOutputOmits: ['"included": true']
       # The choice to include instructions is the one that was saved.
       - args: [--yes, --memory, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
         wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
-        wantOutputContains: ["Included: 1 memory file", "Included as you chose before: CLAUDE.md"]
-        wantOutputOmits: [eft out]
+        wantOutputContains: ["Included by your saved choice: CLAUDE.md", "--instructions leave-out"]
+        wantOutputOmits: [eft out, "Included: 1 memory file"]
 
   - name: loaded_file_of_no_named_kind
     seeds:
@@ -951,7 +959,7 @@ cases:
         wantOutputOmits: ["Included"]
       - args: [--yes, --memory, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
         wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
-        wantOutputContains: ["Included as you chose before: CLAUDE.md"]
+        wantOutputContains: ["Included by your saved choice: CLAUDE.md"]
 
   - name: loaded_files_choice_is_kept_when_the_publish_fails
     configLines: "  memoryFiles: include\n"
@@ -963,7 +971,7 @@ cases:
         wantExit: 1
         wantPublished: []
       - args: [--dry-run, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
-        wantOutputContains: ["Dry run: would be left out as you chose before: 2 memory files"]
+        wantOutputContains: ["Dry run: would be left out by your saved choice: 2 memory files"]
 
   - name: loaded_files_flag_value_refused
     seeds:

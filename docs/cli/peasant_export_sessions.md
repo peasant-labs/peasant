@@ -39,7 +39,7 @@ cannot be combined with --sessions-from, --output-dir, or --json.
 
 The instruction and memory files your agent loaded by itself, such as CLAUDE.md,
 are left out unless you include them with --instructions include or --memory
-include, or in the settings. The stored session keeps them.
+include, or in the settings.
 
 Peasant hides keys and passwords, emails and phone numbers, and your username
 in file paths, the way it does when you publish. People's names, project names

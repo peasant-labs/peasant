@@ -1085,7 +1085,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				pushCommand := clicommand.Prefix(run.binding.Command()) + " village push"
 				files := reportLoadedFiles(result.Sessions)
 				if result.LoadedFileChoicesError != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %v. This time your choice was applied, but peasant won't know it when you publish again.\n", result.LoadedFileChoicesError)
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %v. Your choice is not saved, so choose again the next time you publish.\n", result.LoadedFileChoicesError)
 				}
 
 				// Handle empty transcript state. EmptyReason already names which
