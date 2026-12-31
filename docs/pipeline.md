@@ -22,7 +22,7 @@ flowchart TD
   B --> C[Diff against stored state and metadata fallback]
   C --> D[Filter active/unchanged sessions]
   D --> E[Read raw transcript bytes]
-  E --> F[Redact transcript bytes if enabled]
+  E --> F[Keep transcript bytes as recorded, not redacted]
   F --> G[Write transcript into temp dir]
   G --> H[Copy debug artifacts into temp dir]
   H --> I[Compute content + metadata hashes]
@@ -73,8 +73,8 @@ The ingest command reports a ten-stage progress pipeline:
 1. **DISCOVER** - ask each enabled adapter to enumerate sessions.
 2. **DIFF** - classify sessions as new, updated, unchanged, or active.
 3. **FILTER** - skip sessions excluded by flags or selection criteria.
-4. **EXTRACT+WRITE** - read, redact, stage, and publish the transcript plus
-   debug data.
+4. **EXTRACT+WRITE** - read, stage, and store the transcript plus debug data.
+   The transcript is stored as recorded. Harvest does not redact it.
 5. **DB INSERT** - upsert session state into SQLite, including the current Git
    commit projection and durable association ledger when commit detection found
    observed commits.
@@ -119,7 +119,8 @@ remain distinct concerns.
 The ingest implementation follows this sequence:
 
 1. Read the source transcript bytes from the provider path.
-2. Redact the bytes if a redactor is configured.
+2. Keep the bytes as recorded. Harvest does not redact them; redaction runs when
+   you publish or export, and when you run `peasant redact`.
 3. Write the transcript to a temp directory under the output base.
 4. Copy any provider debug artifacts into the same temp directory.
 5. Compute transcript and metadata hashes from the final bytes.
@@ -147,7 +148,7 @@ stream directly into the final session directory.
 source transcript
    │
    ▼
-redact bytes (optional)
+keep bytes as recorded (no redaction)
    │
    ▼
 write tmpDir/{sessionId}--transcript.{jsonl|json}
