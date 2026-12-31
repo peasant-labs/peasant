@@ -436,7 +436,9 @@ func (p *Pipeline) backfillContentSession(ctx context.Context, store ContentBack
 		if pairErr != nil || pair.ArtifactHash != *state.ArtifactHash {
 			return contentRecovery{}, &TornRetainedPairError{SessionID: id}
 		}
-		if state.holdsOriginalOf(&pair.Metadata) {
+		if _, keep, keepErr := p.keepsOriginalOf(ctx, state, &pair.Metadata); keepErr != nil {
+			return contentRecovery{}, keepErr
+		} else if keep {
 			return contentRecovery{}, errOnlyOriginal
 		}
 	}

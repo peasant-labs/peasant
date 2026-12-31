@@ -10,8 +10,13 @@
 #                   database, so no original text is left to protect
 #   cases[].incomplete true: the database says that its text is not complete,
 #                   which makes a harvest read the saved copy for the text
-#                   alone. That happens to plain entries only, and it is noticed
-#                   in a long text only, so the case uses those
+#                   alone. That happens to plain entries only
+#   cases[].previews true: an early version stored the text, so the database has
+#                   the start of a long message only. Plain entries only
+#   cases[].long    true: the text comes after more than a preview shows
+#   cases[].later   turn: the saved copy has one more turn, because a harvest was
+#                   stopped before it read that; it has to be reported. time:
+#                   only the metadata of the copy ends later
 #   cases[].runs    the runs that follow. harvest, force and rebuild-index are
 #                   of the build that raises the versions, stopped is such a
 #                   run that is interrupted, build-before raises nothing and
@@ -27,6 +32,10 @@ requiredNames:
   - an update that is stopped and finished
   - two updates in a row
   - the stored text is marked incomplete
+  - an early version stored short messages
+  - an early version stored the start of long messages
+  - the saved copy has a turn that was never read
+  - the metadata of the saved copy ends later
   - the original file is still there
   - the original file has a new turn
   - the rewritten text is all there is
@@ -37,7 +46,11 @@ cases:
   - { name: an update that reads everything again, source: gone, runs: [harvest], want: original }
   - { name: an update that is stopped and finished, source: gone, runs: [stopped, harvest, harvest], want: original }
   - { name: two updates in a row, source: gone, runs: [harvest, next-upgrade], want: original }
-  - { name: the stored text is marked incomplete, source: gone, incomplete: true, runs: [build-before], want: original }
+  - { name: the stored text is marked incomplete, source: gone, long: true, incomplete: true, runs: [build-before], want: original }
+  - { name: an early version stored short messages, source: gone, previews: true, runs: [build-before, harvest, force], want: original }
+  - { name: an early version stored the start of long messages, source: gone, long: true, previews: true, runs: [harvest], want: rewritten }
+  - { name: the saved copy has a turn that was never read, source: gone, later: turn, runs: [build-before, harvest, force], want: original }
+  - { name: the metadata of the saved copy ends later, source: gone, later: time, runs: [build-before], want: original }
   - { name: the original file is still there, source: same, runs: [harvest], want: original }
   - { name: the original file has a new turn, source: continued, runs: [harvest], want: original-and-new-turn }
   - { name: the rewritten text is all there is, source: gone, indexed: true, runs: [harvest], want: rewritten }

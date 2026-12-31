@@ -188,8 +188,8 @@ func (w interruptedUpgradeWorld) writeSource(t *testing.T, number int) {
 }
 
 // harvest makes one run. A stopped one leaves what a killed process leaves:
-// saved files the database has no record of.
-func (w interruptedUpgradeWorld) harvest(t *testing.T, run string) {
+// saved files the database has no record of, and returns nothing.
+func (w interruptedUpgradeWorld) harvest(t *testing.T, run string) *ingest.PipelineResult {
 	t.Helper()
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -220,7 +220,7 @@ func (w interruptedUpgradeWorld) harvest(t *testing.T, run string) {
 		if err != nil || result.Summary.Errors != 0 {
 			t.Fatalf("%s: error=%v result=%+v", run, err, result)
 		}
-		return
+		return result
 	}
 	if ctx.Err() == nil {
 		t.Fatal("the harvest ended before it could be stopped")
@@ -233,6 +233,7 @@ func (w interruptedUpgradeWorld) harvest(t *testing.T, run string) {
 	if err := os.WriteFile(w.database, recorded, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return nil
 }
 
 // savedFiles reads the saved metadata and transcript of every session.

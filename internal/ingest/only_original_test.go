@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -29,6 +30,8 @@ const (
 	continuedText = "one more turn"
 )
 
+var continuedAt = time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC)
+
 // harnessFiles says what became of the harness's own files.
 type harnessFiles string
 
@@ -47,6 +50,14 @@ const (
 	databaseTextRewritten databaseText = "rewritten"
 )
 
+// laterInCopy says what a saved copy has that the database never read.
+type laterInCopy string
+
+const (
+	laterInCopyTurn laterInCopy = "turn"
+	laterInCopyTime laterInCopy = "time"
+)
+
 // TestHarvestKeepsTheOnlyOriginal: a saved copy that `peasant redact` rewrote
 // is never read over the recorded text in the database, whichever run meets it.
 func TestHarvestKeepsTheOnlyOriginal(t *testing.T) {
@@ -57,7 +68,10 @@ func TestHarvestKeepsTheOnlyOriginal(t *testing.T) {
 			Name       string       `yaml:"name"`
 			Source     harnessFiles `yaml:"source"`
 			Indexed    bool         `yaml:"indexed"`
+			Long       bool         `yaml:"long"`
 			Incomplete bool         `yaml:"incomplete"`
+			Previews   bool         `yaml:"previews"`
+			Later      laterInCopy  `yaml:"later"`
 			Runs       []string     `yaml:"runs"`
 			Want       databaseText `yaml:"want"`
 		} `yaml:"cases"`
@@ -67,7 +81,7 @@ func TestHarvestKeepsTheOnlyOriginal(t *testing.T) {
 	}
 	for _, c := range fixture.Cases {
 		for _, generations := range []bool{false, true} {
-			if c.Incomplete && generations {
+			if (c.Incomplete || c.Previews) && generations {
 				continue
 			}
 			t.Run(fmt.Sprintf("%s, generations %t", c.Name, generations), func(t *testing.T) {
@@ -76,13 +90,13 @@ func TestHarvestKeepsTheOnlyOriginal(t *testing.T) {
 				w := interruptedUpgradeWorld{source: filepath.Join(root, "source"), output: filepath.Join(root, "output"), database: filepath.Join(root, "peasant.db"), generations: generations}
 				for number := range interruptedUpgradeSessions {
 					w.writeSource(t, number)
-					if c.Incomplete {
+					if c.Long {
 						w.lengthenSource(t, number)
 					}
 				}
 				w.harvest(t, beforeUpgrade)
 				w.assertStoredForm(t)
-				w.rewriteSavedCopies(t)
+				w.rewriteSavedCopies(t, c.Later)
 				switch c.Source {
 				case harnessFilesGone:
 					if err := os.RemoveAll(w.source); err != nil {
@@ -102,8 +116,13 @@ func TestHarvestKeepsTheOnlyOriginal(t *testing.T) {
 				if c.Incomplete {
 					w.update(t, "UPDATE session_content_captures SET status = 'incomplete'")
 				}
+				if c.Previews {
+					w.update(t, "DELETE FROM session_entry_full_content_chunks")
+					w.update(t, "DELETE FROM session_entry_full_content")
+					w.update(t, "UPDATE session_content_captures SET status = 'incomplete', failure_code = 'legacy_preview_only'")
+				}
 				for _, run := range c.Runs {
-					w.harvest(t, run)
+					w.assertReported(t, w.harvest(t, run), c.Later == laterInCopyTurn)
 				}
 				for number := range interruptedUpgradeSessions {
 					text := w.storedText(t, number)
@@ -136,7 +155,7 @@ func TestHarvestKeepsTheOnlyOriginal(t *testing.T) {
 
 // rewriteSavedCopies does to every saved session what `peasant redact` of
 // earlier versions did: new files, and a database row that names them.
-func (w interruptedUpgradeWorld) rewriteSavedCopies(t *testing.T) {
+func (w interruptedUpgradeWorld) rewriteSavedCopies(t *testing.T, later laterInCopy) {
 	t.Helper()
 	db := w.open(t)
 	defer db.Close()
@@ -156,6 +175,12 @@ func (w interruptedUpgradeWorld) rewriteSavedCopies(t *testing.T) {
 		var meta ingest.UnifiedMetadata
 		if err := json.Unmarshal(data, &meta); err != nil {
 			t.Fatal(err)
+		}
+		if later != "" {
+			meta.Timestamp.End = continuedAt.UnixMilli()
+		}
+		if later == laterInCopyTurn {
+			rewritten = append(rewritten, continuedTurn(meta.SessionID)...)
 		}
 		at := int64(1700000000000)
 		meta.ContentHash = schema.ComputeTranscriptHash(rewritten)
@@ -203,15 +228,38 @@ func (w interruptedUpgradeWorld) update(t *testing.T, statement string) {
 	}
 }
 
+// assertReported proves that a harvest names every session whose saved copy has
+// messages the database does not, and no other session.
+func (w interruptedUpgradeWorld) assertReported(t *testing.T, result *ingest.PipelineResult, want bool) {
+	t.Helper()
+	if result == nil {
+		return
+	}
+	reported := 0
+	for _, diagnostic := range result.Diagnostics {
+		if strings.Contains(diagnostic.Message, "later messages") {
+			reported++
+		}
+	}
+	if want && reported != interruptedUpgradeSessions || !want && reported != 0 {
+		t.Errorf("%d sessions reported to go on in their saved copy, want it: %t; diagnostics %+v", reported, want, result.Diagnostics)
+	}
+}
+
+// continuedTurn is one more turn of a session, a minute after the others.
+func continuedTurn(id ingest.SessionID) []byte {
+	return fmt.Appendf(nil, `{"type":"user","sessionId":%q,"uuid":"%s-next","timestamp":%q,"cwd":"/workspace","message":{"role":"user","content":%q}}`+"\n", id, id, continuedAt.Format(time.RFC3339), continuedText)
+}
+
 // continueSource adds a turn to one of the harness's own files.
 func (w interruptedUpgradeWorld) continueSource(t *testing.T, number int) {
 	t.Helper()
-	id := interruptedUpgradeSession(number).String()
-	file, err := os.OpenFile(filepath.Join(w.source, "-workspace", id+".jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	id := interruptedUpgradeSession(number)
+	file, err := os.OpenFile(filepath.Join(w.source, "-workspace", id.String()+".jsonl"), os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = fmt.Fprintf(file, `{"type":"user","sessionId":%q,"uuid":"%s-next","timestamp":"2026-01-01T00:01:00Z","cwd":"/workspace","message":{"role":"user","content":%q}}`+"\n", id, id, continuedText)
+	_, err = file.Write(continuedTurn(id))
 	if closed := file.Close(); err != nil || closed != nil {
 		t.Fatal(err, closed)
 	}

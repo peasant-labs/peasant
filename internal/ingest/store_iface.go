@@ -607,6 +607,19 @@ func (s *SessionIndexState) holdsOriginalOf(saved *UnifiedMetadata) bool {
 	return s.IndexedInputHash == nil
 }
 
+// RecordedText says how much of a session's text the database holds.
+type RecordedText struct {
+	// Cut reports a message that is stored without its end.
+	Cut bool
+	// EndMs is the time of the last thing that was read, in Unix milliseconds.
+	EndMs int64
+}
+
+// RecordedTextReader reads RecordedText from the store.
+type RecordedTextReader interface {
+	ReadRecordedText(ctx context.Context, sessionID SessionID) (RecordedText, error)
+}
+
 // PublicationIndexBind is one bind-only index write: the stored index of
 // SessionID was built from the bytes IndexedInputHash names, and it is settled
 // against the refreshed pair, and bound to the metadata capture at
