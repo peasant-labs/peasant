@@ -7,7 +7,7 @@ retained_expectations:
   context_from: {target_state: target_known_retained, evidence: retained_last_good, anchor: {kind: general_source_session}}
   started_by: {target_state: target_known_retained, evidence: retained_last_good}
   conflicting_current_native_evidence: {target_state: conflicting_current_native_evidence, evidence: conflict}
-required_cache_upgrade_names: [legacy without structural proof, prior uncorrelated spawn proof, prior title that ignored isMeta, prior unmarked-request refusal proof, prior per-line identity list, prior title that ignored isCompactSummary]
+required_cache_upgrade_names: [legacy without structural proof, prior uncorrelated spawn proof, prior title that ignored isMeta, prior unmarked-request refusal proof, prior per-line identity list, prior title that ignored isCompactSummary, prior refusal of an unmarked non-conversation line]
 cache_upgrades:
   - {name: legacy without structural proof, proof_version: 0}
   - {name: prior uncorrelated spawn proof, proof_version: 1}
@@ -15,7 +15,22 @@ cache_upgrades:
   - {name: prior unmarked-request refusal proof, proof_version: 3}
   - {name: prior per-line identity list, proof_version: 4}
   - {name: prior title that ignored isCompactSummary, proof_version: 5, stale_title: "compaction summary"}
-required_unmarked_request_record_kinds: [api-request, api-request-blob, api-request-shape]
+  - {name: prior refusal of an unmarked non-conversation line, proof_version: 6}
+required_marked_record_kinds: [user, assistant, human, system, summary, result, progress, queue-operation, file-history-snapshot, last-prompt]
+required_unmarked_record_kinds: [api-request, api-request-blob, api-request-route, api-request-shape, tools-used, session-owner, derived-from, artifact-autoreact-ledger, data-flow-records, future-record, cost-state]
+required_native_proof_names: [one marked line carries the unmarked ones, unmarked lines alone prove nothing]
+native_proofs:
+  - name: one marked line carries the unmarked ones
+    proved: true
+    lines:
+      - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+      - '{"type":"data-flow-records","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":1}]}'
+      - '{"type":"future-record","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":1}]}'
+  - name: unmarked lines alone prove nothing
+    proved: false
+    lines:
+      - '{"type":"data-flow-records","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":1}]}'
+      - '{"type":"future-record","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":1}]}'
 required_retained_refusal_names:
   - changed multi-source bytes
   - absent multi-source digest with own-only replacement
@@ -68,9 +83,20 @@ required_case_names:
   - request record with explicit sidechain false
   - request record with foreign agent id
   - request record with empty agent id
-  - other unmarked record kind
+  - unmarked conversation record kind
   - request record with null sidechain
   - request record with string sidechain
+  - subagent with data-flow lines
+  - subagent in another session's tree with data-flow lines
+  - data-flow line naming another session
+  - data-flow line naming another agent
+  - data-flow line without agent id
+  - data-flow line with explicit sidechain false
+  - subagent with a line kind this build does not know
+  - unknown line kind naming another session
+  - unknown line kind naming another agent
+  - subagent with an unmarked control line
+  - unmarked line without a type
 cases:
   - name: matching root
     artifact: -workspace/22222222-2222-4222-8222-222222222222.jsonl
@@ -572,8 +598,6 @@ cases:
           - '{"sessionId":"66666666-6666-4666-8666-666666666666","uuid":"own-root","type":"progress","message":{"role":"user","content":""}}'
           - '{"sessionId":"66666666-6666-4666-8666-666666666666","uuid":"own-1","parentUuid":"own-root","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
   - name: native subagent with unmarked request records
-    capture_status: incomplete
-    capture_failure: unknown_data_retained
     artifact: -workspace/22222222-2222-4222-8222-222222222222/subagents/workflows/wf_example/agent-abc123.jsonl
     parent: 11111111-1111-4111-8111-111111111111
     relationship: started_by
@@ -588,6 +612,11 @@ cases:
           - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","uuid":"request-1","type":"api-request"}'
           - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","uuid":"request-2","type":"api-request-blob"}'
           - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","uuid":"request-3","type":"api-request-shape"}'
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","uuid":"request-4","type":"api-request-route"}'
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","uuid":"request-5","type":"tools-used"}'
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","uuid":"request-6","type":"session-owner"}'
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","uuid":"request-7","type":"derived-from"}'
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","uuid":"request-8","type":"artifact-autoreact-ledger"}'
   - name: request record with explicit sidechain false
     artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
     parent: 11111111-1111-4111-8111-111111111111
@@ -618,7 +647,7 @@ cases:
         lines:
           - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
           - '{"sessionId":"11111111-1111-4111-8111-111111111111","uuid":"request-1","type":"api-request"}'
-  - name: other unmarked record kind
+  - name: unmarked conversation record kind
     artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
     parent: 11111111-1111-4111-8111-111111111111
     refuse: true
@@ -648,3 +677,125 @@ cases:
         lines:
           - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
           - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":"true","uuid":"request-1","type":"api-request"}'
+  - name: subagent with data-flow lines
+    artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+    parent: 11111111-1111-4111-8111-111111111111
+    relationship: started_by
+    target: 11111111-1111-4111-8111-111111111111
+    files:
+      - *source
+      - path: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+        lines:
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-task","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"type":"data-flow-records","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":1}]}'
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"type":"data-flow-records","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":1}]}'
+  - name: subagent in another session's tree with data-flow lines
+    artifact: -workspace/22222222-2222-4222-8222-222222222222/subagents/workflows/wf_example/agent-abc123.jsonl
+    parent: 11111111-1111-4111-8111-111111111111
+    relationship: started_by
+    target: 11111111-1111-4111-8111-111111111111
+    files:
+      - *source
+      - *continuation
+      - path: -workspace/22222222-2222-4222-8222-222222222222/subagents/workflows/wf_example/agent-abc123.jsonl
+        lines:
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-task","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"type":"data-flow-records","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":1}]}'
+  - name: data-flow line naming another session
+    artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+    parent: 11111111-1111-4111-8111-111111111111
+    refuse: true
+    files:
+      - *source
+      - path: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+        lines:
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"type":"data-flow-records","v":1,"sessionId":"22222222-2222-4222-8222-222222222222","agentId":"abc123","records":[{"synthetic":1}]}'
+  - name: data-flow line naming another agent
+    artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+    parent: 11111111-1111-4111-8111-111111111111
+    refuse: true
+    files:
+      - *source
+      - path: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+        lines:
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"type":"data-flow-records","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"def456","records":[{"synthetic":1}]}'
+  - name: data-flow line without agent id
+    artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+    parent: 11111111-1111-4111-8111-111111111111
+    refuse: true
+    files:
+      - *source
+      - path: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+        lines:
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"type":"data-flow-records","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","records":[{"synthetic":1}]}'
+  - name: data-flow line with explicit sidechain false
+    artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+    parent: 11111111-1111-4111-8111-111111111111
+    refuse: true
+    files:
+      - *source
+      - path: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+        lines:
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"type":"data-flow-records","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":false,"records":[{"synthetic":1}]}'
+  - name: subagent with a line kind this build does not know
+    capture_status: incomplete
+    capture_failure: unknown_data_retained
+    artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+    parent: 11111111-1111-4111-8111-111111111111
+    relationship: started_by
+    target: 11111111-1111-4111-8111-111111111111
+    files:
+      - *source
+      - path: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+        lines:
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-task","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"type":"future-record","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":1}]}'
+  - name: unknown line kind naming another session
+    artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+    parent: 11111111-1111-4111-8111-111111111111
+    refuse: true
+    files:
+      - *source
+      - path: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+        lines:
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"type":"future-record","v":1,"sessionId":"22222222-2222-4222-8222-222222222222","agentId":"abc123","records":[{"synthetic":1}]}'
+  - name: unknown line kind naming another agent
+    artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+    parent: 11111111-1111-4111-8111-111111111111
+    refuse: true
+    files:
+      - *source
+      - path: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+        lines:
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"type":"future-record","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"def456","records":[{"synthetic":1}]}'
+  - name: subagent with an unmarked control line
+    artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+    parent: 11111111-1111-4111-8111-111111111111
+    relationship: started_by
+    target: 11111111-1111-4111-8111-111111111111
+    files:
+      - *source
+      - path: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+        lines:
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-task","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"type":"cost-state","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","totalCostUSD":0.1}'
+  - name: unmarked line without a type
+    artifact: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+    parent: 11111111-1111-4111-8111-111111111111
+    refuse: true
+    files:
+      - *source
+      - path: -workspace/11111111-1111-4111-8111-111111111111/subagents/agent-abc123.jsonl
+        lines:
+          - '{"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-record","type":"assistant","message":{"role":"assistant","content":"synthetic"}}'
+          - '{"v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":1}]}'

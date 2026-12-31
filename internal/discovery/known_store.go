@@ -39,7 +39,8 @@ func NewStoreKnownSessions(rows []store.IngestedSessionRow) StoreKnownSessions {
 // source has not changed since that ingest, so the recorded values stand in for
 // a fresh git resolution. The classification is the ingest pipeline's own diff
 // rule: a session whose source moved on is resolved again, because its project
-// or branch may have moved with it.
+// or branch may have moved with it. The record is returned for it too, because a
+// session whose folder is gone keeps the remote it was stored with.
 func (k StoreKnownSessions) Reusable(session ingest.DiscoveredSession, staleness time.Duration) (ingest.KnownSession, bool) {
 	record, ok := k[string(session.SessionID)]
 	if !ok {
@@ -51,5 +52,5 @@ func (k StoreKnownSessions) Reusable(session ingest.DiscoveredSession, staleness
 	case ingest.DiffUnchanged, ingest.DiffActive:
 		return record, true
 	}
-	return ingest.KnownSession{}, false
+	return record, false
 }

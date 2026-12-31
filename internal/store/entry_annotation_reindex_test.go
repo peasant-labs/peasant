@@ -386,6 +386,7 @@ func loadAnnotationRepairFixtures(t *testing.T) annotationRepairFixtures {
 		"unresolved-human-missing-target":              false,
 		"unresolved-private-note-does-not-stop-a-push": false,
 		"superseded-classifier-ambiguous":              false,
+		"unresolved-attachment-that-became-a-message":  false,
 	}
 	for _, tc := range fixtures.Cases {
 		if _, ok := requiredNames[tc.Name]; ok {
@@ -408,8 +409,8 @@ func repairEntries(fixtures []annotationRepairEntry) []schema.SessionEntry {
 			entryType = schema.EntryTypeToolUse
 		}
 		role := schema.RoleAssistant
-		if fixture.Role == "user" {
-			role = schema.RoleUser
+		if fixture.Role != "" {
+			role = schema.Role(fixture.Role)
 		}
 		entry := schema.SessionEntry{
 			SessionID:      schema.SessionID(reindexSessionID),

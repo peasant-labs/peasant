@@ -128,8 +128,10 @@ func (e ClaudeTranscriptEvidence) Fresh(scope ClaudeEvidenceScope, info os.FileI
 // unmarked request-accounting records were admitted. Version 5 re-mines rows
 // whose structural proof was still a per-line record list, so discovery
 // rewrites them as the compact facts this build reads. Version 6 re-mines rows
-// whose cached Title may have come from an isCompactSummary record.
-const ClaudeIdentityProofVersion = 6
+// whose cached Title may have come from an isCompactSummary record. Version 7
+// re-mines rows whose NativeAgentValid was refused by a non-conversation line
+// that carries no isSidechain marker.
+const ClaudeIdentityProofVersion = 7
 
 // ClaudeIdentityRecord retains only native structural coordinates, never message
 // text. Repeated session IDs describe the distribution and chain, not ownership.

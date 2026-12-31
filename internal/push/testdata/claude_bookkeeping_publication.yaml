@@ -1,0 +1,251 @@
+# A real harvest of a Claude Code subagent transcript that holds one more line
+# beside its conversation, and what a publish then sends. A bookkeeping line
+# Peasant knows leaves the session complete, also when its fields have types a
+# conversation line never gives them. A line it doesn't know, or a known
+# kind that carries conversation content, marks the session partial. The line
+# stays in the saved transcript either way and is never uploaded. Beside that
+# transcript, only the conversation in a line that marks the session partial is
+# kept: nothing says what its other fields hold. The same holds for an unknown
+# block of a message. `turns` is how many turns a reader sees for the line,
+# and `uploaded` how often the uploaded metadata holds its text.
+# An api-request-blob line repeats a message the conversation lines already
+# hold, so its message doesn't count as unread content.
+# A queue line repeats a prompt that `delivery` then holds, so it is
+# bookkeeping, and the upload holds the prompt once. `shown` is how often a reader
+# sees it: once, also when an attachment delivered it. A prompt that was withdrawn
+# is in its queue line alone, so the session is partial. So is one with an attachment
+# whose text nobody sees, unless Claude Code wrote it.
+requiredNames:
+  - a-known-bookkeeping-line-stays-complete
+  - a-known-bookkeeping-line-stays-complete-without-generations
+  - an-unknown-line-is-partial
+  - an-unknown-line-is-partial-without-generations
+  - a-bookkeeping-line-with-content-is-partial
+  - an-api-request-line
+  - an-api-request-line-without-generations
+  - an-api-request-line-with-a-numeric-version
+  - an-api-request-shape-line
+  - an-api-request-route-line
+  - an-api-request-blob-that-repeats-a-message
+  - an-api-request-blob-that-repeats-a-message-without-generations
+  - an-api-request-blob-with-a-message-of-an-unknown-shape
+  - an-api-request-line-with-content-is-partial
+  - an-api-request-line-with-a-message-is-partial
+  - a-tools-used-line
+  - a-tools-used-line-without-generations
+  - a-session-owner-line
+  - a-session-owner-line-without-generations
+  - a-derived-from-line
+  - a-derived-from-line-without-generations
+  - an-artifact-ledger-line
+  - an-artifact-ledger-line-without-generations
+  - a-session-owner-line-with-content-is-partial
+  - an-artifact-ledger-line-with-a-message-is-partial
+  - a-route-line-with-a-message-keeps-only-the-content
+  - an-owner-line-with-content-keeps-only-the-content
+  - an-unknown-line-does-not-keep-the-account
+  - an-unknown-line-with-objects-for-text-does-not-keep-the-account
+  - an-unknown-block-of-a-message-does-not-keep-the-account
+  - an-unknown-block-of-a-tool-result-does-not-keep-the-account
+  - a-control-record-does-not-keep-the-account
+  - a-prompt-from-an-unknown-author-is-partial
+  - a-prompt-from-an-unknown-author-is-partial-without-generations
+  - a-prompt-whose-source-has-another-text-is-partial
+  - a-prompt-whose-source-has-another-text-is-partial-without-generations
+  - a-delivered-notification-stays-complete
+  - a-delivered-notification-stays-complete-without-generations
+  - a-control-record-does-not-keep-a-nested-account
+  - a-control-record-does-not-keep-a-nested-account-without-generations
+  - an-attachment-does-not-keep-a-nested-account
+  - an-attachment-does-not-keep-a-nested-account-without-generations
+  - a-queued-prompt-that-was-delivered
+  - a-queued-prompt-that-was-delivered-without-generations
+  - a-queued-prompt-that-was-delivered-as-an-attachment
+  - a-queued-notification-that-was-not-delivered
+  - a-queued-prompt-that-was-withdrawn
+  - a-queued-prompt-that-was-withdrawn-without-generations
+parent:
+  - '{"type":"user","sessionId":"11111111-1111-4111-8111-111111111111","uuid":"main-1","timestamp":"2026-01-01T00:00:00Z","cwd":"/workspace","message":{"role":"user","content":"synthetic question"}}'
+  - '{"type":"assistant","sessionId":"11111111-1111-4111-8111-111111111111","uuid":"main-2","timestamp":"2026-01-01T00:00:01Z","cwd":"/workspace","message":{"role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"ok"}]}}'
+opening: '{"type":"user","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-1","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","message":{"role":"user","content":"synthetic task"}}'
+closing: '{"type":"assistant","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-2","timestamp":"2026-01-01T00:00:03Z","cwd":"/workspace","message":{"role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"synthetic answer"}]}}'
+# Every case's line holds this text.
+marker: bookkeeping-marker
+# What no case may show or send, also when its line is kept as unread.
+private: unread-private
+cases:
+  - name: a-known-bookkeeping-line-stays-complete
+    managed: true
+    line: &known '{"type":"data-flow-records","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":"bookkeeping-marker"}]}'
+  - name: a-known-bookkeeping-line-stays-complete-without-generations
+    line: *known
+  - name: an-unknown-line-is-partial
+    managed: true
+    line: &unknown '{"type":"future-record","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","records":[{"synthetic":"unread-private"}],"content":"bookkeeping-marker"}'
+    partial: true
+  - name: an-unknown-line-is-partial-without-generations
+    line: *unknown
+    partial: true
+  - name: a-bookkeeping-line-with-content-is-partial
+    managed: true
+    line: '{"type":"data-flow-records","v":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","content":"bookkeeping-marker"}'
+    partial: true
+  - name: an-api-request-line
+    managed: true
+    line: &request '{"type":"api-request","version":"bookkeeping-marker","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","timestamp":"2031-01-01T00:00:00Z","id":"bookkeeping-marker","account":"bookkeeping-marker-account","base":"bookkeeping-marker","cacheControl":{"type":"bookkeeping-marker"},"echoWireToolInputs":true,"keep":1,"params":{"model":"bookkeeping-marker"},"querySource":"bookkeeping-marker","requestDigest":"bookkeeping-marker","shapeHash":"bookkeeping-marker","tail":["bookkeeping-marker"],"thread":"bookkeeping-marker"}'
+  - name: an-api-request-line-without-generations
+    line: *request
+  - name: an-api-request-line-with-a-numeric-version
+    managed: true
+    line: '{"type":"api-request","version":1,"sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","timestamp":1,"uuid":2,"account":"bookkeeping-marker-account"}'
+  - name: an-api-request-shape-line
+    managed: true
+    line: '{"type":"api-request-shape","version":"bookkeeping-marker","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","timestamp":"2031-01-01T00:00:00Z","shape":{"system":"bookkeeping-marker"},"shapeHash":"bookkeeping-marker"}'
+  - name: an-api-request-route-line
+    managed: true
+    line: '{"type":"api-request-route","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","credential":"bookkeeping-marker-credential","provider":"bookkeeping-marker"}'
+  - name: an-api-request-blob-that-repeats-a-message
+    managed: true
+    line: &blob '{"type":"api-request-blob","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","hash":"bookkeeping-marker","message":{"role":"assistant","content":[{"type":"text","text":"synthetic answer bookkeeping-marker"},{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"bookkeeping-marker"}},{"type":"future-block","value":"bookkeeping-marker"}]}}'
+  - name: an-api-request-blob-that-repeats-a-message-without-generations
+    line: *blob
+  - name: an-api-request-blob-with-a-message-of-an-unknown-shape
+    managed: true
+    line: '{"type":"api-request-blob","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","hash":"bookkeeping-marker","message":"bookkeeping-marker"}'
+  - name: an-api-request-line-with-content-is-partial
+    managed: true
+    line: '{"type":"api-request","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","account":"bookkeeping-marker-account","content":"bookkeeping-marker"}'
+    partial: true
+  - name: an-api-request-line-with-a-message-is-partial
+    managed: true
+    line: '{"type":"api-request-route","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","credential":"bookkeeping-marker-credential","message":{"role":"user","content":"bookkeeping-marker"}}'
+    partial: true
+  - name: a-tools-used-line
+    managed: true
+    line: '{"type":"tools-used","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","tools":["bookkeeping-marker"]}'
+  - name: a-tools-used-line-without-generations
+    line: '{"type":"tools-used","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","tools":["bookkeeping-marker"]}'
+  - name: a-session-owner-line
+    managed: true
+    line: '{"type":"session-owner","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","accountUuid":"bookkeeping-marker-account","organizationUuid":"bookkeeping-marker-organization","via":"bookkeeping-marker"}'
+  - name: a-session-owner-line-without-generations
+    line: '{"type":"session-owner","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","accountUuid":"bookkeeping-marker-account","organizationUuid":"bookkeeping-marker-organization","via":"bookkeeping-marker"}'
+  - name: a-derived-from-line
+    managed: true
+    line: '{"type":"derived-from","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","v":1,"sessions":["bookkeeping-marker"]}'
+  - name: a-derived-from-line-without-generations
+    line: '{"type":"derived-from","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","v":1,"sessions":["bookkeeping-marker"]}'
+  - name: an-artifact-ledger-line
+    managed: true
+    line: '{"type":"artifact-autoreact-ledger","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","v":1,"accountUuid":"bookkeeping-marker-account","artifacts":{"bookkeeping-marker":{"title":"bookkeeping-marker"}}}'
+  - name: an-artifact-ledger-line-without-generations
+    line: '{"type":"artifact-autoreact-ledger","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","v":1,"accountUuid":"bookkeeping-marker-account","artifacts":{"bookkeeping-marker":{"title":"bookkeeping-marker"}}}'
+  - name: a-session-owner-line-with-content-is-partial
+    managed: true
+    line: '{"type":"session-owner","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","accountUuid":"bookkeeping-marker-account","content":"bookkeeping-marker"}'
+    partial: true
+  - name: an-artifact-ledger-line-with-a-message-is-partial
+    managed: true
+    line: '{"type":"artifact-autoreact-ledger","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","accountUuid":"bookkeeping-marker-account","message":{"role":"user","content":"bookkeeping-marker"}}'
+    partial: true
+  - name: a-route-line-with-a-message-keeps-only-the-content
+    managed: true
+    line: '{"type":"api-request-route","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","account":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private","ownerAccountUuid":"unread-private","ownerOrganizationUuid":"unread-private","provider":"unread-private","message":{"role":"user","model":"unread-private","content":[{"type":"text","text":"bookkeeping-marker","credential":"unread-private"}]}}'
+    partial: true
+  - name: an-owner-line-with-content-keeps-only-the-content
+    managed: true
+    line: '{"type":"session-owner","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","account":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private","ownerAccountUuid":"unread-private","ownerOrganizationUuid":"unread-private","via":"unread-private","content":"bookkeeping-marker"}'
+    partial: true
+  - name: an-unknown-line-does-not-keep-the-account
+    managed: true
+    line: '{"type":"future-record","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","account":"unread-private","Account":"unread-private","ACCOUNT":"unread-private","account_uuid":"unread-private","accountId":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private","\u0061ccountName":"unread-private","oauthAccount":{"emailAddress":"unread-private"},"Content":"unread-private","records":[{"account":"unread-private","Account":"unread-private","ACCOUNT":"unread-private","account_uuid":"unread-private","accountId":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private"}],"message":{"role":"user","account":"unread-private","Account":"unread-private","ACCOUNT":"unread-private","account_uuid":"unread-private","accountId":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private","content":[{"type":"text","text":"bookkeeping-marker","account":"unread-private","Account":"unread-private","ACCOUNT":"unread-private","account_uuid":"unread-private","accountId":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private","source":{"account":"unread-private"}},{"type":"tool_result","tool_use_id":"call-1","account":"unread-private","Account":"unread-private","ACCOUNT":"unread-private","account_uuid":"unread-private","accountId":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private","content":[{"type":"text","text":"synthetic result","account":"unread-private","Account":"unread-private","ACCOUNT":"unread-private","account_uuid":"unread-private","accountId":"unread-private","credential":"unread-private","accountUuid":"unread-private","organizationUuid":"unread-private"}]}]}}'
+    partial: true
+  - name: an-unknown-line-with-objects-for-text-does-not-keep-the-account
+    managed: true
+    line: '{"type":"future-record","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","summary":{"account":"unread-private"},"result":{"account":"unread-private"},"content":[{"type":"text","text":"bookkeeping-marker"}],"message":{"content":{"account":"unread-private"}}}'
+    partial: true
+  - name: an-unknown-block-of-a-message-does-not-keep-the-account
+    managed: true
+    turns: 1
+    line: '{"type":"user","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","message":{"role":"user","content":[{"type":"text","text":"synthetic question"},{"type":"future-block","text":"bookkeeping-marker","account":"unread-private","Account":"unread-private","account_uuid":"unread-private","accountId":"unread-private","accountUuid":"unread-private","credential":"unread-private","organizationUuid":"unread-private","oauthAccount":{"emailAddress":"unread-private"},"source":{"account":"unread-private"},"input":{"account":"unread-private"},"content":[{"type":"text","text":"synthetic part","account":"unread-private","Account":"unread-private","account_uuid":"unread-private","accountId":"unread-private","accountUuid":"unread-private","credential":"unread-private","organizationUuid":"unread-private","oauthAccount":{"emailAddress":"unread-private"}}]}]}}'
+    partial: true
+  - name: an-unknown-block-of-a-tool-result-does-not-keep-the-account
+    managed: true
+    turns: 2
+    line: '{"type":"user","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","message":{"role":"user","content":[{"type":"text","text":"synthetic question"},{"type":"tool_result","tool_use_id":"call-1","content":[{"type":"future-block","text":"bookkeeping-marker","account":"unread-private","Account":"unread-private","account_uuid":"unread-private","accountId":"unread-private","accountUuid":"unread-private","credential":"unread-private","organizationUuid":"unread-private","oauthAccount":{"emailAddress":"unread-private"},"source":{"account":"unread-private"},"input":{"account":"unread-private"},"content":[{"type":"text","text":"synthetic part","account":"unread-private","Account":"unread-private","account_uuid":"unread-private","accountId":"unread-private","accountUuid":"unread-private","credential":"unread-private","organizationUuid":"unread-private","oauthAccount":{"emailAddress":"unread-private"}}]}]}]}}'
+    partial: true
+  - name: a-control-record-does-not-keep-the-account
+    managed: true
+    line: '{"type":"mode","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","mode":"plan","uuid":"bookkeeping-marker","account":"unread-private","Account":"unread-private","account_uuid":"unread-private","accountId":"unread-private","accountUuid":"unread-private","credential":"unread-private","organizationUuid":"unread-private","oauthAccount":{"emailAddress":"unread-private"},"account-id":"unread-private","owner_organization_uuid":"unread-private"}'
+    turns: 1
+  - name: a-prompt-from-an-unknown-author-is-partial
+    managed: true
+    line: '{"type":"attachment","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","attachment":{"type":"queued_command","prompt":"bookkeeping-marker","commandMode":"prompt","origin":{"kind":"synthetic-future-origin","accountEmail":"unread-private"}}}'
+    turns: 1
+    uploaded: 1
+    partial: true
+  - name: a-prompt-from-an-unknown-author-is-partial-without-generations
+    line: '{"type":"attachment","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","attachment":{"type":"queued_command","prompt":"bookkeeping-marker","commandMode":"prompt","origin":{"kind":"synthetic-future-origin","accountEmail":"unread-private"}}}'
+    turns: 1
+    uploaded: 1
+    partial: true
+  - name: a-prompt-whose-source-has-another-text-is-partial
+    managed: true
+    line: '{"type":"attachment","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"bookkeeping-marker","accountUuid":"unread-private"}],"commandMode":"prompt","origin":{"kind":"human"},"source_uuid":"agent-1"}}'
+    turns: 1
+    uploaded: 1
+    partial: true
+  - name: a-prompt-whose-source-has-another-text-is-partial-without-generations
+    line: '{"type":"attachment","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"bookkeeping-marker","accountUuid":"unread-private"}],"commandMode":"prompt","origin":{"kind":"human"},"source_uuid":"agent-1"}}'
+    turns: 1
+    uploaded: 1
+    partial: true
+  - name: a-delivered-notification-stays-complete
+    managed: true
+    line: '{"type":"attachment","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","attachment":{"type":"queued_command","prompt":"<task-notification>synthetic</task-notification>","commandMode":"task-notification","origin":{"kind":"task-notification"},"task_id":"bookkeeping-marker"}}'
+    turns: 1
+    uploaded: 1
+  - name: a-delivered-notification-stays-complete-without-generations
+    line: '{"type":"attachment","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","attachment":{"type":"queued_command","prompt":"<task-notification>synthetic</task-notification>","commandMode":"task-notification","origin":{"kind":"task-notification"},"task_id":"bookkeeping-marker"}}'
+    turns: 1
+    uploaded: 1
+  - name: a-control-record-does-not-keep-a-nested-account
+    managed: true
+    line: '{"type":"mode","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"bookkeeping-marker","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","mode":"plan","extra":{"accountUuid":"unread-private","accountEmail":"unread-private","user_email":"unread-private","oauthToken":"unread-private","org_id":"unread-private","list":[1,[{"deep":{"billing-account":{"id":"unread-private"}}}]]}}'
+    turns: 1
+  - name: a-control-record-does-not-keep-a-nested-account-without-generations
+    line: '{"type":"mode","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"bookkeeping-marker","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","mode":"plan","extra":{"accountUuid":"unread-private","accountEmail":"unread-private","user_email":"unread-private","oauthToken":"unread-private","org_id":"unread-private","list":[1,[{"deep":{"billing-account":{"id":"unread-private"}}}]]}}'
+    turns: 1
+    uploaded: 1
+  - name: an-attachment-does-not-keep-a-nested-account
+    managed: true
+    line: '{"type":"attachment","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"bookkeeping-marker","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","attachment":{"type":"synthetic-status","content":[{"accountUuid":"unread-private","accountEmail":"unread-private","user_email":"unread-private","oauthToken":"unread-private","org_id":"unread-private","list":[1,[{"deep":{"billing-account":{"id":"unread-private"}}}]]}],"extra":{"accountUuid":"unread-private","accountEmail":"unread-private","user_email":"unread-private","oauthToken":"unread-private","org_id":"unread-private","list":[1,[{"deep":{"billing-account":{"id":"unread-private"}}}]]}}}'
+    turns: 1
+  - name: an-attachment-does-not-keep-a-nested-account-without-generations
+    line: '{"type":"attachment","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"bookkeeping-marker","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","attachment":{"type":"synthetic-status","content":[{"accountUuid":"unread-private","accountEmail":"unread-private","user_email":"unread-private","oauthToken":"unread-private","org_id":"unread-private","list":[1,[{"deep":{"billing-account":{"id":"unread-private"}}}]]}],"extra":{"accountUuid":"unread-private","accountEmail":"unread-private","user_email":"unread-private","oauthToken":"unread-private","org_id":"unread-private","list":[1,[{"deep":{"billing-account":{"id":"unread-private"}}}]]}}}'
+    turns: 1
+    uploaded: 1
+  - name: a-queued-prompt-that-was-delivered
+    managed: true
+    line: &queued '{"type":"queue-operation","operation":"enqueue","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"timestamp":"2026-01-01T00:00:02Z","content":"bookkeeping-marker"}'
+    shown: 1
+    delivery: &delivered '{"type":"user","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","message":{"role":"user","content":"bookkeeping-marker"}}'
+  - name: a-queued-prompt-that-was-delivered-without-generations
+    line: *queued
+    shown: 1
+    delivery: *delivered
+  - name: a-queued-prompt-that-was-delivered-as-an-attachment
+    managed: true
+    line: *queued
+    shown: 1
+    delivery: '{"type":"attachment","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","attachment":{"type":"queued_command","prompt":"bookkeeping-marker","commandMode":"prompt"}}'
+  - name: a-queued-notification-that-was-not-delivered
+    managed: true
+    line: '{"type":"queue-operation","operation":"enqueue","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"timestamp":"2026-01-01T00:00:02Z","content":"<task-notification>bookkeeping-marker</task-notification>"}'
+  - name: a-queued-prompt-that-was-withdrawn
+    managed: true
+    line: *queued
+    partial: true
+  - name: a-queued-prompt-that-was-withdrawn-without-generations
+    line: *queued
+    partial: true

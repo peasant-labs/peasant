@@ -37,6 +37,16 @@ type CommitTranscriptReader interface {
 
 type osCommitTranscriptReader struct{}
 
+// claudeConversationReader leaves the bookkeeping lines out of a transcript.
+type claudeConversationReader struct{ transcripts CommitTranscriptReader }
+
+var _ CommitTranscriptReader = claudeConversationReader{}
+
+func (r claudeConversationReader) ReadTranscript(ctx context.Context, path string) ([]byte, error) {
+	data, err := r.transcripts.ReadTranscript(ctx, path)
+	return withoutClaudeBookkeeping(data), err
+}
+
 func (osCommitTranscriptReader) ReadTranscript(ctx context.Context, path string) ([]byte, error) {
 	type readResult struct {
 		data []byte

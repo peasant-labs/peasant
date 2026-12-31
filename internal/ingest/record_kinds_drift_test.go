@@ -71,7 +71,7 @@ func TestRecordKindsClaudePreviewParity(t *testing.T) {
 		}
 		if kind.Namespace == "system_subtype" && probe == "compact_boundary" {
 			probe = "compact-boundary"
-		} else if kind.Namespace != "record" || !isClaudeControlRecordType(probe) {
+		} else if kind.Namespace != "record" || claudeControlRecordKind(claudeIndexLine{Type: probe}) == "" {
 			continue
 		}
 		hasPreview := claudeControlPreview(probe, map[string]json.RawMessage{}) != ""
