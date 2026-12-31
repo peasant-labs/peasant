@@ -62,11 +62,12 @@ const forgettable = 20
 
 // remembered is what the test knows about a redaction.
 type remembered struct {
-	// faded names the sessions that were pruned while they held a short text. They
-	// wait until the person says that they are done, and may forget it then.
-	faded map[schema.SessionID]bool
-	// gone names the sessions that may send the text: they forgot it, or never
-	// held it when the session that did was pruned.
+	// faded names the sessions in which a short text is not known any more after a
+	// prune. They wait until the person says that they are done. stood names those
+	// of them that held it.
+	faded, stood map[schema.SessionID]bool
+	// gone names the sessions that may send the text, as the person was done there,
+	// or where it stood.
 	gone map[schema.SessionID]bool
 }
 
@@ -169,6 +170,9 @@ func (w *randomWorld) message() message {
 	// The rules refuse a login in a URL there: their match reaches past the quote.
 	if note := w.piece(); m.Role == schema.RoleAssistant && w.rng.IntN(3) == 0 && !strings.HasPrefix(note, "https:") {
 		m.Extra = `{"model_id":"claude-fake-1","cost":0.47,"note":` + w.quoted(note) + `}`
+		if name := w.piece(); w.rng.IntN(2) == 0 && !strings.HasPrefix(name, "https:") {
+			m.Extra = strings.TrimSuffix(m.Extra, "}") + `,"answer":{` + w.quoted(name) + `:3}}`
+		}
 	}
 	if w.rng.IntN(3) == 0 {
 		m.Role, m.Tool, m.Call = schema.RoleAssistant, "Bash", fmt.Sprintf("call-%d", w.rng.IntN(1<<30))
@@ -278,6 +282,11 @@ func (w *randomWorld) step(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.fade(subagentSession)
+		if w.rng.IntN(2) == 0 {
+			w.note("before that, a message comes in the session")
+			w.sessions[reviewedSession] = append(slices.Clone(w.sessions[reviewedSession]), w.message())
+			w.harvest(t, reviewedSession)
+		}
 		w.harvest(t, subagentSession)
 		w.look(t)
 	case kind == 8:
@@ -326,12 +335,9 @@ func (w *randomWorld) fade(pruned ...schema.SessionID) {
 			continue
 		}
 		for _, id := range w.ids() {
-			switch {
-			case !w.holds(id, one):
-				known.gone[id] = true
-			case slices.Contains(pruned, id):
-				known.faded[id] = true
-			}
+			holds := w.holds(id, one)
+			known.faded[id] = known.faded[id] || !holds || slices.Contains(pruned, id)
+			known.stood[id] = known.stood[id] || holds && slices.Contains(pruned, id)
 		}
 	}
 	w.forgotten = w.forgotten || w.chose
@@ -416,7 +422,9 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	}
 	if forgotten {
 		for _, known := range w.redacted {
-			known.gone[id] = known.gone[id] || known.faded[id]
+			for _, one := range w.ids() {
+				known.gone[one] = known.gone[one] || known.faded[one] && (one == id || known.stood[id])
+			}
 		}
 	}
 	if answer.Decision == nil {
@@ -434,7 +442,7 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	for _, one := range about {
 		w.leftIn[one.text] = *answer.Decision == store.DecisionLeaveIn
 		if *answer.Decision == store.DecisionRedact {
-			w.redacted[one] = &remembered{faded: map[schema.SessionID]bool{}, gone: map[schema.SessionID]bool{}}
+			w.redacted[one] = &remembered{faded: map[schema.SessionID]bool{}, stood: map[schema.SessionID]bool{}, gone: map[schema.SessionID]bool{}}
 			continue
 		}
 		delete(w.redacted, redaction{text: one.text})

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -226,7 +227,44 @@ func (r *Redactor) RedactJSON(value any) any {
 	for _, put := range own {
 		redacted = put(redacted)
 	}
+	eachNames(field{}, redacted, r.name)
 	return redacted
+}
+
+// name redacts a name in an open part.
+func (r *Redactor) name(name string) string { return r.withoutRedacted(r.ApplyRules(name)) }
+
+// eachNames puts change of every name of an open part in place of it, apart from
+// the names of the contract. Two names never become one, because an object with
+// the same name twice is refused.
+func eachNames(at field, value any, change func(name string) string) {
+	switch v := value.(type) {
+	case []any:
+		for i := range v {
+			eachNames(at, v[i], change)
+		}
+	case map[string]any:
+		for _, name := range slices.Sorted(maps.Keys(v)) {
+			inner, ok := at.member(name)
+			if !ok {
+				continue
+			}
+			eachNames(inner, v[name], change)
+			if !at.open || contractNames[name] {
+				continue
+			}
+			changed := change(name)
+			if changed == name {
+				continue
+			}
+			member := v[name]
+			delete(v, name)
+			for _, taken := v[changed]; taken; _, taken = v[changed] {
+				changed += "_"
+			}
+			v[changed] = member
+		}
+	}
 }
 
 // withContract puts back the words of the contract that a pattern of the person
@@ -320,10 +358,10 @@ func (r *Redactor) HasChoices() bool { return !r.set.Empty() }
 // Extra redacts what an entry holds in its extra member.
 func (r *Redactor) Extra(text string) string { return r.extra(r.TakeImages(text)) }
 
-// extra redacts the document an entry holds as a string. What the person chose
-// and their own patterns are about its values. The names of its members stay,
-// because a reader looks for them. The rules of Peasant's own read it as a text
-// once more, because some match a name together with its value.
+// extra redacts the document an entry holds as a string: its values, and its
+// names apart from those of the contract, which a reader looks for. The rules of
+// Peasant's own read it as a text once more, because some match a name together
+// with its value.
 func (r *Redactor) extra(text string) string {
 	document, ok := field{key: extraKey}.extraDocument(text)
 	if !ok {
@@ -333,6 +371,11 @@ func (r *Redactor) extra(text string) string {
 	document = eachText(extraField, document, func(_ field, text string) string {
 		redacted := r.withoutRedacted(r.ApplyRules(text))
 		changed = changed || redacted != text
+		return redacted
+	})
+	eachNames(extraField, document, func(name string) string {
+		redacted := r.name(name)
+		changed = changed || redacted != name
 		return redacted
 	})
 	if changed {
@@ -793,6 +836,15 @@ func (r *Redactor) Verify(document []byte) error {
 }
 
 func (r *Redactor) verify(at field, value any) (err error) {
+	eachNames(at, value, func(name string) string {
+		if len(r.redactedIn(name)) > 0 {
+			err = ErrNotApplied
+		}
+		return name
+	})
+	if err != nil {
+		return err
+	}
 	eachText(at, value, func(at field, text string) string {
 		if err != nil {
 			return text

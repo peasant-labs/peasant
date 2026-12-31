@@ -467,7 +467,7 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 		return SessionState{}, err
 	}
 	set := choices.Set(s.db.RedactionKey())
-	missing, err := s.db.MissingRedactions(ctx, id, choices.Own, facts.entries)
+	missing, err := s.db.MissingRedactions(ctx, id, choices.Held(), facts.entries)
 	if err != nil {
 		return SessionState{}, err
 	}
