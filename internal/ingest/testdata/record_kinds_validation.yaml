@@ -28,6 +28,8 @@ required_names:
   - retained media uses fallback
   - native media is specialized
   - diagnostic-only attribution remains represented
+  - listed exception wins over its prefix family
+  - prefix listed before its exception rejected
   - prefix family is explicit
 cases:
   - {name: trailing YAML document rejected, operation: trailing, error: one YAML document}
@@ -59,4 +61,6 @@ cases:
   - {name: retained media uses fallback, operation: lookup, harness: codex, context: retained-format-1, namespace: message_block, kind: input_image, status: retained-unknown, preview: no}
   - {name: native media is specialized, operation: lookup, harness: codex, context: native-generation, namespace: message_block, kind: input_image, status: represented, preview: yes}
   - {name: diagnostic-only attribution remains represented, operation: diagnostic, harness: codex, context: native-generation, namespace: content_kind, kind: images.unsupported}
+  - {name: listed exception wins over its prefix family, operation: lookup, harness: claude-code, context: retained-format-1, namespace: record, kind: artifact-autoreact-ledger, status: ignored-control, preview: no}
+  - {name: prefix listed before its exception rejected, operation: yaml, find: '{<<: *ignored, kind: progress', replace: '{<<: *ignored, kind: artifact-, match: prefix', error: ambiguous overlapping match}
   - {name: prefix family is explicit, operation: lookup, harness: claude-code, context: retained-format-1, namespace: record, kind: artifact-new-family-member, status: represented, preview: yes}

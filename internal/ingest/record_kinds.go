@@ -272,6 +272,12 @@ func (r RecordKindRegistry) validate() error {
 				if kind.Context != other.Context || kind.Namespace != other.Namespace {
 					continue
 				}
+				// Lookup takes the first match, so one name can be an exception to a
+				// prefix family when it is listed first and is treated differently.
+				exception := kind.Match == RecordKindPrefix && other.Match == RecordKindLiteral && kind.Status != other.Status
+				if exception && kind.Kind != other.Kind {
+					continue
+				}
 				if kind.Kind == other.Kind || (kind.Match == RecordKindPrefix && strings.HasPrefix(other.Kind, kind.Kind)) || (other.Match == RecordKindPrefix && strings.HasPrefix(kind.Kind, other.Kind)) {
 					return fmt.Errorf("%s: ambiguous overlapping match for %q", where, kind.Kind)
 				}

@@ -87,11 +87,16 @@ var claudeOwnerRotationRecordTypes = map[string]bool{
 // ignored like the rest of the line.
 const claudeRequestBlobRecordKind = "api-request-blob"
 
+// claudeArtifactLedgerRecordKind has the artifact- prefix of a control record.
+// It names the account, so it is ignored as bookkeeping instead of kept as a
+// control entry, whose payload is shown and published.
+const claudeArtifactLedgerRecordKind = "artifact-autoreact-ledger"
+
 // claudeBookkeepingRecordKinds are the lines Claude Code writes beside the
-// conversation about its own requests and data. They hold nothing a reader of
-// the session is missing, so they are known and ignored: the line stays in the
-// saved transcript, and none of its fields, an account or a credential among
-// them, reaches the index, the metadata or a publication.
+// conversation about its own requests, tools, account and data. They hold
+// nothing a reader of the session is missing, so they are known and ignored: the
+// line stays in the saved transcript, and none of its fields, an account or a
+// credential among them, reaches the index, the metadata or a publication.
 func claudeBookkeepingRecordKinds() []string {
 	return []string{
 		"data-flow-records",
@@ -99,6 +104,10 @@ func claudeBookkeepingRecordKinds() []string {
 		claudeRequestBlobRecordKind,
 		"api-request-route",
 		"api-request-shape",
+		"tools-used",
+		"session-owner",
+		"derived-from",
+		claudeArtifactLedgerRecordKind,
 	}
 }
 
@@ -147,7 +156,9 @@ func isClaudeOwnerRotationRecord(recordType string) bool {
 }
 
 // isClaudeControlRecordType reports whether a record type names a control
-// record this build represents.
+// record this build represents. It also names claudeArtifactLedgerRecordKind,
+// which an earlier build stored as a control entry, so an entry that is already
+// stored is never read as conversation. claudeControlRecordKind stores no new one.
 func isClaudeControlRecordType(recordType string) bool {
 	if strings.HasPrefix(recordType, claudeArtifactControlPrefix) {
 		return true
@@ -182,7 +193,7 @@ func claudeControlRecordKind(line claudeIndexLine) string {
 	if line.Type == "system" && line.Subtype == "compact_boundary" {
 		return ClaudeCompactBoundaryLabel
 	}
-	if isClaudeControlRecordType(line.Type) {
+	if isClaudeControlRecordType(line.Type) && !isClaudeBookkeepingRecord(line.Type) {
 		return line.Type
 	}
 	return ""

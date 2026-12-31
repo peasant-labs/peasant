@@ -38,6 +38,10 @@ harnesses:
           - {<<: *ignored, kind: api-request-blob}
           - {<<: *ignored, kind: api-request-route}
           - {<<: *ignored, kind: api-request-shape}
+          - {<<: *ignored, kind: tools-used}
+          - {<<: *ignored, kind: session-owner}
+          - {<<: *ignored, kind: derived-from}
+          - {<<: *ignored, kind: artifact-autoreact-ledger}
           - &control {kind: permission-mode, status: represented, preview: yes, payload: bounded control extra (oversized known controls retain identity only)}
           - {<<: *control, kind: mode}
           - {<<: *control, kind: agent-setting}
@@ -101,6 +105,10 @@ harnesses:
           - {<<: *ignored, kind: api-request-blob}
           - {<<: *ignored, kind: api-request-route}
           - {<<: *ignored, kind: api-request-shape}
+          - {<<: *ignored, kind: tools-used}
+          - {<<: *ignored, kind: session-owner}
+          - {<<: *ignored, kind: derived-from}
+          - {<<: *ignored, kind: artifact-autoreact-ledger}
           - {<<: *control, kind: permission-mode}
           - {<<: *control, kind: mode}
           - {<<: *control, kind: agent-setting}
