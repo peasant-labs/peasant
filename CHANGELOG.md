@@ -6,6 +6,12 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.50.0] - 2026-12-31
+
+- stop redact and review when the settings cannot be read (#1622)
+- finish an interrupted upgrade from the saved copy (#1625)
+- take a published transcript back, or delete it, from the command line (#1624)
+
 ## [0.49.1] - 2026-12-30
 
 - publish automatically only sessions whose folder is known (#1614)
