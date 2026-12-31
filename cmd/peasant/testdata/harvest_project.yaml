@@ -51,19 +51,30 @@ requiredSessions:
   - bare-two
   - soup
   - soup-other-clone
+  - soup-worktree-in-recipes
+  - stew
 requiredStoredNames:
   - a-worktree-that-was-removed
   - a-project-that-was-removed
+  - another-project-s-removed-worktree-inside
+  - another-project-s-removed-repository-inside
+  - a-removed-repository-named-itself
+  - session-files-that-are-gone
+  - session-files-of-one-harness-that-are-gone
+  - session-files-in-another-place
+  - a-harness-that-saved-none
 repositories:
   - {folder: code/recipes, remote: "https://github.com/example/recipes.git"}
   - {folder: copies/recipes, remote: "git@github.com:example/recipes.git"}
   - {folder: code/recipes/vendor/sauces, remote: "https://github.com/example/sauces.git"}
   - {folder: code/garden}
   - {folder: code/soup, remote: "https://github.com/example/soup.git", tracks: "https://github.com/other-person/soup.git"}
+  - {folder: notes/stew, remote: "https://github.com/example/stew.git"}
   - {folder: copies/soup, remote: "https://github.com/example/soup.git"}
   - {folder: code/bare.git, bare: true}
 worktrees:
   - {folder: trees/fix-card, of: code/recipes}
+  - {folder: code/recipes/fix-soup, of: code/soup}
   - {folder: trees/bare-one, of: code/bare.git}
   - {folder: trees/bare-two, of: code/bare.git}
 folders: [code/recipes/app, code/empty, notes, notes/plans]
@@ -105,8 +116,11 @@ sessions:
   - {name: bare-two, id: 10000000-0000-4000-8000-00000000000f, harness: claude-code, folder: trees/bare-two}
   - {name: soup, id: 10000000-0000-4000-8000-000000000010, harness: claude-code, folder: code/soup}
   - {name: soup-other-clone, id: 10000000-0000-4000-8000-000000000011, harness: claude-code, folder: copies/soup}
+  - {name: soup-worktree-in-recipes, id: 10000000-0000-4000-8000-000000000012, harness: claude-code, folder: code/recipes/fix-soup}
+  - {name: stew, id: 10000000-0000-4000-8000-000000000013, harness: claude-code, folder: notes/stew}
 # Each of these harvests everything first. Then the removed folders go, every
-# session file gets a newer time, or goes too when sourcesGone is set.
+# session file gets a newer time, or goes too when sourcesGone is set, and the
+# project is harvested, twice. No session may change its project.
 storedCases:
   - name: a-worktree-that-was-removed
     removes: [trees/fix-card]
@@ -116,7 +130,36 @@ storedCases:
     removes: [code/garden]
     sourcesGone: true
     project: "{home}/code/garden"
-    prints: "No sessions found for ~/code/garden.\n"
+    prints: "No session files left for ~/code/garden. The sessions Peasant already saved are still there.\n"
+  - name: another-project-s-removed-worktree-inside
+    removes: [code/recipes/fix-soup, trees/fix-card]
+    project: "{home}/code/recipes"
+    reports: *recipes
+  - name: another-project-s-removed-repository-inside
+    removes: [notes/stew]
+    project: "{home}/notes"
+    reports: [notes, notes-subfolder]
+  - name: a-removed-repository-named-itself
+    removes: [notes/stew]
+    project: "{home}/notes/stew"
+    reports: [stew]
+  - name: session-files-that-are-gone
+    sourcesGone: true
+    project: "{home}/code/recipes"
+    prints: "No session files left for ~/code/recipes. The sessions Peasant already saved are still there.\n"
+  - name: session-files-of-one-harness-that-are-gone
+    sourcesGone: true
+    project: "{home}/code/garden"
+    args: [--harness, codex]
+    prints: "No codex session files left for ~/code/garden. The sessions Peasant already saved are still there.\n"
+  - name: session-files-in-another-place
+    project: "{home}/code/garden"
+    args: [--harness, codex, --source-path, "{home}/code/empty"]
+    prints: "No codex session files found for ~/code/garden. The sessions Peasant already saved are still there.\n"
+  - name: a-harness-that-saved-none
+    project: "{home}/code/recipes/vendor/sauces"
+    args: [--harness, codex]
+    prints: "No codex sessions found for ~/code/recipes/vendor/sauces.\n"
 cases:
   - name: the-project-folder
     args: [--project, "{home}/code/recipes"]
@@ -180,10 +223,10 @@ cases:
     harvests: *recipes
     neverPrints: ["left out"]
   - name: no-project-harvests-everything
-    harvests: [recipes, recipes-subagent-in-garden, recipes-subfolder, recipes-worktree, recipes-gone-subfolder, recipes-other-clone, recipes-gone-clone, sauces, recipes-old, garden, garden-subagent-in-recipes, garden-codex, notes, notes-subfolder, sauces-gone-worktree, bare-one, bare-two, soup, soup-other-clone]
+    harvests: [recipes, recipes-subagent-in-garden, recipes-subfolder, recipes-worktree, recipes-gone-subfolder, recipes-other-clone, recipes-gone-clone, sauces, recipes-old, garden, garden-subagent-in-recipes, garden-codex, notes, notes-subfolder, sauces-gone-worktree, bare-one, bare-two, soup, soup-other-clone, soup-worktree-in-recipes, stew]
   - name: a-branch-that-tracks-a-fork
     args: [--project, "{home}/code/soup"]
-    harvests: [soup, soup-other-clone]
+    harvests: [soup, soup-other-clone, soup-worktree-in-recipes]
   - name: a-sibling-worktree-of-a-bare-repository
     args: [--project, "{home}/trees/bare-one"]
     harvests: [bare-one, bare-two]

@@ -82,6 +82,7 @@ type harvestProjectStoredCase struct {
 	Removes     []string `yaml:"removes"`
 	SourcesGone bool     `yaml:"sourcesGone"`
 	Project     string   `yaml:"project"`
+	Args        []string `yaml:"args"`
 	Reports     []string `yaml:"reports"`
 	Prints      string   `yaml:"prints"`
 }
@@ -304,6 +305,36 @@ func (h harvestProjectHome) rows(t *testing.T) map[string]string {
 	return rows
 }
 
+// projects is the project and the remote each session is stored under, by id.
+func (h harvestProjectHome) projects(t *testing.T) map[string]string {
+	t.Helper()
+	projects := map[string]string{}
+	h.sql(t, sqlite.OpenReadOnly, "SELECT s.session_id, s.project_hash, h.git_remote FROM sessions s JOIN host_slugs h ON h.opaque_id = s.opaque_host_id", func(stmt *sqlite.Stmt) error {
+		projects[stmt.ColumnText(0)] = stmt.ColumnText(1) + " " + stmt.ColumnText(2)
+		return nil
+	})
+	return projects
+}
+
+// changeSources repeats the lines of every session file, as a session that
+// goes on adds lines to it, and gives the file a newer time.
+func (h harvestProjectHome) changeSources(t *testing.T, fixture harvestProjectFixture) {
+	t.Helper()
+	for _, session := range fixture.Sessions {
+		path := h.sources[session.ID]
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.SplitAfter(strings.TrimSpace(string(body))+"\n", "\n")
+		body = append(body, lines[len(lines)-2]...)
+		later := time.Now().Add(time.Hour)
+		if err := errors.Join(os.WriteFile(path, body, 0o600), os.Chtimes(path, later, later)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func (h harvestProjectHome) sql(t *testing.T, mode sqlite.OpenFlags, query string, each func(*sqlite.Stmt) error) {
 	t.Helper()
 	path := string(defaults.ResolveDBFilePathWith(h.dir))
@@ -376,26 +407,40 @@ func TestHarvestProjectReadsTheStore(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			later := time.Now().Add(time.Hour)
-			for _, path := range computer.sources {
-				change := func() error { return os.Chtimes(path, later, later) }
-				if c.SourcesGone {
-					change = func() error { return os.Remove(path) }
+			projects := computer.projects(t)
+			if len(projects) != len(fixture.Sessions) {
+				t.Fatalf("%d sessions are stored, want %d", len(projects), len(fixture.Sessions))
+			}
+			args := []string{"--json"}
+			for _, arg := range append([]string{"--project", c.Project}, c.Args...) {
+				args = append(args, strings.ReplaceAll(arg, "{home}", computer.home))
+			}
+			if c.SourcesGone {
+				for _, path := range computer.sources {
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
 				}
-				if err := change(); err != nil {
-					t.Fatal(err)
+			}
+			for run := 1; run <= 2; run++ {
+				if !c.SourcesGone {
+					computer.changeSources(t, fixture)
 				}
-			}
-			project := strings.ReplaceAll(c.Project, "{home}", computer.home)
-			stdout, stderr, err := computer.harvest("--project", project, "--json")
-			if err != nil {
-				t.Fatalf("harvest the project: %v\n%s%s", err, stdout, stderr)
-			}
-			if got, want := reportedSessions(t, stdout), fixture.ids(t, c.Reports); !slices.Equal(got, want) {
-				t.Errorf("reported sessions\n got %v\nwant %v", got, want)
-			}
-			if stderr != c.Prints {
-				t.Errorf("printed %q, want %q", stderr, c.Prints)
+				stdout, stderr, err := computer.harvest(args...)
+				if err != nil {
+					t.Fatalf("harvest %d of the project: %v\n%s%s", run, err, stdout, stderr)
+				}
+				if got, want := reportedSessions(t, stdout), fixture.ids(t, c.Reports); !slices.Equal(got, want) {
+					t.Errorf("harvest %d reported sessions\n got %v\nwant %v", run, got, want)
+				}
+				if stderr != c.Prints {
+					t.Errorf("harvest %d printed %q, want %q", run, stderr, c.Prints)
+				}
+				for id, project := range computer.projects(t) {
+					if project != projects[id] {
+						t.Errorf("harvest %d moved session %s from %q to %q", run, id, projects[id], project)
+					}
+				}
 			}
 		})
 	}

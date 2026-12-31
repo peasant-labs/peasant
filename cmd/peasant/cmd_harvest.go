@@ -640,7 +640,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 		known := loadKnownSessionsFrom(ctx, db)
 		storedSessions = known
 		if project != nil {
-			project.known = known
+			project.known, project.saved = known, db
 		}
 		if !flags.dryRun {
 			// Only the counts of the report need it, so a failure keeps the

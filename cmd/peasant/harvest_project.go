@@ -36,6 +36,12 @@ type harvestProjectGit interface {
 	ingest.RepositoryIdentityResolver
 }
 
+// harvestProjectStore is what the flag asks the store about a saved session.
+type harvestProjectStore interface {
+	ingest.SessionLocationLookup
+	LookupSourceInfo(context.Context, ingest.SessionID) (string, ingest.SourceFormat, string, error)
+}
+
 // harvestProject is the project `peasant harvest --project` names by a folder.
 //
 // It follows the two identities the rest of Peasant uses. A repository with a
@@ -60,8 +66,12 @@ type harvestProject struct {
 	harness string
 
 	git harvestProjectGit
-	// known is what the store recorded for each session.
+	// gone is whether the folder the flag names is not there any more.
+	gone bool
+	// known is what the store recorded for each session, and saved the store
+	// itself. A run without a store has neither.
 	known discovery.StoreKnownSessions
+	saved harvestProjectStore
 	// Sessions share folders and repositories, and each answer is a git process.
 	repositories map[string]autopublish.Repository
 	owned        map[string]bool
@@ -89,7 +99,7 @@ func newHarvestProject(ctx context.Context, git harvestProjectGit, raw string) (
 	if err != nil {
 		return nil, err
 	}
-	project := &harvestProject{folder: folder, git: git, repositories: map[string]autopublish.Repository{}, owned: map[string]bool{}}
+	project := &harvestProject{folder: folder, gone: folderIsGone(folder), git: git, repositories: map[string]autopublish.Repository{}, owned: map[string]bool{}}
 	repo, err := autopublish.Resolve(ctx, git, folder, true)
 	if err != nil {
 		// Gone, or not in a repository: the folder is all there is to go by.
@@ -181,7 +191,15 @@ func (p *harvestProject) holds(ctx context.Context, session ingest.DiscoveredSes
 	if repo.Gone == "" {
 		return p.owns(ctx, repo)
 	}
-	return p.names(remote) || p.heldFolder(ctx, physicalFolder(repo.Gone))
+	if p.names(remote) {
+		return true
+	}
+	if projectRemote(remote) != "" && !p.gone && folderIsGone(folder) {
+		// A deleted folder below the project can have been a worktree or a
+		// repository of another one. The recorded remote says which.
+		return false
+	}
+	return p.heldFolder(ctx, physicalFolder(repo.Gone))
 }
 
 // heldFolder reports whether a folder that is gone, or is in no repository, was
@@ -259,30 +277,64 @@ func (p *harvestProject) bareWorktrees(ctx context.Context, repo autopublish.Rep
 }
 
 // nothingFound says that the run found no session of the project, or "" when it
-// found one. It names the harness of a run that looked at one, and a folder that
-// is not there when no session, stored ones included, belongs to it.
+// found one. It names the harness of a run that looked at one, a project whose
+// sessions are saved already, and a folder that is not there when no session,
+// saved ones included, belongs to it.
 func (p *harvestProject) nothingFound(ctx context.Context) string {
 	if p.found {
 		return ""
 	}
-	name := homeRelative(p.folder)
-	if _, err := os.Stat(p.folder); errors.Is(err, fs.ErrNotExist) && !p.stored(ctx) {
+	name, harness := homeRelative(p.folder), ""
+	if p.harness != "" {
+		harness = p.harness + " "
+	}
+	saved := p.savedSessions(ctx)
+	if p.gone && len(saved) == 0 {
 		return fmt.Sprintf("%s doesn't exist.", name)
 	}
-	if p.harness != "" {
-		return fmt.Sprintf("No %s sessions found for %s.", p.harness, name)
+	matching, fileThere := false, false
+	for _, id := range saved {
+		path, _, recordedBy, err := p.saved.LookupSourceInfo(ctx, id)
+		if err == nil && p.harness != "" && recordedBy != p.harness {
+			continue
+		}
+		matching = true
+		fileThere = fileThere || err != nil || !folderIsGone(path)
 	}
-	return fmt.Sprintf("No sessions found for %s.", name)
+	switch {
+	case !matching:
+		return fmt.Sprintf("No %ssessions found for %s.", harness, name)
+	case fileThere:
+		// The run looked somewhere else, as --source-path makes it do.
+		return fmt.Sprintf("No %ssession files found for %s. The sessions Peasant already saved are still there.", harness, name)
+	}
+	return fmt.Sprintf("No %ssession files left for %s. The sessions Peasant already saved are still there.", harness, name)
 }
 
-// stored reports whether a session in the store belongs to the project.
-func (p *harvestProject) stored(ctx context.Context) bool {
-	for id := range p.known {
-		if p.holds(ctx, ingest.DiscoveredSession{SessionID: ingest.SessionID(id)}) {
-			return true
+// savedSessions are the sessions in the store that belong to the project. A
+// subagent session goes with the one that started it.
+func (p *harvestProject) savedSessions(ctx context.Context) []ingest.SessionID {
+	if p.saved == nil {
+		return nil
+	}
+	var saved []ingest.SessionID
+	for known := range p.known {
+		id := ingest.SessionID(known)
+		if _, parent, err := p.saved.LookupSessionLocation(ctx, id); err == nil && parent != "" {
+			continue
+		}
+		if p.holds(ctx, ingest.DiscoveredSession{SessionID: id}) {
+			saved = append(saved, id)
 		}
 	}
-	return false
+	return saved
+}
+
+// folderIsGone reports whether nothing is at a path any more. One that cannot be
+// looked at may still be there.
+func folderIsGone(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func projectRemotes(repo autopublish.Repository) []string {
