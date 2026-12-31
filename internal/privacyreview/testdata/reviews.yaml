@@ -269,6 +269,16 @@ cases:
       - result: true
     want: { approve: ok, sent: ["my neighbour has a secret"] }
 
+  - name: a_missing_redaction_that_stands_elsewhere_stays
+    messages: [{ role: user, text: "Rosa Example lives here" }, { role: user, text: "ask Rosa Example" }]
+    steps:
+      - decide: { text: "Rosa Example", choose: redact }
+      - change: [{ role: user, text: "she lives here" }, { role: user, text: "ask Rosa Example" }]
+      - look: true
+      - decide: { missing: true, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["ask [redacted]"], notSent: ["Rosa Example"], states: { "Rosa Example": redact } }
+
   - name: a_redaction_ends_without_its_text
     messages: [{ role: user, text: "Rosa Example lives here" }]
     steps:
