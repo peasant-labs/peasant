@@ -40,10 +40,9 @@ func BuildLoginCommand() *cobra.Command {
 			"The command prints a link, opens it in your browser and waits up to " + auth.LoginWaitWords() + "\n" +
 			"while you sign in. Ctrl+C stops it. A script or a coding agent can start it; a\n" +
 			"person then signs in in the browser.\n\n" +
-			"If no browser opens, open the printed link yourself, in a browser on this same\n" +
-			"computer. The sign-in answers to this computer only, so the link does not work\n" +
-			"from another one, and there is no other way to sign in. On a machine without a\n" +
-			"browser the command waits, then fails, and you stay logged out.\n\n" +
+			"If no browser opens, open the printed link yourself. The link only works on this\n" +
+			"computer, and there is no other way to sign in. On a machine without a browser\n" +
+			"the command waits, then fails, and you stay logged out.\n\n" +
 			"If you are already logged in, run peasant village logout first.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfgPath := resolveConfigPath(cmd)
