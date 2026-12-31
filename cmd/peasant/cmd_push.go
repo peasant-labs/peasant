@@ -569,6 +569,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				if event != "" && (!requireAutoPublishRule || !event.IsValid()) {
 					return fmt.Errorf("village push: --auto-publish-event requires --require-auto-publish-rule and a supported hook event; nothing was uploaded")
 				}
+				automatic := autoPublishEvent != "" || requireAutoPublishRule || startedSince != ""
 				hook, hookErr := uploadHook(ctx, cmd, runCfg.Repository, requireAutoPublishRule, event, startedSince)
 				if hookErr != nil {
 					return hookErr
@@ -797,6 +798,12 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				}
 				client.SetRequestObserver(run.markVillageRequest)
 				runCfg.UpdateHold = autoPublish.updateHold(db, creds, client)
+				// A person who publishes by hand decides about a possible password.
+				// Automatic publishing never asks.
+				unreviewed := &unreviewedPasswords{answered: nonInteractive, otherwise: ", or publish as it is with --yes. An agent must not use --yes: the decision is yours"}
+				if !automatic {
+					runCfg.PublicationHold = unreviewed.check
+				}
 				observations := collectiveobservations.New(collectiveobservations.Dependencies{Store: db, ConfigHome: configDirOverride(cmd), NewIdentityReader: func(auth.Credentials) collectiveobservations.IdentityReader { return client }})
 				pipeline, err := push.NewPipeline(db, client, creds, cfg, fs, runCfg, pushRedactor, cmd.ErrOrStderr(), push.WithObservations(observations, time.Now))
 				if err != nil {
@@ -934,7 +941,16 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				if result != nil {
 					for _, session := range result.Sessions {
 						if session.HeldReason != "" {
-							fmt.Fprintf(cmd.ErrOrStderr(), "auto-publish: session %s was not published: %s\n", session.SessionID, village.RefusalsFrom(ctx).ForPeople(session.HeldReason))
+							source := "auto-publish"
+							if session.HeldForPerson && !automatic {
+								source = "village push"
+							}
+							fmt.Fprintf(cmd.ErrOrStderr(), "%s: session %s was not published: %s\n", source, session.SessionID, village.RefusalsFrom(ctx).ForPeople(session.HeldReason))
+						}
+					}
+					if !dryRun {
+						for _, line := range unreviewed.report(result) {
+							fmt.Fprintln(cmd.ErrOrStderr(), "village push: "+line)
 						}
 					}
 				}
@@ -1135,7 +1151,11 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				if !dryRun && run.reachedVillage() {
 					sessionsFailed = failedSessionsError(result, plan)
 				}
-				return errors.Join(firstPushStageError(transcErr, annErr), shareFailure, sessionsFailed)
+				var held error
+				if !dryRun && !automatic {
+					held = heldSessionsError(result)
+				}
+				return errors.Join(firstPushStageError(transcErr, annErr), shareFailure, sessionsFailed, held)
 			}(ctx)
 
 			// A budget that ran out is reported as itself: the raw "context

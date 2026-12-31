@@ -24,6 +24,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/metrics"
+	"github.com/peasant-labs/peasant/internal/privacyreview"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/selectionfilter"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -75,6 +76,9 @@ type syncHandler struct {
 	// does, under publication's own cap; only tests set it, to reach the
 	// too-large refusal without a session of that size.
 	reviewInputCapBytes int
+
+	// reviewed is what the publish holds each session's last scan to.
+	reviewed reviewedSessions
 
 	// signIn is how the last login started here ended.
 	signIn signInFailure
@@ -338,6 +342,12 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	settings, err := reviewSettingsOf(redactLevel, cfg)
+	if err != nil {
+		refuseScan(w, failedScan(err.Error()))
+		return
+	}
+
 	if h.store == nil {
 		// A server with no store answers before any scan, with no code.
 		writeJSONError(w, http.StatusServiceUnavailable, "store not available")
@@ -546,6 +556,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	h.reviewed.record(sessionID, settings)
 	data, _ := json.Marshal(resp)
 	w.Write(data)
 }
@@ -965,6 +976,18 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// What is sent is what the person was shown: the scan they saw used these
+	// same settings, or they scan again first.
+	settings, err := reviewSettingsOf(level, cfg)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := h.reviewed.check(req.SessionIDs, settings); err != nil {
+		writeAPIError(w, http.StatusConflict, err.Error(), "")
+		return
+	}
+
 	client := village.NewVillageClient(creds.VillageURL, creds.APIKey, nil)
 
 	// Resolve ~ in output base path (same as CLI cmd_push.go).
@@ -998,7 +1021,7 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	// opens private with no license, and the collective steps decide who can
 	// read it. An update keeps the audience and license it has.
 	observations := collectiveobservations.New(collectiveobservations.Dependencies{Store: h.store, ConfigHome: h.configHome, NewIdentityReader: func(auth.Credentials) collectiveobservations.IdentityReader { return client }})
-	pipeline, err := push.NewSharePipeline(h.store, client, creds, &pushCfg, redactor, req.SessionIDs, push.WithObservations(observations, time.Now), push.WithJobs(jobs))
+	pipeline, err := push.NewSharePipeline(h.store, client, creds, &pushCfg, redactor, req.SessionIDs, push.WithObservations(observations, time.Now), push.WithJobs(jobs), push.WithPublicationHold(privacyreview.HoldUndecided))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "create push pipeline: "+err.Error())
 		return

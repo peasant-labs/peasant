@@ -391,6 +391,9 @@ func (r *Redactor) extra(text string) string {
 	return text
 }
 
+// Matches returns what the rules find in a text, whatever the person chose.
+func (r *Redactor) Matches(text string) []redact.Match { return r.engine.Detect(text) }
+
 // matches returns what the rules find in a text. A pattern of the person, such as
 // one letter, can also match in a mark that stands for something redacted. That
 // is no text of the session, and a mark in pieces would not be known for one.

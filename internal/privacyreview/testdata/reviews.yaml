@@ -18,6 +18,7 @@
 #   setting  a setting that changes the rules, and dropSettings removes all
 #   prune    the session is pruned, and the next harvest reads it again.
 #            pruneSubagent does so for the subagent session, and it stays gone
+#   publish  automatic publishing sends the session as it is
 #   alone    the subagent session is not part of the review from now on
 #   look     the person starts a new review
 #   result   the person is shown what would be sent

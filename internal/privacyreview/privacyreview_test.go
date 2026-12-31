@@ -77,6 +77,7 @@ type reviewStep struct {
 	// ChangeSubagent replaces the messages of the subagent session.
 	ChangeSubagent []message `yaml:"changeSubagent"`
 	PruneSubagent  bool      `yaml:"pruneSubagent"`
+	Publish        bool      `yaml:"publish"`
 	Alone          bool      `yaml:"alone"`
 	Look           bool      `yaml:"look"`
 	Result         bool      `yaml:"result"`
@@ -331,6 +332,10 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 			t.Fatalf("pruned %+v: %v", pruned, err)
 		}
 		w.save(t)
+	case step.Publish:
+		if _, session := w.publish(t, publishAutomatic, reviewedSession); session.Status != push.PushStatusNew {
+			t.Fatalf("the publish ends as %s, %v", session.Status, session.Error)
+		}
 	case step.ChangeSubagent != nil:
 		w.saveAs(t, subagentSession, step.ChangeSubagent)
 	case step.PruneSubagent:
@@ -402,44 +407,52 @@ func (w *world) sends(t *testing.T) string {
 // says reports whether a text holds part as it is, or after its escapes are
 // undone any number of times. It is made apart from the code under test.
 func says(text, part string) bool {
-	if json.Valid([]byte(text)) {
-		return strings.Contains(plain(text), plain(part)) // the n of \n is no letter
+	for {
+		if strings.Contains(text, part) || strings.Contains(text, plain(part)) {
+			return true
+		}
+		next := unescaped(text)
+		if next == text {
+			return false
+		}
+		text = next
 	}
-	return strings.Contains(text, part) || strings.Contains(plain(text), plain(part))
 }
 
-// plain undoes the escapes of a text.
+// plain undoes every escape of a text.
 func plain(text string) string {
-	for range 8 {
-		var out strings.Builder
-		for i := 0; i < len(text); i++ {
-			if text[i] == '\\' && i+1 < len(text) {
-				if at := strings.IndexByte(`"\/bfnrt`, text[i+1]); at >= 0 {
-					out.WriteByte("\"\\/\b\f\n\r\t"[at])
-					i++
-					continue
-				}
-				if text[i+1] == 'u' && i+6 <= len(text) {
-					if unit, err := strconv.ParseUint(text[i+2:i+6], 16, 32); err == nil {
-						char := rune(unit)
-						if i += 5; utf16.IsSurrogate(char) && i+7 <= len(text) && text[i+1:i+3] == `\u` {
-							if low, err := strconv.ParseUint(text[i+3:i+7], 16, 32); err == nil {
-								char, i = utf16.DecodeRune(char, rune(low)), i+6
-							}
-						}
-						out.WriteRune(char)
-						continue
-					}
-				}
-			}
-			out.WriteByte(text[i])
-		}
-		if out.String() == text {
-			break
-		}
-		text = out.String()
+	for next := unescaped(text); next != text; next = unescaped(text) {
+		text = next
 	}
 	return text
+}
+
+// unescaped undoes the escapes of a JSON string once.
+func unescaped(text string) string {
+	var out strings.Builder
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\\' && i+1 < len(text) {
+			if at := strings.IndexByte(`"\/bfnrt`, text[i+1]); at >= 0 {
+				out.WriteByte("\"\\/\b\f\n\r\t"[at])
+				i++
+				continue
+			}
+			if text[i+1] == 'u' && i+6 <= len(text) {
+				if unit, err := strconv.ParseUint(text[i+2:i+6], 16, 32); err == nil {
+					char := rune(unit)
+					if i += 5; utf16.IsSurrogate(char) && i+7 <= len(text) && text[i+1:i+3] == `\u` {
+						if low, err := strconv.ParseUint(text[i+3:i+7], 16, 32); err == nil {
+							char, i = utf16.DecodeRune(char, rune(low)), i+6
+						}
+					}
+					out.WriteRune(char)
+					continue
+				}
+			}
+		}
+		out.WriteByte(text[i])
+	}
+	return out.String()
 }
 
 func TestReview(t *testing.T) {
@@ -476,8 +489,8 @@ func TestReview(t *testing.T) {
 			if got := review.NewMessages(); got != tc.Want.NewMessages {
 				t.Errorf("%d new messages, want %d", got, tc.Want.NewMessages)
 			}
-			sessions, err := w.service.Approve(t.Context(), reviewedSession, given)
-			got := map[bool]approval{true: approveOK, false: approval(fmt.Sprint(err))}[err == nil && len(sessions) == 1+len(w.subagents)]
+			outputs, err := w.service.Approve(t.Context(), reviewedSession, given)
+			got := map[bool]approval{true: approveOK, false: approval(fmt.Sprint(err))}[err == nil && len(outputs) == 1+len(w.subagents) && len(outputs[reviewedSession]) == 64]
 			switch {
 			case errors.Is(err, push.ErrNotAsReviewed):
 				got = approveLookAgain

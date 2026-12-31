@@ -1,0 +1,159 @@
+# Publishing a made-up session by hand or automatically, through the pipeline
+# of `village push`. messages and steps are those of reviews.yaml.
+#
+# before are the steps up to the person's approval, and after are what happens
+# between it and the publish. how is reviewed (the page), by_hand (a terminal)
+# or automatic (a rule or --yes). want says what is sent: outcome is sent,
+# look_again, held or missing, and nothing leaves the computer unless it is sent.
+cases:
+  - name: what_was_reviewed_is_sent
+    how: reviewed
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    before:
+      - decide: { text: "Rosa Example", choose: redact }
+      - result: true
+    want: { outcome: sent, sent: ["lives beside the mill"], notSent: ["Rosa Example"] }
+
+  - name: later_messages_are_not_sent
+    how: reviewed
+    messages: [{ role: user, text: "fix the parser" }]
+    before: [{ result: true }]
+    after:
+      - grow: [{ role: user, text: "use Bearer FAKEcanaryNOTaTOKEN" }]
+    want: { outcome: sent, sent: ["fix the parser"], notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_later_choice_asks_for_another_look
+    how: reviewed
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    before: [{ result: true }]
+    after:
+      - decide: { text: "Rosa Example", choose: redact }
+    want: { outcome: look_again }
+
+  - name: a_later_setting_asks_for_another_look
+    how: reviewed
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    before: [{ result: true }]
+    after:
+      - setting: "the mill"
+    want: { outcome: look_again }
+
+  - name: by_hand_an_undecided_password_is_held
+    how: by_hand
+    messages: [{ role: user, text: "use Bearer FAKEcanaryNOTaTOKEN" }]
+    want: { outcome: held }
+
+  - name: by_hand_a_password_left_in_is_sent
+    how: by_hand
+    messages: [{ role: user, text: "use Bearer FAKEcanaryNOTaTOKEN" }]
+    before:
+      - decide: { item: possible_passwords, choose: leave_in }
+    want: { outcome: sent, sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: by_hand_a_redacted_password_is_sent_without_it
+    how: by_hand
+    messages: [{ role: user, text: "use Bearer FAKEcanaryNOTaTOKEN" }]
+    before:
+      - decide: { item: possible_passwords, choose: redact }
+    want: { outcome: sent, sent: ["use Bearer [redacted]"], notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: by_hand_an_image_does_not_hold
+    how: by_hand
+    messages: [{ role: user, text: "see data:image/png;base64,{{png 900}}" }]
+    want: { outcome: sent, sent: ["{{png 900}}"] }
+
+  - name: automatic_publishing_never_waits
+    how: automatic
+    messages: [{ role: user, text: "use Bearer FAKEcanaryNOTaTOKEN" }]
+    want: { outcome: sent, sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: automatic_publishing_follows_the_choices
+    how: automatic
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    before:
+      - decide: { text: "Rosa Example", choose: redact }
+    after:
+      - grow: [{ role: assistant, text: "Rosa Example is noted" }]
+    want: { outcome: sent, sent: ["is noted"], notSent: ["Rosa Example"] }
+
+  - name: by_hand_a_redacted_printed_file_is_sent
+    how: by_hand
+    messages:
+      - { role: user, text: "read the settings" }
+      - { role: assistant, text: "here", tool: Read, call: c1, input: '{"file_path":"/srv/app/.env"}', output: "PORT_LABEL=FAKE-canary" }
+    before:
+      - decide: { item: possible_passwords, choose: redact }
+    want: { outcome: sent, sent: ["read the settings"], notSent: ["FAKE-canary"] }
+
+  - name: automatic_publishing_waits_for_a_changed_message
+    how: automatic
+    messages: [{ role: user, text: "my neighbour told me a secret" }]
+    before:
+      - decide: { turn: 0, choose: redact }
+    after:
+      - change: [{ role: user, text: "my neighbour told me a big secret" }]
+      - look: true
+    want: { outcome: missing }
+
+  - name: automatic_publishing_waits_for_a_changed_text
+    how: automatic
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    before:
+      - decide: { text: "Rosa Example lives", choose: redact }
+    after:
+      - change: [{ role: user, text: "Rosa Example now lives beside the mill" }]
+    want: { outcome: missing }
+
+  - name: by_hand_a_changed_message_waits
+    how: by_hand
+    messages: [{ role: user, text: "my neighbour told me a secret" }]
+    before:
+      - decide: { turn: 0, choose: redact }
+    after:
+      - change: [{ role: user, text: "my neighbour told me a big secret" }]
+    want: { outcome: missing }
+
+  - name: automatic_publishing_goes_on_after_the_answer
+    how: automatic
+    messages: [{ role: user, text: "my neighbour told me a secret" }, { role: assistant, text: "I see" }]
+    before:
+      - decide: { turn: 0, choose: redact }
+    after:
+      - change: [{ role: user, text: "the parser is broken" }, { role: assistant, text: "you said: my neighbour told me a secret" }]
+      - look: true
+      - decide: { missing: true, choose: redact }
+    want: { outcome: sent, sent: ["the parser is broken", "you said: [redacted]"], notSent: ["my neighbour"] }
+
+  - name: by_hand_a_rule_and_the_check_find_the_same
+    how: by_hand
+    messages: [{ role: user, text: "password: hunter2FAKEcanary99" }]
+    before:
+      - decide: { item: redacted, choose: leave_in }
+    want: { outcome: sent, sent: ["hunter2FAKEcanary99"] }
+
+  - name: by_hand_a_password_with_an_address_left_in_is_held
+    how: by_hand
+    messages: [{ role: user, text: "log in with Bearer help@example.orgXYZ123abcDEF" }]
+    before:
+      - decide: { item: redacted, choose: leave_in }
+    want: { outcome: held }
+
+  - name: automatic_publishing_follows_a_later_pattern
+    how: automatic
+    messages: [{ role: user, text: "write to help@example.org" }]
+    before:
+      - decide: { item: redacted, choose: leave_in }
+    after:
+      - setting: help@example.org
+    want: { outcome: sent, sent: ["write to"], notSent: [help@example.org] }
+
+  - name: a_later_message_is_missed_after_it_was_published
+    how: automatic
+    messages: [{ role: user, text: "Rosa Example lives here" }]
+    before:
+      - decide: { text: "Rosa Example", choose: redact }
+      - grow: [{ role: user, text: "ask Rosa Example" }]
+      - publish: true
+    after:
+      - change: [{ role: user, text: "Rosa Example lives here" }, { role: user, text: "ask R. Example" }]
+    want: { outcome: missing }

@@ -2,9 +2,11 @@ package push
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/schema"
 )
 
@@ -20,7 +22,7 @@ func (p *Pipeline) readPublicationInput(ctx context.Context, candidate ingest.Pu
 	if p.runCfg.LastGood {
 		selection = ingest.SessionReadSelection{LastGood: true}
 	}
-	input, detail, err := LoadPublicationInputSelected(ctx, p.store, candidate.SessionID, selection)
+	input, detail, err := p.loadInput(ctx, candidate.SessionID, selection)
 	if err != nil || input.Readiness != ingest.PublicationReady {
 		return input, nil, err
 	}
@@ -48,4 +50,19 @@ func stringValue(value *string) string {
 		return ""
 	}
 	return *value
+}
+
+// loadInput reads the session as it is now, or the copy the person reviewed.
+func (p *Pipeline) loadInput(ctx context.Context, sessionID string, selection ingest.SessionReadSelection) (ingest.PublicationInputBundle, *schema.SessionDetailPayload, error) {
+	if p.reviewedOutputs == nil {
+		return LoadPublicationInputSelected(ctx, p.store, sessionID, selection)
+	}
+	reviewed, err := LoadReviewedCopy(ctx, p.reviewedCopies, sessionID, true)
+	if errors.Is(err, store.ErrNoReview) || errors.Is(err, store.ErrRedactionMissing) {
+		return ingest.PublicationInputBundle{}, nil, ErrNotAsReviewed
+	}
+	if err != nil {
+		return ingest.PublicationInputBundle{}, nil, err
+	}
+	return reviewed.Input, reviewed.Detail, nil
 }

@@ -8,10 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/schema"
 )
@@ -19,8 +21,20 @@ import (
 //go:embed testdata/sync_settings_changed.yaml
 var syncSettingsChangedYAML []byte
 
+// scanForPublish runs the scan the page shows before it offers a publish. A
+// publish of a session the server has not scanned is refused.
+func scanForPublish(t *testing.T, handler *syncHandler, sessionID string) {
+	t.Helper()
+	scan := httptest.NewRecorder()
+	handler.handleSyncRedactions(scan, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id="+sessionID, nil))
+	if scan.Code != http.StatusOK {
+		t.Fatalf("scan %s = %d %s", sessionID, scan.Code, scan.Body)
+	}
+}
+
 // TestSyncFollowsTheSettingsFile edits config.yaml by hand under a running
-// server. Each scan and each publish uses the file as it is at that moment.
+// server. Each scan and each publish uses the file as it is at that moment, and a
+// publish under other settings than its scan's waits for a new scan.
 func TestSyncFollowsTheSettingsFile(t *testing.T) {
 	t.Parallel()
 	var fixture struct {
@@ -34,6 +48,10 @@ func TestSyncFollowsTheSettingsFile(t *testing.T) {
 			Sent        []string `yaml:"sent"`
 			NotSent     []string `yaml:"notSent"`
 			NothingSent bool     `yaml:"nothingSent"`
+			NotScanned  bool     `yaml:"notScanned"`
+			Refused     bool     `yaml:"refused"`
+			Turn        string   `yaml:"turn"`
+			Held        string   `yaml:"held"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(syncSettingsChangedYAML, &fixture); err != nil {
@@ -43,6 +61,14 @@ func TestSyncFollowsTheSettingsFile(t *testing.T) {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
 			world := newPublishingWorld(t)
+			if tc.Turn != "" {
+				input, err := world.db.LoadPublicationInput(t.Context(), ingest.SessionID(insideSessionID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				input.Entries[0].ContentPreview = &tc.Turn
+				testutil.SeedReadyPublication(t, world.db, &input.Metadata, input.Entries)
+			}
 			cfg := config.BaseConfig()
 			cfg.Output.BasePath = filepath.Join(world.hs.Data, "peasant-sync")
 			handler := world.hs.handler(world.db, cfg)
@@ -82,6 +108,9 @@ func TestSyncFollowsTheSettingsFile(t *testing.T) {
 				}
 			}
 
+			if tc.NotScanned {
+				handler.reviewed = reviewedSessions{}
+			}
 			edit(tc.AtPublish)
 			body, err := json.Marshal(schema.SyncPushRequest{SessionIDs: []string{insideSessionID}})
 			if err != nil {
@@ -89,9 +118,27 @@ func TestSyncFollowsTheSettingsFile(t *testing.T) {
 			}
 			answer := httptest.NewRecorder()
 			handler.handleSyncPush(answer, httptest.NewRequest(http.MethodPost, defaults.RouteSyncPush.String(), bytes.NewReader(body)))
+			if tc.Refused {
+				refusal := decodeRefusal(t, answer.Code, answer.Body.Bytes(), http.StatusConflict, "")
+				if want := "this session was not checked with the settings you have now, so nothing was published; re-scan it, then publish"; refusal.Error != want || len(world.village.Publishes()) != 0 {
+					t.Fatalf("refusal = %q after %d uploads, want %q", refusal.Error, len(world.village.Publishes()), want)
+				}
+				scanForPublish(t, handler, insideSessionID)
+				answer = httptest.NewRecorder()
+				handler.handleSyncPush(answer, httptest.NewRequest(http.MethodPost, defaults.RouteSyncPush.String(), bytes.NewReader(body)))
+			}
 			var response schema.SyncPushResponse
 			decodeContract(t, answer.Code, answer.Body.Bytes(), &response)
 			uploads := world.village.Publishes()
+			if tc.Held != "" {
+				if len(uploads) != 0 || len(response.Sessions) != 1 || response.Sessions[0].Status != schema.SyncPushSessionHeld || !strings.Contains(answer.Body.String(), tc.Held) {
+					t.Fatalf("the publish of a possible password = %s after %d uploads", answer.Body, len(uploads))
+				}
+				if strings.Contains(answer.Body.String(), "FAKEcanary") {
+					t.Fatalf("the refusal prints the possible password: %s", answer.Body)
+				}
+				return
+			}
 			if tc.NothingSent {
 				if len(uploads) != 0 {
 					t.Fatalf("the publish sent a session the settings leave out: %s", answer.Body)

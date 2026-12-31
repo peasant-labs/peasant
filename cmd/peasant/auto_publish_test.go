@@ -193,6 +193,9 @@ func newAutoPublishWorld(t *testing.T, fixture autopublishtest.Fixture, c autopu
 	} else {
 		w.seed(t, autoPublishSessionID, w.repo)
 	}
+	if c.Text != "" {
+		seedEntryCarrying(t, w.dir, autoPublishSessionID, c.Text)
+	}
 	for order, role := range c.Sessions {
 		w.seedExtra(t, role, order)
 	}

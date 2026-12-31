@@ -125,6 +125,7 @@ requiredNames:
   - rule-body-with-two-values-is-refused
   - install-body-without-a-path-is-refused
   - covered-push-publishes-private-and-shares
+  - hook-push-does-not-wait-for-a-possible-password
   - covered-update-keeps-the-collectives
   - update-does-not-resubmit-a-rejected-share
   - unchanged-session-is-not-shared-again
@@ -488,6 +489,20 @@ cases:
       license: ""
       ownerUpdates: 0
       audience: {platform: approved, review: pending}
+
+  - name: hook-push-does-not-wait-for-a-possible-password
+    driver: push
+    text: "use Bearer FAKEcanaryNOTaTOKEN for the deploy"
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform], since: 2023-11-14T22:13:19Z}
+    expect:
+      visibilityIntent: private
+      public: false
+      publishes: 1
+      outputOmits: ["possible password", "sessions review", "--yes"]
+      ownerUpdates: 0
+      audience: {platform: approved}
 
   - name: covered-update-keeps-the-collectives
     driver: push

@@ -48,6 +48,7 @@ func TestKickstartManagedPublicationStage(t *testing.T) {
 			Incomplete    bool              `yaml:"incomplete"`
 			WantUpload    bool              `yaml:"wantUpload"`
 			ErrorContains []string          `yaml:"errorContains"`
+			Prompt        string            `yaml:"prompt"` // instead of the first session's
 			ExpectedTurns []struct {
 				Role    schema.Role `yaml:"role"`
 				Content string      `yaml:"content"`
@@ -64,7 +65,7 @@ func TestKickstartManagedPublicationStage(t *testing.T) {
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		t.Fatal("publication fixture must contain one document")
 	}
-	required := strings.Fields("selected-managed-session local-only no-selection invalid-output-root incomplete-latest-attempt")
+	required := strings.Fields("selected-managed-session undecided-possible-password local-only no-selection invalid-output-root incomplete-latest-attempt")
 	if !reflect.DeepEqual(required, fixture.RequiredNames) {
 		t.Fatal("publication required-name manifest changed")
 	}
@@ -111,7 +112,11 @@ func TestKickstartManagedPublicationStage(t *testing.T) {
 			cmd.Flags().String("config-dir", root, "")
 			if !row.Skip {
 				source := filepath.Join(root, "source")
-				writeSelectionRunnerSources(t, source, fixture.Sessions)
+				sessions := slices.Clone(fixture.Sessions)
+				if row.Prompt != "" {
+					sessions[0].Prompt = row.Prompt
+				}
+				writeSelectionRunnerSources(t, source, sessions)
 				cfg.Sources = config.SourcesConfig{ClaudeCode: config.SourceProviderConfig{Enabled: true, Paths: []string{source}}}
 				if err := config.SaveAtomic(configPath, cfg); err != nil {
 					t.Fatal(err)
@@ -224,6 +229,9 @@ func TestKickstartManagedPublicationStage(t *testing.T) {
 					t.Fatalf("skip created owned root: %v", err)
 				}
 				return
+			}
+			if row.Prompt != "" && (uploads.Load() != 0 || strings.Contains(err.Error(), "FAKEcanary")) {
+				t.Fatalf("a held session: %d uploads, %v", uploads.Load(), err)
 			}
 			wantUploads := int32(0)
 			if row.WantUpload {

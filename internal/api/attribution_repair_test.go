@@ -221,6 +221,7 @@ func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
 		t.Helper()
 		restoreSource := prepareSourceFreePublication(t, db, cfg.Output.BasePath, filepath.Join(source, id+".jsonl"), id, repo)
 		defer restoreSource()
+		scanForPublish(t, handler, id)
 		response := httptest.NewRecorder()
 		handler.handleSyncPush(response, httptest.NewRequest("POST", "/api/v1/sync/push", strings.NewReader(`{"sessionIds":["`+id+`"]}`)))
 		var result schema.SyncPushResponse

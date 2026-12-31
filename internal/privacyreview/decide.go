@@ -16,7 +16,6 @@ import (
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/store"
-	"github.com/peasant-labs/schema"
 )
 
 // Answer is one thing a person decided. It is about an item of the review, or
@@ -550,13 +549,111 @@ func (s *Service) approval(ctx context.Context, id string) (string, error) {
 	return findings.DigestOf("peasant/review-approval/v1", parts...).String(), nil
 }
 
+// HoldUndecided says why a publish by hand does not send a publication, or "".
+// It is a push.PipelineConfig.PublicationHold.
+func HoldUndecided(source push.PublicationSource, publication *push.Publication) (string, error) {
+	found, err := LookThrough(source, publication)
+	return found.HoldReason(string(publication.Metadata.SessionID)), err
+}
+
+// HoldReason says why a publish by hand does not send the session, or "".
+func (u Unreviewed) HoldReason(sessionID string) string {
+	switch u.Undecided {
+	case 0:
+		return ""
+	case 1:
+		return "1 possible password is in it, and you have not decided to redact or leave in; " + ListPasswords(sessionID)
+	}
+	return fmt.Sprintf("%d possible passwords are in it, and you have not decided to redact or leave in; %s", u.Undecided, ListPasswords(sessionID))
+}
+
+// ListPasswords says how to see where the possible passwords of a session are.
+func ListPasswords(sessionID string) string {
+	return fmt.Sprintf("list with `peasant sessions review --session %s --details`", sessionID)
+}
+
+// Unreviewed is what a publication holds that the person did not decide about.
+type Unreviewed struct {
+	// Undecided counts the possible passwords. It asks what a review asks, about
+	// the same items.
+	Undecided int
+	// Plain counts the messages in which a possible password can be read that a
+	// rule redacts in another place, for example because of the name before it.
+	Plain int
+}
+
+// PlainPasswords says that a session was published with possible passwords that
+// can be read although they are redacted elsewhere, and how to change that.
+func (u Unreviewed) PlainPasswords() string {
+	places := "1 other place"
+	if u.Plain != 1 {
+		places = fmt.Sprintf("%d other places", u.Plain)
+	}
+	return "a possible password that is redacted in one place can be read in " + places + "; to redact it there too, open the session in the Peasant dashboard, review it, and publish it again"
+}
+
+// LookThrough looks for what nobody decided about in a publication.
+func LookThrough(source push.PublicationSource, publication *push.Publication) (Unreviewed, error) {
+	id := string(publication.Metadata.SessionID)
+	check, err := privacycheck.Read(id, publication, nil)
+	if err != nil {
+		return Unreviewed{}, err
+	}
+	redactor, err := redactchoice.NewRedactor(source.Redactor, source.Input.Choices)
+	if err != nil {
+		return Unreviewed{}, err
+	}
+	facts := newCopyFacts(source.Input.Entries, nil, source.Redactor)
+	states, err := facts.statesWith(source.Input.Choices, nil)
+	if err != nil {
+		return Unreviewed{}, err
+	}
+	var found Unreviewed
+	known := map[string]bool{}
+	for _, item := range facts.findingsOf(id, check) {
+		for _, text := range item.texts {
+			known[text] = true
+		}
+		if !item.Group.Blocks() {
+			continue
+		}
+		if decision, there := states.of(item); there && decision == nil {
+			found.Undecided++
+		}
+	}
+	plain := map[int]bool{}
+	for _, text := range facts.texts {
+		for _, match := range redactor.Matches(text) {
+			value := redactchoice.Matched(text[match.Offset : match.Offset+match.Length])
+			if known[value] {
+				continue
+			}
+			known[value] = true
+			kind, err := privacycheck.HiddenKindOf(match.Rule, match.Category)
+			if err != nil || kind != privacycheck.HiddenKeys {
+				continue
+			}
+			item := Item{Kind: string(kind), Text: value, texts: []string{value}, Places: states.seen([]string{value})}
+			if decision, _ := states.of(item); len(item.Places) == 0 || decision != nil {
+				continue
+			}
+			for _, place := range item.Places {
+				plain[place.EntryIndex] = true
+			}
+		}
+	}
+	found.Plain = len(plain)
+	return found, nil
+}
+
 // Approve checks that a session may be published as it was shown, and returns
-// the sessions to publish. push.ErrNotAsReviewed asks for another look, and
+// the digest of the result for each session to publish, for
+// push.WithReviewedCopies. push.ErrNotAsReviewed asks for another look, and
 // ErrUndecided for a decision about a possible password.
 //
 // It does not build the result again. The publish does, and it compares the
 // digest before anything is sent.
-func (s *Service) Approve(ctx context.Context, id, approval string) ([]schema.SessionID, error) {
+func (s *Service) Approve(ctx context.Context, id, approval string) (map[string]string, error) {
 	review, err := s.Open(ctx, id)
 	if errors.Is(err, store.ErrNoReview) {
 		return nil, push.ErrNotAsReviewed
@@ -574,15 +671,15 @@ func (s *Service) Approve(ctx context.Context, id, approval string) ([]schema.Se
 	if approval == "" || approval != current || review.Changed() {
 		return nil, push.ErrNotAsReviewed
 	}
-	sessions := make([]schema.SessionID, len(review.Sessions))
-	for i, state := range review.Sessions {
+	outputs := make(map[string]string, len(review.Sessions))
+	for _, state := range review.Sessions {
 		if state.set.Digest(store.NoRedactionChoices) != state.review.ChoicesDigest {
 			return nil, push.ErrNotAsReviewed
 		}
-		sessions[i] = schema.SessionID(state.ID)
+		outputs[state.ID] = state.review.OutputDigest
 	}
 	if review.Undecided() > 0 {
 		return nil, ErrUndecided
 	}
-	return sessions, nil
+	return outputs, nil
 }
