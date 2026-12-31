@@ -633,23 +633,12 @@ func (f *copyFacts) findingsWith(session string, set redactchoice.Set, ownerEmai
 		found[i].live = found[i].checked && slices.ContainsFunc(found[i].Places, func(place Place) bool { return !changed[place.EntryIndex] })
 	}
 	for _, item := range f.findingsOf(session, check) {
-		at := slices.IndexFunc(found, func(known Item) bool {
-			shared := func(text string) bool { return slices.Contains(known.texts, text) }
-			return known.ID == item.ID || known.checked && known.Rule == item.Rule && slices.ContainsFunc(item.texts, shared)
-		})
-		if at < 0 {
-			item.added = true
-			found = append(found, item)
+		if at := sameFinding(found, item); at >= 0 {
+			found[at].addFinding(item)
 			continue
 		}
-		merged := &found[at]
-		merged.live, merged.Places = true, slices.Clone(merged.Places)
-		for _, place := range item.Places {
-			if !slices.ContainsFunc(merged.Places, func(p Place) bool { return p.EntryIndex == place.EntryIndex }) {
-				merged.Places = append(merged.Places, place)
-			}
-		}
-		merged.texts = slices.Compact(slices.Sorted(slices.Values(slices.Concat(merged.texts, item.texts))))
+		item.added = true
+		found = append(found, item)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -918,9 +907,34 @@ func (f *copyFacts) findingsOf(session string, check privacycheck.Session) (item
 		} else if item = f.wholeMessage(item, item.Places); len(item.texts) == 0 {
 			continue // it is about no text and no message, so nothing can be chosen
 		}
+		if at := sameFinding(items, item); at >= 0 {
+			items[at].addFinding(item)
+			continue
+		}
 		items = append(items, item)
 	}
 	return items
+}
+
+// sameFinding returns the item that asks about the same thing as another one.
+// The check tells two values apart by what is around them, and a person sees the
+// same text twice.
+func sameFinding(items []Item, item Item) int {
+	return slices.IndexFunc(items, func(known Item) bool {
+		shared := func(text string) bool { return slices.Contains(known.texts, text) }
+		return known.ID == item.ID || known.checked && known.Rule == item.Rule && slices.ContainsFunc(item.texts, shared)
+	})
+}
+
+// addFinding adds the places of a finding that asks about the same thing.
+func (i *Item) addFinding(other Item) {
+	i.live, i.Places = true, slices.Clone(i.Places)
+	for _, place := range other.Places {
+		if !slices.ContainsFunc(i.Places, func(p Place) bool { return p.EntryIndex == place.EntryIndex }) {
+			i.Places = append(i.Places, place)
+		}
+	}
+	i.texts = slices.Compact(slices.Sorted(slices.Values(slices.Concat(i.texts, other.texts))))
 }
 
 // redactedItems lists what the rules take out of the entries. The rules read an
