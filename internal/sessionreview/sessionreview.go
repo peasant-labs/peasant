@@ -662,7 +662,8 @@ func lengthClass(length int) string {
 // credentialFileFinding reports a tool result that printed credentials: its
 // call read a credential-shaped file, or the output lists secret-named values.
 func credentialFileFinding(entry *schema.SessionEntry, output string, calls map[string]schema.SessionEntry) (rule, preview string, ok bool) {
-	if entry.IsError || strings.TrimSpace(output) == "" {
+	// What a person redacted leaves only the mark, so nothing is printed any more.
+	if entry.IsError || strings.TrimSpace(strings.ReplaceAll(output, RedactedMark, "")) == "" {
 		return "", "", false
 	}
 	if entry.ToolCallID != nil {

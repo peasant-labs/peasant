@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/collectiveobservations"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/syncjobs"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/schema"
@@ -33,6 +34,11 @@ func WithObservations(service *collectiveobservations.Service, now func() time.T
 // stopped on its own.
 func WithJobs(jobs *syncjobs.Push) PipelineOption {
 	return func(p *Pipeline) { p.jobs = jobs }
+}
+
+// WithPublicationHold gives a run its PipelineConfig.PublicationHold.
+func WithPublicationHold(hold func(choices redactchoice.Set, publication *Publication) (string, error)) PipelineOption {
+	return func(p *Pipeline) { p.runCfg.PublicationHold = hold }
 }
 
 // WithReviewedCopies makes a run send the copies a person reviewed. outputs maps

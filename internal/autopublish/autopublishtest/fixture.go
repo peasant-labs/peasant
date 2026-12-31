@@ -58,7 +58,7 @@ var fieldsOf = map[Driver][]string{
 	DriverValidate:    {"rules", "rulesFile", "invalid"},
 	DriverInstall:     {"rules", "install", "foreignHook", "remoteRecorded", "status", "code", "hooks", "remedyContains", "snippetContains", "label", "installed"},
 	DriverRuleBody:    {"method", "body", "rulesFile", "unavailable", "status", "code"},
-	DriverPush:        {"rules", "rulesFile", "rulesLocked", "unknownStart", "hookWithoutStart", "config", "flags", "unscoped", "noRemote", "sessions", "before", "villagePublic", "failShare", "stallShare", "failTranscriptRead", "failShareRead", "selected", "historical", "deleteRule", "reads", "outputOmits", "villageDecides", "privateBeforeAgain", "again", "errorContains", "outputContains", "publishes", "visibilityIntent", "public", "license", "audience", "others", "ownerUpdates", "ownerVisibilities", "attemptContains"},
+	DriverPush:        {"rules", "rulesFile", "rulesLocked", "unknownStart", "hookWithoutStart", "config", "text", "flags", "unscoped", "noRemote", "sessions", "before", "villagePublic", "failShare", "stallShare", "failTranscriptRead", "failShareRead", "selected", "historical", "deleteRule", "reads", "outputOmits", "villageDecides", "privateBeforeAgain", "again", "errorContains", "outputContains", "publishes", "visibilityIntent", "public", "license", "audience", "others", "ownerUpdates", "ownerVisibilities", "attemptContains"},
 	DriverHook:        {"uploadExits"},
 	DriverVillageAuto: {"failTranscriptRead", "rules", "foreignHook", "handAdded", "forkUpstream", "hooksPath", "publications", "unrecorded", "signedOut", "errorContains", "outputContains", "output", "rule", "ruleIds", "installed", "binding", "statusContains"},
 }
@@ -171,6 +171,8 @@ type Case struct {
 		Visibility schema.Visibility `yaml:"visibility"`
 		License    schema.License    `yaml:"license"`
 	} `yaml:"config"`
+	// Text is what the world's session says, when a case needs its own words.
+	Text string `yaml:"text"`
 	// Flags are extra flags of the push; Unscoped drops --repository.
 	Flags    []string `yaml:"flags"`
 	Unscoped bool     `yaml:"unscoped"`

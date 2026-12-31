@@ -15,6 +15,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/githooks"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/privacyreview"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/tui/ftue"
@@ -149,7 +150,7 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 		if err != nil {
 			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("create kickstart publication redactor: %w", err)
 		}
-		runCfg := push.PipelineConfig{FilterSessionIDs: ids, Visibility: request.Answers.EffectiveVisibility, License: request.Answers.License, CommandBinding: clicommand.Binding{ConfigPath: configPath, ConfigDir: configDirOverride(cmd), DataDir: dataDirOverride(cmd)}}
+		runCfg := push.PipelineConfig{FilterSessionIDs: ids, Visibility: request.Answers.EffectiveVisibility, License: request.Answers.License, CommandBinding: clicommand.Binding{ConfigPath: configPath, ConfigDir: configDirOverride(cmd), DataDir: dataDirOverride(cmd)}, PublicationHold: privacyreview.HoldUndecided}
 		if cfg.Selection.Mode == config.SelectionModeSelected {
 			matcher := cfg.SelectionMatcher()
 			selection, selectionErr := preparePushSelection(ctx, db, matcher, ingest.NewPhysicalPathResolver())
@@ -279,6 +280,9 @@ func classifyKickstartPublication(ids []string, result *push.PushResult, runErr 
 				} else {
 					causes = append(causes, fmt.Errorf("session %q reported a failed publication without an error detail", session.SessionID))
 				}
+			case push.PushStatusHeld:
+				failed = append(failed, session.SessionID)
+				causes = append(causes, fmt.Errorf("session %q was not published: %s", session.SessionID, session.HeldReason))
 			case push.PushStatusNew, push.PushStatusUpdated:
 				persisted[session.SessionID] = true
 				detail := session.Status.String()

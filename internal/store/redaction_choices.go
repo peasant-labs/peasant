@@ -20,8 +20,9 @@ const (
 	// ChoiceText is a text, wherever it is in the session. Redacting one keeps
 	// the exact text, so it also covers messages that come later.
 	ChoiceText ChoiceKind = "text"
-	// ChoiceFinding is one thing the rules or the check found in one entry, and
-	// that the person leaves in.
+	// ChoiceFinding is one thing the rules or the check found in one entry. The
+	// person leaves it in, or redacts its text wherever it is in the session. It
+	// keeps no text, so it is how a possible password is redacted.
 	ChoiceFinding ChoiceKind = "finding"
 	// ChoiceTurn is one whole entry.
 	ChoiceTurn ChoiceKind = "turn"
@@ -58,11 +59,17 @@ const NoEntryIndex = -1
 // RedactionChoice is one saved answer of a person about one session. Only the
 // fields its Kind uses are set.
 type RedactionChoice struct {
+	// ID is set on a choice that was read. A choice that is taken back by its ID
+	// needs nothing else.
+	ID       int64
 	Kind     ChoiceKind
 	Decision Decision
-	// EntryIndex and FindingID name a finding, and EntryIndex alone a turn.
+	// EntryIndex and FindingID name a finding, and EntryIndex alone a turn. For a
+	// text it is an entry that held it when it was chosen, or NoEntryIndex.
 	EntryIndex int
 	FindingID  string
+	// WasIndex is where the entry was, when EntryIndex is NoEntryIndex.
+	WasIndex int
 	// Text is the exact text of ChoiceText.
 	Text  string
 	Image redactchoice.ImageID
@@ -73,6 +80,9 @@ type RedactionChoice struct {
 func (c RedactionChoice) validate(takenBack bool) error {
 	refuse := func(why string) error {
 		return fmt.Errorf("store: a redaction choice of kind %q is not complete: %s; nothing was written", c.Kind, why)
+	}
+	if takenBack && c.ID != 0 {
+		return nil
 	}
 	if !slices.Contains(AllChoiceKinds, c.Kind) {
 		return refuse(fmt.Sprintf("the kind is not one of %v", AllChoiceKinds))
@@ -103,6 +113,9 @@ func (c RedactionChoice) validate(takenBack bool) error {
 
 // where is the condition that finds the row of a choice, without its decision.
 func (c RedactionChoice) where(id schema.SessionID, rowsGeneration string, bodies map[int]int64) (string, []any, error) {
+	if c.ID != 0 {
+		return `session_id = ? AND choice_id = ?`, []any{string(id), c.ID}, nil
+	}
 	clause, args := `session_id = ? AND kind = ?`, []any{string(id), string(c.Kind)}
 	switch c.Kind {
 	case ChoiceText:
@@ -156,6 +169,9 @@ func (s *Store) SaveRedactionChoices(ctx context.Context, id ingest.SessionID, g
 		return err
 	}
 	for i, choice := range slices.Concat(takenBack, chosen) {
+		if i >= len(takenBack) {
+			choice.ID = 0
+		}
 		clause, args, err := choice.where(id, rowsGeneration, bodies)
 		if err != nil {
 			return err
@@ -166,15 +182,18 @@ func (s *Store) SaveRedactionChoices(ctx context.Context, id ingest.SessionID, g
 		if i < len(takenBack) {
 			continue
 		}
-		var body, image any
+		var body, entryIndex, image any
 		if choice.Kind == ChoiceFinding || choice.Kind == ChoiceTurn {
 			body = bodies[choice.EntryIndex]
+		}
+		if choice.Kind == ChoiceText && choice.EntryIndex != NoEntryIndex {
+			entryIndex = choice.EntryIndex
 		}
 		if choice.Kind == ChoiceImage {
 			image = choice.Image.String()
 		}
-		if err := sqlitex.Execute(conn, `INSERT INTO session_redaction_choices(session_id, kind, decision, body_id, finding_id, text, image_id, chosen_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, &sqlitex.ExecOptions{
-			Args: []any{string(id), string(choice.Kind), string(choice.Decision), body, nullText(choice.FindingID), nullText(choice.Text), image, atMs},
+		if err := sqlitex.Execute(conn, `INSERT INTO session_redaction_choices(session_id, kind, decision, body_id, entry_index, finding_id, text, image_id, chosen_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, &sqlitex.ExecOptions{
+			Args: []any{string(id), string(choice.Kind), string(choice.Decision), body, entryIndex, nullText(choice.FindingID), nullText(choice.Text), image, atMs},
 		}); err != nil {
 			return fmt.Errorf("store: write a redaction choice of session %s: %w; nothing was written; retry", id, err)
 		}
@@ -203,12 +222,13 @@ func redactionChoicesOnConn(conn *sqlite.Conn, id ingest.SessionID, generationID
 		return nil, err
 	}
 	err = sqlitex.Execute(conn, `SELECT c.kind, c.decision, c.finding_id, c.text, c.image_id,
-  (`+sqlChoiceEntryIndex("c.body_id", "?2")+`)
+  (`+sqlChoiceEntryIndex("c.body_id", "?2")+`), c.choice_id,
+  COALESCE((SELECT entry_index FROM session_entry_bodies WHERE body_id = c.body_id), c.entry_index)
 FROM session_redaction_choices c WHERE c.session_id = ?1 ORDER BY c.choice_id`, &sqlitex.ExecOptions{
 		Args: []any{string(id), rowsGeneration},
 		ResultFunc: func(stmt *sqlite.Stmt) error {
 			choice := RedactionChoice{
-				Kind: ChoiceKind(stmt.ColumnText(0)), Decision: Decision(stmt.ColumnText(1)),
+				ID: stmt.ColumnInt64(6), Kind: ChoiceKind(stmt.ColumnText(0)), Decision: Decision(stmt.ColumnText(1)),
 				FindingID: stmt.ColumnText(2), Text: stmt.ColumnText(3),
 			}
 			if choice.Kind == ChoiceImage {
@@ -219,9 +239,18 @@ FROM session_redaction_choices c WHERE c.session_id = ?1 ORDER BY c.choice_id`, 
 				choice.Image = image
 			}
 			if choice.Kind == ChoiceFinding || choice.Kind == ChoiceTurn {
-				choice.EntryIndex = NoEntryIndex
+				choice.EntryIndex, choice.WasIndex = NoEntryIndex, NoEntryIndex
+				if stmt.ColumnType(7) != sqlite.TypeNull {
+					choice.WasIndex = stmt.ColumnInt(7)
+				}
 				if stmt.ColumnType(5) != sqlite.TypeNull {
+					choice.WasIndex = 0
 					choice.EntryIndex = stmt.ColumnInt(5)
+				}
+			}
+			if choice.Kind == ChoiceText {
+				if choice.EntryIndex = NoEntryIndex; stmt.ColumnType(7) != sqlite.TypeNull {
+					choice.EntryIndex = stmt.ColumnInt(7)
 				}
 			}
 			choices = append(choices, choice)
@@ -281,19 +310,38 @@ type RedactionSuggestion struct {
 	Agent string
 }
 
-// AddRedactionSuggestions writes suggestions about a saved generation and
-// returns how many are new. One that is already there is not written again.
-func (s *Store) AddRedactionSuggestions(ctx context.Context, id ingest.SessionID, generationID string, suggestions []RedactionSuggestion, atMs int64) (added int, txnErr error) {
+// SessionSuggestions are suggestions about one saved generation of a session.
+type SessionSuggestions struct {
+	SessionID    ingest.SessionID
+	GenerationID string
+	Suggestions  []RedactionSuggestion
+}
+
+// AddRedactionSuggestions writes suggestions, of one session or of several,
+// together, and returns how many are new. One that is already there is not
+// written again.
+func (s *Store) AddRedactionSuggestions(ctx context.Context, all []SessionSuggestions, atMs int64) (added int, txnErr error) {
 	conn, err := s.pool.Take(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("store: take connection to save suggestions for session %s: %w; nothing was written", id, err)
+		return 0, fmt.Errorf("store: take connection to save suggestions: %w; nothing was written", err)
 	}
 	defer s.pool.Put(conn)
-	endFn, err := beginWrite(conn, "save suggestions for session "+id.String())
+	endFn, err := beginWrite(conn, "save suggestions")
 	if err != nil {
 		return 0, err
 	}
 	defer endFn(&txnErr)
+	for _, one := range all {
+		n, err := addSuggestionsOnConn(conn, one.SessionID, one.GenerationID, one.Suggestions, atMs)
+		if err != nil {
+			return 0, err
+		}
+		added += n
+	}
+	return added, nil
+}
+
+func addSuggestionsOnConn(conn *sqlite.Conn, id ingest.SessionID, generationID string, suggestions []RedactionSuggestion, atMs int64) (added int, err error) {
 	bodies, err := mainBodyIDsOnConn(conn, id, generationID)
 	if err != nil {
 		return 0, err

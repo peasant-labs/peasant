@@ -49,6 +49,8 @@ type reviewStep struct {
 		All    store.ChoiceKind    `yaml:"all"`
 		Choose string              `yaml:"choose"`
 		Always bool                `yaml:"always"`
+		// Refused says that the answer is refused and changes nothing.
+		Refused bool `yaml:"refused"`
 	} `yaml:"decide"`
 	Suggest *struct {
 		Text   string `yaml:"text"`
@@ -71,19 +73,28 @@ const (
 	approveOK        approval = "ok"
 	approveLookAgain approval = "look_again"
 	approveUndecided approval = "undecided"
+	// approveChanged is a redacted message that reads differently now.
+	approveChanged approval = "changed_message"
 )
 
 type reviewCase struct {
 	Name     string       `yaml:"name"`
 	Messages []message    `yaml:"messages"`
 	Steps    []reviewStep `yaml:"steps"`
-	Want     struct {
+	// FirstApproval publishes with the first approval instead of the last one.
+	FirstApproval bool `yaml:"firstApproval"`
+	Want          struct {
 		Open        map[privacyreview.Group]int `yaml:"open"`
 		Sent        []string                    `yaml:"sent"`
 		NotSent     []string                    `yaml:"notSent"`
 		Approve     approval                    `yaml:"approve"`
 		NewMessages int                         `yaml:"newMessages"`
 		Always      []string                    `yaml:"always"`
+		// States is what the review says about a text: redact, leave_in or open.
+		States map[string]string `yaml:"states"`
+		// Everywhere lists the items that the review says are redacted in every
+		// transcript.
+		Everywhere []string `yaml:"everywhere"`
 	} `yaml:"want"`
 }
 
@@ -118,6 +129,8 @@ type world struct {
 	service  *privacyreview.Service
 	messages []message
 	copies   int
+	// subagents are published with the session.
+	subagents []string
 }
 
 func newWorld(t *testing.T, messages []message) *world {
@@ -132,6 +145,7 @@ func newWorld(t *testing.T, messages []message) *world {
 			patterns, err := config.CustomPatternsToUserPatterns(w.config(t).Redaction.CustomPatterns)
 			return privacyreview.Rules{Policy: store.CurrentRedactionPolicy(redact.Standard, patterns, redact.XDGPaths{}), Files: push.NewLoadedFilePolicy(w.config(t))}, err
 		},
+		Subagents: func(context.Context, string) ([]string, error) { return w.subagents, nil },
 		SaveAlways: func(ctx context.Context, text string) error {
 			_, err := config.AddExactText(ctx, w.settings, text, time.Now().Add(time.Second))
 			return err
@@ -156,8 +170,13 @@ func (w *world) config(t *testing.T) *config.Config {
 // save stores the messages as a harvest does.
 func (w *world) save(t *testing.T) {
 	t.Helper()
+	w.saveAs(t, reviewedSession, w.messages)
+}
+
+func (w *world) saveAs(t *testing.T, id schema.SessionID, messages []message) {
+	t.Helper()
 	meta := ingest.NewUnifiedMetadata()
-	meta.SessionID, meta.HostSlug, meta.ModelHarness, meta.Model = reviewedSession, testutil.TestHostSlug, schema.HarnessClaudeCode, testutil.TestModel
+	meta.SessionID, meta.HostSlug, meta.ModelHarness, meta.Model = id, testutil.TestHostSlug, schema.HarnessClaudeCode, testutil.TestModel
 	ingested := int64(1740312400000 + w.copies)
 	meta.Timestamp = ingest.TimestampInfo{Start: 1740312000000, End: 1740312360000 + int64(w.copies), Ingested: &ingested}
 	meta.Project = ingest.ProjectInfo{Hash: testutil.TestProjectHash, Name: "tools", FilePath: "/srv/tools"}
@@ -170,7 +189,7 @@ func (w *world) save(t *testing.T) {
 		value = testutil.FillImages(value)
 		return &value
 	}
-	for _, m := range w.messages {
+	for _, m := range messages {
 		parent := len(entries)
 		entries = append(entries, schema.SessionEntry{EntryType: schema.EntryTypeText, Role: m.Role, ContentPreview: text(m.Text)})
 		if m.Tool == "" {
@@ -221,15 +240,12 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 			choice := store.Decision(d.Choose)
 			answer.Decision = &choice
 		}
-		if _, err := w.service.Decide(t.Context(), reviewedSession, []privacyreview.Answer{answer}); err != nil {
-			t.Fatal(err)
+		if _, err := w.service.Decide(t.Context(), reviewedSession, []privacyreview.Answer{answer}); (err != nil) != d.Refused {
+			t.Fatalf("the answer %+v gives %v", d, err)
 		}
 	case step.Suggest != nil:
-		suggestion := store.RedactionSuggestion{Kind: store.SuggestText, Text: step.Suggest.Text, Reason: step.Suggest.Reason}
-		if step.Suggest.Turn != nil {
-			suggestion.Kind, suggestion.EntryIndex = store.SuggestTurn, *step.Suggest.Turn
-		}
-		if n, err := w.service.Suggest(t.Context(), reviewedSession, string(schema.HarnessCodex), []store.RedactionSuggestion{suggestion}); err != nil || n != 1 {
+		suggestion := privacyreview.AgentSuggestion{Text: step.Suggest.Text, Turn: step.Suggest.Turn, Reason: step.Suggest.Reason}
+		if n, err := w.service.FromAgent(t.Context(), reviewedSession, string(schema.HarnessCodex), []privacyreview.AgentSuggestion{suggestion}); err != nil || n != 1 {
 			t.Fatalf("%d suggestions were saved: %v", n, err)
 		}
 	case step.Grow != nil:
@@ -260,6 +276,24 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		return result.Approval
 	}
 	return ""
+}
+
+// requireNoPassword fails when the fake password is in a saved choice or in the
+// settings.
+func (w *world) requireNoPassword(t *testing.T) {
+	t.Helper()
+	const password = "FAKEcanaryNOTaTOKEN"
+	choices, err := w.db.RedactionChoices(t.Context(), reviewedSession, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := os.ReadFile(w.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", choices)+string(settings), password) {
+		t.Error("the text of a possible password was saved")
+	}
 }
 
 func (w *world) sweep(t *testing.T) {
@@ -294,7 +328,7 @@ func TestReview(t *testing.T) {
 			}
 			given := ""
 			for _, step := range tc.Steps {
-				if approval := w.run(t, step); approval != "" {
+				if approval := w.run(t, step); approval != "" && (given == "" || !tc.FirstApproval) {
 					given = approval
 				}
 			}
@@ -318,6 +352,32 @@ func TestReview(t *testing.T) {
 				got = approveLookAgain
 			case errors.Is(err, privacyreview.ErrUndecided):
 				got = approveUndecided
+			case errors.Is(err, store.ErrChoiceWithoutEntry):
+				got = approveChanged
+			}
+			for text, want := range tc.Want.States {
+				got := "missing"
+				for _, item := range review.Sessions[0].Items {
+					if !strings.Contains(item.Text, text) {
+						continue
+					}
+					if got = "open"; item.Decision != nil {
+						got = string(*item.Decision)
+					}
+				}
+				if got != want {
+					t.Errorf("the review says %s about %q, want %s", got, text, want)
+				}
+			}
+			w.requireNoPassword(t)
+			var everywhere []string
+			for _, item := range review.Sessions[0].Items {
+				if item.Always {
+					everywhere = append(everywhere, item.Text)
+				}
+			}
+			if !slices.Equal(everywhere, tc.Want.Everywhere) {
+				t.Errorf("the review says %q are redacted in every transcript, want %q", everywhere, tc.Want.Everywhere)
 			}
 			if got != tc.Want.Approve {
 				t.Errorf("a publish is %s, want %s", got, tc.Want.Approve)

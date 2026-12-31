@@ -620,6 +620,9 @@ func Open(dbPath string, opts ...OpenOption) (*Store, error) {
 	if int(version) != head {
 		return fail(&SchemaBehindError{DBPath: dbPath, From: int(version), To: head})
 	}
+	if err := refuseUnreleasedSchemaOnConn(conn, dbPath); err != nil {
+		return fail(err)
+	}
 	// A store at the head schema can still owe a recount that an earlier
 	// upgrade marked and did not finish (a 0.17.0 open that was killed part
 	// way, or a cancelled upgrade). Open never runs it: the store is behind

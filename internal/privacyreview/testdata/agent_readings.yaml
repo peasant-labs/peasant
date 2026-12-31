@@ -1,0 +1,69 @@
+# What an agent reads of a made-up session and its subagent session, as JSON.
+#
+# messages are those of the session and subagent those of the other one, in the
+# form of reviews.yaml. before are steps on the first session, in the same form.
+# want and notWant are texts of the whole reading. refused says that nothing is
+# read, because something the person redacted has changed.
+# handIn are suggestions, and error is why none of them is saved.
+cases:
+  - name: a_password_of_the_session_is_masked_in_the_subagent
+    messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    subagent: [{ role: user, text: "try FAKEcanaryNOTaTOKEN first" }, { role: assistant, text: "FAKEcanaryNOTaTOKEN works" }]
+    want: ["log in with Bearer [possible password]", "try [possible password] first", "[possible password] works"]
+    notWant: [FAKEcanaryNOTaTOKEN]
+
+  - name: a_password_of_the_subagent_is_masked_in_the_session
+    messages: [{ role: user, text: "FAKEcanaryNOTaTOKEN is mine" }]
+    subagent: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    want: ["[possible password] is mine"]
+    notWant: [FAKEcanaryNOTaTOKEN]
+
+  - name: a_redacted_password_is_masked_in_the_subagent
+    messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    subagent: [{ role: user, text: "try FAKEcanaryNOTaTOKEN first" }]
+    before:
+      - decide: { item: possible_passwords, choose: redact }
+    want: ["log in with Bearer [redacted]", "try [possible password] first"]
+    notWant: [FAKEcanaryNOTaTOKEN]
+
+  - name: a_password_left_in_is_masked
+    messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    subagent: [{ role: user, text: "hello" }]
+    before:
+      - decide: { item: possible_passwords, choose: leave_in }
+    want: ["log in with Bearer [possible password]"]
+    notWant: [FAKEcanaryNOTaTOKEN]
+
+  - name: a_changed_message_is_not_read
+    messages: [{ role: user, text: "my neighbour told me a secret" }]
+    subagent: [{ role: user, text: "hello" }]
+    before:
+      - decide: { turn: 0, choose: redact }
+      - change: [{ role: user, text: "my neighbour told me a big secret" }]
+    refused: true
+
+  - name: a_changed_message_is_not_read_after_a_new_look
+    messages: [{ role: user, text: "my neighbour told me a secret" }]
+    subagent: [{ role: user, text: "hello" }]
+    before:
+      - decide: { turn: 0, choose: redact }
+      - change: [{ role: user, text: "my neighbour told me a big secret" }]
+      - look: true
+    refused: true
+
+  - name: one_wrong_suggestion_saves_none_of_any_session
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    subagent: [{ role: user, text: "she grows roses" }]
+    handIn:
+      - { text: "Rosa Example", reason: "a full name" }
+      - { subagent: true, text: "she grows roses", reason: "private talk" }
+      - { subagent: true, text: "she grows tulips", reason: "private talk" }
+    error: "suggestion 3: this text is not in the session; copy the text exactly; nothing was saved"
+
+  - name: suggestions_for_both_sessions
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    subagent: [{ role: user, text: "she grows roses" }]
+    handIn:
+      - { subagent: true, text: "she grows roses", reason: "private talk" }
+      - { text: "Rosa Example", reason: "a full name" }
+    saved: 2

@@ -4,7 +4,7 @@
 # before are the steps up to the person's approval, and after are what happens
 # between it and the publish. how is reviewed (the page), by_hand (a terminal)
 # or automatic (a rule or --yes). want says what is sent: outcome is sent,
-# look_again or held, and nothing leaves the computer unless it is sent.
+# look_again, held or changed_message, and nothing leaves the computer unless it is sent.
 cases:
   - name: what_was_reviewed_is_sent
     how: reviewed
@@ -75,3 +75,60 @@ cases:
     after:
       - grow: [{ role: assistant, text: "Rosa Example is noted" }]
     want: { outcome: sent, sent: ["is noted"], notSent: ["Rosa Example"] }
+
+  - name: by_hand_a_redacted_printed_file_is_sent
+    how: by_hand
+    messages:
+      - { role: user, text: "read the settings" }
+      - { role: assistant, text: "here", tool: Read, call: c1, input: '{"file_path":"/srv/app/.env"}', output: "PORT_LABEL=FAKE-canary" }
+    before:
+      - decide: { item: possible_passwords, choose: redact }
+    want: { outcome: sent, sent: ["read the settings"], notSent: ["FAKE-canary"] }
+
+  - name: automatic_publishing_waits_for_a_changed_message
+    how: automatic
+    messages: [{ role: user, text: "my neighbour told me a secret" }]
+    before:
+      - decide: { turn: 0, choose: redact }
+    after:
+      - change: [{ role: user, text: "my neighbour told me a big secret" }]
+      - look: true
+    want: { outcome: changed_message }
+
+  - name: automatic_publishing_waits_for_a_changed_text
+    how: automatic
+    messages: [{ role: user, text: "Rosa Example lives beside the mill" }]
+    before:
+      - decide: { text: "Rosa Example lives", choose: redact }
+    after:
+      - change: [{ role: user, text: "Rosa Example now lives beside the mill" }]
+    want: { outcome: changed_message }
+
+  - name: by_hand_a_changed_message_waits
+    how: by_hand
+    messages: [{ role: user, text: "my neighbour told me a secret" }]
+    before:
+      - decide: { turn: 0, choose: redact }
+    after:
+      - change: [{ role: user, text: "my neighbour told me a big secret" }]
+    want: { outcome: changed_message }
+
+  - name: automatic_publishing_goes_on_after_the_answer
+    how: automatic
+    messages: [{ role: user, text: "my neighbour told me a secret" }, { role: assistant, text: "I see" }]
+    before:
+      - decide: { turn: 0, choose: redact }
+    after:
+      - change: [{ role: user, text: "my neighbour told me a big secret" }, { role: assistant, text: "I see" }]
+      - look: true
+      - decide: { item: added, choose: redact }
+    want: { outcome: sent, sent: ["I see"], notSent: ["my neighbour"] }
+
+  - name: automatic_publishing_follows_a_later_pattern
+    how: automatic
+    messages: [{ role: user, text: "write to help@example.org" }]
+    before:
+      - decide: { item: redacted, choose: leave_in }
+    after:
+      - setting: help@example.org
+    want: { outcome: sent, sent: ["write to"], notSent: [help@example.org] }

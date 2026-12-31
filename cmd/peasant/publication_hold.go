@@ -25,31 +25,23 @@ type undecidedPasswords struct {
 // check is a push.PipelineConfig.PublicationHold. It returns why the session is
 // not sent, or "".
 func (u *undecidedPasswords) check(choices redactchoice.Set, publication *push.Publication) (string, error) {
-	undecided, err := privacyreview.UndecidedPasswords(choices, publication)
-	if err != nil {
-		if u.answered {
-			return "", nil
+	if !u.answered {
+		reason, err := privacyreview.HoldUndecided(choices, publication)
+		if reason != "" {
+			reason += ", or publish as it is with --yes. An agent must not use --yes: the decision is yours"
 		}
-		return "", err
+		return reason, err
 	}
-	if undecided == 0 {
-		return "", nil
-	}
-	id := string(publication.Metadata.SessionID)
-	if u.answered {
+	// A failure to look does not stop a push that was answered.
+	if undecided, err := privacyreview.UndecidedPasswords(choices, publication); err == nil && undecided > 0 {
 		u.mu.Lock()
 		defer u.mu.Unlock()
 		if u.found == nil {
 			u.found = map[string]int{}
 		}
-		u.found[id] = undecided
-		return "", nil
+		u.found[string(publication.Metadata.SessionID)] = undecided
 	}
-	verb := "is"
-	if undecided > 1 {
-		verb = "are"
-	}
-	return fmt.Sprintf("%s %s in it, and you have not decided to redact or leave in; %s, or publish as it is with --yes. An agent must not use --yes: the decision is yours", possiblePasswords(undecided), verb, listPasswords(id)), nil
+	return "", nil
 }
 
 // report says what a push that was answered beforehand published.
@@ -57,7 +49,7 @@ func (u *undecidedPasswords) report(w io.Writer, result *push.PushResult) {
 	for _, session := range result.Sessions {
 		sent := session.Status == push.PushStatusNew || session.Status == push.PushStatusUpdated
 		if found := u.found[session.SessionID]; sent && found > 0 {
-			fmt.Fprintf(w, "village push: session %s was published with %s in it that you have not decided about; %s\n", session.SessionID, possiblePasswords(found), listPasswords(session.SessionID))
+			fmt.Fprintf(w, "village push: session %s was published with %s in it that you have not decided about; %s\n", session.SessionID, possiblePasswords(found), privacyreview.ListPasswords(session.SessionID))
 		}
 	}
 }
@@ -67,10 +59,6 @@ func possiblePasswords(n int) string {
 		return "1 possible password"
 	}
 	return fmt.Sprintf("%d possible passwords", n)
-}
-
-func listPasswords(sessionID string) string {
-	return fmt.Sprintf("list with `peasant sessions review --session %s --details`", sessionID)
 }
 
 // undecidedSessionsError makes a push that kept a session back for a possible

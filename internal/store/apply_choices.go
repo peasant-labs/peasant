@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,9 +14,10 @@ import (
 	"github.com/peasant-labs/schema"
 )
 
-// ErrChoiceWithoutEntry says that a message the person redacted cannot be found
-// any more, because the session was read again and its text is another one.
-var ErrChoiceWithoutEntry = errors.New("a message you redacted has changed since; review this session again before publishing")
+// ErrChoiceWithoutEntry says that a message the person redacted, or a text in
+// it, cannot be found any more, because the session was read again and its text
+// is another one.
+var ErrChoiceWithoutEntry = errors.New("something you redacted in this session has changed since; review the session again and decide before it is published")
 
 // applySavedChoicesOnConn puts what the person chose into the input of a
 // publication. The messages they redacted are taken out here, so nothing that
@@ -60,14 +63,64 @@ func applySavedChoicesOnConn(conn *sqlite.Conn, id schema.SessionID, generationI
 	return nil
 }
 
-// RedactionSetOf turns saved choices into what they redact and leave in.
-// entries are those of the generation the choices were read for. A redacted
-// message that is not among them is ErrChoiceWithoutEntry.
-func RedactionSetOf(choices []RedactionChoice, entries []schema.SessionEntry) (redactchoice.Set, error) {
+// LostChoices returns the choices to redact that are about something entries do
+// not hold any more, with WasIndex set to where it was. Nothing of the session is
+// published while there is one.
+func LostChoices(choices []RedactionChoice, entries []schema.SessionEntry) []RedactionChoice {
+	byIndex := entriesByIndex(entries)
+	var lost []RedactionChoice
+	for _, choice := range choices {
+		if choice.Decision != DecisionRedact {
+			continue
+		}
+		entry, held := byIndex[choice.EntryIndex]
+		switch choice.Kind {
+		case ChoiceTurn:
+		case ChoiceFinding:
+			if held {
+				_, held = FindingText(entry, choice.FindingID)
+			}
+		case ChoiceText:
+			choice.WasIndex = choice.EntryIndex
+			held = choice.EntryIndex == NoEntryIndex || slices.ContainsFunc(entries, func(entry schema.SessionEntry) bool {
+				return slices.ContainsFunc(AllEntryFields, func(field EntryField) bool { return redactchoice.Holds(field.Of(entry), choice.Text) })
+			})
+		default:
+			continue
+		}
+		if !held {
+			lost = append(lost, choice)
+		}
+	}
+	return lost
+}
+
+// HasLostChoices reports whether a publish of the session as it is stored now is
+// refused because of LostChoices.
+func (s *Store) HasLostChoices(ctx context.Context, id ingest.SessionID) (bool, error) {
+	_, err := s.readCommittedPublicationInput(ctx, id, ingest.SessionReadSelection{LastGood: true})
+	if errors.Is(err, ErrChoiceWithoutEntry) {
+		return true, nil
+	}
+	return false, err
+}
+
+func entriesByIndex(entries []schema.SessionEntry) map[int]schema.SessionEntry {
 	byIndex := make(map[int]schema.SessionEntry, len(entries))
 	for _, entry := range entries {
 		byIndex[entry.EntryIndex] = entry
 	}
+	return byIndex
+}
+
+// RedactionSetOf turns saved choices into what they redact and leave in.
+// entries are those of the generation the choices were read for. A choice to
+// redact something that is not among them is ErrChoiceWithoutEntry.
+func RedactionSetOf(choices []RedactionChoice, entries []schema.SessionEntry) (redactchoice.Set, error) {
+	if len(LostChoices(choices, entries)) > 0 {
+		return redactchoice.Set{}, ErrChoiceWithoutEntry
+	}
+	byIndex := entriesByIndex(entries)
 	var set redactchoice.Set
 	for _, choice := range choices {
 		redacts := choice.Decision == DecisionRedact
@@ -76,18 +129,23 @@ func RedactionSetOf(choices []RedactionChoice, entries []schema.SessionEntry) (r
 			if redacts {
 				set.Redact = append(set.Redact, choice.Text)
 			} else {
-				set.LeaveIn = append(set.LeaveIn, choice.Text)
+				set.LeaveIn = append(set.LeaveIn, redactchoice.LeftIn{Text: choice.Text})
 			}
 		case ChoiceFinding:
-			// A finding that is not there any more is asked about again.
-			if text, ok := FindingText(byIndex[choice.EntryIndex], choice.FindingID); ok && !redacts {
-				set.LeaveIn = append(set.LeaveIn, text)
+			// What was left in and is not there any more is asked about again.
+			text, ok := FindingText(byIndex[choice.EntryIndex], choice.FindingID)
+			_, _, rule, err := findings.ParseID(choice.FindingID)
+			switch {
+			case err != nil:
+				return redactchoice.Set{}, fmt.Errorf("store: read a saved choice: %w", err)
+			case redacts:
+				set.Redact = append(set.Redact, unescaped(text)...)
+			case ok:
+				set.LeaveIn = append(set.LeaveIn, redactchoice.LeftIn{Text: text, Rule: rule})
 			}
 		case ChoiceTurn:
 			_, ok := byIndex[choice.EntryIndex]
 			switch {
-			case redacts && !ok:
-				return redactchoice.Set{}, ErrChoiceWithoutEntry
 			case redacts:
 				set.Turns = append(set.Turns, choice.EntryIndex)
 			case ok:
@@ -112,6 +170,16 @@ func RedactionSetOf(choices []RedactionChoice, entries []schema.SessionEntry) (r
 		}
 	}
 	return set, nil
+}
+
+// unescaped returns text, and also what it says when it is part of a JSON
+// string, as a value in the input of a tool is.
+func unescaped(text string) []string {
+	var plain string
+	if json.Unmarshal([]byte(`"`+text+`"`), &plain) != nil || plain == text {
+		return []string{text}
+	}
+	return []string{text, plain}
 }
 
 // EntryField is a string of an entry that a finding can be in.
