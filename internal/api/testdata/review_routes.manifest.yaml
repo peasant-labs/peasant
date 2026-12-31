@@ -8,3 +8,4 @@ requiredNames:
   - what_is_not_there_is_refused
   - a_missing_redaction_is_answered
   - a_possible_password_is_not_saved_for_every_transcript
+  - a_text_redacted_in_a_subagent_is_redacted_in_the_session

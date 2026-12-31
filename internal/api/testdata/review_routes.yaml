@@ -40,6 +40,20 @@ cases:
     sent: ["ask a helper", "[redacted]"]
     notSent: ["mail"]
 
+  - name: a_text_redacted_in_a_subagent_is_redacted_in_the_session
+    messages: [{ role: user, text: "Rosa Example starts" }]
+    subagent: [{ role: user, text: "ask Rosa Example" }]
+    steps:
+      - { do: start, status: 200, hasNot: ['"otherSessions"'] }
+      - { do: choose, body: '{"answers":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000002","text":"Rosa Example","choice":"redact"}]}', status: 200, has: ['"otherSessions":1'] }
+      - { do: choose, body: '{"answers":[{"text":"Rosa Example","choice":"leave-in"}]}', status: 400, has: ["in another session of this transcript"] }
+      - { do: choose, body: '{"answers":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000002","text":"Rosa Example","choice":null}]}', status: 400, has: ["until you leave it in"] }
+      - { do: result, status: 200 }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 200, has: ['"new":2'] }
+    uploads: 2
+    sent: ["starts", "ask"]
+    notSent: ["Rosa Example"]
+
   - name: an_image_is_shown_and_redacted
     messages: [{ role: assistant, text: "a screenshot", tool: browser, output: "data:image/png;base64,{{png 900}}" }]
     steps:

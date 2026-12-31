@@ -259,7 +259,7 @@ func reviewItemWire(item privacyreview.Item) schema.PrivacyReviewItem {
 	wire := schema.PrivacyReviewItem{
 		ID: item.ID, SessionID: item.SessionID, Group: schema.PrivacyReviewGroup(item.Group), Kind: item.Kind,
 		Text: item.Text, Replacement: item.Replacement, Reason: item.Reason, Agent: item.Agent,
-		Places: []schema.PrivacyReviewPlace{}, Choice: choiceWire(item.Decision), Always: item.Always,
+		Places: []schema.PrivacyReviewPlace{}, Choice: choiceWire(item.Decision), Always: item.Always, OtherSessions: item.OtherSessions,
 	}
 	if item.Image != nil {
 		wire.Image = &schema.PrivacyReviewImage{ID: item.Image.ID.String(), MediaType: item.Image.MediaType, Bytes: item.Image.Bytes, Tool: item.Image.Tool}
