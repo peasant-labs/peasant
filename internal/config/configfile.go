@@ -191,7 +191,7 @@ func ParseDocument(data []byte) (*yaml.Node, *Config, error) {
 	}
 	doc := &yaml.Node{}
 	if err := yaml.Unmarshal(data, doc); err != nil {
-		return nil, nil, fmt.Errorf("config: parse YAML document: %w", err)
+		return nil, nil, yamlError(err)
 	}
 	return doc, cfg, nil
 }
@@ -223,7 +223,7 @@ func requireOneDocument(data []byte) error {
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("config: parse YAML document: %w", err)
+			return yamlError(err)
 		}
 		if count == 1 {
 			return errors.New(

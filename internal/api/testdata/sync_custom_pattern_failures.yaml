@@ -7,7 +7,7 @@ cases:
       category: unknown
       pattern: PRIVATE-[A-Z]+
       replacement: <PRIVATE_PROJECT>
-    expectedErrorContains: 'custom pattern "private-project": unknown category "unknown"'
+    expectedErrorContains: 'redaction.custom_patterns: pattern 1 has an unknown category'
   - name: invalid-regex
     kind: regex
     pattern:
@@ -15,4 +15,4 @@ cases:
       category: secrets
       pattern: '[unterminated'
       replacement: <PRIVATE_TOKEN>
-    expectedErrorContains: 'custom pattern "private-token": invalid regex'
+    expectedErrorContains: 'redaction.custom_patterns: pattern 1 is not a valid regular expression: missing closing ]'

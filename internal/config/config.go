@@ -857,6 +857,12 @@ func Parse(data []byte) (*Config, error) {
 	return parse(data, true)
 }
 
+// ParseForBrowsing is Parse without the selection check, as LoadForBrowsing is
+// Load without it.
+func ParseForBrowsing(data []byte) (*Config, error) {
+	return parse(data, false)
+}
+
 // ParseForHarnessOnly is the non-writing counterpart used by dry runs.
 func ParseForHarnessOnly(data []byte, harness defaults.Harness) (*Config, error) {
 	return parseWithSourceFallback(data, true, &harness)
@@ -870,7 +876,7 @@ func parseWithSourceFallback(data []byte, selectionRequired bool, harnessOnly *d
 	cfg := BaseConfig()
 
 	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("config: parse YAML: %w", err)
+		return nil, yamlError(err)
 	}
 	if harnessOnly != nil {
 		fallback, known := defaults.SourcePathFor(*harnessOnly)
@@ -895,26 +901,39 @@ func parseWithSourceFallback(data []byte, selectionRequired bool, harnessOnly *d
 //   - Category must be a known redact.Category value (cast + IsValid check)
 //   - Pattern must be a valid regular expression
 //
-// Returns an error on the first invalid pattern (fail-closed). Safe to call from cmd/peasant.
+// Returns an error on the first invalid pattern (fail-closed). The error names the pattern by
+// its place in the list and never quotes it: a pattern, or a category typed in its place, can
+// be the very words the person wants hidden. Safe to call from cmd/peasant.
 func CustomPatternsToUserPatterns(patterns []CustomPattern) ([]redact.UserPattern, error) {
 	if len(patterns) == 0 {
 		return nil, nil
 	}
 	out := make([]redact.UserPattern, 0, len(patterns))
-	for _, p := range patterns {
+	for i, p := range patterns {
 		if p.ID == "" {
-			return nil, fmt.Errorf("config: custom pattern has empty id")
+			return nil, fmt.Errorf("config: redaction.custom_patterns: pattern %d has no id", i+1)
 		}
 		cat := redact.Category(p.Category)
 		if !cat.IsValid() {
-			return nil, fmt.Errorf("config: custom pattern %q: unknown category %q", p.ID, p.Category)
+			problem := "an unknown category"
+			if p.Category == "" {
+				problem = "no category"
+			}
+			return nil, fmt.Errorf("config: redaction.custom_patterns: pattern %d has %s (use %s, %s, %s or %s)",
+				i+1, problem, CategorySecrets, CategoryPII, CategoryPaths, CategoryProject)
 		}
 		// Deliberately keep the stdlib parser: the pinned redact executor uses
 		// stdlib regexp, which rejects RE2-only syntax such as \C. regexp.Compile's
 		// accept set is syntax.Parse with Perl flags: simplifying the parsed tree
 		// and syntax.Compile add no errors. Remove when redact uses go-re2.
 		if _, err := syntax.Parse(p.Pattern, syntax.Perl); err != nil {
-			return nil, fmt.Errorf("config: custom pattern %q: invalid regex: %w", p.ID, err)
+			// The code is fixed text. The error itself quotes the pattern.
+			detail := ""
+			var syntaxErr *syntax.Error
+			if errors.As(err, &syntaxErr) {
+				detail = ": " + syntaxErr.Code.String()
+			}
+			return nil, fmt.Errorf("config: redaction.custom_patterns: pattern %d is not a valid regular expression%s", i+1, detail)
 		}
 		out = append(out, redact.UserPattern{
 			ID:          p.ID,
@@ -1008,17 +1027,17 @@ func validate(cfg *Config, selectionRequired bool) error {
 		}
 	}
 
-	// Validate custom patterns at load time (fail-closed).
-	// Check for duplicate pattern IDs.
-	seen := make(map[string]bool, len(cfg.Redaction.CustomPatterns))
-	for _, p := range cfg.Redaction.CustomPatterns {
-		if seen[p.ID] {
-			return fmt.Errorf("config: duplicate custom pattern id %q", p.ID)
-		}
-		seen[p.ID] = true
-	}
+	// Validate custom patterns at load time (fail-closed), then their IDs
+	// against each other.
 	if _, err := CustomPatternsToUserPatterns(cfg.Redaction.CustomPatterns); err != nil {
 		return err
+	}
+	seen := make(map[string]int, len(cfg.Redaction.CustomPatterns))
+	for i, p := range cfg.Redaction.CustomPatterns {
+		if first, duplicate := seen[p.ID]; duplicate {
+			return fmt.Errorf("config: redaction.custom_patterns: patterns %d and %d have the same id", first, i+1)
+		}
+		seen[p.ID] = i + 1
 	}
 
 	// Validate push config.
@@ -1092,6 +1111,9 @@ func ValidateSelection(selection SelectionConfig) error {
 	return validateSelectionExclusions(selection)
 }
 
+// validateSelectionExclusions names a wrong entry by its place in the file. It
+// does not quote a folder, a branch or a session, which can be the words the
+// person hides with a redaction pattern of their own.
 func validateSelectionExclusions(selection SelectionConfig) error {
 	harnessNames := make([]string, 0, len(selection.Harnesses))
 	for harness := range selection.Harnesses {
@@ -1111,7 +1133,6 @@ func validateSelectionExclusions(selection SelectionConfig) error {
 				"exact exclusions cannot be used",
 				fmt.Sprintf("selection.mode is %q instead of %q", selection.Mode, SelectionModeSelected),
 				"set selection.mode to selected or remove the exclusions",
-				nil,
 			)
 		}
 		if strings.TrimSpace(harness) == "" {
@@ -1120,7 +1141,6 @@ func validateSelectionExclusions(selection SelectionConfig) error {
 				"the harness name is empty",
 				"an exact exclusion needs a harness identity",
 				"move the exclusions under a supported non-empty harness key",
-				nil,
 			)
 		}
 		if !ingest.Harness(harness).IsKnown() {
@@ -1129,7 +1149,6 @@ func validateSelectionExclusions(selection SelectionConfig) error {
 				fmt.Sprintf("harness %q is not supported", harness),
 				"an exact exclusion can only match a known ingestion harness",
 				"use a supported harness key or remove the exclusions",
-				nil,
 			)
 		}
 
@@ -1142,25 +1161,22 @@ func validateSelectionExclusions(selection SelectionConfig) error {
 					"the session ID is empty",
 					"empty text cannot identify one stored session",
 					"set a valid session UUID or remove this entry",
-					nil,
 				)
 			}
 			if strings.TrimSpace(rawSessionID) != rawSessionID {
 				return newSelectionExclusionValidationError(
 					fieldPath,
-					fmt.Sprintf("session ID %q is not normalized", rawSessionID),
+					"the session ID is not normalized",
 					"leading or trailing whitespace prevents an exact session match",
 					"remove the surrounding whitespace and retry",
-					nil,
 				)
 			}
 			if _, err := ingest.NewSessionID(rawSessionID); err != nil {
 				return newSelectionExclusionValidationError(
 					fieldPath,
-					fmt.Sprintf("session ID %q is malformed", rawSessionID),
+					"the session ID is malformed",
 					"the value is not a valid session identifier",
 					"copy the exact session UUID from Peasant or remove this entry",
-					err,
 				)
 			}
 			if firstIndex, duplicate := seenSessions[rawSessionID]; duplicate {
@@ -1169,7 +1185,6 @@ func validateSelectionExclusions(selection SelectionConfig) error {
 					fmt.Sprintf("the session ID duplicates sessions[%d]", firstIndex),
 					"one exact session denial must appear only once per harness",
 					"remove the duplicate session entry",
-					nil,
 				)
 			}
 			seenSessions[rawSessionID] = index
@@ -1186,31 +1201,27 @@ func validateSelectionExclusions(selection SelectionConfig) error {
 					"the clone path is empty",
 					"a branch denial needs one exact physical clone identity",
 					"set the resolved absolute clone path or remove this entry",
-					nil,
 				)
 			case strings.TrimSpace(exclusion.ClonePath) != exclusion.ClonePath:
 				return newSelectionExclusionValidationError(
 					clonePathField,
-					fmt.Sprintf("clone path %q is not normalized", exclusion.ClonePath),
+					"the clone path is not normalized",
 					"leading or trailing whitespace prevents an exact physical path match",
 					"remove the surrounding whitespace and use the resolved absolute path",
-					nil,
 				)
 			case !filepath.IsAbs(exclusion.ClonePath):
 				return newSelectionExclusionValidationError(
 					clonePathField,
-					fmt.Sprintf("clone path %q is not absolute", exclusion.ClonePath),
+					"the clone path is not absolute",
 					"a relative path does not provide stable physical clone identity",
 					"replace it with the resolved absolute clone path",
-					nil,
 				)
 			case filepath.Clean(exclusion.ClonePath) != exclusion.ClonePath:
 				return newSelectionExclusionValidationError(
 					clonePathField,
-					fmt.Sprintf("clone path %q is not clean", exclusion.ClonePath),
+					"the clone path is not clean",
 					"dot segments or redundant separators do not provide canonical physical identity",
-					fmt.Sprintf("replace it with %q", filepath.Clean(exclusion.ClonePath)),
-					nil,
+					"write the path without them",
 				)
 			}
 			if firstIndex, duplicate := seenClonePaths[exclusion.ClonePath]; duplicate {
@@ -1219,7 +1230,6 @@ func validateSelectionExclusions(selection SelectionConfig) error {
 					fmt.Sprintf("the clone path duplicates branches[%d].clonePath", firstIndex),
 					"one exact clone must have one branch exclusion row per harness",
 					"merge the branch names into the first row and remove this duplicate",
-					nil,
 				)
 			}
 			seenClonePaths[exclusion.ClonePath] = exclusionIndex
@@ -1229,7 +1239,6 @@ func validateSelectionExclusions(selection SelectionConfig) error {
 					"the branch list is empty",
 					"the row does not identify any exact branch to deny",
 					"add at least one branch name or remove this row",
-					nil,
 				)
 			}
 			seenBranches := make(map[string]int, len(exclusion.Branches))
@@ -1243,24 +1252,21 @@ func validateSelectionExclusions(selection SelectionConfig) error {
 						"the branch name is empty",
 						"empty text cannot identify one Git branch",
 						"set the exact case-sensitive branch name or remove this entry",
-						nil,
 					)
 				case normalized != branch:
 					return newSelectionExclusionValidationError(
 						fieldPath,
-						fmt.Sprintf("branch name %q is not normalized", branch),
+						"the branch name is not normalized",
 						"leading or trailing whitespace prevents an exact branch match",
-						fmt.Sprintf("replace it with %q", normalized),
-						nil,
+						"remove the surrounding whitespace",
 					)
 				}
 				if reason := invalidGitBranchReason(branch); reason != "" {
 					return newSelectionExclusionValidationError(
 						fieldPath,
-						fmt.Sprintf("branch name %q is not a valid Git branch name", branch),
+						"the branch name is not a valid Git branch name",
 						reason,
 						"use the exact branch name reported by Git or remove this entry",
-						nil,
 					)
 				}
 				if firstIndex, duplicate := seenBranches[branch]; duplicate {
@@ -1269,7 +1275,6 @@ func validateSelectionExclusions(selection SelectionConfig) error {
 						fmt.Sprintf("the branch name duplicates branches[%d]", firstIndex),
 						"one exact branch denial must appear only once per clone",
 						"remove the duplicate branch name",
-						nil,
 					)
 				}
 				seenBranches[branch] = branchIndex
@@ -1312,16 +1317,12 @@ func invalidGitBranchReason(branch string) string {
 	return ""
 }
 
-func newSelectionExclusionValidationError(fieldPath, what, why, fix string, cause error) error {
-	message := fmt.Sprintf(
+func newSelectionExclusionValidationError(fieldPath, what, why, fix string) error {
+	return fmt.Errorf(
 		"config: %s: what: %s; why: %s; where: selection validation in internal/config/config.go; when: while loading exact selection exclusions; meaning: Peasant did not load the selection because this denial cannot be applied exactly; fix: %s",
 		fieldPath,
 		what,
 		why,
 		fix,
 	)
-	if cause == nil {
-		return errors.New(message)
-	}
-	return fmt.Errorf("%s: %w", message, cause)
 }

@@ -1,7 +1,7 @@
 cases:
   - name: re2-only-byte-escape-refused
     pattern: 'PRIVATE-\C'
-    wantError: 'invalid escape sequence: `\C`'
+    wantError: invalid escape sequence
   - name: malformed-capture-refused
     pattern: '(PRIVATE-'
     wantError: 'missing closing )'

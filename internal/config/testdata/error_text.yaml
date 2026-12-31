@@ -1,0 +1,138 @@
+# What the configuration's errors say. Each document is invented and holds
+# "bluefinch", the words a person wants hidden, and no error may hold them. error
+# is the whole error; contains is a part of a longer one. A line number of broken
+# YAML is the parser's, which can be one off. {folder} is an absolute folder of
+# the system the test runs on.
+hidden: bluefinch
+requiredNames:
+  - pattern-without-an-id
+  - pattern-without-a-category
+  - pattern-with-an-unknown-category
+  - pattern-that-does-not-close-a-group
+  - pattern-with-an-unknown-escape
+  - pattern-that-repeats-nothing
+  - two-patterns-with-one-id
+  - words-in-place-of-the-list
+  - unknown-anchor
+  - unclosed-quote
+  - setting-written-twice
+  - wrong-kind-of-write-budget
+  - folder-of-an-excluded-branch
+  - excluded-branch
+  - excluded-session
+cases:
+  - name: pattern-without-an-id
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {category: project, pattern: bluefinch}
+    error: "config: redaction.custom_patterns: pattern 1 has no id"
+  - name: pattern-without-a-category
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: bluefinch, pattern: bluefinch}
+    error: "config: redaction.custom_patterns: pattern 1 has no category (use secrets, pii, paths or project)"
+  - name: pattern-with-an-unknown-category
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: ticket, category: project, pattern: ticket}
+          - {id: bluefinch, category: bluefinch, pattern: bluefinch}
+    error: "config: redaction.custom_patterns: pattern 2 has an unknown category (use secrets, pii, paths or project)"
+  - name: pattern-that-does-not-close-a-group
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: bluefinch, category: project, pattern: "(bluefinch"}
+    error: "config: redaction.custom_patterns: pattern 1 is not a valid regular expression: missing closing )"
+  - name: pattern-with-an-unknown-escape
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: bluefinch, category: project, pattern: '\p{bluefinch}'}
+    error: "config: redaction.custom_patterns: pattern 1 is not a valid regular expression: invalid character class range"
+  - name: pattern-that-repeats-nothing
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: bluefinch, category: project, pattern: "*bluefinch"}
+    error: "config: redaction.custom_patterns: pattern 1 is not a valid regular expression: missing argument to repetition operator"
+  - name: two-patterns-with-one-id
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: bluefinch, category: project, pattern: bluefinch}
+          - {id: ticket, category: project, pattern: ticket}
+          - {id: bluefinch, category: pii, pattern: blue-finch}
+    error: "config: redaction.custom_patterns: patterns 1 and 3 have the same id"
+  - name: words-in-place-of-the-list
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: bluefinch
+    error: "config: a setting has the wrong kind of value on line 3"
+  - name: unknown-anchor
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: code-name, category: project, pattern: *bluefinch}
+    error: "config: the file is not valid YAML"
+  - name: unclosed-quote
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: code-name, category: project, pattern: "bluefinch}
+    error: "config: the file is not valid YAML, near line 4"
+  - name: setting-written-twice
+    document: |
+      version: 1
+      redaction:
+        level: standard
+      bluefinch: 1
+      bluefinch: 2
+    error: "config: a setting is written twice, the second time on line 5"
+  - name: wrong-kind-of-write-budget
+    document: |
+      version: 1
+      write:
+        batchSessions: bluefinch
+    error: "config: a setting has the wrong kind of value on line 3"
+  - name: folder-of-an-excluded-branch
+    document: |
+      version: 1
+      selection:
+        mode: selected
+        harnesses:
+          claude-code:
+            exclusions:
+              branches: [{clonePath: work/bluefinch, branches: [main]}]
+    contains: "config: selection.harnesses[\"claude-code\"].exclusions.branches[0].clonePath: what: the clone path is not absolute"
+  - name: excluded-branch
+    document: |
+      version: 1
+      selection:
+        mode: selected
+        harnesses:
+          claude-code:
+            exclusions:
+              branches: [{clonePath: '{folder}', branches: ["bluefinch "]}]
+    contains: "config: selection.harnesses[\"claude-code\"].exclusions.branches[0].branches[0]: what: the branch name is not normalized"
+  - name: excluded-session
+    document: |
+      version: 1
+      selection:
+        mode: selected
+        harnesses:
+          claude-code:
+            exclusions: {sessions: [bluefinch]}
+    contains: "config: selection.harnesses[\"claude-code\"].exclusions.sessions[0]: what: the session ID is malformed"
