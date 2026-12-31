@@ -28,6 +28,11 @@ deferredBegins:
     mode: read-only
     reason: compares the noted places with the session in one snapshot
   - file: apply_choices.go
+    function: Store.committedInput
+    begin: sqlitex.Save
+    mode: read-only
+    reason: reads one session of a transcript in one snapshot, to see whether a redacted text still stands in it
+  - file: apply_choices.go
     function: Store.redactedNowOnConn
     begin: sqlitex.Save
     mode: read-only
