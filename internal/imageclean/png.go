@@ -33,6 +33,7 @@ func cleanPNG(data []byte) ([]byte, bool, error) {
 	out := make([]byte, 0, len(data))
 	out = append(out, pngMagic...)
 	at := len(pngMagic)
+	seen := map[string]bool{}
 	for at < len(data) {
 		if at+8 > len(data) {
 			return append(out, data[at:]...), false, nil
@@ -52,6 +53,9 @@ func cleanPNG(data []byte) ([]byte, bool, error) {
 			return append(out, data[at:]...), false, nil
 		}
 		end := at + pngChunkFrame + int(length)
+		// A viewer uses the first of these. The others are not worth reading.
+		again := seen[name]
+		seen[name] = true
 		body = body[:length]
 		switch {
 		case name == "IHDR" && length != 13, name == "PLTE" && length > 768, name == "IEND" && length != 0:
@@ -61,6 +65,7 @@ func cleanPNG(data []byte) ([]byte, bool, error) {
 			if name == "IEND" {
 				return out, true, nil
 			}
+		case again && (name == pngExifChunk || name == pngProfileChunk):
 		case name == pngExifChunk:
 			if value := orientation(body); value != 0 {
 				out = appendPNGChunk(out, name, orientationOnly(value))

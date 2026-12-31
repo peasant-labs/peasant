@@ -38,14 +38,40 @@ var (
 var otherImageMagic = [][]byte{
 	[]byte("II*\x00"), []byte("MM\x00*"), // TIFF and most raw camera files
 	[]byte("\x00\x00\x00\x0cJXL "), []byte("\x00\x00\x00\x0cjP  "), // JPEG XL, JPEG 2000
-	[]byte("8BPS"), // Photoshop
+	{0xFF, 0x4F, 0xFF, 0x51},             // JPEG 2000 without a container
+	[]byte("8BPS"),                       // Photoshop
+	[]byte("II+\x00"), []byte("MM\x00+"), // BigTIFF
+	[]byte("IIRO"), []byte("IIRS"), []byte("MMOR"), // Olympus
+	[]byte("IIU\x00"), []byte("FUJIFILMCCD-RAW"), []byte("FOVb"), []byte("\x00MRM"), // Panasonic, Fujifilm, Sigma, Minolta
+}
+
+// otherFileMagic lists files that are no images and often hold some. They are
+// left as they are: taking one picture out of them would break the file.
+var otherFileMagic = [][]byte{
+	[]byte("%PDF"), []byte("PK\x03\x04"), []byte("PK\x05\x06"), // PDF; Office files, books and archives
+	{0xD0, 0xCF, 0x11, 0xE0}, []byte("{\\rtf"), []byte("%!PS"), // older Office files
+	{0x1F, 0x8B}, []byte("BZh"), []byte("7z\xBC\xAF"), {0xFD, '7', 'z', 'X', 'Z'}, {0x28, 0xB5, 0x2F, 0xFD}, []byte("Rar!"),
+	[]byte("SQLite format 3"), []byte("\x7fELF"), []byte("MZ"), {0xCF, 0xFA, 0xED, 0xFE}, {0xCA, 0xFE, 0xBA, 0xBE}, []byte("\x00asm"),
+	[]byte("ID3"), []byte("OggS"), []byte("fLaC"), {0x1A, 0x45, 0xDF, 0xA3}, []byte("wOFF"), []byte("wOF2"),
+}
+
+// otherFile reports whether data starts like a file that is no image.
+func otherFile(data []byte) bool {
+	for _, magic := range otherFileMagic {
+		if bytes.HasPrefix(data, magic) {
+			return true
+		}
+	}
+	return false
 }
 
 // heifBrands are the ISO media brands that hold still pictures. A video uses
 // the same container with another brand.
 var heifBrands = [][]byte{
 	[]byte("heic"), []byte("heix"), []byte("heim"), []byte("heis"), []byte("hevc"), []byte("hevx"),
-	[]byte("mif1"), []byte("msf1"), []byte("avif"), []byte("avis"), []byte("crx "),
+	[]byte("hevm"), []byte("hevs"), []byte("heif"), []byte("mif1"), []byte("mif2"), []byte("msf1"), []byte("miaf"),
+	[]byte("MiHB"), []byte("MiHE"), []byte("MiHA"), []byte("MiAB"), []byte("avif"), []byte("avis"), []byte("avio"),
+	[]byte("avci"), []byte("avcs"), []byte("j2ki"), []byte("crx "),
 }
 
 // sniff returns the cleaner for the format data starts with. The second result

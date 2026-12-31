@@ -50,6 +50,13 @@ requiredNames:
   - two_in_one_text
   - middle_left_out_by_the_tool
   - behind_an_escaped_letter
+  - inside_a_pdf_is_untouched
+  - inside_an_archive_is_untouched
+  - notebook_lines
+  - notebook_lines_in_json
+  - unknown_in_a_notebook
+  - quoted_lines
+  - one_in_each_line
 cases:
   - {name: jpeg_with_everything, format: jpeg, details: [place, camera, author, comment, profile, thumbnail, trailing, xmp], want: cleaned}
   - {name: jpeg_with_nothing, format: jpeg, want: same}
@@ -94,3 +101,10 @@ cases:
   - {name: two_in_one_text, format: jpeg, details: [place], written: twice, want: cleaned}
   - {name: middle_left_out_by_the_tool, format: png, details: [author], written: middle_missing, want: rest_left_out}
   - {name: behind_an_escaped_letter, format: jpeg, details: [place], written: behind_an_escape, want: cleaned}
+  - {name: inside_a_pdf_is_untouched, format: jpeg, details: [place, author], written: in_pdf, want: same}
+  - {name: inside_an_archive_is_untouched, format: jpeg, details: [place, author], written: in_archive, want: same}
+  - {name: notebook_lines, format: png, details: [author], written: notebook, want: cleaned}
+  - {name: notebook_lines_in_json, format: jpeg, details: [place, author], written: notebook_in_json, want: cleaned}
+  - {name: unknown_in_a_notebook, format: svg, written: notebook_declared, want: left_out}
+  - {name: quoted_lines, format: jpeg, details: [place, author], written: quoted_lines, want: cleaned}
+  - {name: one_in_each_line, format: png, details: [author], written: one_in_each_line, want: cleaned}

@@ -8,6 +8,10 @@ requiredNames:
   - a_note_left_before
   - a_video_type
   - a_checksum_beside_a_cut_image
+  - a_checksum_in_a_blob_field
+  - a_short_checksum_in_a_content_field
+  - a_long_number_in_a_content_field
+  - a_token_behind_a_cut_image
 cases:
   - {name: code_that_names_a_format, text: 'if strings.HasPrefix(b64, "/9j/") || strings.HasPrefix(b64, "iVBORw0KGgo") {'}
   - {name: a_long_path, text: '/made/up/folder/with/a/very/long/name/so_that/it/looks-like/one/long/run/of/letters/and/more/of/them'}
@@ -17,3 +21,7 @@ cases:
   - {name: a_note_left_before, text: '{"mimeType":"image/heic","data":"[image not published: its location, camera details, and other metadata couldn''t be removed]"}'}
   - {name: a_video_type, text: '{"mimeType":"video/mp4","data":"AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAAAAhtZGF0AAAACG1kYXQ="}'}
   - {name: a_checksum_beside_a_cut_image, text: '{"preview":"iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAACXBIWXMAABYlAAAWJQFJUiTw","hash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}'}
+  - {name: a_checksum_in_a_blob_field, text: "{\"mimeType\":\"image/png\",\"blob\":\"372bc14b4fe0ae50833181630615632ae0c2b3db8b2012a02b355b7637faad92c5c21ddecd0ea965f511151dfb5a2867fa03e229574f87ef6a4fc46f0ee68593\"}"}
+  - {name: a_short_checksum_in_a_content_field, text: "{\"type\":\"image/png\",\"content\":\"NyvBS0/grlCDMYFjBhVjKuDCs9uLIBKgKzVbdjf6rZLFwh3ezQ6pZfURFR37Wihn+gPiKVdPh+9qT8RvDuaFkw==\"}"}
+  - {name: a_long_number_in_a_content_field, text: "{\"type\":\"image/png\",\"content\":\"372bc14b4fe0ae50833181630615632ae0c2b3db8b2012a02b355b7637faad92c5c21ddecd0ea965f511151dfb5a2867fa03e229574f87ef6a4fc46f0ee68593372bc14b4fe0ae50833181630615632ae0c2b3db8b2012a02b355b7637faad92c5c21ddecd0ea965f511151dfb5a2867fa03e229574f87ef6a4fc46f0ee68593\"}"}
+  - {name: a_token_behind_a_cut_image, text: "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAACXBIWXMAABYlAAAWJQFJUiTw\ntoken: NyvBS0/grlCDMYFjBhVjKuDCs9uLIBKgKzVbdjf6rZLFwh3ezQ6pZfURFR37Wihn+gPiKVdPh+9qT8RvDuaFkw=="}

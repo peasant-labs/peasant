@@ -28,6 +28,9 @@ import (
 //go:embed testdata/images.yaml
 var imagesYAML []byte
 
+//go:embed testdata/starts.yaml
+var startsYAML []byte
+
 //go:embed testdata/texts.yaml
 var textsYAML []byte
 
@@ -126,6 +129,16 @@ func wrapLines(text string, number bool) string {
 	return out.String()
 }
 
+// notebookLines writes a text as notebooks do: a list with a string for each line.
+func notebookLines(t testing.TB, text string) string {
+	t.Helper()
+	encoded, err := json.MarshalIndent(strings.SplitAfter(strings.TrimSpace(wrapLines(text, false)), "\n"), "", " ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
 func jsonText(t testing.TB, value any) string {
 	t.Helper()
 	encoded, err := json.Marshal(value)
@@ -168,6 +181,22 @@ func (c imageCase) write(t testing.TB, data []byte) string {
 	case "middle_missing":
 		// The start holds the picture up to the gap, the end holds the rest.
 		return encoded[:80] + "…120 tokens truncated…" + encoded[1001:]
+	case "in_pdf":
+		return jsonText(t, map[string]string{"data": base64.StdEncoding.EncodeToString(slices.Concat([]byte("%PDF-1.7\n1 0 obj\nstream\n"), data, []byte("\nendstream\n%%EOF, and five more pages behind it")))})
+	case "in_archive":
+		return "file:\n" + wrapLines(base64.StdEncoding.EncodeToString(slices.Concat([]byte("PK\x03\x04word/media/image1.jpeg"), data, []byte("PK\x01\x02 the rest of the document"))), false)
+	case "notebook":
+		return `{"image/png": ` + notebookLines(t, encoded) + `, "text/plain": ["<Figure>"]}`
+	case "notebook_in_json":
+		return jsonText(t, map[string]string{"output": jsonText(t, map[string]string{"output": notebookLines(t, encoded)})})
+	case "notebook_declared":
+		return `{"` + c.Format.MediaType() + `": "` + encoded + `"}`
+	case "quoted_lines":
+		return "> " + strings.ReplaceAll(strings.TrimSpace(wrapLines(encoded, false)), "\n", "\n> ") + "\n\nand the answer"
+	case "one_in_each_line":
+		// Unpadded and of the same length, as if they were lines of one image.
+		plain := base64.StdEncoding.EncodeToString(append(slices.Clone(data), make([]byte, 3-len(data)%3)...))
+		return plain + "\n" + plain + "\n"
 	case "twice":
 		return encoded + " and " + encoded
 	default:
@@ -286,7 +315,11 @@ func TestText(t *testing.T) {
 					return // the cut was in front of the picture
 				}
 				images := written(t, after)
-				if want := max(1, 2*strings.Count(c.Written, "twice")); len(images) != want {
+				want := 1
+				if c.Written == "twice" || c.Written == "one_in_each_line" {
+					want = 2
+				}
+				if len(images) != want {
 					t.Fatalf("the cleaned text holds %d images, want %d", len(images), want)
 				}
 				for _, cleaned := range images {
@@ -327,6 +360,61 @@ func TestTextWithoutAnImage(t *testing.T) {
 				t.Fatalf("the text changed:\n%s\n%s", c.Text, got)
 			}
 		})
+	}
+}
+
+// TestFileStart writes files as base64 that nothing around them describes. Only
+// their first bytes say what they are.
+func TestFileStart(t *testing.T) {
+	t.Parallel()
+	var doc struct {
+		RequiredNames []string `yaml:"requiredNames"`
+		Cases         []struct {
+			Name  string  `yaml:"name"`
+			Start string  `yaml:"start"`
+			Want  outcome `yaml:"want"`
+		} `yaml:"cases"`
+	}
+	if err := testutil.DecodeNamedFixtureYAML(startsYAML, &doc); err != nil {
+		t.Fatal(err)
+	}
+	picture, err := testimage.Build(testimage.Picture{Format: testimage.JPEG, Details: []testimage.Detail{testimage.Place}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range doc.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			text := base64.StdEncoding.EncodeToString(slices.Concat([]byte(c.Start), []byte("more"), picture))
+			want := text
+			if c.Want == outcomeLeftOut {
+				want = imageclean.NotPublished
+			}
+			if got := imageclean.String(text); got != want {
+				t.Fatalf("want %s, got %.200s", c.Want, got)
+			}
+		})
+	}
+}
+
+// A file with thousands of colour profiles is read as fast as one with a single
+// profile, because only the first is unpacked.
+func TestManyProfiles(t *testing.T) {
+	t.Parallel()
+	one, err := testimage.Build(testimage.Picture{Format: testimage.PNG, Details: []testimage.Detail{testimage.Profile}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const header, chunkFrame = 33, 12
+	end := header + chunkFrame + int(binary.BigEndian.Uint32(one[header:]))
+	many := slices.Concat(one[:end], bytes.Repeat(one[header:end], 3000), one[end:])
+	want, err := imageclean.Image(one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := imageclean.Image(many)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("the file with many profiles is not the same as with one (%v)", err)
 	}
 }
 

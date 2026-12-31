@@ -23,6 +23,7 @@ func cleanWebP(data []byte) ([]byte, bool, error) {
 	}
 	out := append(make([]byte, 0, len(data)), data[:webpHeaderSize]...)
 	flagsAt := -1
+	seen := map[string]bool{}
 	var kept byte
 	for at := webpHeaderSize; at < len(data); {
 		if at+8 > len(data) {
@@ -46,7 +47,10 @@ func cleanWebP(data []byte) ([]byte, bool, error) {
 		}
 		body := data[at+8 : at+8+int(length)]
 		at += 8 + int(length+length%2)
+		again := seen[name]
+		seen[name] = true
 		switch {
+		case again && (name == "ICCP" || name == "EXIF"):
 		case name == "VP8X":
 			if length != 10 {
 				return nil, false, errDamaged

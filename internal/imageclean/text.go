@@ -18,10 +18,15 @@ const (
 	shortestImage = 64
 	// narrowestLine is the shortest width at which base64 is wrapped in lines.
 	narrowestLine = 40
+	// shortestClaimed is the number from which a value beside an image type is
+	// taken for an image in a format this package does not know. Checksums and
+	// identifiers are shorter.
+	shortestClaimed = 130
 	// declarationWindow is how far from a value its media type is looked for.
 	declarationWindow = 256
 	sniffCharacters   = 24
 	restDistance      = 100
+	innerWindow       = 128
 )
 
 var (
@@ -29,16 +34,21 @@ var (
 	dataURL = regexp.MustCompile(`(?i)data:image\\*(?:/|%2F)[^"',\s]{1,100}(?:,|%2C)$`)
 	// mediaTypeField is a JSON member that says the value beside it is an image.
 	mediaTypeField = regexp.MustCompile(`(?i)(?:(?:media_?|mime_?|content_?)?type|mime)\\*"\s*:\s*\\*"image\\*/`)
+	// mediaTypeName ends a text where the member itself is named after an image
+	// type, as in a notebook.
+	mediaTypeName = regexp.MustCompile(`(?i)"image\\*/[a-z0-9.+-]{1,60}\\*"\s*:\s*(?:\[\s*)?\\*"$`)
 	// bytesField is the name of the JSON member the value belongs to.
 	bytesField = regexp.MustCompile(`(?i)"(?:data|base64|b64_json|bytes|blob|body|content|image|result)\\*"\s*:\s*\\*"$`)
-	// innerImages are image starts long enough to be recognised in the middle
-	// of a run, behind a name that is written with the same characters.
-	innerImages = [][]byte{
-		[]byte("iVBORw0KGgoAAAAN"), []byte("/9j/4AAQSkZJRg"), []byte("_9j_4AAQSkZJRg"),
-	}
-	// innerExif is the start of a camera's file. Its fifth to eighth
-	// characters hold a length.
-	innerExif = regexp.MustCompile(`[/_]9j[/_]4[A-Za-z0-9+/_-]{3}RXhpZgAA`)
+	// fileName is a name written with the same characters as the base64 behind
+	// it, such as photos/img_ in front of the image. Base64 that starts with
+	// anything else is some other file with an image inside.
+	fileName = regexp.MustCompile(`^[a-z0-9/_-]{0,100}[/_-]$`)
+	// innerImage is the start of an image that is long enough to be recognised
+	// behind such a name. In a camera's file the fifth to eighth characters
+	// hold a length.
+	innerImage = regexp.MustCompile(`iVBORw0KGgoAAAAN|[/_]9j[/_]4AAQSkZJRg|[/_]9j[/_]4[A-Za-z0-9+/_-]{3}RXhpZgAA`)
+	// cutNote is what a tool writes where it cut something out.
+	cutNote = regexp.MustCompile(`(?i)truncated|omitted|elided|skipped|snip|\.\.\.|…|\\u2026`)
 )
 
 // letters marks the characters of both base64 alphabets.
@@ -75,12 +85,12 @@ func Text(text []byte) []byte {
 		start := at
 		run := readRun(text, start)
 		at = run.end
-		rest := cutAt >= 0 && isRest(text[cutAt:start], len(run.characters))
-		if len(run.characters) < shortestImage && !rest {
+		rest := cutAt >= 0 && isRest(text[cutAt:start], run)
+		if len(run.characters) < shortestImage {
 			continue
 		}
 		offset, clean := findImage(text, start, run)
-		if clean == nil && rest {
+		if clean == nil && rest && !otherFile(decodeStart(run, 0)) {
 			clean = leaveOut
 		}
 		if clean == nil {
@@ -121,14 +131,25 @@ func String(text string) string {
 }
 
 // isRest reports whether base64 that follows an image which stops early is the
-// rest of that image, as when a tool printed "120 tokens truncated" in the
-// middle of it. What the rest describes cannot be told, so it is left out. A
-// quote in between ends the text the image is in.
-func isRest(gap []byte, characters int) bool {
-	if len(gap) > restDistance || bytes.IndexByte(gap, '"') >= 0 {
+// rest of that image, because a tool cut out the middle and said so. What the
+// rest describes cannot be told, so it is not published. A quote in between ends
+// the text the image is in.
+func isRest(gap []byte, run base64Run) bool {
+	if len(run.characters) < shortestImage || len(gap) > restDistance || bytes.IndexByte(gap, '"') >= 0 || onlyHex(run.characters) {
 		return false
 	}
-	return characters >= shortestImage || len(gap) <= 2 && characters >= shortestImage/4
+	return cutNote.Match(gap)
+}
+
+// onlyHex reports whether the run is a number in hexadecimal, such as a
+// checksum, which uses the characters of base64 too.
+func onlyHex(characters []byte) bool {
+	for _, c := range characters {
+		if (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // base64Run is one run of base64 in a text: its characters without line breaks
@@ -159,7 +180,7 @@ func readRun(text []byte, start int) base64Run {
 			return run
 		}
 		next := skipLineBreak(text, run.end)
-		if next == run.end || !lineFits(text, next, width) {
+		if next == run.end || !lineFits(text, next, width) || startsImage(text, next) {
 			return run
 		}
 		run.join()
@@ -286,13 +307,72 @@ func skipPadding(text []byte, at int) (int, bool) {
 	return at, padded
 }
 
-// skipLineBreak returns where the next line of wrapped base64 starts, behind
-// an indent and the line number some tools print, or at when there is none.
+// startsImage reports whether another image starts at at, as in a list with one
+// image in each line.
+func startsImage(text []byte, at int) bool {
+	head := make([]byte, 0, sniffCharacters)
+	for len(head) < sniffCharacters {
+		value, size := character(text, at)
+		if size == 0 || !letters[value] {
+			return false
+		}
+		head = append(head, value)
+		at += size
+	}
+	_, ok := sniff(decodeStart(base64Run{characters: head, url: bytes.ContainsAny(head, "-_")}, 0))
+	return ok
+}
+
+// skipQuote returns where the text behind a quote starts, at any depth of JSON
+// inside JSON, or at when there is no quote.
+func skipQuote(text []byte, at int) int {
+	next := at
+	for next < len(text) && text[next] == '\\' {
+		next++
+	}
+	if next < len(text) && text[next] == '"' {
+		return next + 1
+	}
+	return at
+}
+
+// skipSpace returns where the text behind spaces and line breaks starts.
+func skipSpace(text []byte, at int) int {
+	for {
+		value, size := character(text, at)
+		if value != ' ' && value != '\t' && value != '\n' && value != '\r' {
+			return at
+		}
+		at += size
+	}
+}
+
+// nextString returns where the next string of a JSON list starts when at is the
+// end of one, or at. A notebook keeps each line of an image in its own string.
+func nextString(text []byte, at int) int {
+	end := skipQuote(text, at)
+	if end == at {
+		return at
+	}
+	comma := skipSpace(text, end)
+	if comma >= len(text) || text[comma] != ',' {
+		return at
+	}
+	quote := skipSpace(text, comma+1)
+	if start := skipQuote(text, quote); start != quote {
+		return start
+	}
+	return at
+}
+
+// skipLineBreak returns where the next line of wrapped base64 starts, or at when
+// there is none. It passes an indent, the mark of a quoted line, the line number
+// some tools print, and the end of a string in a list of lines.
 func skipLineBreak(text []byte, at int) int {
 	next, broken := at, false
 	for {
 		value, size := character(text, next)
-		newline, indent := value == '\n' || value == '\r', value == ' ' || value == '\t'
+		newline, indent := value == '\n' || value == '\r', value == ' ' || value == '\t' || value == '>'
 		if !newline && (!broken || !indent) {
 			break
 		}
@@ -301,6 +381,9 @@ func skipLineBreak(text []byte, at int) int {
 	}
 	if !broken {
 		return at
+	}
+	if start := nextString(text, next); start != next {
+		return start
 	}
 	digits := next
 	for digits < len(text) && text[digits] >= '0' && text[digits] <= '9' {
@@ -337,33 +420,23 @@ func lineFits(text []byte, at, width int) bool {
 // findImage returns the cleaner for the image in run and where in the run it
 // starts, or nil when the run is not an image.
 func findImage(text []byte, start int, run base64Run) (offset int, clean cleaner) {
-	if clean, ok := sniff(decodeStart(run, 0)); ok {
+	decoded := decodeStart(run, 0)
+	if clean, ok := sniff(decoded); ok {
 		return 0, clean
 	}
-	if at := innerImage(run.characters); at > 0 {
-		if clean, ok := sniff(decodeStart(run, at)); ok {
-			return at, clean
+	if otherFile(decoded) {
+		return 0, nil
+	}
+	head := run.characters[:min(len(run.characters), innerWindow)]
+	if at := innerImage.FindIndex(head); at != nil && fileName.Match(head[:at[0]]) {
+		if clean, ok := sniff(decodeStart(run, at[0])); ok {
+			return at[0], clean
 		}
 	}
-	if declaredImage(text, start, run.end) {
+	if declaredImage(text, start, run) {
 		return 0, leaveOut
 	}
 	return 0, nil
-}
-
-func innerImage(characters []byte) int {
-	first := -1
-	for _, mark := range innerImages {
-		if at := bytes.Index(characters, mark); at >= 0 && (first < 0 || at < first) {
-			first = at
-		}
-	}
-	if bytes.Contains(characters, []byte("RXhpZgAA")) {
-		if found := innerExif.FindIndex(characters); found != nil && (first < 0 || found[0] < first) {
-			first = found[0]
-		}
-	}
-	return first
 }
 
 func (run base64Run) encoding() *base64.Encoding {
@@ -413,9 +486,16 @@ func cleanRun(run base64Run, offset int, clean cleaner) (replacement []byte, cha
 // declaredImage reports whether the text around a run says that it is an
 // image: an address that carries its data, or a JSON object that names an
 // image type beside the data.
-func declaredImage(text []byte, start, end int) bool {
+func declaredImage(text []byte, start int, run base64Run) bool {
+	end := run.end
 	before := text[max(0, start-declarationWindow):start]
 	if dataURL.Match(before) {
+		return true
+	}
+	if len(run.characters) < shortestClaimed || onlyHex(run.characters) {
+		return false
+	}
+	if mediaTypeName.Match(before) {
 		return true
 	}
 	if !bytesField.Match(before) || end >= len(text) {
