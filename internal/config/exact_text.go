@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
+	"github.com/peasant-labs/redact"
 	regexp "github.com/wasilibs/go-re2"
 	"gopkg.in/yaml.v3"
 )
@@ -36,6 +40,51 @@ func (p CustomPattern) ExactText() (text string, ok bool) {
 	}
 	text = out.String()
 	return text, regexp.QuoteMeta(text) == p.Pattern
+}
+
+// longExactText is the length in characters from which only the characters that
+// programs often write as an escape are looked for in that form.
+const longExactText = 200
+
+// anyForm returns the pattern that a custom pattern is applied with. One that
+// stands for an exact text also finds it where it is written with escapes, as in
+// a JSON document or in one inside another. The configuration file keeps the
+// text as the person knows it.
+func (p CustomPattern) anyForm() string {
+	text, ok := p.ExactText()
+	if !ok {
+		return p.Pattern
+	}
+	short := map[rune]string{'\b': "b", '\f': "f", '\n': "n", '\r': "r", '\t': "t"}
+	long := utf8.RuneCountInString(text) > longExactText
+	var out strings.Builder
+	for _, char := range text {
+		plain := regexp.QuoteMeta(string(char))
+		units := utf16.Encode([]rune{char})
+		escaped := ""
+		for _, unit := range units {
+			escaped += fmt.Sprintf(`\\+u(?i:%04x)`, unit)
+		}
+		switch {
+		case char == '\\':
+			fmt.Fprintf(&out, `(?:\\+(?:u(?i:005c))?)`)
+		case char == '"' || char == '/':
+			fmt.Fprintf(&out, `(?:\\*%s|%s)`, plain, escaped)
+		case short[char] != "":
+			fmt.Fprintf(&out, `(?:%s|\\+%s|%s)`, plain, short[char], escaped)
+		case long && char < utf8.RuneSelf && (unicode.IsLetter(char) || unicode.IsDigit(char) || char == ' '):
+			out.WriteString(plain)
+		default:
+			fmt.Fprintf(&out, `(?:%s|%s)`, plain, escaped)
+		}
+	}
+	return out.String()
+}
+
+// IsExactText reports whether a pattern, as CustomPatternsToUserPatterns returns
+// it, redacts exactly this text in every transcript.
+func IsExactText(pattern redact.UserPattern, text string) bool {
+	return strings.HasPrefix(pattern.ID, exactTextID) && CustomPattern{ID: pattern.ID, Pattern: regexp.QuoteMeta(text)}.anyForm() == pattern.Pattern
 }
 
 // AddExactText saves text in the configuration file at path as a pattern that

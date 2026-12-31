@@ -317,7 +317,7 @@ func (w *randomWorld) left(texts []string) string {
 	for _, id := range w.ids() {
 		for redacted := range w.redacted[id] {
 			for _, text := range texts {
-				for _, form := range redactchoice.WrittenForms(redacted.text) {
+				for _, form := range redactchoice.Forms(redacted.text) {
 					if strings.Contains(text, form) {
 						return fmt.Sprintf("%q in %q", redacted.text, text)
 					}

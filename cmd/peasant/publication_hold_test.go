@@ -100,7 +100,7 @@ func redactWhatIsGone(t *testing.T, dir, text string) {
 	choice := store.RedactionChoice{
 		Kind: store.ChoiceText, Decision: store.DecisionRedact, Text: db.RedactionKey().Text(text, false), Seen: []redactchoice.Anchor{{1}},
 	}
-	if err := db.SaveRedactionChoices(t.Context(), audienceSessionID, []store.RedactionChoice{choice}, nil, 1); err != nil {
+	if err := db.SaveRedactionChoices(t.Context(), []store.SessionChoices{{SessionID: audienceSessionID, Chosen: []store.RedactionChoice{choice}}}, 1); err != nil {
 		t.Fatal(err)
 	}
 }

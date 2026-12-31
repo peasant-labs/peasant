@@ -1,6 +1,7 @@
 package privacyreview
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -46,8 +47,10 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 	if err != nil {
 		return Review{}, err
 	}
-	type change struct{ chosen, withdrawn []store.RedactionChoice }
-	changes := map[string]*change{}
+	decided := make([]store.SessionChoices, len(review.Sessions))
+	for i, state := range review.Sessions {
+		decided[i].SessionID = ingest.SessionID(state.ID)
+	}
 	var always []string
 	for _, answer := range answers {
 		if answer.SessionID == "" {
@@ -80,25 +83,37 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 			if len(texts) == 0 || texts[0] == "" || s.opts.SaveAlways == nil {
 				return Review{}, errors.New("this item has no text to redact in every transcript; nothing was changed")
 			}
-			always = append(always, texts...)
+			for _, text := range texts {
+				// In a tool's input it can be written with escapes.
+				always = append(always, cmp.Or(state.set.Key.First(state.set.Key.Text(text, false), state.facts.texts), text))
+			}
 		}
-		if changes[state.ID] == nil {
-			changes[state.ID] = &change{}
+		decided[at].Chosen = append(decided[at].Chosen, chosen...)
+		decided[at].Withdrawn = append(decided[at].Withdrawn, withdrawn...)
+	}
+	redactInAll(review.Sessions, decided)
+	for _, state := range review.Sessions {
+		if state.facts == nil {
+			continue
 		}
-		changes[state.ID].chosen = append(changes[state.ID].chosen, chosen...)
-		changes[state.ID].withdrawn = append(changes[state.ID].withdrawn, withdrawn...)
+		set := state.choices.With(ingest.SessionID(state.ID), decided).Set(s.db.RedactionKey())
+		if _, err := state.facts.findingsWith(state.ID, set, s.opts.OwnerEmails); err != nil {
+			return Review{}, err
+		}
+		if state.facts.invalid != nil && !set.Empty() {
+			return Review{}, ErrCannotPublish
+		}
 	}
 	for _, text := range always {
 		if err := s.opts.SaveAlways(ctx, text); err != nil {
 			return Review{}, err
 		}
 	}
-	for _, state := range review.Sessions {
-		if change := changes[state.ID]; change != nil {
-			if err := s.db.SaveRedactionChoices(ctx, ingest.SessionID(state.ID), change.chosen, change.withdrawn, s.nowMs()); err != nil {
-				return Review{}, err
-			}
-		}
+	if err := s.db.SaveRedactionChoices(ctx, decided, s.nowMs()); err != nil {
+		return Review{}, err
+	}
+	if err := s.noteElsewhere(ctx, review); err != nil {
+		return Review{}, err
 	}
 	if len(always) > 0 {
 		// The person changed the rules here, so the review goes on under the new
@@ -116,11 +131,57 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 	return s.Open(ctx, id)
 }
 
+// redactInAll adds what is redacted in one session to every other session of the
+// review that holds it, so that a change there is missed too.
+func redactInAll(sessions []SessionState, decided []store.SessionChoices) {
+	for at := range decided {
+		for _, choice := range slices.Clone(decided[at].Chosen) {
+			about := choice.Kind == store.ChoiceText || choice.Kind == store.ChoiceMessage || choice.Kind == store.ChoiceImage
+			if choice.Decision != store.DecisionRedact || !about {
+				continue
+			}
+			for other, state := range sessions {
+				if other == at || state.facts == nil || slices.ContainsFunc(decided[other].Chosen, choice.SameThing) {
+					continue
+				}
+				if slices.ContainsFunc(state.choices.Own, func(known store.RedactionChoice) bool {
+					return known.Decision == store.DecisionRedact && known.Kind == choice.Kind && known.SameThing(choice)
+				}) {
+					continue // it is noted there, and what is missing stays missing
+				}
+				there := []store.RedactionChoice{choice}
+				if store.NoteSeen(state.set.Key, there, state.facts.entries); len(there[0].Seen) > 0 {
+					decided[other].Chosen = append(decided[other].Chosen, there[0])
+				}
+			}
+		}
+	}
+}
+
+// noteElsewhere does the same for the sessions of the transcript that are not in
+// the review, such as the main session while a subagent session is reviewed.
+func (s *Service) noteElsewhere(ctx context.Context, review Review) error {
+	sessions, err := s.db.TranscriptSessions(ctx, ingest.SessionID(review.SessionID))
+	if err != nil {
+		return err
+	}
+	for _, id := range sessions {
+		if slices.ContainsFunc(review.Sessions, func(state SessionState) bool { return state.ID == string(id) }) {
+			continue
+		}
+		if err := s.db.NoteRedactionPlaces(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // holdsPassword reports whether a text is or holds a possible password of the
 // session.
 func (f *copyFacts) holdsPassword(text string) bool {
 	return slices.ContainsFunc(f.items, func(item Item) bool {
-		return item.Group == GroupPasswords && slices.ContainsFunc(item.texts, func(password string) bool { return redactchoice.Holds(text, password) })
+		password := item.Group == GroupPasswords || item.Kind == string(privacycheck.HiddenKeys)
+		return password && slices.ContainsFunc(item.texts, func(password string) bool { return redactchoice.Holds(text, password) })
 	})
 }
 
@@ -137,11 +198,8 @@ func (s SessionState) choicesFor(answer Answer) (chosen, withdrawn []store.Redac
 	redact := answer.Decision != nil && *answer.Decision == store.DecisionRedact
 	for i := range choices {
 		choice := &choices[i]
-		if !redact && is(s.choices.Elsewhere, *choice) {
-			return nil, nil, ErrRedactedElsewhere
-		}
 		if answer.Decision == nil {
-			if is(s.choices.Own, *choice) {
+			if is(s.choices.Own, *choice) || is(s.choices.Elsewhere, *choice) {
 				return nil, nil, ErrRedactionStays
 			}
 			choice.Decision = store.DecisionLeaveIn
@@ -154,10 +212,19 @@ func (s SessionState) choicesFor(answer Answer) (chosen, withdrawn []store.Redac
 	if answer.Decision == nil {
 		return nil, choices, nil
 	}
+	// Of a forgotten redaction there is nothing to keep once the person looked.
+	choices = slices.DeleteFunc(choices, func(choice store.RedactionChoice) bool {
+		if choice.Text.IsForgotten() {
+			choice.Decision, choice.Rule = store.DecisionRedact, ""
+			withdrawn = append(withdrawn, choice)
+			return true
+		}
+		return false
+	})
 	store.NoteSeen(s.set.Key, choices, s.facts.entries)
 	item := slices.IndexFunc(s.Items, func(item Item) bool { return item.Kind == KindMissing })
 	if item < 0 || s.Items[item].ID == answer.ItemID {
-		return choices, nil, nil
+		return choices, withdrawn, nil
 	}
 	// Something is missing, and this answer is about something else. A place that
 	// is gone stays gone until the person answers that.
@@ -168,7 +235,7 @@ func (s SessionState) choicesFor(answer Answer) (chosen, withdrawn []store.Redac
 			}
 		}
 	}
-	return choices, nil, nil
+	return choices, withdrawn, nil
 }
 
 // choicesAbout returns the choices an answer is about, without the decision.
@@ -181,10 +248,16 @@ func (s SessionState) choicesAbout(answer Answer) ([]store.RedactionChoice, erro
 		}
 		item := s.Items[at]
 		if item.Kind == KindMissing {
-			if answer.Decision == nil || *answer.Decision != store.DecisionRedact {
-				return nil, ErrMissingStays
+			if answer.Decision == nil {
+				return nil, ErrRedactionStays
 			}
-			return slices.Clone(item.missing), nil
+			missing := slices.Clone(item.missing)
+			for i := range missing {
+				if missing[i].Kind != store.ChoiceImage {
+					missing[i].Rule = redactchoice.NoRule // it lets nothing through that a rule finds
+				}
+			}
+			return missing, nil
 		}
 		return s.choicesForItem(item), nil
 	case answer.Text != "":
@@ -199,6 +272,18 @@ func (s SessionState) choicesAbout(answer Answer) ([]store.RedactionChoice, erro
 		for _, item := range s.Items {
 			if !item.turn && slices.Contains(item.texts, answer.Text) {
 				choices = append(choices, s.choicesForItem(item)...)
+			}
+		}
+		if len(choices) == 0 {
+			// It is not there any more, and the person can still end the redaction.
+			for _, whole := range []bool{false, true} {
+				if s.set.Redacts(answer.Text, whole) {
+					choice := s.text(answer.Text, redactchoice.NoRule)
+					if whole {
+						choice.Kind, choice.Text.Whole = store.ChoiceMessage, true
+					}
+					choices = append(choices, choice)
+				}
 			}
 		}
 		if len(choices) == 0 {

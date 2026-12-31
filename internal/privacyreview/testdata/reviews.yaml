@@ -1,7 +1,8 @@
 # Whole reviews of made-up sessions. A session is stored, a person starts a
 # review, and steps happen in order. TestReview says what each step does.
 #
-# messages is the session. A message has role, text, tool, call, input and
+# messages is the session, and subagent a session it started. alone reviews the
+# session without it. A message has role, text, tool, call, input and
 # output. {{png N}} stands for a made-up image of N bytes.
 #
 # A step is one of:
@@ -12,6 +13,7 @@
 #   suggest  what an agent proposes
 #   grow     messages that come later, and a harvest reads them
 #   change   the text of one message, as when the session is read again
+#   changeSubagent  the same for the subagent session
 #   setting  a setting that changes the rules, and dropSettings removes all
 #   prune    the session is pruned, and the next harvest reads it again.
 #            pruneSubagent does so for the subagent session, and it stays gone
@@ -24,6 +26,8 @@
 #   notSent    texts that are not
 #   approve    ok, look_again, undecided or missing
 #   newMessages, always (texts in the settings)
+#   waits      the sessions that automatic publishing holds: main, subagent
+#   places     the entries in which the review asks about a text
 #   everywhere the items that are redacted in every transcript
 #   states     what the review says about a text: redact, leave_in,
 #              open, or missing when no item shows it
@@ -252,15 +256,31 @@ cases:
       - look: true
     want: { approve: missing, open: { added: 1 }, states: { "a big secret": missing } }
 
-  - name: a_missing_redaction_cannot_be_left_in
+  - name: a_missing_redaction_ends_when_it_is_left_in
     messages: [{ role: user, text: "my neighbour has a secret" }]
     steps:
       - decide: { turn: 0, choose: redact }
       - change: [{ role: user, text: "my neighbour has a big secret" }]
       - look: true
-      - decide: { missing: true, choose: leave_in, refused: true }
       - decide: { missing: true, choose: take_back, refused: true }
-    want: { approve: missing, open: { added: 1 } }
+      - decide: { missing: true, choose: leave_in }
+      - change: [{ role: user, text: "my neighbour has a secret" }]
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["my neighbour has a secret"] }
+
+  - name: a_redaction_ends_without_its_text
+    messages: [{ role: user, text: "Rosa Example lives here" }]
+    steps:
+      - decide: { text: "Rosa Example", choose: redact }
+      - change: [{ role: user, text: "she lives here" }]
+      - look: true
+      - decide: { missing: true, choose: redact }
+      - decide: { text: "Rosa Example", choose: leave_in }
+      - change: [{ role: user, text: "Rosa Example lives here" }]
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["Rosa Example lives here"] }
 
   - name: a_redaction_stays_after_the_person_looked
     messages: [{ role: user, text: "my neighbour has a secret" }]
@@ -374,14 +394,40 @@ cases:
     want: { approve: ok, notSent: ["Project Heron"], states: { "Project Heron": redact } }
 
   - name: a_redaction_outlives_a_prune
-    messages: [{ role: user, text: "Rosa Example lives here" }, { role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    messages: [{ role: user, text: "Rosa Example of the old mill lives here, beside the river" }]
     steps:
-      - decide: { text: "Rosa Example", choose: redact }
-      - decide: { item: possible_passwords, choose: redact }
+      - decide: { text: "Rosa Example of the old mill", choose: redact }
       - prune: true
       - look: true
       - result: true
-    want: { approve: ok, sent: ["lives here", "log in with"], notSent: ["Rosa Example", FAKEcanaryNOTaTOKEN] }
+    want: { approve: ok, sent: ["lives here"], notSent: ["Rosa Example"] }
+
+  - name: a_code_beside_a_redaction_is_not_kept_after_a_prune
+    messages: [{ role: user, text: "Rosa Example of the old mill 471147" }]
+    steps:
+      - decide: { text: "Rosa Example of the old mill", choose: redact }
+      - prune: true
+      - look: true
+    want: { approve: missing, open: { added: 1 } }
+
+  - name: a_short_redaction_is_asked_again_after_a_prune
+    messages: [{ role: user, text: "the code is 471147 for me" }]
+    steps:
+      - decide: { text: "471147", choose: redact }
+      - prune: true
+      - look: true
+    want: { approve: missing, open: { added: 1 } }
+
+  - name: a_short_redaction_is_made_again_after_a_prune
+    messages: [{ role: user, text: "the code is 471147 for me" }]
+    steps:
+      - decide: { text: "471147", choose: redact }
+      - prune: true
+      - look: true
+      - decide: { text: "471147", choose: redact }
+      - decide: { missing: true, choose: redact }
+      - result: true
+    want: { approve: ok, sent: ["for me"], notSent: ["471147"] }
 
   - name: a_pattern_wins_over_a_text_left_in_without_a_rule
     messages: [{ role: user, text: "write to help@example.org" }]
@@ -446,3 +492,91 @@ cases:
       - decide: { item: possible_passwords, choose: redact }
       - result: true
     want: { approve: ok, notSent: [abcDEF1234567890] }
+
+  - name: a_word_of_the_contract_is_redacted
+    messages: [{ role: user, text: "private and a user" }, { role: assistant, text: "done", tool: Bash, call: c1, input: '{"command":"echo private"}', output: "e" }]
+    steps:
+      - decide: { text: private, choose: redact }
+      - decide: { text: user, choose: redact }
+      - decide: { text: a, choose: redact }
+      - decide: { text: e, choose: redact }
+      - result: true
+    want: { approve: ok, sent: ["nd [redacted]"], notSent: ["echo private"] }
+
+  - name: a_letter_that_is_redacted_is_left_in_after_all
+    messages: [{ role: user, text: "a tree" }]
+    steps:
+      - decide: { text: a, choose: redact }
+      - decide: { text: e, choose: redact }
+      - decide: { text: e, choose: leave_in }
+      - decide: { text: a, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["a tree"] }
+
+  - name: a_text_written_with_escapes
+    messages: [{ role: user, text: "write to Dr. Müller" }, { role: assistant, text: "done", tool: Bash, call: c1, input: '{"to":"Dr. M\u00fcller","dir":"\/srv\/rosa"}', output: '{"body":"{\"dir\":\"C:\\\\rosa\"}"}' }]
+    steps:
+      - decide: { text: "Dr. Müller", choose: redact }
+      - decide: { text: /srv/rosa, choose: redact }
+      - decide: { text: 'C:\rosa', choose: redact }
+      - result: true
+    want: { approve: ok, sent: ["write to [redacted]"], notSent: ["Müller", 'u00fcller', "rosa"] }
+
+  - name: a_text_for_every_transcript_written_with_escapes
+    messages: [{ role: user, text: 'open C:\rosa' }]
+    steps:
+      - setting: 'C:\rosa'
+      - setting: "say \"hi\"\nRosa"
+      - grow: [{ role: assistant, text: "done", tool: Bash, call: c1, input: '{"dir":"C:\\rosa","say":"say \"hi\"\nRosa"}', output: '{"body":"{\"dir\":\"C:\\\\rosa\"}"}' }]
+      - look: true
+      - result: true
+    want: { approve: ok, notSent: ['C:\rosa', Rosa], always: ['C:\rosa', "say \"hi\"\nRosa"], everywhere: ['C:\rosa', 'C:\\rosa', "say \\\"hi\\\"\\nRosa", 'C:\\\\rosa'] }
+
+  - name: a_value_redacted_by_its_name_stands_in_another_message
+    messages: [{ role: user, text: "it is xK9blueQ7vLm2pRt today" }, { role: assistant, text: "done", tool: Bash, call: c1, input: '{"password":"xK9blueQ7vLm2pRt"}', output: "ok" }]
+    steps:
+      - result: true
+    want: { approve: undecided, open: { possible_passwords: 1 }, places: { xK9blueQ7vLm2pRt: [0] } }
+
+  - name: a_value_redacted_by_its_name_is_redacted_everywhere
+    messages: [{ role: user, text: "it is xK9blueQ7vLm2pRt today" }, { role: assistant, text: "done", tool: Bash, call: c1, input: '{"password":"xK9blueQ7vLm2pRt"}', output: "ok" }]
+    steps:
+      - decide: { item: possible_passwords, choose: redact }
+      - result: true
+    want: { approve: ok, sent: ["it is [redacted] today"], notSent: [xK9blueQ7vLm2pRt] }
+
+  - name: a_password_in_a_redacted_message_stands_in_another_one
+    messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }, { role: assistant, text: "I used FAKEcanaryNOTaTOKEN" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - result: true
+    want: { approve: undecided, open: { possible_passwords: 1 }, places: { FAKEcanaryNOTaTOKEN: [1] } }
+
+  - name: a_redaction_ends_in_every_session
+    messages: [{ role: user, text: "Rosa Example lives here" }]
+    subagent: [{ role: user, text: "ask Rosa Example" }]
+    steps:
+      - decide: { text: "Rosa Example", choose: redact }
+      - decide: { text: "Rosa Example", choose: redact, subagent: true }
+      - decide: { text: "Rosa Example", choose: leave_in, subagent: true }
+      - result: true
+    want: { approve: ok, sent: ["Rosa Example lives here", "ask Rosa Example"] }
+
+  - name: a_change_in_a_subagent_session_waits
+    messages: [{ role: user, text: "Rosa Example lives here" }]
+    subagent: [{ role: user, text: "ask Rosa Example" }]
+    steps:
+      - decide: { text: "Rosa Example", choose: redact }
+      - result: true
+      - changeSubagent: [{ role: user, text: "ask Rosa E." }]
+    want: { approve: look_again, waits: [subagent] }
+
+  - name: a_change_in_a_subagent_session_that_was_not_reviewed_waits
+    messages: [{ role: user, text: "Rosa Example lives here" }]
+    subagent: [{ role: user, text: "ask Rosa Example" }]
+    alone: true
+    steps:
+      - decide: { text: "Rosa Example", choose: redact }
+      - result: true
+      - changeSubagent: [{ role: user, text: "ask Rosa E." }]
+    want: { approve: ok, waits: [subagent] }
