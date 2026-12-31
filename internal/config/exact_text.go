@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -87,6 +88,23 @@ func IsExactText(pattern redact.UserPattern, text string) bool {
 	return strings.HasPrefix(pattern.ID, exactTextID) && CustomPattern{ID: pattern.ID, Pattern: regexp.QuoteMeta(text)}.anyForm() == pattern.Pattern
 }
 
+// WithExactText returns patterns with one that redacts text, or patterns as they
+// are when they do that already.
+func WithExactText(patterns []CustomPattern, text string) []CustomPattern {
+	used := map[string]bool{}
+	for _, pattern := range patterns {
+		if saved, ok := pattern.ExactText(); ok && saved == text {
+			return patterns
+		}
+		used[pattern.ID] = true
+	}
+	added := CustomPattern{Category: CategoryPII, Pattern: regexp.QuoteMeta(text), Replacement: exactTextReplacement}
+	for n := 1; added.ID == "" || used[added.ID]; n++ {
+		added.ID = fmt.Sprintf("%s%d", exactTextID, n)
+	}
+	return append(slices.Clone(patterns), added)
+}
+
 // AddExactText saves text in the configuration file at path as a pattern that
 // redacts it in every transcript from now on, and returns the configuration as
 // saved. A text that is there already is not added again. Nothing else in the
@@ -104,17 +122,11 @@ func AddExactText(ctx context.Context, path, text string, deadline time.Time) (*
 	if err != nil {
 		return nil, err
 	}
-	used := map[string]bool{}
-	for _, pattern := range current.Redaction.CustomPatterns {
-		if saved, ok := pattern.ExactText(); ok && saved == text {
-			return current, nil
-		}
-		used[pattern.ID] = true
+	with := WithExactText(current.Redaction.CustomPatterns, text)
+	if len(with) == len(current.Redaction.CustomPatterns) {
+		return current, nil
 	}
-	pattern := CustomPattern{Category: CategoryPII, Pattern: regexp.QuoteMeta(text), Replacement: exactTextReplacement}
-	for n := 1; pattern.ID == "" || used[pattern.ID]; n++ {
-		pattern.ID = fmt.Sprintf("%s%d", exactTextID, n)
-	}
+	pattern := with[len(with)-1]
 	var node yaml.Node
 	if err := node.Encode(pattern); err != nil {
 		return nil, fmt.Errorf("save a text to redact in every transcript: %w; nothing was changed", err)

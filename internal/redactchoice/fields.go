@@ -14,6 +14,8 @@ type field struct {
 	// open is true inside a part of which the contract says nothing, such as what
 	// an agent program recorded beside its messages.
 	open bool
+	// program is true inside a part without a text of the session.
+	program bool
 }
 
 // extraKey is the member of an entry that holds a JSON document as a string.
@@ -58,6 +60,9 @@ const longIdentifier = 16
 func IsText(member, text string) bool { return field{key: member}.isText(text) }
 
 func (f field) isText(text string) bool {
+	if f.program {
+		return false
+	}
 	if strings.ContainsAny(text, " \t\r\n") {
 		return true
 	}
@@ -70,7 +75,7 @@ func (f field) isText(text string) bool {
 // member returns the field of a member of the object at f. ok is false for one
 // without a text of the session.
 func (f field) member(name string) (inner field, ok bool) {
-	return field{key: name, open: f.open || openMembers[name]}, f.open || !programMembers[name]
+	return field{key: name, open: f.open || openMembers[name], program: f.program}, f.open || !programMembers[name]
 }
 
 // extraDocument reads the document an entry holds as a string.

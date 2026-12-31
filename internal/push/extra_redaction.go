@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
 )
@@ -30,6 +31,14 @@ import (
 func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, ok bool, err error) {
 	if extra == nil || redactor == nil || !json.Valid([]byte(*extra)) {
 		return extra, false, nil
+	}
+	// What the person chose, and their own patterns, are about the values of the
+	// document. Read as text, a short one would also be found in its names.
+	recorded := extra
+	chosen, _ := redactor.(*redactchoice.Redactor)
+	if chosen != nil {
+		text := chosen.Extra(*extra)
+		extra, redactor = &text, chosen.Rules
 	}
 	redacted, err := ingest.RedactRetainedJSON(*extra, redactor, 0)
 	if err != nil {
@@ -58,6 +67,9 @@ func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, o
 	if !isText {
 		return nil, false, fmt.Errorf("redact entry Extra for publication: a rule changed the document into another type; nothing was uploaded; correct the rule so it rewrites text in place")
 	}
+	if chosen != nil && !sameMemberNames(text, masked) {
+		text = chosen.ShippedRules(masked)
+	}
 	if text != masked {
 		restored, restoreErr := restoreJSONNumbers(text, numbers)
 		if restoreErr != nil || !json.Valid([]byte(restored)) {
@@ -65,7 +77,7 @@ func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, o
 		}
 		redacted = restored
 	}
-	modelID, present, err := observedModelFromExtra(extra)
+	modelID, present, err := observedModelFromExtra(recorded)
 	if err != nil {
 		return nil, false, err
 	}
@@ -77,6 +89,51 @@ func redactEntryExtra(redactor redact.JSONRedactor, extra *string) (_ *string, o
 		return nil, false, err
 	}
 	return restored, true, nil
+}
+
+// RedactEntryExtra redacts the Extra of an entry as a publication does.
+func RedactEntryExtra(redactor redact.JSONRedactor, extra *string) (*string, error) {
+	redacted, isDocument, err := redactEntryExtra(redactor, extra)
+	if err != nil || isDocument || extra == nil {
+		return redacted, err
+	}
+	text, _ := redactor.RedactJSON(*extra).(string)
+	return &text, nil
+}
+
+// sameMemberNames reports whether two texts are JSON documents with the same
+// member names and numbers in the same order.
+func sameMemberNames(a, b string) bool {
+	left, right := json.NewDecoder(strings.NewReader(a)), json.NewDecoder(strings.NewReader(b))
+	left.UseNumber()
+	right.UseNumber()
+	var name bool
+	var inObject []bool
+	for {
+		one, errOne := left.Token()
+		other, errOther := right.Token()
+		if errOne != nil || errOther != nil {
+			return errors.Is(errOne, io.EOF) && errors.Is(errOther, io.EOF)
+		}
+		if delim, ok := one.(json.Delim); ok {
+			if one != other {
+				return false
+			}
+			switch delim {
+			case '{', '[':
+				inObject = append(inObject, delim == '{')
+			default:
+				inObject = inObject[:len(inObject)-1]
+			}
+			name = len(inObject) > 0 && inObject[len(inObject)-1]
+			continue
+		}
+		_, isText := one.(string)
+		if (name || !isText) && one != other {
+			return false
+		}
+		name = len(inObject) > 0 && inObject[len(inObject)-1] && !name
+	}
 }
 
 // redactEntryExtras redacts the Extra of every entry not in skip as a JSON
