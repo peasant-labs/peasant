@@ -43,15 +43,6 @@ const (
 	openStepDashboardCheck openStep = "the dashboard can't show the session"
 )
 
-// publishState is the publication state the first output line reports. It is
-// read from the stored publication receipt, never inferred.
-type publishState string
-
-const (
-	publishStateNotPublished publishState = "not published"
-	publishStatePublished    publishState = "published"
-)
-
 // openFailure is one failed step and the action that fixes it. It renders as
 // the single line the command prints on failure.
 type openFailure struct {
@@ -139,9 +130,9 @@ func buildOpenCommand(deps openDependencies) *cobra.Command {
 			"When the session is a subagent's, open shows the main session. It never publishes a session.\n\n" +
 			"open harvests the session with commit detection, starts the web dashboard when it is not running, " +
 			"checks that the dashboard serves the session, opens the transcript in the browser, and prints two lines on stdout:\n\n" +
-			"  peasant: opened \"<title>\" · not published\n" +
+			"  peasant: opened \"<title>\"\n" +
 			"  http://localhost:8690/projects/<project-hash>/<session-id>\n\n" +
-			"The state reads \"published\" when the store holds a publication receipt for the session. " +
+			"The page shows whether the session is published. " +
 			"open opens the browser itself, so a caller must not open the address again.\n\n" +
 			"A failed step prints one line on stderr and exits 1:\n\n" +
 			"  peasant: <what happened>. <what to do>\n\n" +
@@ -307,7 +298,7 @@ func runOpen(cmd *cobra.Command, deps openDependencies, named *string, port int,
 	// A browser that cannot open, as on a headless host, is not a failure: the
 	// printed address is the deliverable.
 	_ = deps.openBrowser(address)
-	return []string{openedLine(session.title, session.state), address}, warning, nil
+	return []string{openedLine(session.title), address}, warning, nil
 }
 
 // openHarvestArgs is the harvest `open` runs, as `peasant harvest` arguments.
@@ -414,7 +405,6 @@ func openHarvestOutcome(execution harvestExecution, id ingest.SessionID) error {
 type openedSession struct {
 	title       string
 	projectHash schema.ProjectHash
-	state       publishState
 }
 
 func lookupOpenSession(cmd *cobra.Command, id ingest.SessionID, noRelated bool) (openedSession, *openFailure) {
@@ -447,14 +437,7 @@ func lookupOpenSession(cmd *cobra.Command, id ingest.SessionID, noRelated bool) 
 			fix:    fmt.Sprintf("index it again with `%s`", openHarvestCommand(cmd, id, noRelated)),
 		}
 	}
-	published, err := db.HasPublication(ctx, string(id))
-	if err != nil {
-		return openedSession{}, storeFailure(err)
-	}
-	session := openedSession{projectHash: projectHash, state: publishStateNotPublished}
-	if published {
-		session.state = publishStatePublished
-	}
+	session := openedSession{projectHash: projectHash}
 	if row.Title != nil {
 		session.title = *row.Title
 	}
@@ -590,11 +573,13 @@ func transcriptURL(port int, projectHash schema.ProjectHash, id ingest.SessionID
 	return dashboardBaseURL(port) + defaults.SPARouteProjects.String() + url.PathEscape(projectHash.String()) + "/" + url.PathEscape(string(id))
 }
 
-func openedLine(title string, state publishState) string {
+// openedLine says nothing about whether the session is published: this computer
+// can only know what it sent, and the page it opens asks village.
+func openedLine(title string) string {
 	if title = oneLine(title); title == "" {
-		return fmt.Sprintf("peasant: opened an untitled session · %s", state)
+		return "peasant: opened an untitled session"
 	}
-	return fmt.Sprintf("peasant: opened \"%s\" · %s", title, state)
+	return fmt.Sprintf("peasant: opened \"%s\"", title)
 }
 
 func writeHookStop(w io.Writer, reason string) error {
