@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -498,4 +499,35 @@ func claudeUserMessage(t *testing.T, c loadedFilesCase) string {
 	}
 	t.Fatal("the case has no file")
 	return ""
+}
+
+// TestFilesInOneTextAreLeftOutTogether includes the instructions of sessions in
+// which the agent wrote both kinds into one text. Both go, and the run says so
+// about both.
+func TestFilesInOneTextAreLeftOutTogether(t *testing.T) {
+	t.Parallel()
+	names := []string{"claude older reminder as its own message", "claude context that holds the files", "claude system prompt that holds the files"}
+	for _, c := range loadLoadedFilesCases(t) {
+		if !slices.Contains(names, c.Name) {
+			continue
+		}
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			db := harvestLoadedFiles(t, c)
+			session, publisher := publishLoadedFiles(t, db, c.Session, push.PipelineConfig{}, push.LoadedFilePolicy{Now: push.FileChoices{Instructions: config.LoadedFileInclude}})
+			requireNoPrivateText(t, "the uploaded transcript", publisher.Calls[0].TranscriptBody)
+			requireNoPrivateText(t, "the uploaded metadata", publisher.Calls[0].MetadataJSON)
+			reasons := map[loadedfiles.Kind]push.FileReason{}
+			for _, kind := range session.LoadedFiles.Kinds {
+				if kind.Included {
+					t.Errorf("the run says that it included %s", kind.Files.List())
+				}
+				reasons[kind.Kind] = kind.Reason
+			}
+			want := map[loadedfiles.Kind]push.FileReason{loadedfiles.Instructions: push.ReasonSameText, loadedfiles.Memory: ""}
+			if !maps.Equal(reasons, want) {
+				t.Errorf("the run gives the reasons %v, want %v", reasons, want)
+			}
+		})
+	}
 }

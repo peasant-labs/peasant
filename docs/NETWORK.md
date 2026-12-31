@@ -175,7 +175,7 @@ A transcript that you published before Peasant left these files out stays as it 
 Peasant cannot tell these cases apart:
 
 - Older versions of Claude Code wrote the files at the start or the end of a message. If you paste such a block there yourself, with its tags, it is left out like one from Claude Code.
-- There, and in the system prompt that newer versions store, instructions and memory are one text. If you leave out one of them, both go.
+- There, and in the system prompt that newer versions store, instructions and memory are one text. If you leave out one of them, both go, and the output says so.
 - The result of a tool in Claude Code is the agent's work and stays, also when it holds such a block.
 
 Peasant recognises the files by the form in which the agent stores them, for Claude Code, Codex and OpenCode. It found none in sessions of Cursor and Pi. When Claude Code stores a kind of data that Peasant does not know, or that names no kind, that data is left out as well, and the output names it. When Codex says that it loaded an `AGENTS.md` and Peasant cannot find it in the transcript, the output says so.

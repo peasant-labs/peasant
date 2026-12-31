@@ -102,14 +102,17 @@ func leaveOutOfAttachment(entry *schema.SessionEntry, keep Keep, found *Found) {
 		}
 		return
 	}
-	found.add(files...)
 	out := split(files, keep)
 	if len(out.files) == 0 {
+		found.add(files...)
 		return
 	}
 	if known {
 		// The files are inside one text, so it goes as a whole.
+		found.addText(files)
 		out.add(files...)
+	} else {
+		found.add(files...)
 	}
 	rest.Files = stay
 	entry.Extra = document(claudeLine{Attachment: rest})
@@ -258,13 +261,15 @@ func leaveOutOfReminder(entry *schema.SessionEntry, keep Keep, found *Found) {
 	leaveOut := func(reminders []string) {
 		for i, reminder := range reminders {
 			files := reminderFiles(reminder)
-			found.add(files...)
-			if out := split(files, keep); len(out.files) > 0 {
-				// One reminder is one text, so it goes as a whole.
-				all := Found{}
-				all.add(files...)
-				reminders[i], changed = all.line(), true
+			if out := split(files, keep); len(out.files) == 0 {
+				found.add(files...)
+				continue
 			}
+			// One reminder is one text, so it goes as a whole.
+			found.addText(files)
+			var all Found
+			all.add(files...)
+			reminders[i], changed = all.line(), true
 		}
 	}
 	leaveOut(before)

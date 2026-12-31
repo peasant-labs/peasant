@@ -361,3 +361,17 @@ cases:
       - decide: { item: possible_passwords, choose: redact }
       - result: true
     want: { approve: ok, sent: ["read the settings"], notSent: ["FAKE-canary"] }
+
+  - name: files_in_one_text_are_left_out_together
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants\n\nContents of /m/MEMORY.md (user's auto-memory):\n\nbuy green tea\n</system-reminder>\ntidy the desk" }, { role: assistant, text: "done" }]
+    steps:
+      - decide: { item: instructions, choose: leave_in }
+      - result: true
+    want:
+      approve: ok
+      open: { memory: 1 }
+      sent: [tidy the desk]
+      notSent: [water the plants, buy green tea]
+      files:
+        instructions: { state: redact, reason: "Also left out, because your agent stored instructions and memory as one text: CLAUDE.md" }
+        memory: { state: open }

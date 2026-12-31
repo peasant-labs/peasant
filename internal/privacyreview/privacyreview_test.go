@@ -92,6 +92,11 @@ type reviewCase struct {
 		Always      []string                    `yaml:"always"`
 		// States is what the review says about a text: redact, leave_in or open.
 		States map[string]string `yaml:"states"`
+		// Files is what the review says about each kind of loaded file.
+		Files map[privacyreview.Group]struct {
+			State  string `yaml:"state"`
+			Reason string `yaml:"reason"`
+		} `yaml:"files"`
 		// Everywhere lists the items that the review says are redacted in every
 		// transcript.
 		Everywhere []string `yaml:"everywhere"`
@@ -354,6 +359,19 @@ func TestReview(t *testing.T) {
 				got = approveUndecided
 			case errors.Is(err, store.ErrChoiceWithoutEntry):
 				got = approveChanged
+			}
+			for group, want := range tc.Want.Files {
+				at := slices.IndexFunc(review.Sessions[0].Items, func(item privacyreview.Item) bool { return item.Group == group })
+				if at < 0 {
+					t.Fatalf("the review has no item about %s files", group)
+				}
+				state, item := "open", review.Sessions[0].Items[at]
+				if item.Decision != nil {
+					state = string(*item.Decision)
+				}
+				if state != want.State || item.Reason != want.Reason {
+					t.Errorf("the review says %s (%q) about %s files, want %s (%q)", state, item.Reason, group, want.State, want.Reason)
+				}
 			}
 			for text, want := range tc.Want.States {
 				got := "missing"

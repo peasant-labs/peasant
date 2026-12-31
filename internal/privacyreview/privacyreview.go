@@ -436,9 +436,10 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	if state.Items, err = facts.itemsWith(string(id), set, suggestions, always); err != nil {
 		return SessionState{}, err
 	}
+	published := rules.Files.Result(files, facts.files)
 	for i, item := range state.Items {
 		if kind, ok := loadedKindOf(item.Group); ok {
-			state.Items[i].Decision = fileDecision(rules.Files, files, kind)
+			state.Items[i].Decision, state.Items[i].Reason = fileDecision(published, kind)
 		}
 	}
 	for _, choice := range lost {
@@ -640,17 +641,24 @@ func loadedKindOf(group Group) (loadedfiles.Kind, bool) {
 	return "", false
 }
 
-// fileDecision is what a publish does with the files, by the same rule. It is nil
-// while neither the person nor a setting decided.
-func fileDecision(policy push.LoadedFilePolicy, saved push.FileChoices, kind loadedfiles.Kind) *store.Decision {
-	included, by := policy.Decide(saved, kind)
-	switch {
-	case by == push.DecidedByNobody:
-		return nil
-	case included:
-		return new(store.DecisionLeaveIn)
+// fileDecision is what a publish does with the files of one kind. It is nil while
+// neither the person nor a setting decided. The reason says which files go
+// although the choice about their kind includes them.
+func fileDecision(published push.LoadedFilesResult, kind loadedfiles.Kind) (decided *store.Decision, reason string) {
+	for _, part := range published.Kinds {
+		switch {
+		case part.Kind != kind:
+		case part.Included:
+			// Some of the files are published, so the choice shows.
+			decided = new(store.DecisionLeaveIn)
+		case part.Reason != "":
+			decided = new(store.DecisionRedact)
+			reason = "Also left out, because " + string(part.Reason) + ": " + part.Files.List()
+		case part.Decided != push.DecidedByNobody:
+			decided = new(store.DecisionRedact)
+		}
 	}
-	return new(store.DecisionRedact)
+	return decided, reason
 }
 
 // fileChoiceOf is the kind of choice an item about loaded files takes.

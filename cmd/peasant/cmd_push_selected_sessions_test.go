@@ -306,6 +306,19 @@ func (w *selectedWorld) seed(t *testing.T, seed selectedSeed, order int64) {
 			{SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessClaudeCode, EntryType: schema.EntryTypeText, Role: schema.RoleUser, ContentPreview: &text},
 			{SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessClaudeCode, EntryIndex: 1, EntryType: schema.EntryTypeSystem, Role: schema.RoleSystem, PartType: &part, ContentPreview: &attachment, Extra: &extra},
 		})
+	case "loaded_unclear":
+		// An older Claude Code loaded a file and did not name its kind.
+		text, attachment, part, extra := "tidy the desk", "attachment", "attachment", `{"attachment":{"type":"nested_memory","path":"/home/someone/CLAUDE.md","content":{"content":"secret-instruction"}}}`
+		testutil.SeedReadyPublication(t, db, entry.Metadata, []schema.SessionEntry{
+			{SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessClaudeCode, EntryType: schema.EntryTypeText, Role: schema.RoleUser, ContentPreview: &text},
+			{SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessClaudeCode, EntryIndex: 1, EntryType: schema.EntryTypeSystem, Role: schema.RoleSystem, PartType: &part, ContentPreview: &attachment, Extra: &extra},
+		})
+	case "loaded_one_text":
+		// An older Claude Code wrote both kinds of file into one reminder.
+		text := "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nsecret-instruction\n\nContents of /m/MEMORY.md (user's auto-memory):\n\nsecret-memory\n</system-reminder>\ntidy the desk"
+		testutil.SeedReadyPublication(t, db, entry.Metadata, []schema.SessionEntry{{
+			SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessClaudeCode, EntryType: schema.EntryTypeText, Role: schema.RoleUser, ContentPreview: &text,
+		}})
 	case "loaded_key":
 		text := "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nsigning_key: FAKE-canary-value-not-real-0123456789-abcd\n</system-reminder>\ntidy the desk"
 		testutil.SeedReadyPublication(t, db, entry.Metadata, []schema.SessionEntry{{

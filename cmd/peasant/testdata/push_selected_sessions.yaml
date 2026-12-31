@@ -911,6 +911,48 @@ cases:
         wantStdoutJSON: true
         wantOutputContains: ['"loaded_files_not_found": true']
 
+  - name: loaded_files_in_one_text_go_together
+    # The person includes one kind. The other goes, and takes it along.
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_one_text }
+    runs:
+      - args: [--dry-run, --instructions, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains:
+          - "Dry run: would be left out unless you include them: 1 memory file"
+          - "Dry run: would also be left out, because your agent stored instructions and memory as one text: CLAUDE.md"
+          - "--instructions include --memory include"
+        wantOutputOmits: [would be included]
+      - args: [--visibility, private, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        tty: true
+        stdin: "instructions\n"
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains:
+          - "Left out: 1 memory file"
+          - "Also left out, because your agent stored instructions and memory as one text: CLAUDE.md"
+          - "--instructions include --memory include"
+        wantOutputOmits: ["Included"]
+      - args: [--dry-run, --json, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantStdoutJSON: true
+        wantOutputContains: ['"reason": "your agent stored instructions and memory as one text"', '"included": false', '--instructions include --memory include"']
+        wantOutputOmits: ['"included": true']
+      # The choice to include instructions is the one that was saved.
+      - args: [--yes, --memory, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Included: 1 memory file", "Included as you chose before: CLAUDE.md"]
+        wantOutputOmits: [eft out]
+
+  - name: loaded_file_of_no_named_kind
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_unclear }
+    runs:
+      - args: [--yes, --instructions, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Also left out, because this could be memory: CLAUDE.md", "--instructions include --memory include"]
+        wantOutputOmits: ["Included"]
+      - args: [--yes, --memory, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Included as you chose before: CLAUDE.md"]
+
   - name: loaded_files_flag_value_refused
     seeds:
       - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }

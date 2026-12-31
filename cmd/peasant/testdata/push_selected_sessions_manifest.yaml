@@ -56,4 +56,6 @@ requiredNames:
   - loaded_files_never_asked_with_json_or_yes
   - loaded_files_choice_beats_the_setting
   - loaded_agents_file_not_found
+  - loaded_files_in_one_text_go_together
+  - loaded_file_of_no_named_kind
   - loaded_files_flag_value_refused

@@ -59,9 +59,22 @@ type file struct {
 	kind Kind
 }
 
+// held is what a session holds of one file.
+type held struct {
+	kind Kind
+	// apart says that the file has a place of its own, where the choice about its
+	// kind decides. Without one, every text that holds it was left out because of
+	// a file of the other kind.
+	apart bool
+}
+
+func (h held) is(kind Kind) bool {
+	return h.kind == kind || kind == Instructions && h.kind == unknownKind
+}
+
 // Found is what a session holds of the files, whether they stay or not.
 type Found struct {
-	files map[string]Kind
+	files map[string]held
 	// UnknownKinds are the kinds of harness lines this build does not know. Such
 	// a line could hold the files in a new form, so its content is left out too.
 	UnknownKinds []string
@@ -71,18 +84,30 @@ type Found struct {
 }
 
 func (f *Found) add(files ...file) {
-	if f.files == nil {
-		f.files = map[string]Kind{}
-	}
 	for _, loaded := range files {
-		f.files[loaded.path] = loaded.kind
+		f.hold(loaded.path, held{loaded.kind, true})
 	}
+}
+
+// addText adds the files of one text that is left out as a whole.
+func (f *Found) addText(files []file) {
+	for _, loaded := range files {
+		f.hold(loaded.path, held{loaded.kind, false})
+	}
+}
+
+func (f *Found) hold(path string, loaded held) {
+	if f.files == nil {
+		f.files = map[string]held{}
+	}
+	loaded.apart = loaded.apart || f.files[path].apart
+	f.files[path] = loaded
 }
 
 // Merge adds what another part of the same session holds.
 func (f *Found) Merge(other Found) {
-	for loaded, kind := range other.files {
-		f.add(file{path: loaded, kind: kind})
+	for path, loaded := range other.files {
+		f.hold(path, loaded)
 	}
 	for _, kind := range other.UnknownKinds {
 		f.unknown(kind)
@@ -97,36 +122,46 @@ func (f *Found) unknown(kind string) {
 }
 
 // Count is how many different files of the kind the session holds.
-func (f Found) Count(kind Kind) int {
-	count := 0
-	for _, loaded := range f.files {
-		if loaded == kind || kind == Instructions && loaded == unknownKind {
-			count++
-		}
-	}
-	return count
-}
+func (f Found) Count(kind Kind) int { return len(f.Only(kind).files) }
 
 // Only returns the files of one kind.
 func (f Found) Only(kind Kind) Found {
-	var only Found
-	for loaded, of := range f.files {
-		if of == kind || kind == Instructions && of == unknownKind {
-			only.add(file{path: loaded, kind: of})
-		}
-	}
-	return only
+	return f.where(func(loaded held) bool { return loaded.is(kind) })
 }
 
-// LeftOut returns the files the choice leaves out.
-func (f Found) LeftOut(keep Keep) Found {
-	var out Found
-	for loaded, kind := range f.files {
-		if !keep.keeps(kind) {
-			out.add(file{path: loaded, kind: kind})
+func (f Found) where(match func(held) bool) Found {
+	var some Found
+	for path, loaded := range f.files {
+		if match(loaded) {
+			some.hold(path, loaded)
 		}
 	}
-	return out
+	return some
+}
+
+// Split is what a choice does with the files.
+type Split struct {
+	Stays, LeftOut Found
+	// SameText are files the choice includes, and that are in one text with a
+	// file it leaves out.
+	SameText Found
+	// Unclear are files the choice includes as instructions, and that could be
+	// memory, which it leaves out.
+	Unclear Found
+}
+
+// Split parts the files by what the choice does with them. It is the choice the
+// files were found with.
+func (f Found) Split(keep Keep) Split {
+	chosen := func(loaded held) bool {
+		return loaded.is(Memory) && keep.Memory || loaded.is(Instructions) && keep.Instructions
+	}
+	return Split{
+		Stays:    f.where(func(h held) bool { return keep.keeps(h.kind) && h.apart }),
+		LeftOut:  f.where(func(h held) bool { return !chosen(h) }),
+		SameText: f.where(func(h held) bool { return keep.keeps(h.kind) && !h.apart }),
+		Unclear:  f.where(func(h held) bool { return chosen(h) && !keep.keeps(h.kind) }),
+	}
 }
 
 // shownNames are the file names a reader may see, in the order they are shown.
@@ -142,10 +177,10 @@ func (f Found) List() string { return f.list("instruction ", "memory ") }
 func (f Found) list(lone, loneMemory string) string {
 	names := map[string]int{}
 	others, memory := 0, f.Count(Memory)
-	for loaded, kind := range f.files {
+	for loaded, held := range f.files {
 		name := path.Base(strings.ReplaceAll(loaded, `\`, "/"))
 		switch {
-		case kind == Memory:
+		case held.kind == Memory:
 		case slices.Contains(shownNames, name):
 			names[name]++
 		default:

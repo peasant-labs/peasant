@@ -4,6 +4,8 @@
 requiredNames:
   - export leaves the files out and says so
   - export includes one kind by its flag
+  - export of files in one text
+  - export of files in one text with a json document
   - export includes both by the settings
   - export with a json document
   - export to stdout keeps stdout clean
@@ -26,6 +28,18 @@ cases:
     holds: [tidy the desk]
     misses: [secret-memory]
     stderr: ["Left out: 2 memory files", "Included: CLAUDE.md", "--instructions leave-out --memory include"]
+  - name: export of files in one text
+    kind: loaded_one_text
+    args: [export, sessions, --session, "{session}", --memory, include]
+    holds: [tidy the desk, "instructions and memory left out (CLAUDE.md, 1 memory file)"]
+    misses: [secret-instruction, secret-memory]
+    stderr: ["Left out: CLAUDE.md", "Also left out, because your agent stored instructions and memory as one text: 1 memory file"]
+    stderrMisses: [Included]
+  - name: export of files in one text with a json document
+    kind: loaded_one_text
+    args: [export, sessions, --session, "{session}", --memory, include, --json]
+    holds: ['"reason": "your agent stored instructions and memory as one text"', '"files": "1 memory file"']
+    misses: ['"included": true']
   - name: export includes both by the settings
     settings: "  instructionFiles: include\n  memoryFiles: include\n"
     args: [export, sessions, --session, "{session}"]

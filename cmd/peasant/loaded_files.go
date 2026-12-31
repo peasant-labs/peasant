@@ -125,6 +125,8 @@ func askAboutLoadedFiles(ctx context.Context, in io.Reader, out io.Writer, reade
 // loadedFilesReport is what a run did with the files over all its sessions.
 type loadedFilesReport struct {
 	leftOut, included loadedfiles.Found
+	// needsBoth says that some files stay only when both kinds are included.
+	needsBoth bool
 	// decided holds the same files by what decided about them.
 	decided        map[fileDecision]*loadedfiles.Found
 	unknown        []string
@@ -136,12 +138,17 @@ type loadedFilesReport struct {
 type fileDecision struct {
 	included bool
 	by       push.FileDecider
+	reason   push.FileReason
 }
 
 // words say what happened to files and, when it was not this run, what decided.
 func (d fileDecision) words(dryRun bool) string {
 	what := "Left out"
 	switch {
+	case d.reason != "" && dryRun:
+		return "Dry run: would also be left out, because " + string(d.reason) + ": "
+	case d.reason != "":
+		return "Also left out, because " + string(d.reason) + ": "
 	case d.included && dryRun:
 		what = "Dry run: would be included"
 	case d.included:
@@ -162,9 +169,9 @@ func (d fileDecision) words(dryRun bool) string {
 
 // fileDecisions are all of them, in the order they are printed.
 var fileDecisions = func() (all []fileDecision) {
-	for _, included := range []bool{false, true} {
-		for _, by := range []push.FileDecider{push.DecidedNow, push.DecidedByNobody, push.DecidedBefore, push.DecidedBySetting} {
-			all = append(all, fileDecision{included, by})
+	for _, what := range []fileDecision{{}, {reason: push.ReasonSameText}, {reason: push.ReasonUnclear}, {included: true}} {
+		for _, what.by = range []push.FileDecider{push.DecidedNow, push.DecidedByNobody, push.DecidedBefore, push.DecidedBySetting} {
+			all = append(all, what)
 		}
 	}
 	return all
@@ -172,7 +179,12 @@ var fileDecisions = func() (all []fileDecision) {
 
 // leftOutByNobody reports whether files were left out because nobody chose.
 func (r loadedFilesReport) leftOutByNobody() bool {
-	return r.decided[fileDecision{by: push.DecidedByNobody}] != nil
+	for what := range r.decided {
+		if !what.included && what.by == push.DecidedByNobody {
+			return true
+		}
+	}
+	return false
 }
 
 func reportLoadedFiles(sessions []push.SessionPushResult) loadedFilesReport {
@@ -193,13 +205,14 @@ func reportLoadedFiles(sessions []push.SessionPushResult) loadedFilesReport {
 
 func (r *loadedFilesReport) add(sessionID string, files push.LoadedFilesResult) {
 	for _, kind := range files.Kinds {
-		found := files.Found.Only(kind.Kind)
+		found := kind.Files
 		if kind.Included {
 			r.included.Merge(found)
 		} else {
 			r.leftOut.Merge(found)
 		}
-		decision := fileDecision{kind.Included, kind.Decided}
+		decision := fileDecision{kind.Included, kind.Decided, kind.Reason}
+		r.needsBoth = r.needsBoth || kind.Reason != ""
 		if r.decided == nil {
 			r.decided = map[fileDecision]*loadedfiles.Found{}
 		}
@@ -237,7 +250,7 @@ func (r loadedFilesReport) changeCommand(command string) string {
 		kind loadedfiles.Kind
 	}{{instructionsFlag, loadedfiles.Instructions}, {memoryFlag, loadedfiles.Memory}} {
 		switch {
-		case r.leftOut.Count(kind.kind) > 0:
+		case r.needsBoth || r.leftOut.Count(kind.kind) > 0:
 			command += " --" + kind.flag + " " + config.LoadedFileInclude.String()
 		case r.included.Count(kind.kind) > 0:
 			command += " --" + kind.flag + " " + config.LoadedFileLeaveOut.String()
@@ -301,6 +314,9 @@ type jsonLoadedFiles struct {
 	Included bool   `json:"included"`
 	// DecidedBy is this_run, saved_choice, setting or nobody.
 	DecidedBy string `json:"decided_by"`
+	// Reason says why files are left out that the choice about their kind would
+	// include. DecidedBy is then about the other kind.
+	Reason string `json:"reason,omitempty"`
 	// Change is the command that turns the choice around.
 	Change string `json:"change"`
 }
@@ -310,10 +326,10 @@ func jsonLoadedFilesOf(sessionID string, files push.LoadedFilesResult, command s
 	var out []jsonLoadedFiles
 	for _, kind := range files.Kinds {
 		var one loadedFilesReport
-		one.add(sessionID, push.LoadedFilesResult{Found: files.Found.Only(kind.Kind), Kinds: []push.LoadedFilesOfKind{kind}})
+		one.add(sessionID, push.LoadedFilesResult{Kinds: []push.LoadedFilesOfKind{kind}})
 		out = append(out, jsonLoadedFiles{
-			Kind: string(kind.Kind), Count: kind.Count, Files: kind.Files, Included: kind.Included,
-			DecidedBy: string(kind.Decided), Change: one.changeCommand(command),
+			Kind: string(kind.Kind), Count: kind.Files.Count(kind.Kind), Files: kind.Files.List(), Included: kind.Included,
+			DecidedBy: string(kind.Decided), Reason: string(kind.Reason), Change: one.changeCommand(command),
 		})
 	}
 	return out

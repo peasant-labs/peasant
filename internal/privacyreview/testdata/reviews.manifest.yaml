@@ -43,3 +43,4 @@ requiredNames:
   - a_redacted_text_that_changes_is_asked_again
   - a_redacted_text_that_stays_in_another_message
   - a_printed_file_is_redacted
+  - files_in_one_text_are_left_out_together

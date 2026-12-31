@@ -193,13 +193,29 @@ func (p LoadedFilePolicy) Undecided(ctx context.Context, reader ingest.Publicati
 	return undecided, nil
 }
 
-// LoadedFilesOfKind is what a run did with the files of one kind in one session.
+// FileReason says why files are left out that the choice about their kind would
+// include. It is a part of a sentence a person reads.
+type FileReason string
+
+const (
+	// ReasonSameText is about files in one text with files that are left out.
+	ReasonSameText FileReason = "your agent stored instructions and memory as one text"
+	// ReasonUnclear is about files whose kind the agent does not name.
+	ReasonUnclear FileReason = "this could be memory"
+)
+
+// LoadedFilesOfKind is what a run did with files of one kind in one session. A
+// kind has more than one of them when not all its files share a fate.
 type LoadedFilesOfKind struct {
 	Kind     loadedfiles.Kind
-	Count    int
-	Files    string
+	Files    loadedfiles.Found
 	Included bool
 	Decided  FileDecider
+	// Reason is set when the files go although the choice about their kind
+	// includes them. Decided is then about the kind that takes them out, and
+	// ChosenBy says who chose to include them.
+	Reason   FileReason
+	ChosenBy FileDecider
 }
 
 // LoadedFilesResult is what a run did with the loaded files of one session.
@@ -220,15 +236,20 @@ func (p LoadedFilePolicy) Result(saved FileChoices, found loadedfiles.Found) Loa
 		found.UnknownKinds = nil
 	}
 	result := LoadedFilesResult{Found: found}
-	leftOut := found.LeftOut(keep)
-	for _, kind := range loadedFileKinds {
+	parts := found.Split(keep)
+	for i, kind := range loadedFileKinds {
 		_, by := p.Decide(saved, kind)
-		all, out := found.Only(kind), leftOut.Only(kind)
-		switch {
-		case out.Count(kind) > 0:
-			result.Kinds = append(result.Kinds, LoadedFilesOfKind{Kind: kind, Count: out.Count(kind), Files: out.List(), Decided: by})
-		case all.Count(kind) > 0:
-			result.Kinds = append(result.Kinds, LoadedFilesOfKind{Kind: kind, Count: all.Count(kind), Files: all.List(), Included: true, Decided: by})
+		_, other := p.Decide(saved, loadedFileKinds[1-i])
+		for _, part := range []LoadedFilesOfKind{
+			{Files: parts.LeftOut, Decided: by},
+			{Files: parts.SameText, Decided: other, Reason: ReasonSameText, ChosenBy: by},
+			{Files: parts.Unclear, Decided: other, Reason: ReasonUnclear, ChosenBy: by},
+			{Files: parts.Stays, Decided: by, Included: true},
+		} {
+			part.Kind, part.Files = kind, part.Files.Only(kind)
+			if part.Files.Count(kind) > 0 {
+				result.Kinds = append(result.Kinds, part)
+			}
 		}
 	}
 	return result
@@ -312,14 +333,18 @@ func (p *Pipeline) saveFileChoices(ctx context.Context, result *PushResult) erro
 		}
 		var chosen []store.RedactionChoice
 		for _, kind := range session.LoadedFiles.Kinds {
-			if kind.Decided != DecidedNow {
-				continue
-			}
 			choice := store.RedactionChoice{Kind: choiceKindOf(kind.Kind), Decision: store.DecisionRedact}
-			if kind.Included {
+			by := kind.Decided
+			if kind.Reason != "" {
+				by = kind.ChosenBy
+			}
+			if kind.Included || kind.Reason != "" {
 				choice.Decision = store.DecisionLeaveIn
 			}
-			chosen = append(chosen, choice)
+			known := slices.ContainsFunc(chosen, func(c store.RedactionChoice) bool { return c.Kind == choice.Kind })
+			if by == DecidedNow && !known {
+				chosen = append(chosen, choice)
+			}
 		}
 		if len(chosen) > 0 {
 			failed = errors.Join(failed, p.fileChoices.SaveRedactionChoices(ctx, ingest.SessionID(session.SessionID), "", chosen, nil, time.Now().UnixMilli()))
