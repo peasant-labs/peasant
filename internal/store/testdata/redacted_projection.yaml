@@ -1,0 +1,192 @@
+# Cases for the stored redactions: the policy digest that names a set of rules,
+# the findings of each entry, and the projection of one generation. Every value
+# is synthetic. TestRedactedProjection routes each case by name.
+
+# The policy every case starts from.
+policy:
+  level: standard
+  ruleSetVersion: 3.2.1
+  customPatterns:
+    - {id: example-host, category: project, pattern: 'example-[a-z]+\.internal\.test', replacement: <EXAMPLE_HOST>}
+    - {id: example-ticket, category: pii, pattern: 'EXAMPLE-([a-z]+)', replacement: '<EXAMPLE_TICKET ${1}>'}
+  xdg:
+    dataHome: /home/example/.local/share
+    configHome: /home/example/.config
+    stateHome: /home/example/.local/state
+  engineIdentity: go-re2
+
+cases:
+  - name: policy_digest_covers_every_input
+    asserts: >-
+      Each change below moves one input and gives a digest no other change
+      gives. The changed fields are exactly the leaf fields of RedactionPolicy,
+      so a field added without a digest change fails.
+    changes:
+      - {name: level, field: Level, value: minimal}
+      - {name: rule-set-version, field: RuleSetVersion, value: 3.2.2}
+      - {name: custom-pattern-id, field: CustomPatterns.ID, value: example-host-2}
+      - {name: custom-pattern-category, field: CustomPatterns.Category, value: pii}
+      - {name: custom-pattern-pattern, field: CustomPatterns.Pattern, value: 'example-[a-z0-9]+\.internal\.test'}
+      - {name: custom-pattern-replacement, field: CustomPatterns.Replacement, value: <OTHER_HOST>}
+      - {name: xdg-data-home, field: XDG.DataHome, value: /data/example/share}
+      - {name: xdg-config-home, field: XDG.ConfigHome, value: /data/example/config}
+      - {name: xdg-state-home, field: XDG.StateHome, value: /data/example/state}
+      - {name: engine-identity, field: EngineIdentity, value: go-regexp}
+
+  - name: policy_digest_covers_the_code
+    asserts: >-
+      The versions of the redact module, of the regular expression engine, of
+      Peasant's own steps and of the stored document each change the digest,
+      with the policy unchanged. The two module versions are the ones go.mod
+      requires.
+
+  - name: policy_digest_stable_across_runs
+    asserts: >-
+      The digest of the policy above is this value in every process. It changes
+      with each of the versions of the code.
+    wantDigest: f4b021405ae74f96b395927007da1ed301e2d9e0b6a7f008e03f8036330c2e78
+
+  - name: policy_digest_canonical_encoding
+    asserts: >-
+      The order of the custom patterns changes the digest, because it decides
+      which of two patterns replaces the same text. Moving characters from one
+      value to its neighbour changes it too.
+    changes:
+      - {name: characters-moved, field: XDG.DataHome, value: /home/example/.local/share/home}
+      - {name: characters-moved, field: XDG.ConfigHome, value: /example/.config}
+
+  - name: policy_digest_empty_is_explicit
+    asserts: >-
+      A policy with no custom patterns and empty XDG paths is one value, whether
+      the pattern list is nil or empty, and differs from a policy with one
+      empty-string pattern.
+
+  - name: policy_validate_refuses_unnameable
+    asserts: Validate and Digest refuse each policy below and name the reason.
+    changes:
+      - {name: unknown-level, field: Level, value: strict, wantError: redaction level}
+      - {name: empty-level, field: Level, value: "", wantError: redaction level}
+      - {name: empty-rule-set-version, field: RuleSetVersion, value: "", wantError: rule-set version is empty}
+      - {name: unknown-engine, field: EngineIdentity, value: go-other, wantError: without the engine that made it}
+      - {name: empty-engine, field: EngineIdentity, value: "", wantError: without the engine that made it}
+
+  - name: projection_write_and_read
+    asserts: >-
+      A saved session with entries of 100 KiB and a content blob of more than one
+      chunk is redacted and stored. The entries rebuilt from what the store returns are
+      the ones RedactEntries gives. Another generation, policy or set of choices
+      finds nothing, and that is not an error.
+    repeat: 3
+
+  - name: projection_write_refuses
+    asserts: Each edit below makes a write the store refuses, and nothing is written.
+    edits:
+      - {name: generation-not-saved, field: GenerationID, value: projection-absent, wantError: is not the active one}
+      - {name: policy-digest-in-capitals, field: RedactionPolicyDigest, value: ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFABCD, wantError: policy digest}
+      - {name: output-digest-too-short, field: OutputDigest, value: abc, wantError: output digest}
+      - {name: choices-not-stated, field: ChoicesDigest, value: "", wantError: choices digest}
+      - {name: choices-not-a-digest, field: ChoicesDigest, value: some, wantError: choices digest}
+      - {name: unknown-level, field: RedactionLevel, value: strict, wantError: redaction level}
+      - {name: no-rule-set, field: RuleSetVersion, value: "", wantError: rule-set version is empty}
+      - {name: unknown-engine, field: EngineIdentity, value: go-other, wantError: without the engine that made it}
+
+  - name: projection_immutable_per_digest
+    asserts: >-
+      Another output for the same generation, policy and choices is
+      ErrProjectionImmutable, and what is stored stays.
+
+  - name: projection_idempotent_same_payload
+    asserts: Writing the same result again changes nothing, the creation time included.
+
+  - name: projection_shares_unchanged_findings
+    asserts: >-
+      The next generation of a session holds the same entries and one turn more.
+      The rules read only the new entries, the rows of the others stay as they
+      are, and the session still has one projection. A sweep between the two
+      captures does not lose the findings.
+    repeat: 5
+    sweepRows: [1, 1000]
+
+  - name: projection_corrupt_refused
+    asserts: >-
+      After each change to the stored rows, a rebuild returns nothing and says
+      why. Writing the right result again is refused too, unless it adds only
+      what is missing. After InvalidateRedactedProjection a write reads back.
+    changes:
+      - {name: document-is-not-findings, value: "UPDATE session_redaction_findings SET findings = CAST('{\"schemaVersion\":1,\"text\":\"x\"}' AS BLOB) WHERE findings IS NOT NULL", wantError: read}
+      - {name: findings-lost, value: "UPDATE session_redaction_findings SET findings = NULL WHERE findings IS NOT NULL", wantError: rebuild}
+      - {name: finding-moved, value: "UPDATE session_redaction_findings SET findings = CAST(replace(CAST(findings AS TEXT), '\"findings\":[[', '\"findings\":[[1') AS BLOB) WHERE findings IS NOT NULL", wantError: rebuild}
+      - {name: entry-output-changed, value: "UPDATE session_redaction_findings SET output_digest = zeroblob(32)", wantError: rebuild}
+      - {name: whole-output-changed, value: "UPDATE session_redacted_projections SET output_digest = 'OTHER'", wantError: rebuild}
+      - {name: row-missing, value: "DELETE FROM session_redaction_findings WHERE findings IS NOT NULL", wantError: missing}
+
+  - name: projection_replaces_old_policies
+    asserts: >-
+      A session redacted under many policies in turn holds the rows of the last
+      one and no more.
+    repeat: 6
+
+  - name: projection_choices_change_only_the_output
+    asserts: >-
+      A projection made with a person's choices replaces the one made without
+      them, and no findings row changes.
+
+  - name: projection_ignores_live_values
+    asserts: >-
+      A refresh of the session's statistics, one that adds a diagnostic
+      included, leaves the projection valid, and the same result can be written
+      again.
+
+  - name: projection_late_write_does_not_stay
+    asserts: >-
+      A result for a generation that is no longer active is refused. A result
+      made from text the session does not hold gives no redacted text, and the
+      right result replaces it.
+
+  - name: projection_cascade_on_generation_delete
+    asserts: >-
+      Deleting or sweeping a generation removes its projection. The findings of
+      an entry go in the same delete as its text: with the last generation that
+      holds it, when the session is pruned, and when a repair writes the text
+      again. A sweep that is stopped at any delete leaves no findings without
+      their text.
+    sweepRows: [1, 1000]
+
+  - name: projection_storage_overhead
+    asserts: >-
+      The projection of each session below stores at most maxRatio times the
+      bytes of the raw generation's entry bodies, without its content blobs. An
+      entry costs about 105 bytes when nothing in it is redacted, so short
+      entries give the highest ratio.
+    sizes:
+      - {name: short-entries, repeat: 60, padding: 0, maxRatio: 1.2}
+      - {name: entries-of-2-kib, repeat: 60, padding: 2048, maxRatio: 0.1}
+
+  - name: projection_holds_no_raw_text
+    asserts: >-
+      The raw generation holds each sentinel, in its entry bodies and in a
+      content blob. No column of the two tables holds one, also where a custom pattern
+      puts a part of its match into the replacement.
+    repeat: 1
+    sentinels: [projection.sentinel@example.test, example-sentinel.internal.test, EXAMPLE-capturedsentinel]
+    absentPart: capturedsentinel
+
+  - name: projection_migration_forward_only
+    asserts: >-
+      The migration upgrades a store at the slot before it, keeps that store's
+      generations, and changes nothing on a store that already has the tables. It
+      adds no index beside the primary keys.
+    predecessorSlot: 85
+
+  - name: projection_level_check_is_closed
+    asserts: >-
+      The table accepts exactly the levels and engines the redaction module
+      declares, so a new one fails here until a migration rebuilds the table.
+
+# One synthetic turn. SENTINELS is replaced by the case's sentinels and N by the
+# turn number.
+turn:
+  - {role: user, type: text, text: 'Turn N. Please check why the example service answers slowly and tell me what you would change first. SENTINELS'}
+  - {role: assistant, type: text, text: 'Turn N. I will read the handler and its test, then measure one request. The likely cause is a query inside the loop, because the time grows with the number of rows. SENTINELS'}
+  - {role: assistant, type: tool_use, text: '{"command":"go test -run TestExampleHandler ./internal/example","description":"Run the handler test for turn N SENTINELS"}'}
+  - {role: user, type: tool_result, text: "--- PASS: TestExampleHandler (0.41s)\n    handler_test.go:52: turn N read 1200 rows in 1200 queries SENTINELS\n    handler_test.go:58: elapsed 410ms, limit 500ms\nPASS\nok  \texample.test/internal/example\t0.812s\n"}
