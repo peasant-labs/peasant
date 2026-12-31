@@ -424,7 +424,7 @@ func villageAPIRequest(t *testing.T, method, villageURL, path, apiKey string, bo
 // groupShareTranscript group-shares a transcript so a NON-owner member can pull +
 // annotate it, driving the REAL authenticated village API as the transcript OWNER
 // (ownerAPIKey) so the transcript mutation attributes to the owner's UUID. It
-// (a) POSTs /collectives {name} (the creator is auto-added as the owner member),
+// (a) POSTs /collectives {name, acceptance_mode: open} (the creator is auto-added as the owner member),
 // (b) invites the member by username as the owner (POST /collectives/{id}/invitations)
 // and accepts the invitation as the member (GET /users/me/invitations, then POST
 // /users/me/invitations/{invitationID}/accept), because Village admits a member
@@ -442,8 +442,11 @@ func groupShareTranscript(t *testing.T, villageURL, ownerAPIKey string, member v
 	t.Helper()
 
 	// (a) Create the group; the creator becomes its owner member automatically.
+	// The request names acceptance_mode open on purpose: the test needs a share
+	// that is approved at once, so it must not depend on the server's default
+	// for a create request that names no setting.
 	status, resp := villageAPIRequest(t, http.MethodPost, villageURL, "/api/v1/collectives", ownerAPIKey,
-		map[string]any{"name": groupName})
+		schema.VillageCreateCollectiveRequest{Name: groupName, AcceptanceMode: schema.VillageGroupAcceptanceOpen})
 	if status != http.StatusCreated {
 		t.Fatalf("e2e: groupShareTranscript: POST /api/v1/collectives status = %d, want 201\nbody: %s", status, resp)
 	}
