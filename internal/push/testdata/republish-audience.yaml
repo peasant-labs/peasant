@@ -226,7 +226,7 @@ cases:
     expectUpdate: {failed: false, published: true, license: none, visibilityUpdates: [public], visibility: public, villageLicense: none}
 
   # The explicit change to an unchanged transcript is an owner update alone.
-  # When the Village refuses it, the door says no content was sent.
+  # When the Village refuses it, the door says so and sends no content.
   - name: cli-visibility-flag-failure-on-an-unchanged-transcript-sends-no-content
     configured: {visibility: private, license: none}
     first: {door: cli}
@@ -234,4 +234,4 @@ cases:
     ownerShares: true
     change: none
     update: {door: cli, flags: [--visibility, public], failVisibilityUpdates: true}
-    expectUpdate: {failed: true, says: "no content was sent", published: false, license: none, visibilityUpdates: [public], visibility: group, villageLicense: none}
+    expectUpdate: {failed: true, says: "couldn't change who can read this transcript", published: false, license: none, visibilityUpdates: [public], visibility: group, villageLicense: none}

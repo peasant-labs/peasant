@@ -389,7 +389,7 @@ func TestSyncPushOfADeletedTranscript(t *testing.T) {
 	if len(world.village.Publishes()) != before || list.Sessions[0].Status != schema.SyncPushSessionHeld || list.Sessions[1].Status != schema.SyncPushSessionSkipped {
 		t.Fatalf("a list published a deleted transcript or left out more: %s", body)
 	}
-	want := "nothing was sent: you deleted its online transcript; to publish it again, publish it from its own page"
+	want := "nothing was sent: this transcript was previously deleted from village. run `peasant open --session " + insideSessionID + "` to open and publish it again."
 	if got := list.Sessions[0].Steps[0].Reason; got != want {
 		t.Fatalf("reason = %q, want %q", got, want)
 	}

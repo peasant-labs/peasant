@@ -15,7 +15,8 @@ export const PushRowState = Object.freeze({
   Published: closed('done', 'published'),
   Updated: closed('done', 'updated'),
   Unchanged: closed('unchanged', 'already up to date'),
-  Held: closed('held', 'not sent, still indexing'),
+  /** Not sent for a reason the answer gives, such as an index that is not finished or a transcript its owner deleted. */
+  Held: closed('held', 'not sent'),
   Failed: closed('error', 'failed'),
   /** The answer left the session out. */
   Unanswered: closed('error', 'no answer'),
@@ -24,7 +25,7 @@ export type PushRowState = (typeof PushRowState)[keyof typeof PushRowState];
 
 export interface PushRowResult {
   state: PushRowState;
-  /** What the reader should know besides the state: a failure's reason, or a collective that did not take it. */
+  /** What the reader should know besides the state: why it failed or was not sent, or a collective that did not take it. */
   notes: string[];
   /** The transcript online, when it is there. */
   url?: string;
@@ -53,6 +54,7 @@ export function pushRowResult(result: SyncPushSessionResult | undefined, names: 
   if (!result) return { state: PushRowState.Unanswered, notes: ['peasant online did not say what happened to this session. open it to see if it is there.'] };
   const notes = result.status === SyncPushSessionStatus.Error && result.error ? [sentence(result.error)] : [];
   for (const step of result.steps ?? []) {
+    if (step.step === SyncPushStep.Content && step.reason && result.status === SyncPushSessionStatus.Held) notes.push(sentence(step.reason));
     if (step.step !== SyncPushStep.AddCollective || !step.collectiveId) continue;
     const name = names.get(step.collectiveId) ?? 'a collective';
     if (step.outcome === SyncPushStepOutcome.PendingApproval) notes.push(`an owner of ${name} approves it first.`);
@@ -133,7 +135,7 @@ export function pushHeadline(response: SyncPushResponse, requested: number): str
     response.skipped > 0 ? `${response.skipped} already up to date` : '',
   ];
   const held = response.sessions.filter((session) => session.status === SyncPushSessionStatus.Held).length;
-  if (held > 0) parts.push(`${held} still indexing`);
+  if (held > 0) parts.push(`${held} not sent`);
   const said = parts.filter(Boolean).join(', ');
   return said || `no answer for ${requested} ${requested === 1 ? 'session' : 'sessions'}`;
 }

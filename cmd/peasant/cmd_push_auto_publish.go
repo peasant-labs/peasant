@@ -381,12 +381,18 @@ func (p autoPublishPlan) leaveOutRepublished(republished map[string]bool) autoPu
 // reportAutoPublishPlan prints what the rules decided before the push runs.
 // A held session is reported even under --quiet, as one counted line: it is
 // not published, and the reasons are the fix.
-func reportAutoPublishPlan(w io.Writer, quiet bool, plan autoPublishPlan) {
-	if !quiet && len(plan.republished) == 1 {
-		fmt.Fprintln(w, "auto-publish: 1 transcript is published again as a new one; your rules do not share it in this push")
-	}
-	if !quiet && len(plan.republished) > 1 {
-		fmt.Fprintf(w, "auto-publish: %d transcripts are published again as new ones; your rules do not share them in this push\n", len(plan.republished))
+func reportAutoPublishPlan(w io.Writer, quiet bool, plan autoPublishPlan, public bool) {
+	if n := len(plan.republished); !quiet && n > 0 {
+		switch {
+		case public && n == 1:
+			fmt.Fprintln(w, "auto-publish: 1 transcript is published again as a public transcript.")
+		case public:
+			fmt.Fprintf(w, "auto-publish: %d transcripts are published again as public transcripts.\n", n)
+		case n == 1:
+			fmt.Fprintln(w, "auto-publish: 1 transcript is published again as a private transcript. share it to let others read it.")
+		default:
+			fmt.Fprintf(w, "auto-publish: %d transcripts are published again as private transcripts. share them to let others read them.\n", n)
+		}
 	}
 	if !quiet && len(plan.rules) > 0 && len(plan.collectives) > 0 {
 		readers := "they publish private and are shared with their rule's collectives"

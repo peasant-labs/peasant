@@ -149,7 +149,7 @@ func (s SharePublish) Run(ctx context.Context, sessionIDs []string, changes Coll
 	// there may be no upload candidates for Pipeline.Run to authenticate.
 	if s.Pipeline.observations != nil && !changes.empty() && !s.Pipeline.runCfg.DryRun {
 		if err := s.Pipeline.observations.capture(ctx, s.Creds); err != nil {
-			return SharePublishResult{}, err
+			return SharePublishResult{}, stoppedUnanswered(ctx, err)
 		}
 	}
 	if len(sessionIDs) == 1 && (changes.empty() || len(changes.Add) > 0) {
@@ -335,6 +335,9 @@ type contentOutcome struct {
 	// leftOut is that the session was left out because its transcript, or its
 	// parent's, was deleted.
 	leftOut bool
+	// unanswered is that Village did not answer a question the run asks before
+	// it sends anything.
+	unanswered bool
 }
 
 func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *auth.Credentials, sessionIDs []string, pushed *PushResult, runErr error) (map[string]contentOutcome, map[string]store.SessionRow, error) {
@@ -399,7 +402,7 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 					content.Reason = "nothing was sent: " + result.HeldReason
 				}
 				if result.LeftOut != "" {
-					content.Reason = "nothing was sent: " + result.LeftOut.Text("publish it from its own page")
+					content.Reason = result.LeftOutText()
 					outcome.leftOut = true
 					if result.LeftOut != LeftOutParentDeleted {
 						// The receipt names a transcript nobody can reach.
@@ -410,6 +413,10 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 				outcome.status = schema.SyncPushSessionError
 				content.Outcome = schema.SyncPushStepFailed
 				content.Reason = "sending the content failed: " + errorText(result.Error)
+				if errors.Is(result.Error, ErrVillageUnanswered) {
+					outcome.unanswered = true
+					content.Reason = village.ForPeople(result.Error)
+				}
 				if errors.Is(result.Error, errStoppedBeforePublished) {
 					// The person asked for this end, so it is not told as a failure.
 					outcome.stoppedUnsent = true
@@ -421,6 +428,10 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 			outcome.runStopped = true
 			content.Outcome = schema.SyncPushStepFailed
 			content.Reason = "the push stopped before it sent this session: " + runErr.Error()
+			if errors.Is(runErr, ErrVillageUnanswered) {
+				outcome.unanswered = true
+				content.Reason = village.ForPeople(runErr)
+			}
 		case held[id]:
 			// A session whose metrics are not computed yet is not listed with
 			// the stored sessions either, so this comes first.
@@ -548,7 +559,7 @@ func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome conte
 				step.Outcome = schema.SyncPushStepNotAttempted
 			case outcome.leftOut:
 				step.Outcome = schema.SyncPushStepSkipped
-				step.Reason = "the session was not published, so there is nothing to share"
+				step.Reason = "nothing was sent, so nothing was shared."
 			case outcome.status == schema.SyncPushSessionHeld:
 				step.Outcome = schema.SyncPushStepSkipped
 				step.Reason = "the session is held, so it was not shared; publish it again after ingest completes"
@@ -583,13 +594,13 @@ func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome conte
 // missingTranscriptReason explains a share change Village refused because the
 // transcript this computer's receipt names is gone from Village, for example
 // deleted there. An unchanged session is not uploaded again on its own.
-const missingTranscriptReason = "The transcript this computer's receipt names is no longer online, for example because you deleted it; publish this session again, then change its collectives"
+const missingTranscriptReason = "this transcript is no longer on village. publish it again, then choose who can read it."
 
 func missingTranscriptFailureReason(err error) string {
 	var persistence *actionDiagnosticPersistenceError
 	if errors.As(err, &persistence) {
 		// Render bounded corrective copy, not a raw server body or Store error.
-		return missingTranscriptReason + "; " + diagnosticPersistenceWarning
+		return missingTranscriptReason + " " + diagnosticPersistenceWarning
 	}
 	return missingTranscriptReason
 }
@@ -653,6 +664,11 @@ func readShareResult(ctx context.Context, sharer CollectiveSharer, transcript sc
 
 // stoppedMessage says where a session's steps stopped and what Village kept.
 func stoppedMessage(stopped schema.SyncPushStepResult, outcome contentOutcome, steps []schema.SyncPushStepResult, retry string, missingTranscript bool) string {
+	if missingTranscript || outcome.unanswered && stopped.Step == schema.SyncPushStepContent {
+		// The reason says what happened and what to do. What the receipt says
+		// Village kept is not true of a transcript that is gone.
+		return stopped.Reason
+	}
 	var b strings.Builder
 	switch stopped.Step {
 	case schema.SyncPushStepContent:
@@ -663,13 +679,6 @@ func stoppedMessage(stopped schema.SyncPushStepResult, outcome contentOutcome, s
 		fmt.Fprintf(&b, "stopped at sharing with collective %s: ", *stopped.CollectiveID)
 	}
 	b.WriteString(stopped.Reason)
-	if missingTranscript {
-		// The receipt names a transcript Village no longer holds, so what the
-		// receipt says Village kept is not true, and the reason names the
-		// recovery.
-		b.WriteString(".")
-		return b.String()
-	}
 	applied, skippedLater := describeSteps(steps)
 	// What Village kept is said from this computer's receipt. Without one,
 	// Village may still hold content it accepted just before the stop.

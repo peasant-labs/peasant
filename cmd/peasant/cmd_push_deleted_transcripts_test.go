@@ -57,8 +57,10 @@ type deletedCase struct {
 	Rule bool `yaml:"rule"`
 	// CheckStatus makes the site answer the question about transcripts with
 	// this status; Offline takes the site away.
-	CheckStatus int  `yaml:"checkStatus"`
-	Offline     bool `yaml:"offline"`
+	CheckStatus int `yaml:"checkStatus"`
+	// AccountStatus is what the site answers when a run asks who is logged in.
+	AccountStatus int  `yaml:"accountStatus"`
+	Offline       bool `yaml:"offline"`
 	// OtherAccount logs in as another account before the runs.
 	OtherAccount bool         `yaml:"otherAccount"`
 	Runs         []deletedRun `yaml:"runs"`
@@ -110,6 +112,9 @@ func TestPushCmd_DeletedTranscripts(t *testing.T) {
 			}
 			if tc.CheckStatus != 0 {
 				w.village.AnswerSkipGate(tc.CheckStatus)
+			}
+			if tc.AccountStatus != 0 {
+				w.village.AnswerAccount(tc.AccountStatus)
 			}
 			if tc.OtherAccount {
 				w.logInAs(t, "bbbbbbbb-0000-4000-8000-00000000000b", "someoneelse")

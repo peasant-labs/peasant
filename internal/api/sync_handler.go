@@ -1005,7 +1005,11 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	}
 	published, err := push.SharePublish{Pipeline: pipeline, Store: h.store, Village: client, Creds: creds}.Run(ctx, req.SessionIDs, changes)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "push failed: "+err.Error())
+		message := "push failed: " + err.Error()
+		if errors.Is(err, push.ErrVillageUnanswered) {
+			message = village.ForPeople(err)
+		}
+		writeJSONError(w, http.StatusInternalServerError, message)
 		return
 	}
 

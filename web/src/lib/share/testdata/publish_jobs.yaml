@@ -105,7 +105,7 @@ ended:
   - {name: answered-published, step: confirming, answer: {status: new, content: succeeded}, before: {}, after: {published: '10:00'}, state: done, line: published}
   - {name: answered-updated, step: confirming, answer: {status: updated, content: succeeded}, before: null, after: null, state: done, line: published}
   - {name: answered-already-current, step: preparing, answer: {status: skipped, content: skipped}, before: {published: '09:00'}, after: {published: '09:00'}, state: done, line: already up to date}
-  - {name: answered-held, step: preparing, answer: {status: held, content: skipped}, before: {}, after: {}, state: stopped, line: 'not sent, still indexing'}
+  - {name: answered-held, step: preparing, answer: {status: held, content: skipped}, before: {}, after: {}, state: stopped, line: 'not sent'}
   - {name: answered-content-failed, step: confirming, answer: {status: error, content: failed, reason: 'sending the content failed: https://online.example.test answered 500'}, before: {published: '09:00'}, after: {published: '09:00', failed: '10:00', message: refused}, state: failed, line: sending the content failed}
   - {name: answered-share-failed, step: sharing, collectives: true, answer: {status: error, content: succeeded, share: failed}, before: {}, after: {published: '10:00'}, state: failed, line: it is online. changing who can read it failed.}
   - {name: answered-share-failed-on-an-update, step: sharing, collectives: true, answer: {status: error, content: skipped, share: failed}, before: {published: '09:00'}, after: {published: '09:00'}, state: failed, line: it is online. changing who can read it failed.}

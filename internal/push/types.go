@@ -246,6 +246,9 @@ type SessionPushResult struct {
 	// LeftOut says why a session with Status PushStatusHeld was left out: its
 	// transcript is no longer on Village. "" otherwise.
 	LeftOut LeftOutReason
+	// ReopenSessionID is set with LeftOut: the session whose transcript the
+	// person can publish again, this one or one that started it.
+	ReopenSessionID string
 	// Republished is that the session's transcript had been deleted and this
 	// run published the session as a new one, because the person named it.
 	Republished bool

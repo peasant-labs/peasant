@@ -2,17 +2,13 @@ package push
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 	"slices"
 
 	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/perf"
 	"github.com/peasant-labs/peasant/internal/store"
-	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/schema"
 )
 
@@ -47,16 +43,17 @@ const (
 	LeftOutNoneOnline LeftOutReason = "no_transcripts_online"
 )
 
-// Text is the reason as a person reads it after "nothing was sent" or beside
-// the session. again is how this caller publishes the session once more.
-func (r LeftOutReason) Text(again string) string {
-	switch r {
+// LeftOutText is what a person reads about one session a run left out: what
+// happened and the command that opens the transcript to publish it again.
+func (r SessionPushResult) LeftOutText() string {
+	command := "run `peasant open --session " + r.ReopenSessionID + "`"
+	switch r.LeftOut {
 	case LeftOutDeleted:
-		return "you deleted its online transcript; to publish it again, " + again
+		return "nothing was sent: this transcript was previously deleted from village. " + command + " to open and publish it again."
 	case LeftOutParentDeleted:
-		return "you deleted the online transcript of the session that started it; to publish it again, " + again
+		return "nothing was sent: the transcript that started this one was previously deleted from village. " + command + " to open and publish it again."
 	case LeftOutNoneOnline:
-		return "none of your transcripts are online; if you deleted this one and want it back, " + again
+		return "nothing was sent: village has none of your transcripts. if you deleted them, " + command + " to open and publish one again."
 	default:
 		return ""
 	}
@@ -101,43 +98,14 @@ func LeftOutSummary(result *PushResult) []string {
 	return lines
 }
 
-// ErrTranscriptStateUnknown marks a session a run did not send because it could
-// not learn whether Village still holds the session's transcript.
-var ErrTranscriptStateUnknown = errors.New("whether the transcript is still online is not known")
-
-// transcriptStateError is ErrTranscriptStateUnknown with what kept the answer
-// away, in words for a person. The answer's own text is not repeated.
-type transcriptStateError struct{ cause error }
-
-func (e *transcriptStateError) Error() string {
-	why, next := "its answer could not be read", "try again"
-	var refusal *village.StatusError
-	var unreached *url.Error
-	switch {
-	case errors.As(e.cause, &refusal) && refusal.StatusCode == http.StatusUnauthorized:
-		why, next = "it did not accept your login", "run 'peasant village login', then try again"
-	case errors.As(e.cause, &refusal):
-		why = fmt.Sprintf("it answered %d", refusal.StatusCode)
-	case errors.As(e.cause, &unreached):
-		why = "it could not be reached"
-	}
-	return fmt.Sprintf("village did not say whether this transcript is still there (%s), so nothing was sent; %s", why, next)
-}
-
-func (e *transcriptStateError) Unwrap() []error {
-	wrapped := []error{ErrTranscriptStateUnknown, e.cause}
-	var unreached *url.Error
-	if errors.As(e.cause, &unreached) {
-		wrapped = append(wrapped, ErrNetwork)
-	}
-	return wrapped
-}
-
 // onlineState is what a run knows about one session's transcript before it
 // sends anything. The zero value is a session with nothing against sending it:
 // Village holds its transcript, or this account never published it there.
 type onlineState struct {
 	leftOut LeftOutReason
+	// deleted is the session whose transcript is no longer on Village: this one
+	// or, for a subagent session, one above it.
+	deleted string
 	// republish is that the transcript was deleted and the person named the
 	// session, so it is published as if it never had been.
 	republish bool
@@ -289,13 +257,13 @@ func (c *onlineCheck) stateBelow(id string, seen map[string]bool) onlineState {
 	case gone && above.republish:
 		return onlineState{republish: true}
 	case gone && c.noneOnline:
-		return onlineState{leftOut: LeftOutNoneOnline}
+		return onlineState{leftOut: LeftOutNoneOnline, deleted: id}
 	case gone:
-		return onlineState{leftOut: LeftOutDeleted}
+		return onlineState{leftOut: LeftOutDeleted, deleted: id}
 	case above.leftOut == LeftOutNoneOnline:
 		return above
 	case above.leftOut != "":
-		return onlineState{leftOut: LeftOutParentDeleted}
+		return onlineState{leftOut: LeftOutParentDeleted, deleted: above.deleted}
 	default:
 		return onlineState{unknown: above.unknown}
 	}
@@ -332,9 +300,9 @@ func (c *onlineCheck) recheck(ctx context.Context, id string) onlineState {
 			continue
 		}
 		if at == id {
-			return onlineState{leftOut: LeftOutDeleted}
+			return onlineState{leftOut: LeftOutDeleted, deleted: id}
 		}
-		return onlineState{leftOut: LeftOutParentDeleted}
+		return onlineState{leftOut: LeftOutParentDeleted, deleted: at}
 	}
 	return onlineState{}
 }
@@ -395,8 +363,8 @@ func parentsOf(ctx context.Context, db receiptReader, sessions []ingest.PushSess
 func (c *onlineCheck) leaveOut(sessions []ingest.PushSessionRow) (kept []ingest.PushSessionRow, out []SessionPushResult) {
 	kept = make([]ingest.PushSessionRow, 0, len(sessions))
 	for _, session := range sessions {
-		if reason := c.state(session.SessionID).leftOut; reason != "" {
-			out = append(out, leftOutResult(session, reason))
+		if state := c.state(session.SessionID); state.leftOut != "" {
+			out = append(out, leftOutResult(session, state))
 			continue
 		}
 		kept = append(kept, session)
@@ -404,6 +372,6 @@ func (c *onlineCheck) leaveOut(sessions []ingest.PushSessionRow) (kept []ingest.
 	return kept, out
 }
 
-func leftOutResult(session ingest.PushSessionRow, reason LeftOutReason) SessionPushResult {
-	return SessionPushResult{SessionID: session.SessionID, HostSlug: session.HostSlug, Status: PushStatusHeld, LeftOut: reason}
+func leftOutResult(session ingest.PushSessionRow, state onlineState) SessionPushResult {
+	return SessionPushResult{SessionID: session.SessionID, HostSlug: session.HostSlug, Status: PushStatusHeld, LeftOut: state.leftOut, ReopenSessionID: state.deleted}
 }

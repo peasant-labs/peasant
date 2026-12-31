@@ -10,6 +10,8 @@ requiredNames:
   - named_unchanged_is_published_new_and_private
   - named_changed_is_published_new_and_private
   - named_under_a_rule_is_not_shared
+  - two_named_under_a_rule_are_said_in_the_plural
+  - named_public_under_a_rule_is_not_called_private
   - named_with_a_collective_is_shared_there
   - named_dry_run_forecasts_new
   - a_list_names_nothing
@@ -22,6 +24,7 @@ requiredNames:
   - cannot_tell_login_refused
   - cannot_tell_named
   - offline
+  - login_expired
   - another_account_publishes_its_own
   - named_parent_does_not_bring_back_a_subagent_deleted_alone
   - deleted_during_a_long_push_stays_deleted

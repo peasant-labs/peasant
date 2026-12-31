@@ -1,7 +1,7 @@
 # The reason a publish popup line may show for a message the server or the
 # network gave. An unreachable online service reads one plain phrase; transport
 # text (web address, host and port, Go request error, HTTP status, JSON, the
-# online service's internal name) ends the reason at the clause that carries
+# online service's name in anything but the words peasant writes for people) ends the reason at the clause that carries
 # it, and the whole message goes to details; anything else stays on one line. reason is empty when the line keeps
 # only its step. requiredNames pins the cases.
 requiredNames:
@@ -14,6 +14,10 @@ requiredNames:
   - remedy-command
   - technical-tail
   - local-api-contract
+  - village-unreachable
+  - village-login-expired
+  - village-unanswered
+  - transcript-gone
   - empty
 cases:
   - name: collectives-connection-refused
@@ -43,6 +47,18 @@ cases:
   - name: local-api-contract
     message: "peasant's answer to /api/v1/settings/auto-publish/ab9bc5be breaks the Local API contract, so it is not shown: Invalid input"
     reason: ''
+  - name: village-unreachable
+    message: couldn't reach village, so nothing was published. try again.
+    reason: couldn't reach village, so nothing was published. try again
+  - name: village-login-expired
+    message: your village login has expired, so nothing was published. run `peasant village login`, then try again.
+    reason: your village login has expired, so nothing was published. run `peasant village login`, then try again
+  - name: village-unanswered
+    message: couldn't check with village, so nothing was published. try again.
+    reason: couldn't check with village, so nothing was published. try again
+  - name: transcript-gone
+    message: this transcript is no longer on village. publish it again, then choose who can read it.
+    reason: this transcript is no longer on village. publish it again, then choose who can read it
   - name: empty
     message: ''
     reason: ''

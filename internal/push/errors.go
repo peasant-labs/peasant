@@ -135,6 +135,9 @@ func SummarizePushErrors(result *PushResult) []ErrorTypeCount {
 		if sr.Status != PushStatusError || sr.Error == nil {
 			continue
 		}
+		if errors.Is(sr.Error, ErrVillageUnanswered) {
+			continue // UnansweredSummary says it once for all of them
+		}
 		cat := ClassifyPushError(sr.Error)
 		if c, ok := counts[cat]; ok {
 			c.Count++

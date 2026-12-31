@@ -711,7 +711,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					}
 					cfg, runCfg = push.CollectiveAudience(cfg, runCfg)
 				}
-				reportAutoPublishPlan(cmd.ErrOrStderr(), level == outputQuiet, autoPublish)
+				reportAutoPublishPlan(cmd.ErrOrStderr(), level == outputQuiet, autoPublish, runCfg.ChangeVisibility && runCfg.Visibility == schema.VisibilityPublic)
 
 				if redactionPolicy.Raised() {
 					fmt.Fprintln(cmd.ErrOrStderr(),
@@ -1144,7 +1144,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// session failed, even though the others went out: exit 1 says
 				// part of the work may be published.
 				var sessionsFailed error
-				if !dryRun && run.reachedVillage() {
+				if !dryRun && run.reachedVillage() && !errors.Is(transcErr, push.ErrVillageUnanswered) {
 					sessionsFailed = failedSessionsError(result, plan)
 				}
 				return errors.Join(firstPushStageError(transcErr, annErr), shareFailure, sessionsFailed)
@@ -1189,7 +1189,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 	cmd.Flags().StringVar(&profileTrace, "profile-trace", "", "Write an optional JSONL trace of profile events to this file (mode 0600). Requires --profile-output and a distinct regular-file destination with an existing parent. JSON records an opaque trace reference, not the path; the actual path is printed to stderr unless --quiet.")
 	cmd.Flags().IntVar(&concurrency, "concurrency", 0, "Number of parallel uploads and HTTP connection-pool size. Must be >= 1. Overrides push.concurrency in config. Default: max(1, NumCPU/2) (tuned for steady-state re-push). For a one-time large COLD push, raise it to about 2x NumCPU and confirm throughput with --timing.")
 	cmd.Flags().StringVar(&repository, "repository", "", "Only push sessions carrying this Git repository's canonical project identity (a path). Peasant first uses the normalized checkout upstream remote when there is one it can normalize, then the normalized origin remote, so separate clones using the same remote share an identity. If neither is usable — including when there is no origin remote or a remote is a local path or file:// URL — identity instead comes from the worktree paths the sessions were recorded in, which belong to that directory alone. A repository nested inside another keeps its own identity and never inherits the outer one's. Which identity was used is printed when the push runs. Default: every configured session")
-	cmd.Flags().StringArrayVar(&sessionIDs, pushSessionFlag, nil, "Push only this session (repeatable; combines with --sessions-from). The selection is an AND with --repository, --source-harness, the saved selection and readiness; a session that fails one is reported, never sent. The subagent sessions of each named main session travel with it, nested ones included, and follow its saved-selection decision. Skips the push wizard. A real run refuses an id the local store does not hold. If you deleted its transcript, this publishes it again as a new one, which starts private unless you ask for something else")
+	cmd.Flags().StringArrayVar(&sessionIDs, pushSessionFlag, nil, "Push only this session (repeatable; combines with --sessions-from). The selection is an AND with --repository, --source-harness, the saved selection and readiness; a session that fails one is reported, never sent. The subagent sessions of each named main session travel with it, nested ones included, and follow its saved-selection decision. Skips the push wizard. A real run refuses an id the local store does not hold. It also publishes a transcript you deleted from village again, as a private one unless you ask for something else")
 	clicontract.RegisterSessionsFrom(cmd)
 	cmd.Flags().StringArrayVar(&collectiveRefs, pushCollectiveFlag, nil, "Share each sent transcript with this collective: a name, UUID or page URL, as in village pull (repeatable; needs --session or --sessions-from). Publishes private and unlicensed and skips your auto-publish rules for the named sessions, so it asks for confirmation once unless --yes is given. A --dry-run reads the collective list to resolve the names, and the visibility of any transcript it would update, and writes nothing")
 	cmd.Flags().BoolVar(&withoutSubagents, pushWithoutSubagentsFlag, false, "Leave out the subagent sessions of the named main sessions, the whole tree; the plan counts them under subagentsOmitted")
@@ -1755,13 +1755,18 @@ func raisedBudget(budget time.Duration) time.Duration {
 
 // runPushStages preserves both stage outcomes while enforcing the ordering
 // required by transcript-backed annotation targets. The same context is passed
-// to both stages, including when the transcript stage returns an error.
+// to both stages, including when the transcript stage returns an error. Only a
+// run that village did not answer at its first question ends there: the same
+// question would stop the annotations too.
 func runPushStages(
 	ctx context.Context,
 	transcriptStage func(context.Context) (*push.PushResult, error),
 	annotationStage func(context.Context, *push.PushResult) (*push.AnnotationPushSummary, error),
 ) (result *push.PushResult, transcriptErr error, annotationSummary *push.AnnotationPushSummary, annotationErr error) {
 	result, transcriptErr = transcriptStage(ctx)
+	if errors.Is(transcriptErr, push.ErrVillageUnanswered) {
+		return
+	}
 	annotationSummary, annotationErr = annotationStage(ctx, result)
 	return
 }
@@ -1811,10 +1816,24 @@ func (e *pushSessionsFailedError) Error() string {
 	return fmt.Sprintf("village push: %d session(s) could not be published; the others in this run were sent, so part of the work may be published; the per-session errors are in the command's output and the push error log; fix them and re-run the push", e.failed)
 }
 
+// villageUnansweredError is the error of a run whose only failures are the
+// sessions village gave no answer about. It exits 1.
+type villageUnansweredError struct{ line string }
+
+func (e *villageUnansweredError) Error() string { return e.line }
+
 // failedSessionsError is the error of a run with failed sessions, nil when
-// none failed.
+// none failed. The sessions village gave no answer about have one line of their
+// own, which names what to do.
 func failedSessionsError(result *push.PushResult, plan *jsonPushPlan) error {
 	failed := failedSessions(result, plan)
+	if line, unanswered := push.UnansweredSummary(result); unanswered > 0 {
+		silent := &villageUnansweredError{line: line}
+		if failed <= unanswered {
+			return silent
+		}
+		return errors.Join(silent, &pushSessionsFailedError{failed: failed - unanswered})
+	}
 	if failed == 0 {
 		return nil
 	}
@@ -2305,6 +2324,8 @@ func printPushSummary(w io.Writer, result *push.PushResult, counts pushCounts, d
 
 			if sr.Error != nil {
 				fmt.Fprintf(w, "  %s %s/%s  %s\n", statusLabel, sr.HostSlug, sr.SessionID, village.ForPeople(sr.Error))
+			} else if sr.LeftOut != "" {
+				fmt.Fprintf(w, "  %s %s/%s  %s\n", statusLabel, sr.HostSlug, sr.SessionID, sr.LeftOutText())
 			} else if sr.Title != "" {
 				fmt.Fprintf(w, "  %s %s/%s  %s\n", statusLabel, sr.HostSlug, sr.SessionID, sr.Title)
 			} else {
@@ -2348,6 +2369,9 @@ func printPushSummary(w io.Writer, result *push.PushResult, counts pushCounts, d
 	}
 	for _, line := range push.LeftOutSummary(result) {
 		fmt.Fprintln(w, line)
+	}
+	if line, _ := push.UnansweredSummary(result); dryRun && line != "" {
+		fmt.Fprintln(w, line) // a real run ends with it as its error
 	}
 }
 

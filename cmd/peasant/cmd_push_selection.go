@@ -537,7 +537,7 @@ func explainOne(id string, in planInputs, rows map[string]ingest.PushSessionRow,
 				entry.Reason = ReasonTranscriptIsPublic
 			}
 			if sr.LeftOut != "" {
-				entry.Reason, entry.Detail = PlanReason(sr.LeftOut), sr.LeftOut.Text("name it with --session")
+				entry.Reason, entry.Detail = PlanReason(sr.LeftOut), sr.LeftOutText()
 			}
 		default:
 			if reason, ok := push.NotReadyReasonOf(sr.Error); ok {

@@ -25,7 +25,7 @@ interface Case {
   expectedAdd: string[];
   response?: {
     new?: number; updated?: number; skipped?: number; errors?: number;
-    sessions: { status: string; transcriptUrl?: string; error?: string; steps?: { collective: string; outcome: string; reason?: string }[] }[];
+    sessions: { status: string; transcriptUrl?: string; content?: string; error?: string; steps?: { collective: string; outcome: string; reason?: string }[] }[];
   };
   headline?: string;
   rows?: string[];
@@ -152,9 +152,10 @@ describe('the publish step', () => {
         const answer = entry.response!;
         return Response.json({
           new: answer.new ?? 0, updated: answer.updated ?? 0, skipped: answer.skipped ?? 0, errors: answer.errors ?? 0,
-          sessions: answer.sessions.map(({ steps, ...session }, index) => ({
+          sessions: answer.sessions.map(({ steps, content, ...session }, index) => ({
             sessionId: `sess-${index}`,
             ...session,
+            ...(content ? { steps: [{ step: 'content', outcome: 'skipped', reason: content }] } : {}),
             ...(steps ? { steps: [
               { step: 'content', outcome: 'succeeded' },
               ...steps.map((step) => ({ step: 'add_collective', collectiveId: idOf(step.collective), outcome: step.outcome, ...(step.reason ? { reason: step.reason } : {}) })),

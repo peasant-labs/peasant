@@ -285,6 +285,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 	}
 
 	result = &PushResult{BaseCandidateCount: baseCount}
+	defer func() { settleUnanswered(result) }()
 
 	concurrency := p.runCfg.Concurrency
 	if concurrency <= 0 {
@@ -350,7 +351,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 			scopeErr = p.observations.capture(ctx, p.creds)
 		}
 		if scopeErr != nil {
-			return result, scopeErr
+			return result, stoppedUnanswered(ctx, scopeErr)
 		}
 	}
 
@@ -1369,7 +1370,7 @@ func (p *Pipeline) pushSession(
 			status = PushStatusSkipped
 		}
 		if online.unknown != nil && status != PushStatusSkipped {
-			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: &transcriptStateError{cause: online.unknown}}
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: &unansweredError{cause: online.unknown}}
 		}
 		if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
 			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
@@ -1469,7 +1470,7 @@ func (p *Pipeline) pushSession(
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusSkipped}
 	}
 	if online.unknown != nil {
-		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: &transcriptStateError{cause: online.unknown}}
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: &unansweredError{cause: online.unknown}}
 	}
 	// An update is asked about here, where the run knows it is one and has
 	// sent nothing yet, so a run asks once per session it updates and never
@@ -1485,9 +1486,9 @@ func (p *Pipeline) pushSession(
 	if !held && !online.republish {
 		switch now := check.recheck(ctx, sess.SessionID); {
 		case now.leftOut != "":
-			return leftOutResult(sess, now.leftOut)
+			return leftOutResult(sess, now)
 		case now.unknown != nil:
-			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: &transcriptStateError{cause: now.unknown}}
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: &unansweredError{cause: now.unknown}}
 		}
 	}
 	var (
@@ -1583,7 +1584,7 @@ func (p *Pipeline) pushSession(
 			if updateErr != nil {
 				primary := fmt.Errorf("publication content succeeded but visibility convergence failed; the remote resource remains at its authoritative access state and no local terminal receipt was advanced; retry this session to apply the requested visibility: %w", updateErr)
 				if held {
-					primary = fmt.Errorf("village did not apply the requested visibility to a transcript this account already published; no content was sent and the local receipt is unchanged; if the transcript no longer exists on village, publish it again with --session, and with --license to license it again: %w", updateErr)
+					primary = &readersError{sentence: "couldn't change who can read this transcript. try again.", cause: updateErr}
 				}
 				diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)
 				defer cancelDiagnostic()
@@ -1594,7 +1595,7 @@ func (p *Pipeline) pushSession(
 			if schema.Visibility(updated.Visibility) != visibility || updated.TranscriptID != receipt.TranscriptID || updated.TranscriptURL != receipt.TranscriptURL {
 				primary := fmt.Errorf("owner update returned inconsistent authoritative identity or access state; local applied state was not changed; retry this session after verifying peasant online health")
 				if held {
-					primary = fmt.Errorf("owner update returned inconsistent authoritative identity or access state for a transcript this account already published; no content was sent and the local receipt is unchanged; after verifying village health, run the command again")
+					primary = &readersError{sentence: "village didn't confirm who can read this transcript. check it there, then try again."}
 				}
 				diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)
 				defer cancelDiagnostic()

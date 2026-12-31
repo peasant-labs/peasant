@@ -294,7 +294,7 @@ func classifyKickstartPublication(ids []string, result *push.PushResult, runErr 
 				effects = append(effects, ftue.PersistedEffect{Stage: ftue.StagePublication, Status: ftue.StatusPersisted, SessionID: session.SessionID, Detail: session.Status.String()})
 			case push.PushStatusHeld:
 				if session.LeftOut != "" {
-					effects = append(effects, ftue.PersistedEffect{Stage: ftue.StagePublication, Status: ftue.StatusSkipped, SessionID: session.SessionID, Detail: session.LeftOut.Text("run 'peasant village push --session " + session.SessionID + "'")})
+					effects = append(effects, ftue.PersistedEffect{Stage: ftue.StagePublication, Status: ftue.StatusSkipped, SessionID: session.SessionID, Detail: session.LeftOutText()})
 				}
 			}
 		}
@@ -321,6 +321,12 @@ func classifyKickstartPublication(ids []string, result *push.PushResult, runErr 
 			}
 		}
 		failed = unresolved
+	}
+	if errors.Is(runErr, push.ErrVillageUnanswered) {
+		return effects, retrySessions(ftue.StagePublication, failed), errors.New(village.ForPeople(runErr))
+	}
+	if line, unanswered := push.UnansweredSummary(result); runErr == nil && unanswered == len(failed) {
+		return effects, retrySessions(ftue.StagePublication, failed), errors.New(line)
 	}
 	if len(causes) == 0 {
 		causes = append(causes, fmt.Errorf("publication failed for session IDs %v without an error detail", failed))

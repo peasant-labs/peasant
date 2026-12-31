@@ -3,13 +3,14 @@
  * the network gave. A reason that says peasant online cannot be reached reads
  * "can’t reach peasant online right now". A reason that carries transport text
  * (a web address, a host and port, a Go request error, an HTTP status, JSON,
- * or the online service's internal name) carries nothing the reader can act
- * on, so the line keeps only its step and the reason goes to details. A
- * `peasant village …` command is a remedy, not that name, and stays. Any other
- * reason stays, on one line.
+ * or what "village answered") carries nothing the reader can act on, so the
+ * line keeps only its step and the reason goes to details. The words peasant
+ * writes for people about village ("couldn't reach village", "your village
+ * login") and a `peasant village …` command stay. Any other reason stays, on
+ * one line.
  */
 const UNREACHABLE = /connection refused|dial tcp|no such host|i\/o timeout|network is unreachable|could not be reached|failed to fetch|econnrefused|connection reset|deadline exceeded|timed out/i;
-const TRANSPORT = /https?:\/\/|\/api\/v\d|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|localhost:\d+|\b(?:get|post|put|patch|delete) "|\(\d{3}\)|\bhttp\b|[{}]|(?<!peasant )village/i;
+const TRANSPORT = /https?:\/\/|\/api\/v\d|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|localhost:\d+|\b(?:get|post|put|patch|delete) "|\(\d{3}\)|\bhttp\b|[{}]|(?<!\b(?:peasant|reach|with|your|from|on) )village/i;
 
 export const UNREACHABLE_REASON = 'can’t reach peasant online right now';
 

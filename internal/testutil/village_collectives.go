@@ -59,7 +59,9 @@ type CollectiveVillage struct {
 	collectives map[schema.VillageUUID]VillageCollective
 	order       []schema.VillageUUID
 
-	mu                sync.Mutex
+	mu sync.Mutex
+	// accountStatus, when set, is the answer to who the caller is.
+	accountStatus     int
 	authenticatedUser schema.VillageUser
 	// transcripts holds each transcript's current share rows by collective.
 	transcripts map[schema.TranscriptID]map[schema.VillageUUID]schema.VillageShareStatus
@@ -187,6 +189,14 @@ func (v *CollectiveVillage) URL() string { return v.server.URL }
 
 // Close stops the double, so every later request fails to connect.
 func (v *CollectiveVillage) Close() { v.server.Close() }
+
+// AnswerAccount makes the site answer who the caller is with this status, as an
+// expired login does with 401.
+func (v *CollectiveVillage) AnswerAccount(status int) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.accountStatus = status
+}
 
 // SetAuthenticatedUser selects this test world's verified identity explicitly.
 // It never derives an account from request headers or query parameters.
@@ -659,8 +669,13 @@ func (v *CollectiveVillage) answer(w http.ResponseWriter, r *http.Request) {
 		v.encodeCollectives(w, schema.VillageGroupDetailResponse{Group: schema.VillageGroupDetailRecord{ID: id, Name: group.Name, Creator: villageDoubleCreator, AcceptanceMode: group.Acceptance, DataAccess: schema.VillageGroupDataAccessMembersOnly, CreatedAt: villageDoubleTime, UpdatedAt: villageDoubleTime}})
 	case r.Method == http.MethodGet && path == "/api/v1/auth/me":
 		v.mu.Lock()
-		user := v.authenticatedUser
+		user, status := v.authenticatedUser, v.accountStatus
 		v.mu.Unlock()
+		if status != 0 {
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Authentication required"})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(user)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/api/v1/transcripts/") && strings.HasSuffix(path, "/collectives"):
 		id := schema.TranscriptID(strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/transcripts/"), "/collectives"))
