@@ -29,8 +29,9 @@ type syncSessionEntry struct {
 // read offers: every pushable session (one with metrics) is listed, and a
 // session whose publication metadata is not a verified capture is held. The
 // grouped read and its member replay both read through this ONE function, so a
-// member page cannot offer a session the list withholds.
-func loadSyncEntries(ctx context.Context, db syncSessionReader) ([]syncSessionEntry, error) {
+// member page cannot offer a session the list withholds. lacking names the
+// sessions whose published version lacks messages.
+func loadSyncEntries(ctx context.Context, db syncSessionReader, lacking func([]string) map[string]int) ([]syncSessionEntry, error) {
 	sessions, err := db.AllPushableSessions(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("api.loadSyncEntries: query pushable sessions for the local sync list: %w; no sync rows were returned; retry, and if the failure repeats inspect the Peasant store", err)
@@ -52,12 +53,17 @@ func loadSyncEntries(ctx context.Context, db syncSessionReader) ([]syncSessionEn
 		}
 	}
 
+	ids := make([]string, len(sessions))
+	for i, session := range sessions {
+		ids[i] = session.SessionID
+	}
+	lacks := lacking(ids)
 	metadata, metadataErr := push.LoadPublicationMetadata(ctx, db, sessions)
 	entries := make([]syncSessionEntry, 0, len(sessions))
 	for _, session := range sessions {
 		input := metadata[session.SessionID]
 		metadataReady := metadataErr == nil && push.PublicationMetadataReady(input) && input.Readiness == ingest.PublicationReady
-		status, hold := computeSyncStatus(session, heldMap[session.SessionID], metadataReady)
+		status, hold := computeSyncStatus(session, heldMap[session.SessionID], metadataReady, lacks[session.SessionID] > 0)
 		entries = append(entries, syncSessionEntry{row: session, status: status, hold: hold, identity: identityByID[session.SessionID]})
 	}
 	return entries, nil
@@ -97,7 +103,7 @@ func (h *syncHandler) gatherGroupedSyncCandidates(ctx context.Context, filters G
 		return nil, fmt.Errorf("api.syncHandler.gatherGroupedSyncCandidates: the local store is unavailable while the grouped sync chooser list was requested; no sessions were returned because push eligibility and grouping evidence cannot be read; start Peasant with its normal store and retry")
 	}
 
-	entries, err := loadSyncEntries(ctx, reader)
+	entries, err := loadSyncEntries(ctx, reader, func(ids []string) map[string]int { return h.lackingMessages(ctx, reader, ids) })
 	if err != nil {
 		return nil, err
 	}

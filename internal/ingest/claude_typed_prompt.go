@@ -371,3 +371,45 @@ func claudeUserLine(raw []byte) claudeIndexLine {
 func claudeLineKindIs(raw []byte, kind claudeRecordType) bool {
 	return bytes.Contains(raw, []byte(`"`+kind.String()+`"`)) && claudeLineKind(raw) == kind.String()
 }
+
+// ClaudeReadsTypedPrompts reports whether a reading by this indexer shows the
+// prompts a person typed while the agent worked. The two index formats count
+// their indexers apart.
+func ClaudeReadsTypedPrompts(indexer, format int) bool {
+	if format == GenerationRepairTargets[HarnessClaudeCode].IndexVersion {
+		return indexer >= 34
+	}
+	return indexer >= 32
+}
+
+// ClaudeTypedPrompt says which entry of a session is a prompt a person typed
+// while the agent worked. The entry itself doesn't tell it from any other
+// message.
+type ClaudeTypedPrompt struct {
+	// TimestampMs is 0 for a line without a time.
+	TimestampMs   int64
+	RawByteLength int
+}
+
+// ClaudeTypedPrompts finds the typed prompts with a text in a transcript. One
+// that is only an image isn't shown, so it is not among them.
+func ClaudeTypedPrompts(transcript []byte) []ClaudeTypedPrompt {
+	typed := claudePromptsDelivered(transcript).typed
+	if len(typed) == 0 {
+		return nil
+	}
+	lines := bytes.Split(transcript, []byte("\n"))
+	var prompts []ClaudeTypedPrompt
+	for _, number := range slices.Sorted(maps.Keys(typed)) {
+		var line claudeIndexLine
+		if json.Unmarshal(typed[number], &line) != nil || strings.TrimSpace(claudePromptText(line.Message.Content)) == "" {
+			continue
+		}
+		prompt := ClaudeTypedPrompt{RawByteLength: len(bytes.TrimSpace(lines[number-1]))}
+		if at := parseIndexTimestamp(line.Timestamp); at != nil {
+			prompt.TimestampMs = *at
+		}
+		prompts = append(prompts, prompt)
+	}
+	return prompts
+}

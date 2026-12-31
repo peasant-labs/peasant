@@ -42,12 +42,15 @@ type publishReview struct {
 	readers  AudienceFunc
 	audience Audience
 	count    UnreadPartsFunc
+	added    AddedMessagesFunc
 	// run names the lookup in progress, so an answer for a selection the user
 	// has since left is dropped.
 	run      int
 	counting bool
 	parts    int
 	failed   bool
+	// messages is how many the updates among the selection add.
+	messages int
 }
 
 type publishReviewedMsg struct {
@@ -56,6 +59,7 @@ type publishReviewedMsg struct {
 	audienceErr error
 	parts       int
 	countErr    error
+	messages    int
 }
 
 // start looks the selection up off the UI goroutine.
@@ -64,14 +68,21 @@ func (u *publishReview) start(sessionIDs []string) tea.Cmd {
 		return nil
 	}
 	u.run++
-	u.counting, u.audience, u.parts, u.failed = true, Audience{}, 0, false
-	run, readers, count := u.run, u.readers, u.count
+	u.counting, u.audience, u.parts, u.failed, u.messages = true, Audience{}, 0, false, 0
+	run, readers, count, added := u.run, u.readers, u.count, u.added
 	return func() tea.Msg {
 		msg := publishReviewedMsg{run: run}
-		if msg.audience, msg.audienceErr = readers(sessionIDs); msg.audienceErr == nil && count != nil {
-			msg.parts, msg.countErr = count(slices.DeleteFunc(slices.Clone(sessionIDs), func(id string) bool {
-				return slices.Contains(msg.audience.Held, id)
-			}))
+		if msg.audience, msg.audienceErr = readers(sessionIDs); msg.audienceErr != nil {
+			return msg
+		}
+		published := slices.DeleteFunc(slices.Clone(sessionIDs), func(id string) bool {
+			return slices.Contains(msg.audience.Held, id)
+		})
+		if count != nil {
+			msg.parts, msg.countErr = count(published)
+		}
+		if added != nil {
+			msg.messages = added(published)
 		}
 		return msg
 	}
@@ -83,7 +94,7 @@ func (u *publishReview) finish(msg publishReviewedMsg) error {
 	if msg.run != u.run {
 		return nil
 	}
-	u.counting, u.audience, u.parts, u.failed = false, msg.audience, msg.parts, msg.countErr != nil
+	u.counting, u.audience, u.parts, u.failed, u.messages = false, msg.audience, msg.parts, msg.countErr != nil, msg.messages
 	return msg.audienceErr
 }
 

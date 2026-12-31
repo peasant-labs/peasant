@@ -384,7 +384,7 @@ resolves the names), or a `--collective` confirmation it cannot ask for. Under
 | `sessions search` | `--json` preserves the ranked search payload alongside `warnings`, `empty_code` and `empty_reason`; `--sessions-from`; invocation refusals exit 2 before the store opens |
 | `redact` | `--sessions-from`, with `warnings` in its `--json` document only when a review document left sessions out |
 | `sessions review` | `--sessions-from`, `--json` with `warnings` |
-| `village push` | `--json` with `warnings`, `empty_code` and `empty_reason`, and `unread_parts` on a session whose upload leaves out parts Peasant can't read; `-y`; `--sessions-from`, with a per-session `plan` (below) |
+| `village push` | `--json` with `warnings`, `empty_code` and `empty_reason`, `unread_parts` on a session whose upload leaves out parts Peasant can't read, and `added_messages` on an update that adds messages typed before the published version was read; `-y`; `--sessions-from`, with a per-session `plan` (below) |
 | `village share` | `--json` with `warnings`, `empty_code` and `empty_reason`; `-y`; `--sessions-from`; `--dry-run` |
 | `village unshare` | `--json` with `warnings`, `empty_code` and `empty_reason`; `--sessions-from` |
 | `village delete` | `--json` with `warnings`, `empty_code` and `empty_reason`; `--confirm <code>` instead of `--yes` |

@@ -27,8 +27,8 @@ import (
 var wizardRenderData []byte
 
 const (
-	expectedWizardRenderCaseCount      = 21
-	expectedWizardRenderAssertionCount = 11
+	expectedWizardRenderCaseCount      = 23
+	expectedWizardRenderAssertionCount = 12
 )
 
 // wizardRenderState is the closed set of screens the goldens capture.
@@ -48,14 +48,16 @@ const (
 	// The two pages that say how many parts peasant can't read are left out.
 	wizardRenderConsentUnread wizardRenderState = "consent-unread"
 	wizardRenderReceiptUnread wizardRenderState = "receipt-unread"
-	wizardRenderHelp          wizardRenderState = "help"
+	// The last page with updates that add messages.
+	wizardRenderReceiptAdded wizardRenderState = "receipt-added"
+	wizardRenderHelp         wizardRenderState = "help"
 )
 
 func (s wizardRenderState) valid() bool {
 	switch s {
 	case wizardRenderStart, wizardRenderSelection, wizardRenderSessionPreview,
 		wizardRenderEmptyPreview, wizardRenderConsent, wizardRenderConsentDetails, wizardRenderConsentScrolled,
-		wizardRenderReceipt, wizardRenderConsentUnread, wizardRenderReceiptUnread, wizardRenderHelp:
+		wizardRenderReceipt, wizardRenderConsentUnread, wizardRenderReceiptUnread, wizardRenderReceiptAdded, wizardRenderHelp:
 		return true
 	default:
 		return false
@@ -207,6 +209,9 @@ func buildWizardScreen(t *testing.T, c wizardRenderCase) PushWizardModel {
 		return pressKey(acceptStart(m.WithUnreadParts(twoPerSession)), keyEnter())
 	case wizardRenderReceiptUnread:
 		return pressKey(pressKey(acceptStart(m.WithUnreadParts(twoPerSession)), keyEnter()), keyEnter())
+	case wizardRenderReceiptAdded:
+		added := func(sessionIDs []string) int { return len(sessionIDs) - 1 }
+		return pressKey(pressKey(acceptStart(m.WithAddedMessages(added)), keyEnter()), keyEnter())
 	case wizardRenderHelp:
 		return pressKey(acceptStart(m), keyRune('?'))
 	default:
