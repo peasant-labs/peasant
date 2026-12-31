@@ -9,6 +9,7 @@ import { Button, FeedbackPanel, ProviderName, SettingGroup, SettingRow, Settings
 import { useLocalOwnerStatus } from '@/hooks/useLocalOwnerStatus';
 import { fetchSettings, fetchVillageAuth, fetchVillageCollectives, updateSetting } from '@/lib/api/settings';
 import {
+  LOADED_FILE_KEYS,
   RETIRED_KEYS,
   SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
@@ -27,6 +28,7 @@ import { ReadOnlyRow, SettingKeyRow } from '@/components/settings/SettingKeyRow'
 import { DocsLink } from '@/components/DocsLink';
 import { VillageAccountRow } from '@/components/settings/VillageAccountRow';
 import { LocalOwnershipRow } from '@/components/settings/LocalOwnershipRow';
+import { LoadedFilesRow } from '@/components/settings/LoadedFilesRow';
 import { CustomPatterns } from '@/components/settings/CustomPatterns';
 import { AutoPublishRules, type CollectiveNames } from '@/components/settings/AutoPublishRules';
 import { RedactionCategories } from '@/components/settings/RedactionCategories';
@@ -262,11 +264,11 @@ export default function SettingsPageClient({ section: sectionId, onReviewStale }
     }),
     redaction: () => {
       const patterns = take('redaction.custom_patterns');
+      const loadedFiles = LOADED_FILE_KEYS.map(take).filter((setting): setting is LocalSetting => setting !== undefined);
       return {
         rows: [
           row('redaction.level'),
-          row('push.instructionFiles'),
-          row('push.memoryFiles'),
+          loadedFiles.length > 0 ? <LoadedFilesRow key="loaded-files" settings={loadedFiles} onSaved={onSaved} /> : null,
           patterns ? <CustomPatterns key="patterns" setting={patterns} onSaved={onSaved} /> : null,
         ],
       };

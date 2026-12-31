@@ -153,6 +153,16 @@ export interface KeyCopy {
 /** The words for the menu of the files an agent loads on its own. */
 const LOADED_FILE_OPTIONS = { '': 'ask me each time', include: 'always include', 'leave-out': 'always leave out' };
 
+/** The keys one row sets together. config.yaml can hold another value for each. */
+export const LOADED_FILE_KEYS = ['push.instructionFiles', 'push.memoryFiles'] as const;
+
+export const LOADED_FILES_COPY = {
+  label: 'instruction and memory files',
+  help: 'files your agent loads by itself, such as CLAUDE.md. with ask me each time, the terminal asks when you publish, and everything else leaves them out.',
+  separate: 'set separately',
+  setBoth: 'choose here to set both.',
+};
+
 export const KEY_COPY: Readonly<Record<string, KeyCopy>> = {
   'push.sharePreference': {
     label: 'publishing plan',
@@ -167,16 +177,8 @@ export const KEY_COPY: Readonly<Record<string, KeyCopy>> = {
     label: 'level',
     help: 'hides secrets, pii, paths and project details. applies to every publish, by hand or automatic.',
   },
-  'push.instructionFiles': {
-    label: 'instruction files',
-    help: 'files your agent loads by itself, such as CLAUDE.md. the terminal asks when you publish. where nobody can be asked, they are left out.',
-    options: LOADED_FILE_OPTIONS,
-  },
-  'push.memoryFiles': {
-    label: 'memory files',
-    help: 'notes your agent keeps between sessions. asked the same way, as a choice of its own.',
-    options: LOADED_FILE_OPTIONS,
-  },
+  'push.instructionFiles': { label: 'instruction files', options: LOADED_FILE_OPTIONS },
+  'push.memoryFiles': { label: 'memory files', options: LOADED_FILE_OPTIONS },
   'selection.mode': {
     label: 'index sessions from',
     options: { all: 'all projects', selected: 'selected projects' },

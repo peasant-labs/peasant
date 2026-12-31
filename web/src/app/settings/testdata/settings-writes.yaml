@@ -8,8 +8,6 @@
 requiredNames:
   - switch settles on
   - menu refusal restores the value and shows the reason
-  - a choice about the files an agent loads
-  - a choice to be asked each time again
   - text refusal restores the value and shows the reason
   - a whole number is required before any request
   - clearing a text field unsets the key
@@ -38,28 +36,6 @@ cases:
       status: failed
       shown: ""
       alert: "config.yaml could not be written: permission denied. Nothing was changed."
-  - name: a choice about the files an agent loads
-    key: push.instructionFiles
-    input: {select: include}
-    answer:
-      status: 200
-      body: {key: push.instructionFiles, kind: choice, value: include, effective: include, options: ["", include, leave-out], editable: true, inPeasantConfig: false}
-    expect:
-      request: {key: push.instructionFiles, value: include}
-      status: settled
-      shown: include
-      alert: null
-  - name: a choice to be asked each time again
-    key: push.memoryFiles
-    input: {select: ""}
-    answer:
-      status: 200
-      body: {key: push.memoryFiles, kind: choice, value: "", effective: "", options: ["", include, leave-out], editable: true, inPeasantConfig: false}
-    expect:
-      request: {key: push.memoryFiles, value: ""}
-      status: settled
-      shown: ""
-      alert: null
   - name: text refusal restores the value and shows the reason
     key: output.stalenessThresholdSec
     input: {type: "-5"}
