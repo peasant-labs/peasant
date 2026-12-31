@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -539,11 +540,14 @@ type copyFacts struct {
 	texts    []string
 	// input is what the copy was read from, and details what is sent beside the
 	// entries, before any choice.
-	input     ingest.PublicationInputBundle
-	details   schema.AuthoritativePublishRequest
-	positions map[int]push.TranscriptPosition
-	items     []Item
-	engine    ingest.TextRedactor
+	input   ingest.PublicationInputBundle
+	details schema.AuthoritativePublishRequest
+	// recorded is the published transcript before the rules, and ruled after
+	// them, both without any choice.
+	recorded, ruled any
+	positions       map[int]push.TranscriptPosition
+	items           []Item
+	engine          ingest.TextRedactor
 
 	// What the copy reads like with the choices applied, for the last set of
 	// choices that was asked about.
@@ -632,7 +636,11 @@ func (f *copyFacts) findingsWith(session string, set redactchoice.Set, ownerEmai
 		}
 		details.Entries = append(details.Entries, schema.AuthoritativeSessionEntry(entry))
 	}
-	check, err := privacycheck.Read(session, &push.Publication{Request: details, Transcript: []byte("null")}, ownerEmails)
+	transcript, err := json.Marshal(f.transcriptWith(redactor, set))
+	if err != nil {
+		return nil, err
+	}
+	check, err := privacycheck.Read(session, &push.Publication{Request: details, Transcript: transcript}, ownerEmails)
 	if err != nil {
 		return nil, err
 	}
@@ -688,6 +696,72 @@ func (f *copyFacts) changedBy(redactor *redactchoice.Redactor, set redactchoice.
 		}
 	}
 	return changed
+}
+
+// addTranscript keeps the published transcript. The rules read its texts apart
+// from the entries, and can leave something in the one that is gone in the other.
+func (f *copyFacts) addTranscript(reviewed *push.ReviewedCopy, rules Rules, published []byte) error {
+	input := reviewed.Input
+	meta := input.Metadata
+	content, err := push.BuildPublishTranscriptContent(reviewed.Detail, &meta, input.Entries, defaults.PublishSchemaVersion, rules.Fields, input.SessionOrigin, input.UnreadParts)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(content)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, &f.recorded); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(published, &f.ruled); err != nil {
+		return err
+	}
+	return nil
+}
+
+// transcriptWith returns the published transcript with the choices applied. The
+// rules read a string again only when a choice is about it.
+func (f *copyFacts) transcriptWith(redactor *redactchoice.Redactor, set redactchoice.Set) any {
+	var leftIn []string
+	for _, item := range f.items {
+		if item.Group == GroupRedacted && set.Leaves(item.Text, item.Rule, false) {
+			leftIn = append(leftIn, item.Text)
+		}
+	}
+	chosen := func(text string) bool {
+		return redactor.Finds(text) || slices.ContainsFunc(leftIn, func(left string) bool { return strings.Contains(text, left) })
+	}
+	var with func(key string, recorded, ruled any) any
+	with = func(key string, recorded, ruled any) any {
+		switch r := recorded.(type) {
+		case string:
+			// What was redacted can be a text that the rules had been over.
+			if after, ok := ruled.(string); chosen(r) || ok && redactor.Finds(after) {
+				if one, ok := redactor.RedactJSON(map[string]any{key: r}).(map[string]any); ok {
+					return one[key]
+				}
+			}
+		case []any:
+			if other, ok := ruled.([]any); ok && len(other) == len(r) {
+				list := make([]any, len(r))
+				for i := range r {
+					list[i] = with(key, r[i], other[i])
+				}
+				return list
+			}
+		case map[string]any:
+			if other, ok := ruled.(map[string]any); ok {
+				object := make(map[string]any, len(other))
+				for name, value := range other {
+					object[name] = with(name, r[name], value)
+				}
+				return object
+			}
+		}
+		return ruled
+	}
+	return with("", f.recorded, f.ruled)
 }
 
 // detailsWith returns what is sent beside the entries with the choices applied.
@@ -786,6 +860,9 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 	}
 	facts.input, facts.details = reviewed.Input, publication.Request
 	facts.details.Entries = nil
+	if err := facts.addTranscript(reviewed, rules, publication.Transcript); err != nil {
+		return nil, err
+	}
 	facts.title, facts.attached = session.Title, session.AttachedImages
 	facts.addImages(string(id), session)
 	facts.items = append(facts.items, facts.findingsOf(string(id), session)...)
