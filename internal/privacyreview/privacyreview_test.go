@@ -228,7 +228,7 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		if step.Suggest.Turn != nil {
 			suggestion.Kind, suggestion.EntryIndex = store.SuggestTurn, *step.Suggest.Turn
 		}
-		if n, err := w.service.Suggest(t.Context(), reviewedSession, "codex", []store.RedactionSuggestion{suggestion}); err != nil || n != 1 {
+		if n, err := w.service.Suggest(t.Context(), reviewedSession, string(schema.HarnessCodex), []store.RedactionSuggestion{suggestion}); err != nil || n != 1 {
 			t.Fatalf("%d suggestions were saved: %v", n, err)
 		}
 	case step.Grow != nil:

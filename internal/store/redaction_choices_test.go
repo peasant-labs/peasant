@@ -17,6 +17,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/redact"
+	"github.com/peasant-labs/schema"
 )
 
 //go:embed testdata/redaction_choices.yaml
@@ -367,10 +368,10 @@ func runReviewedCopyStays(t *testing.T, s *choiceStore) {
 	if _, other := s.output(t); other == want {
 		t.Error("another choice gives the same result")
 	}
-	if err := s.SetAgentState(t.Context(), s.id, store.AgentReading, "codex"); err != nil {
+	if err := s.SetAgentState(t.Context(), s.id, store.AgentReading, string(schema.HarnessCodex)); err != nil {
 		t.Fatal(err)
 	}
-	if review, err := s.SessionReview(t.Context(), s.id); err != nil || review.AgentState != store.AgentReading || review.Agent != "codex" {
+	if review, err := s.SessionReview(t.Context(), s.id); err != nil || review.AgentState != store.AgentReading || review.Agent != string(schema.HarnessCodex) {
 		t.Errorf("the agent state is %+v, %v", review, err)
 	}
 	if err := s.SetReviewOutput(t.Context(), s.id, strings.Repeat("b", 64), store.NoRedactionChoices, want); err != nil {
@@ -436,7 +437,7 @@ func runNoReview(t *testing.T, s *choiceStore) {
 
 func (s *choiceStore) everySuggestion() []store.RedactionSuggestion {
 	return []store.RedactionSuggestion{
-		{Kind: store.SuggestText, Text: "the example service", Reason: "the name of a product", Agent: "codex"},
+		{Kind: store.SuggestText, Text: "the example service", Reason: "the name of a product", Agent: string(schema.HarnessCodex)},
 		{Kind: store.SuggestTurn, EntryIndex: 1, Reason: "private talk"},
 		{Kind: store.SuggestImage, Image: redactchoice.ImageID{3}, Reason: "shows a calendar"},
 	}
