@@ -1,0 +1,87 @@
+# redact_sessions.yaml: what `peasant redact` prints and stores for a harvested
+# session, and that nothing it was recorded with changes. All text is made up.
+#
+# Schema:
+#   requiredNames[]       cases that must stay
+#   cases[].turns         what the person typed, one turn each
+#   cases[].more_sessions the turns of further sessions, one session each
+#   cases[].patterns      redaction.custom_patterns in config.yaml
+#   cases[].args          arguments; {{ID}} is the first session, {{LIST}} a
+#                         file that names every session
+#   cases[].out           expected standard output, whole
+#   cases[].stored        whether the run stores a list
+#   cases[].settings      a config.yaml written before the run
+#   cases[].error         text the error must contain; then nothing is stored
+requiredNames: [one detail, several details with repeats, nothing to redact, own pattern, dry run, every session, a list of sessions, a dry run over every session, the line of an old service run by hand, a damaged settings file, a level that is not offered]
+cases:
+  - name: one detail
+    turns: ["please mail alice@example.test about the fence"]
+    args: [--session, "{{ID}}"]
+    out: |
+      found 1 detail to redact in session "please mail <EMAIL> about the fence"
+    stored: true
+  - name: several details with repeats
+    turns: ["paint the fence", "mail alice@example.test and bob@example.test", "alice@example.test again, with ghp_0123456789abcdef0123456789abcdef0123"]
+    args: [--session, "{{ID}}"]
+    out: |
+      found 3 details to redact in session "paint the fence"
+    stored: true
+  - name: nothing to redact
+    turns: ["paint the fence"]
+    args: [--session, "{{ID}}"]
+    out: |
+      found 0 details to redact in session "paint the fence"
+    stored: true
+  - name: own pattern
+    turns: ["paint the fence", "bluefinch is the code name of the fence"]
+    patterns:
+      - { id: code-name, category: project, pattern: "(?i)bluefinch", replacement: "<CODE_NAME>" }
+    args: [--session, "{{ID}}"]
+    out: |
+      found 1 detail to redact in session "paint the fence"
+    stored: true
+  - name: dry run
+    turns: ["paint the fence", "mail alice@example.test"]
+    args: [--session, "{{ID}}", --dry-run]
+    out: |
+      found 1 detail to redact in session "paint the fence"
+  - name: every session
+    turns: ["paint the fence", "mail alice@example.test"]
+    more_sessions: [["water the plants", "mail bob@example.test and carol@example.test"]]
+    args: [--all]
+    out: |
+      found 2 details to redact in session "water the plants"
+      found 1 detail to redact in session "paint the fence"
+      found 3 details to redact in 2 sessions
+    stored: true
+  - name: a list of sessions
+    turns: ["paint the fence", "mail alice@example.test"]
+    more_sessions: [["water the plants"]]
+    args: [--sessions-from, "{{LIST}}"]
+    out: |
+      found 1 detail to redact in session "paint the fence"
+      found 0 details to redact in session "water the plants"
+      found 1 detail to redact in 2 sessions
+    stored: true
+  - name: a dry run over every session
+    turns: ["paint the fence", "mail alice@example.test"]
+    args: [--all, --dry-run]
+    out: |
+      found 1 detail to redact in session "paint the fence"
+      found 1 detail to redact in 1 session
+  - name: the line of an old service run by hand
+    turns: ["paint the fence", "mail alice@example.test"]
+    args: [--all]
+    out: |
+      found 1 detail to redact in session "paint the fence"
+      found 1 detail to redact in 1 session
+    stored: true
+  - name: a damaged settings file
+    turns: ["mail alice@example.test"]
+    settings: "redaction: [\n"
+    args: [--session, "{{ID}}"]
+    error: "Nothing was redacted."
+  - name: a level that is not offered
+    turns: ["mail alice@example.test"]
+    args: [--session, "{{ID}}", --level, maximum]
+    error: "maximum"

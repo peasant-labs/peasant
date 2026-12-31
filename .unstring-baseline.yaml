@@ -1103,7 +1103,6 @@ rules:
     cmd/peasant/cmd_push_prompt_requests_test.go: 2
     cmd/peasant/cmd_push_selected_sessions_test.go: 1
     cmd/peasant/cmd_reclaim.go: 5
-    cmd/peasant/cmd_redact.go: 2
     cmd/peasant/cmd_sessions_list_facets_test.go: 5
     cmd/peasant/cmd_sessions_prompts_test.go: 2
     cmd/peasant/open_commit_refresh_test.go: 2
@@ -1153,7 +1152,6 @@ rules:
     cmd/peasant/cmd_push_json_consent_test.go: 1
     cmd/peasant/cmd_push_selected_sessions_test.go: 12
     cmd/peasant/cmd_push_test.go: 1
-    cmd/peasant/cmd_redact_test.go: 1
     cmd/peasant/cmd_sessions_prompts_test.go: 1
     cmd/peasant/contract_adoption_test.go: 3
     internal/api/map_handlers_test.go: 2
