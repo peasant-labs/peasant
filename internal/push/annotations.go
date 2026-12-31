@@ -389,7 +389,8 @@ func PushAnnotations(
 //     404 from a village that predates the endpoint), the skip-gate is disabled
 //     and ALL annotations are pushed — never skip on an unknown server set.
 //   - Computes retractions as (server manifest) ∩ (hashes of locally
-//     superseded annotations, and of the older forms of the active ones); sends
+//     superseded annotations, of those whose message is gone, and of the older
+//     forms of the active ones); sends
 //     them via the additive Retractions field so the village drops copies this
 //     machine retired or replaced. An older form is the unredacted text, which
 //     Peasant published before it redacted annotations, or a form redacted with other
@@ -494,19 +495,15 @@ func PushAnnotationsSelected(
 	}
 
 	summary := &AnnotationPushSummary{Total: len(items), Unpublishable: unpublishable}
-	lost := retiredAnnotations(snapshot.Lost)
-	for _, annotation := range lost {
-		summary.Lost = append(summary.Lost, LostAnnotation{ID: annotation.row.ID, SessionID: annotationRowSession(annotation.row)})
-		if annotation.item == nil {
-			continue
-		}
-		// Not sent, and a published copy of its current form stays.
-		if _, err := reader.redact(annotation.row, *annotation.item); err != nil {
-			return nil, err
-		}
-	}
 
 	if dryRun {
+		if len(snapshot.Lost) > 0 {
+			said, err := redaction.Sent.saidLost()
+			if err != nil {
+				return nil, err
+			}
+			summary.Lost = newlyLost(snapshot.Lost, said)
+		}
 		// Dry-run: no HTTP calls. Report what would be uploaded (pre-skip-gate,
 		// since the gate requires a manifest fetch).
 		return summary, nil
@@ -534,6 +531,12 @@ func PushAnnotationsSelected(
 	if err != nil {
 		return nil, err
 	}
+	summary.Lost = newlyLost(snapshot.Lost, record.saidLost)
+	defer func() {
+		if resultErr == nil {
+			redaction.Sent.sayLost(summary.Lost)
+		}
+	}()
 
 	// Server-authoritative skip-gate: fetch the manifest once. On any
 	// failure, manifestOK is false ⇒ push everything (fail-safe).
@@ -541,14 +544,9 @@ func PushAnnotationsSelected(
 
 	// Before anything is sent, remember the forms a later push cannot compute
 	// again, so it can still find and replace them.
-	retired := retiredAnnotations(superseded)
-	// The older forms of a lost one, such as the unredacted one, leave like
-	// those of a retired one.
-	for _, annotation := range lost {
-		if annotation.item != nil {
-			retired = append(retired, annotation)
-		}
-	}
+	// A lost one is taken back like a retired one: village would show it on
+	// whatever message has its number now.
+	retired := retiredAnnotations(slices.Concat(superseded, snapshot.Lost))
 	added := recordSent(published, record, manifest)
 	if manifestOK {
 		found, err := findOlderCopies(ctx, published, retired, record, manifest, reader)
@@ -718,6 +716,17 @@ func retiredAnnotations(rows []ingest.AnnotationPushRow) []*retiredAnnotation {
 		retired = append(retired, old)
 	}
 	return retired
+}
+
+// newlyLost names the lost annotations that no push has named yet.
+func newlyLost(rows []ingest.AnnotationPushRow, said map[string]bool) []LostAnnotation {
+	var lost []LostAnnotation
+	for _, row := range rows {
+		if !said[row.ID] {
+			lost = append(lost, LostAnnotation{ID: row.ID, SessionID: annotationRowSession(row)})
+		}
+	}
+	return lost
 }
 
 // recordSent adds to record the forms of this push that a later one could not

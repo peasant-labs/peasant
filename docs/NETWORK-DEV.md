@@ -107,8 +107,10 @@ annotation that cannot be redacted stops the whole call before any request, also
 sends it, does not count it, and retracts a copy while Village's manifest lists one.
 
 A person's annotation whose message is no longer in the transcript is not sent either. The
-summary names it in `Lost`, and the others are sent. A published copy of its current form
-stays, and its older forms, such as the unredacted one, are retracted.
+others are sent. A published copy is retracted like that of a retired annotation, because
+Village would show it on whatever message has its number now. The first push that succeeds
+after the message is gone names it in `Lost`, and `sent-annotations.jsonl` keeps a mark, so
+later ones do not. A dry run names it until then and writes no mark.
 
 **Content hash.** `contentHash` is computed over the redacted form, because Village stores and
 lists annotations by the hash it is sent and never computes one. Each push retracts, in the
