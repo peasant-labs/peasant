@@ -15,7 +15,20 @@
 # outcomes by Peasant's own rule, `imported_…` ones are session outcomes by a rule
 # of another tool, and `rule_…` ones are free text by a rule. A person made all
 # others, and the `person_…` ones are session outcomes too.
+#
+# `turns` puts one annotation on another turn than the rest of its step, and
+# `made` is the turn an imported annotation was made on: the store keeps a hash
+# that proves it.
 requiredNames:
+  - moved_one_leaves_no_copy
+  - moved_twice_without_a_push_between
+  - moved_and_then_lost
+  - moved_back
+  - moved_and_another_took_its_place
+  - moved_before_its_copy_was_recorded
+  - moved_and_lost_before_its_copies_were_recorded
+  - moved_without_a_proof_of_its_first_turn
+  - moved_while_another_computer_has_the_same_text
   - raw_copy_is_replaced
   - raw_copy_of_a_retired_annotation_is_retracted
   - raw_copy_is_replaced_without_a_manifest
@@ -72,6 +85,7 @@ annotations:
   mail_old: ask dana@example.com
   mail_new: ask robin@example.com
   plain: all tests pass
+  plain_too: all tests pass
   session_scope: /Users/dana/code/demo/src
   own_old: resolved
   own_new: partial
@@ -80,6 +94,51 @@ annotations:
 # Those with the type of a session outcome.
 outcomes: {own_old: true, own_new: true, person_old: true, imported_old: true}
 cases:
+  # Redaction leaves these as they are. `site` lists a text once for each copy.
+  - name: moved_one_leaves_no_copy
+    steps:
+      - {active: [plain], turn: 3, site: [all tests pass]}
+      - {active: [plain], turn: 7, site: [all tests pass]}
+      - {active: [plain], turn: 7, noUpload: true, site: [all tests pass]}
+  - name: moved_twice_without_a_push_between
+    steps:
+      - {active: [plain], turn: 3, site: [all tests pass]}
+      - {active: [plain], turn: 7, refuse: true, site: [all tests pass]}
+      - {active: [plain], turn: 9, site: [all tests pass]}
+  - name: moved_and_then_lost
+    steps:
+      - {active: [plain], turn: 3, site: [all tests pass]}
+      - {lost: [plain], turn: 7, site: []}
+  - name: moved_back
+    steps:
+      - {active: [plain], turn: 3, site: [all tests pass]}
+      - {active: [plain], turn: 7, site: [all tests pass]}
+      - {active: [plain], turn: 3, site: [all tests pass]}
+  - name: moved_and_another_took_its_place
+    steps:
+      - {active: [plain], turn: 3, site: [all tests pass]}
+      - {active: [plain, plain_too], turn: 7, turns: {plain_too: 3}, site: [all tests pass, all tests pass]}
+  # An older version published these and recorded nothing.
+  - name: moved_before_its_copy_was_recorded
+    steps:
+      - {active: [plain], turn: 3, made: 3, oldVersion: true, site: [all tests pass]}
+      - {active: [plain], turn: 7, made: 3, site: [all tests pass]}
+  - name: moved_and_lost_before_its_copies_were_recorded
+    steps:
+      - {active: [plain], turn: 3, made: 3, oldVersion: true, site: [all tests pass]}
+      - {active: [plain], turn: 7, made: 3, oldVersion: true, site: [all tests pass, all tests pass]}
+      - {lost: [plain], turn: 7, made: 3, site: []}
+  # The copy could be another annotation with the same text, so it stays.
+  - name: moved_without_a_proof_of_its_first_turn
+    steps:
+      - {active: [plain], turn: 3, oldVersion: true, site: [all tests pass]}
+      - {active: [plain], turn: 7, site: [all tests pass, all tests pass]}
+  - name: moved_while_another_computer_has_the_same_text
+    steps:
+      - {computer: two, active: [plain_too], turn: 5, site: [all tests pass]}
+      - {computer: one, active: [plain], turn: 3, made: 3, oldVersion: true, site: [all tests pass, all tests pass]}
+      - {computer: one, active: [plain], turn: 7, made: 3, site: [all tests pass, all tests pass]}
+      - {computer: one, lost: [plain], turn: 7, made: 3, site: [all tests pass]}
   # `lost` are annotations of people whose message is gone. They are not sent, and
   # a published copy is taken back. `said` is how many of them the push names:
   # each one once, so all of them when it is not given. `unseen` is a push that

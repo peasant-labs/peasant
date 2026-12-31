@@ -22,19 +22,20 @@ import (
 // sentAnnotationsFile is the state file that remembers redacted annotations.
 const sentAnnotationsFile = "sent-annotations.jsonl"
 
-// SentAnnotations remembers, for each annotation whose text redaction changed,
-// the content hashes of the forms this computer sent, and whether the older
-// copies of it on other turns were looked for. It also remembers which
-// annotations a push has named because their message is gone.
+// SentAnnotations remembers the content hashes of the forms this computer sent,
+// for each annotation on a message and each one whose text redaction changed,
+// and whether the older copies of it on other turns were looked for. It also
+// remembers which annotations a push has named because their message is gone.
 //
 // Village knows an annotation only by the hash of what it received. The hash of
-// the stored text can always be computed again, but the hash of a redacted form
-// cannot once the patterns that made it have changed. Without this record the
-// old form would stay published beside the new one.
+// a redacted form cannot be computed again once the patterns that made it have
+// changed, and no hash can once a re-index has moved the annotation to another
+// turn. Without this record the old form would stay published beside the new
+// one.
 //
-// It holds annotation ids and hashes, never text. An annotation that redaction
-// leaves as it is needs no record. The hashes name no account: a retraction
-// reaches only the annotations of the account that sends it.
+// It holds annotation ids and hashes, never text. Any other annotation needs no
+// record. The hashes name no account: a retraction reaches only the annotations
+// of the account that sends it.
 type SentAnnotations struct {
 	path string
 	// account is a hash of the Village and the user a push publishes to.
@@ -61,6 +62,7 @@ type sentAnnotation struct {
 	AnnotationID string `json:"annotationId"`
 	ContentHash  string `json:"contentHash,omitempty"`
 	// SearchedFor is the account whose copies on other turns were looked for.
+	// With firstTurn after it, only the turn the annotation was made on was.
 	SearchedFor string `json:"searchedFor,omitempty"`
 	// SaidLost counts how often a push named the annotation as lost, and
 	// FoundAgain is that count when its message came back. The line is said
@@ -69,10 +71,14 @@ type sentAnnotation struct {
 	FoundAgain int `json:"foundAgain,omitempty"`
 }
 
+const firstTurn = "/first-turn"
+
 // sentRecord is the record as one push reads it.
 type sentRecord struct {
 	hashes   map[string][]string
 	searched map[string]bool
+	// searchedFirst are those looked for on the turn they were made on.
+	searchedFirst map[string]bool
 	// known are hashes of annotations a push leaves as they are on Village.
 	known map[string]bool
 	said  map[string]int
@@ -80,7 +86,7 @@ type sentRecord struct {
 }
 
 func newSentRecord() sentRecord {
-	return sentRecord{hashes: map[string][]string{}, searched: map[string]bool{}, known: map[string]bool{}, said: map[string]int{}, found: map[string]int{}}
+	return sentRecord{hashes: map[string][]string{}, searched: map[string]bool{}, searchedFirst: map[string]bool{}, known: map[string]bool{}, said: map[string]int{}, found: map[string]int{}}
 }
 
 // note adds one line of the record of account.
@@ -91,6 +97,9 @@ func (r sentRecord) note(entry sentAnnotation, account string) {
 	}
 	if entry.SearchedFor == account {
 		r.searched[id] = true
+	}
+	if entry.SearchedFor == account+firstTurn {
+		r.searchedFirst[id] = true
 	}
 	r.said[id] = max(r.said[id], entry.SaidLost)
 	r.found[id] = max(r.found[id], entry.FoundAgain)

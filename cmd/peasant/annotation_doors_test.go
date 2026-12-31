@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/export"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -406,6 +407,58 @@ func TestAnnotationThatLostItsMessageIsReported(t *testing.T) {
 				t.Errorf("the site holds %q, want %q", held, want)
 			}
 		})
+	}
+}
+
+// TestImportedAnnotationLeavesNoCopyWhereItWas imports an annotation on a
+// message and publishes it. Then its message gets another number, and the
+// record of what was sent is gone, as after a version that kept none.
+func TestImportedAnnotationLeavesNoCopyWhereItWas(t *testing.T) {
+	t.Parallel()
+	village, doors := seedAnnotationDoors(t, loadAnnotationDoorsFixture(t), annotationDoorsPattern)
+	file := filepath.Join(t.TempDir(), "annotations.jsonl")
+	start, end := 1, 2
+	line, err := json.Marshal(export.ExportedAnnotation{
+		SessionID: audienceSessionID, StartEntry: &start, EndEntry: &end, TypeID: "quality.resolution_evidence", Value: "present",
+		Annotator: "made-up-tool", AnnotatorKind: schema.AnnotatorHuman.String(), Reason: "said so", CreatedAt: 1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, output := buildRootCommand(), &bytes.Buffer{}
+	root.SetOut(output)
+	root.SetErr(output)
+	root.SetArgs([]string{"--config", doors.cfgPath, "--config-dir", doors.dir, "--data-dir", doors.dir, "--state-dir", doors.dir, "annotate", "import", "--from-file", file})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("import: %v\n%s", err, output)
+	}
+	turns := func() []int {
+		village.mu.Lock()
+		defer village.mu.Unlock()
+		var turns []int
+		for _, item := range village.held {
+			if item.AnnotatorName == "made-up-tool" {
+				turns = append(turns, item.EntryTarget.EntryIndex)
+			}
+		}
+		return turns
+	}
+	doors.run(t, audienceRun{Door: audienceDoorCLI})
+	if got := turns(); !slices.Equal(got, []int{1}) {
+		t.Fatalf("the site has it on %v, want [1]\n%s", got, output)
+	}
+	for _, name := range []string{"sent-annotations.jsonl", "sent-annotations-copy.jsonl"} {
+		if err := os.Remove(filepath.Join(string(defaults.ResolveStateDirPathWith(doors.dir)), name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedEntryCarryingAt(t, doors.dir, audienceSessionID, "a session about birds", 4)
+	doors.run(t, audienceRun{Door: audienceDoorCLI})
+	if got := turns(); !slices.Equal(got, []int{4}) {
+		t.Errorf("the site has it on %v after its message moved, want [4]", got)
 	}
 }
 

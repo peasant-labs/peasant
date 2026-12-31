@@ -1457,7 +1457,13 @@ type AnnotationPushRow struct {
 	AnnotatorName        string
 	AnnotatorKind        schema.AnnotatorKind // decides publication; never on the wire
 	Provenance           *schema.Provenance
-	ContentHash          *string // Pre-computed if available, nil otherwise.
+	// ContentHash is the schema.ComputeAnnotationHash of the annotation as it was
+	// made, on the entry it was made on. Nil when it was not stored.
+	ContentHash *string
+	// AnnotationTypeID and AnnotatorID are local ids that ContentHash covers;
+	// never on the wire.
+	AnnotationTypeID string
+	AnnotatorID      string
 }
 
 // StaleAdapterSessionLister is the database-driven inventory of sessions whose

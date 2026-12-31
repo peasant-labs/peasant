@@ -293,28 +293,30 @@ func asJSON(t *testing.T, value any) string {
 func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 	t.Parallel()
 	type step struct {
-		Active       []string `yaml:"active"`
-		Retired      []string `yaml:"retired"`
-		Lost         []string `yaml:"lost"`
-		Said         *int     `yaml:"said"`
-		Unseen       bool     `yaml:"unseen"`
-		Patterns     []string `yaml:"patterns"`
-		Only         []string `yaml:"only"`
-		OldVersion   bool     `yaml:"oldVersion"`
-		ManifestDown bool     `yaml:"manifestDown"`
-		Forget       bool     `yaml:"forget"`
-		Damage       string   `yaml:"damage"`
-		Refuse       bool     `yaml:"refuse"`
-		Computer     string   `yaml:"computer"`
-		NoUpload     bool     `yaml:"noUpload"`
-		Turn         *int     `yaml:"turn"`
-		Turnless     bool     `yaml:"turnless"`
-		FailAfter    int      `yaml:"failAfter"`
-		Held         int      `yaml:"held"`
-		RawLeft      int      `yaml:"rawLeft"`
-		Total        *int     `yaml:"total"`
-		Retracted    *int     `yaml:"retracted"`
-		Site         []string `yaml:"site"`
+		Active       []string       `yaml:"active"`
+		Retired      []string       `yaml:"retired"`
+		Lost         []string       `yaml:"lost"`
+		Said         *int           `yaml:"said"`
+		Unseen       bool           `yaml:"unseen"`
+		Patterns     []string       `yaml:"patterns"`
+		Only         []string       `yaml:"only"`
+		OldVersion   bool           `yaml:"oldVersion"`
+		ManifestDown bool           `yaml:"manifestDown"`
+		Forget       bool           `yaml:"forget"`
+		Damage       string         `yaml:"damage"`
+		Refuse       bool           `yaml:"refuse"`
+		Computer     string         `yaml:"computer"`
+		NoUpload     bool           `yaml:"noUpload"`
+		Turn         *int           `yaml:"turn"`
+		Turns        map[string]int `yaml:"turns"`
+		Made         *int           `yaml:"made"`
+		Turnless     bool           `yaml:"turnless"`
+		FailAfter    int            `yaml:"failAfter"`
+		Held         int            `yaml:"held"`
+		RawLeft      int            `yaml:"rawLeft"`
+		Total        *int           `yaml:"total"`
+		Retracted    *int           `yaml:"retracted"`
+		Site         []string       `yaml:"site"`
 	}
 	var fixture struct {
 		RequiredNames []string          `yaml:"requiredNames"`
@@ -335,7 +337,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 		names = append(names, c.Name)
 	}
 	requireAnnotationCases(t, "annotation replacement", fixture.RequiredNames, names)
-	rowsNamed := func(t *testing.T, ids []string, copies int, turn *int) []ingest.AnnotationPushRow {
+	rowsNamed := func(t *testing.T, ids []string, copies int, s step) []ingest.AnnotationPushRow {
 		t.Helper()
 		var rows []ingest.AnnotationPushRow
 		for _, id := range ids {
@@ -356,9 +358,19 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 				if strings.HasPrefix(id, "own_") {
 					row.AnnotatorName = "outcome-classifier"
 				}
+				turn := s.Turn
+				if at, ok := s.Turns[id]; ok {
+					turn = &at
+				}
 				if turn != nil {
 					end := *turn + 1
 					row.TargetKind, row.EntryIndex, row.EntryEndIndex = schema.TargetEntry, turn, &end
+				}
+				if s.Made != nil {
+					row.AnnotationTypeID, row.AnnotatorID = "made-up-type", "made-up-annotator"
+					end := *s.Made + 1
+					hash := schema.ComputeAnnotationHash(row.AnnotationTypeID, row.AnnotatorID, row.Value, row.SessionID, s.Made, &end, row.Confidence, row.Reason, nil)
+					row.ContentHash = &hash
 				}
 				if id == "session_scope" {
 					row.TypeID = testutil.TestTypeIDSessionScope
@@ -379,7 +391,7 @@ func TestPushAnnotations_ReplacesWhatIsPublished(t *testing.T) {
 			computers := t.TempDir()
 			for number, s := range c.Steps {
 				stateDir := filepath.Join(computers, "computer-"+s.Computer)
-				rows := &stubAnnotationStore{rows: rowsNamed(t, s.Active, c.Copies, s.Turn), superseded: rowsNamed(t, s.Retired, c.Copies, s.Turn), lost: rowsNamed(t, s.Lost, c.Copies, s.Turn)}
+				rows := &stubAnnotationStore{rows: rowsNamed(t, s.Active, c.Copies, s), superseded: rowsNamed(t, s.Retired, c.Copies, s), lost: rowsNamed(t, s.Lost, c.Copies, s)}
 				if s.Turnless {
 					for i := range rows.superseded {
 						hash := storedForm(rows.superseded[i]).ContentHash

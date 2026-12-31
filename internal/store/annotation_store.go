@@ -273,6 +273,8 @@ SELECT ?1, ?2, ?3, ?4
 	// 18: vdk.name                  (TEXT; value domain of the type)
 	// 19: t.value_constraint        (TEXT; JSON list for an enumerated domain)
 	// 20: v.annotator_kind          (TEXT)
+	// 21: v.annotation_type_id      (TEXT UUID)
+	// 22: v.annotator_id            (TEXT UUID)
 	annotationPushRowColumns = `
     v.id, v.target_kind,
 	    v.target_session_id, COALESCE(v.target_entry_session_id, ata.session_id),
@@ -283,7 +285,8 @@ SELECT ?1, ?2, ?3, ?4
     v.type_id, v.value, v.is_primary,
     v.confidence, v.reason, v.annotator_name,
     v.provenance, v.content_hash,
-    vdk.name, t.value_constraint, v.annotator_kind`
+    vdk.name, t.value_constraint, v.annotator_kind,
+    v.annotation_type_id, v.annotator_id`
 
 	annotationPushRowBase = `SELECT` + annotationPushRowColumns + `
 FROM annotations_with_target v
@@ -1067,6 +1070,9 @@ func scanAnnotationPushRow(stmt *sqlite.Stmt) (ingest.AnnotationPushRow, error) 
 		IsPrimary:     stmt.ColumnInt(12) != 0,
 		AnnotatorName: stmt.ColumnText(15),
 		AnnotatorKind: schema.AnnotatorKind(stmt.ColumnText(20)),
+
+		AnnotationTypeID: stmt.ColumnText(21),
+		AnnotatorID:      stmt.ColumnText(22),
 	}
 
 	// target_session_id (col 2)

@@ -214,6 +214,8 @@ type annotationReader struct {
 	sessions map[string]bool
 	// configFile holds the person's patterns.
 	configFile string
+	// account is the one the push publishes to, as the record names it.
+	account string
 	// err is the first annotation that could not be redacted.
 	err error
 }
@@ -434,7 +436,7 @@ func PushAnnotationsSelected(
 	}
 	redactor := &annotationRedactor{engine: redaction.Redactor}
 	reader := &annotationReader{
-		AnnotationSelection: selection, redactor: redactor, configFile: redaction.ConfigFile,
+		AnnotationSelection: selection, redactor: redactor, configFile: redaction.ConfigFile, account: redaction.Sent.account,
 		kept: map[string]bool{}, sessions: map[string]bool{},
 	}
 	// unsent narrows to the sessions of what is left to send.
@@ -575,9 +577,7 @@ func PushAnnotationsSelected(
 		// A finished search is not repeated, so what it found is written first:
 		// a write that stops in between must not lose a copy for good.
 		added = append(added, found.copies...)
-		for _, id := range found.searched {
-			added = append(added, sentAnnotation{AnnotationID: id, SearchedFor: redaction.Sent.account})
-		}
+		added = append(added, found.searched...)
 	}
 	if err := redaction.Sent.add(added); err != nil {
 		return nil, err
@@ -803,10 +803,9 @@ func recordSent(published []publishedAnnotation, record sentRecord, manifest map
 			continue
 		}
 		if annotation.sent == annotation.stored {
-			// The stored form can be computed again as long as the annotation
-			// stays on its turn. After the search for other turns, only the
-			// record finds it there.
-			if !record.searched[id] {
+			// The stored form can be computed again, unless a re-index moves
+			// the annotation to another turn. Then only the record finds it.
+			if annotation.item.EntryTarget == nil {
 				continue
 			}
 		} else if manifest[annotation.sent] && annotation.row.AnnotatorKind != schema.AnnotatorRule {
@@ -821,18 +820,20 @@ func recordSent(published []publishedAnnotation, record sentRecord, manifest map
 // olderCopies is what findOlderCopies adds to the record on disk.
 type olderCopies struct {
 	copies   []sentAnnotation
-	searched []string
+	searched []sentAnnotation
 }
 
 // findOlderCopies looks for published forms that neither the store nor the
 // record names, and adds them to record or to the forms of a retired
 // annotation. It works only while Village holds a hash this push cannot
-// account for. There are two kinds:
+// account for. There are three kinds:
 //
 //   - the redacted form of a retired rule-based annotation whose record was
 //     lost. For a person's or an agent's annotation it would be a guess:
 //     another computer can have one with the same redacted text
 //   - the unredacted copy on another turn, for each annotation once
+//   - the copy on the turn the annotation was made on, once, when redaction
+//     leaves its text as it is. Versions before this one did not record it
 func findOlderCopies(ctx context.Context, published []publishedAnnotation, retired []*retiredAnnotation, record sentRecord, manifest map[string]bool, reader *annotationReader) (olderCopies, error) {
 	unexplained := maps.Clone(manifest)
 	explain := func(hashes ...string) {
@@ -855,10 +856,23 @@ func findOlderCopies(ctx context.Context, published []publishedAnnotation, retir
 		explain(record.hashes[old.row.ID]...)
 	}
 	var searches []*turnSearch
-	for _, annotation := range published {
-		if annotation.sent != annotation.stored && annotation.item.EntryTarget != nil && !record.searched[annotation.row.ID] {
-			searches = append(searches, &turnSearch{annotationID: annotation.row.ID, item: annotation.item})
+	search := func(row ingest.AnnotationPushRow, item schema.AnnotationPushItem, redacted bool) {
+		if item.EntryTarget == nil {
+			return
 		}
+		if redacted {
+			if !record.searched[row.ID] {
+				searches = append(searches, &turnSearch{annotationID: row.ID, item: item})
+			}
+			return
+		}
+		madeOn := madeOnTurn(row)
+		if madeOn != nil && !record.searchedFirst[row.ID] && !madeOn(item.EntryTarget.EntryIndex) {
+			searches = append(searches, &turnSearch{annotationID: row.ID, item: item, madeOn: madeOn})
+		}
+	}
+	for _, annotation := range published {
+		search(annotation.row, annotation.item, annotation.sent != annotation.stored)
 	}
 	for _, old := range retired {
 		if len(unexplained) == 0 {
@@ -875,9 +889,7 @@ func findOlderCopies(ctx context.Context, published []publishedAnnotation, retir
 			old.forms = append(old.forms, sent.ContentHash)
 			explain(sent.ContentHash)
 		}
-		if sent.ContentHash != old.item.ComputeContentHash() && old.item.EntryTarget != nil && !record.searched[old.row.ID] {
-			searches = append(searches, &turnSearch{annotationID: old.row.ID, item: *old.item})
-		}
+		search(old.row, *old.item, sent.ContentHash != old.item.ComputeContentHash())
 	}
 	if len(unexplained) == 0 {
 		return olderCopies{}, nil
@@ -893,7 +905,11 @@ func findOlderCopies(ctx context.Context, published []publishedAnnotation, retir
 			found.copies = append(found.copies, sentAnnotation{AnnotationID: id, ContentHash: hash})
 		}
 		if search.complete {
-			found.searched = append(found.searched, id)
+			account := reader.account
+			if search.madeOn != nil {
+				account += firstTurn
+			}
+			found.searched = append(found.searched, sentAnnotation{AnnotationID: id, SearchedFor: account})
 		}
 	}
 	return found, nil
