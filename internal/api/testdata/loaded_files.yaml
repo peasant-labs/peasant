@@ -1,0 +1,12 @@
+# What the browser's review and its publish do with a CLAUDE.md that Claude Code
+# put into the first message. `holds` says whether both have its text.
+requiredNames:
+  - nobody chose
+  - setting includes
+  - kept choice to leave out beats the setting
+  - kept choice to include
+cases:
+  - {name: nobody chose, holds: false}
+  - {name: setting includes, setting: include, holds: true}
+  - {name: kept choice to leave out beats the setting, setting: include, saved: leave-out, holds: false}
+  - {name: kept choice to include, saved: include, holds: true}

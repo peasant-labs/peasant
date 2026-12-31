@@ -142,6 +142,8 @@ commands:
       - { name: started-since, type: string, default: "" }
       - { name: auto-publish-event, type: string, default: "" }
       - { name: last-good, type: bool, default: "false" }
+      - { name: instructions, type: string, default: "" }
+      - { name: memory, type: string, default: "" }
       - { name: session, type: stringArray, default: "[]" }
       - { name: sessions-from, type: string, default: "" }
       - { name: collective, type: stringArray, default: "[]" }
@@ -300,6 +302,8 @@ commands:
           - { name: last-good, type: bool, default: "false" }
           - { name: json, type: bool, default: "false" }
           - { name: stdout, type: bool, default: "false" }
+          - { name: instructions, type: string, default: "" }
+          - { name: memory, type: string, default: "" }
           - { name: unredacted, type: bool, default: "false" }
       - use: annotations
         flags:

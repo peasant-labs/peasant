@@ -247,6 +247,9 @@ type SessionPushResult struct {
 	// UnreadParts is how many parts of the session peasant could not read and
 	// left out of the upload. A dry run states it before anything is sent.
 	UnreadParts int
+	// LoadedFiles is what the run did with the instruction and memory files the
+	// harness loaded into the session. A dry run states what it would do.
+	LoadedFiles LoadedFilesResult
 }
 
 // PushResult is the aggregate outcome of a complete push run.
@@ -274,6 +277,10 @@ type PushResult struct {
 	// Callers use it to distinguish "selection excluded everything" (base > 0,
 	// kept == 0) from "nothing to push at all" (base == 0) without re-querying.
 	BaseCandidateCount int
+	// LoadedFileChoicesError is set when the choices about instruction and memory
+	// files could not be saved. The sessions were published as chosen, but a
+	// later update of them does not know the choice.
+	LoadedFileChoicesError error
 }
 
 // countStatus increments the appropriate counter in PushResult for the given status.

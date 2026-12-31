@@ -270,6 +270,30 @@ func (p PushConfig) AutoPublishIntended() bool {
 	return p.AutoPublishIntent && p.SharePreference == SharePreferenceShareLater
 }
 
+// LoadedFileChoice is the standing choice about files a harness loads into a
+// session by itself: instruction files such as CLAUDE.md, or memory files.
+type LoadedFileChoice string
+
+const (
+	// LoadedFileAsk asks each time. It is the zero value, so a configuration
+	// written before this setting asks. Where nobody can be asked, the files are
+	// left out.
+	LoadedFileAsk LoadedFileChoice = ""
+	// LoadedFileInclude always includes them.
+	LoadedFileInclude LoadedFileChoice = "include"
+	// LoadedFileLeaveOut always leaves them out.
+	LoadedFileLeaveOut LoadedFileChoice = "leave-out"
+)
+
+// AllLoadedFileChoices is the closed set of standing choices.
+var AllLoadedFileChoices = []LoadedFileChoice{LoadedFileAsk, LoadedFileInclude, LoadedFileLeaveOut}
+
+// String implements fmt.Stringer.
+func (c LoadedFileChoice) String() string { return string(c) }
+
+// IsValid reports whether the choice is a known value.
+func (c LoadedFileChoice) IsValid() bool { return slices.Contains(AllLoadedFileChoices, c) }
+
 // Visibility controls the default visibility for pushed transcripts.
 // Type alias for schema.Visibility — single source of truth in the
 // github.com/peasant-labs/schema module.
@@ -421,6 +445,12 @@ type PushConfig struct {
 	// license is sent ⇒ the village stores NULL. Overridable per-run with the
 	// --license flag, which also relicenses published transcripts.
 	License License `yaml:"license,omitempty"`
+	// InstructionFiles is the standing choice about the instruction files the
+	// harness loaded, for publishing and for exports.
+	InstructionFiles LoadedFileChoice `yaml:"instructionFiles,omitempty"`
+	// MemoryFiles is the same choice about memory files. It is separate, because
+	// memory is usually more private.
+	MemoryFiles LoadedFileChoice `yaml:"memoryFiles,omitempty"`
 	// Fields controls which metadata fields are included in push payloads.
 	Fields PushFieldVisibility `yaml:"fields"`
 	// Concurrency is the default number of parallel uploads (and the HTTP
@@ -1124,6 +1154,11 @@ func validate(cfg *Config, selectionRequired bool) error {
 	if cfg.Push.SharePreference != "" && !cfg.Push.SharePreference.IsValid() {
 		return fmt.Errorf("config: unknown push.sharePreference %q (valid: %q for keep-local, or %q)",
 			cfg.Push.SharePreference, SharePreferenceKeepLocal, SharePreferenceShareLater)
+	}
+	for key, choice := range map[string]LoadedFileChoice{"instructionFiles": cfg.Push.InstructionFiles, "memoryFiles": cfg.Push.MemoryFiles} {
+		if !choice.IsValid() {
+			return fmt.Errorf("config: unknown push.%s %q (valid: %q or %q; leave it out to be asked each time)", key, choice, LoadedFileInclude, LoadedFileLeaveOut)
+		}
 	}
 	if cfg.Push.Method == PushMethodBySource && len(cfg.Push.Sources) == 0 {
 		return fmt.Errorf("config: push.method is %q but push.sources is empty", PushMethodBySource)

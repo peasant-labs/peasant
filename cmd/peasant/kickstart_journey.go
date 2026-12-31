@@ -158,9 +158,13 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 			}
 			runCfg.Selection = selection
 		}
+		files, err := loadedFilePolicy(cmd, cfg)
+		if err != nil {
+			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("%w; nothing was published", err)
+		}
 		client := village.NewVillageClient(creds.VillageURL, creds.APIKey, nil)
 		observations := collectiveobservations.New(collectiveobservations.Dependencies{Store: db, ConfigHome: configDirOverride(cmd), NewIdentityReader: func(auth.Credentials) collectiveobservations.IdentityReader { return client }})
-		pipeline, pipelineErr := push.NewPipeline(db, client, creds, cfg, &ingest.OSFileSystem{}, runCfg, redactor, io.Discard, push.WithObservations(observations, time.Now))
+		pipeline, pipelineErr := push.NewPipeline(db, client, creds, cfg, &ingest.OSFileSystem{}, runCfg, redactor, io.Discard, push.WithObservations(observations, time.Now), push.WithLoadedFiles(files))
 		if pipelineErr != nil {
 			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("create kickstart publication pipeline: %w", pipelineErr)
 		}
@@ -277,7 +281,11 @@ func classifyKickstartPublication(ids []string, result *push.PushResult, runErr 
 				}
 			case push.PushStatusNew, push.PushStatusUpdated:
 				persisted[session.SessionID] = true
-				effects = append(effects, ftue.PersistedEffect{Stage: ftue.StagePublication, Status: ftue.StatusPersisted, SessionID: session.SessionID, Detail: session.Status.String()})
+				detail := session.Status.String()
+				if files := reportLoadedFiles([]push.SessionPushResult{session}); files.leftOut.List() != "" {
+					detail += ", left out: " + files.leftOut.List()
+				}
+				effects = append(effects, ftue.PersistedEffect{Stage: ftue.StagePublication, Status: ftue.StatusPersisted, SessionID: session.SessionID, Detail: detail})
 			}
 		}
 	}

@@ -26,6 +26,11 @@ var ErrLegacySnapshot = fmt.Errorf("transcript snapshot is a legacy V1 read with
 // never triggers a managed-to-legacy fallback.
 var ErrSnapshotIncomplete = fmt.Errorf("transcript snapshot generation is preview-only completeness; full detail is unavailable")
 
+// EntryRewrite changes what some entries of a session hold before they are folded
+// into a detail that leaves this computer. It returns as many entries as it was
+// given, each at its place.
+type EntryRewrite func([]schema.SessionEntry) []schema.SessionEntry
+
 // SnapshotToDetailValidated hydrates one captured V2 generation snapshot and
 // folds it through the canonical validated detail path shared with export and
 // publication. Full tool arguments and results are hydrated from immutable
@@ -35,7 +40,10 @@ var ErrSnapshotIncomplete = fmt.Errorf("transcript snapshot generation is previe
 // validated as one set. A preview-only generation is refused even with no
 // carriers; a corrupt or missing artifact fails the read; nothing partial is
 // emitted via this full path.
-func SnapshotToDetailValidated(ctx context.Context, snapshot indexformat.ReadSnapshot, resolver indexformat.ContentResolver) (*schema.SessionDetailPayload, error) {
+//
+// Each rewrite runs on the hydrated entries of each partition, so it sees the
+// whole text and every turn is folded from what it returns.
+func SnapshotToDetailValidated(ctx context.Context, snapshot indexformat.ReadSnapshot, resolver indexformat.ContentResolver, rewrites ...EntryRewrite) (*schema.SessionDetailPayload, error) {
 	fail := func(err error) (*schema.SessionDetailPayload, error) {
 		return nil, fmt.Errorf("transcript.SnapshotToDetailValidated: hydrate captured generation %q for session %q before detail/export/publication: %w; no transcript was emitted; run managed recovery to repair the generation, then retry",
 			snapshot.GenerationID, snapshot.Session.ID, err)
@@ -73,6 +81,12 @@ func SnapshotToDetailValidated(ctx context.Context, snapshot indexformat.ReadSna
 			return fail(err)
 		}
 		earlierEntries[i] = entries
+	}
+	for _, rewrite := range rewrites {
+		mainEntries = rewrite(mainEntries)
+		for i := range earlierEntries {
+			earlierEntries[i] = rewrite(earlierEntries[i])
+		}
 	}
 	// Validate selected Main+Earlier together as one set before folding.
 	// Cross-partition duplicates, overlaps, or ordering faults refuse here,
@@ -243,14 +257,14 @@ func unixMilliToTime(ms int64) time.Time {
 //
 // It performs no latest-attempt check of its own: the reader's authority read
 // carries the uniform refusal, so nothing is emitted before it.
-func BuildSnapshotDetailBytes(ctx context.Context, reader indexformat.SnapshotReader, resolver indexformat.ContentResolver, sessionID schema.SessionID) ([]byte, *schema.SessionDetailPayload, error) {
+func BuildSnapshotDetailBytes(ctx context.Context, reader indexformat.SnapshotReader, resolver indexformat.ContentResolver, sessionID schema.SessionID, rewrites ...EntryRewrite) ([]byte, *schema.SessionDetailPayload, error) {
 	if reader == nil {
 		return nil, nil, fmt.Errorf("transcript.BuildSnapshotDetailBytes: no snapshot reader for session %q; a durable payload cannot be built; open the store with generation support", sessionID)
 	}
 	var owned []byte
 	var payload *schema.SessionDetailPayload
 	err := reader.WithSessionSnapshot(ctx, sessionID, func(snapshot indexformat.ReadSnapshot) error {
-		detail, err := SnapshotToDetailValidated(ctx, snapshot, resolver)
+		detail, err := SnapshotToDetailValidated(ctx, snapshot, resolver, rewrites...)
 		if err != nil {
 			return err
 		}
@@ -276,14 +290,14 @@ func BuildSnapshotDetailBytes(ctx context.Context, reader indexformat.SnapshotRe
 // so no caller-supplied identifier can select a full read. The zero selection is
 // authority mode and behaves exactly like BuildSnapshotDetailBytes. Hydration,
 // folding, validation and serialization run inside the same shared lock.
-func BuildSnapshotDetailBytesSelected(ctx context.Context, reader ingest.SelectedSnapshotReader, resolver indexformat.ContentResolver, selection ingest.SessionReadSelection, sessionID schema.SessionID) ([]byte, *schema.SessionDetailPayload, error) {
+func BuildSnapshotDetailBytesSelected(ctx context.Context, reader ingest.SelectedSnapshotReader, resolver indexformat.ContentResolver, selection ingest.SessionReadSelection, sessionID schema.SessionID, rewrites ...EntryRewrite) ([]byte, *schema.SessionDetailPayload, error) {
 	if reader == nil {
 		return nil, nil, fmt.Errorf("transcript.BuildSnapshotDetailBytesSelected: no snapshot reader for session %q; a durable payload cannot be built; open the store with generation support", sessionID)
 	}
 	var owned []byte
 	var payload *schema.SessionDetailPayload
 	err := reader.WithSessionSnapshotSelected(ctx, sessionID, selection, func(snapshot indexformat.ReadSnapshot) error {
-		detail, err := SnapshotToDetailValidated(ctx, snapshot, resolver)
+		detail, err := SnapshotToDetailValidated(ctx, snapshot, resolver, rewrites...)
 		if err != nil {
 			return err
 		}

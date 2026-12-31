@@ -46,3 +46,8 @@ requiredNames:
   - review_document_sends_only_clean
   - review_document_nothing_clean_refused
   - session_flag_is_not_reported_as_dropped
+  - loaded_files_asked_and_kept
+  - loaded_files_no_answer_leaves_them_out
+  - loaded_files_nobody_to_ask
+  - loaded_files_flags_decide
+  - loaded_files_flag_value_refused

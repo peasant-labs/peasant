@@ -109,6 +109,8 @@ type Pipeline struct {
 	observations *actionObservations
 	// jobs is nil when nobody follows the run, such as a push from the terminal.
 	jobs *syncjobs.Push
+	// files decides about the instruction and memory files harnesses loaded.
+	files LoadedFilePolicy
 }
 
 // Publisher is the authoritative Village publication surface required by the
@@ -193,6 +195,9 @@ func NewPipeline(
 		redactor:  redactor,
 		stderr:    stderr,
 		titles:    titles,
+	}
+	if cfg != nil {
+		pipeline.files = NewLoadedFilePolicy(cfg, LoadedFileChoices{})
 	}
 	for _, option := range options {
 		option(pipeline)
@@ -407,6 +412,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 		})
 	}
 	_ = g.Wait()
+	result.LoadedFileChoicesError = p.keepFileChoices(result)
 
 	if abortErr != nil {
 		rec.Error(perf.StagePushRun, fmt.Errorf("push stopped after repeated connection failures; check network access before retrying"), nil)
@@ -1111,6 +1117,12 @@ func (p *Pipeline) pushSession(
 			Status:    PushStatusError,
 			Error:     err,
 		}
+	}
+	files := p.files.Result(sess.SessionID, input.LoadedFiles)
+	defer func() { sr.LoadedFiles = files }()
+	if p.unchangedWithFiles(ctx, sess, files, license, emit) {
+		files.StillPublished = true
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusSkipped}
 	}
 	meta := input.Metadata
 
