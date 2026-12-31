@@ -505,11 +505,11 @@ func PushAnnotationsSelected(
 
 	if dryRun {
 		if len(snapshot.Lost) > 0 {
-			said, err := redaction.Sent.saidLost()
+			record, err := redaction.Sent.read()
 			if err != nil {
 				return nil, err
 			}
-			summary.Lost = newlyLost(snapshot.Lost, said)
+			summary.Lost = newlyLost(snapshot.Lost, record)
 		}
 		// Dry-run: no HTTP calls. Report what would be uploaded (pre-skip-gate,
 		// since the gate requires a manifest fetch).
@@ -543,10 +543,10 @@ func PushAnnotationsSelected(
 	if err != nil {
 		return nil, err
 	}
-	summary.Lost = newlyLost(snapshot.Lost, record.saidLost)
+	summary.Lost = newlyLost(snapshot.Lost, record)
 	defer func() {
-		if resultErr == nil {
-			redaction.Sent.sayLost(summary.Lost)
+		if resultErr == nil && !redaction.LostUnseen {
+			redaction.Sent.sayLost(summary.Lost, record)
 		}
 	}()
 
@@ -774,11 +774,12 @@ func replaceShelved(rows []ingest.AnnotationPushRow, reader *annotationReader, r
 	return items, published, nil
 }
 
-// newlyLost names the lost annotations that no push has named yet.
-func newlyLost(rows []ingest.AnnotationPushRow, said map[string]bool) []LostAnnotation {
+// newlyLost names the lost annotations that no push has named since they were
+// lost.
+func newlyLost(rows []ingest.AnnotationPushRow, record sentRecord) []LostAnnotation {
 	var lost []LostAnnotation
 	for _, row := range rows {
-		if !said[row.ID] {
+		if !record.saidLost(row.ID) {
 			lost = append(lost, LostAnnotation{ID: row.ID, SessionID: annotationRowSession(row)})
 		}
 	}
@@ -795,6 +796,9 @@ func recordSent(published []publishedAnnotation, record sentRecord, manifest map
 	var added []sentAnnotation
 	for _, annotation := range published {
 		id := annotation.row.ID
+		if record.saidLost(id) {
+			added = append(added, sentAnnotation{AnnotationID: id, FoundAgain: record.said[id]})
+		}
 		if slices.Contains(record.hashes[id], annotation.sent) {
 			continue
 		}
