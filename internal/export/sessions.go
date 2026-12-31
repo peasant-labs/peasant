@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/loadedfiles"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/transcript"
 	"github.com/peasant-labs/redact"
@@ -28,9 +30,28 @@ type Options struct {
 	// FullText returns the text as it is stored. Only a caller whose user asked
 	// for the full text sets it.
 	FullText bool
+	// Keep says which instruction and memory files the harness loaded stay. The
+	// zero value leaves them out, also of the full text.
+	Keep loadedfiles.Keep
+	// Found, when set, is told what the session holds of those files.
+	Found *loadedfiles.Found
+}
+
+// leaveOut is the rule for the loaded files over the stored entries.
+func (o Options) leaveOut(entries []schema.SessionEntry) []schema.SessionEntry {
+	left, found := loadedfiles.LeaveOut(entries, o.Keep)
+	if o.Found != nil {
+		o.Found.Merge(found)
+	}
+	return left
 }
 
 func (o Options) apply(payload *schema.SessionDetailPayload) (*schema.SessionDetailPayload, error) {
+	if payload != nil && o.Keep != (loadedfiles.Keep{Instructions: true, Memory: true}) {
+		payload.RetainedUnknown = slices.DeleteFunc(payload.RetainedUnknown, func(record schema.RetainedUnknownRecord) bool {
+			return loadedfiles.HoldsRequestCopy(payload.Harness, record)
+		})
+	}
 	if o.FullText {
 		if err := ValidateExportPayload(payload); err != nil {
 			return nil, err
@@ -55,7 +76,7 @@ func (o Options) apply(payload *schema.SessionDetailPayload) (*schema.SessionDet
 // writes the returned payload after the lock is released. The payload is
 // redacted with the standard engine.
 func ExportSnapshotPayload(ctx context.Context, reader indexformat.SnapshotReader, resolver indexformat.ContentResolver, sessionID schema.SessionID) (*schema.SessionDetailPayload, error) {
-	_, payload, err := transcript.BuildSnapshotDetailBytes(ctx, reader, resolver, sessionID)
+	_, payload, err := transcript.BuildSnapshotDetailBytes(ctx, reader, resolver, sessionID, Options{}.leaveOut)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +117,7 @@ func ExportSessionWithOptions(ctx context.Context, db *store.Store, fs ingest.Fi
 		if err != nil {
 			return nil, fmt.Errorf("export session %s: %w", sessionID, err)
 		}
-		_, payload, err := transcript.BuildSnapshotDetailBytesSelected(ctx, db, db, opts.Selection, sid)
+		_, payload, err := transcript.BuildSnapshotDetailBytesSelected(ctx, db, db, opts.Selection, sid, opts.leaveOut)
 		if err == nil {
 			payload, err = opts.apply(payload)
 		}
@@ -110,22 +131,22 @@ func ExportSessionWithOptions(ctx context.Context, db *store.Store, fs ingest.Fi
 			return nil, fmt.Errorf("export session %s: %w", sessionID, err)
 		}
 	}
-	payload, err := buildLegacyExportPayload(ctx, db, fs, sessionID, opts.Selection)
+	payload, err := buildLegacyExportPayload(ctx, db, fs, sessionID, opts)
 	if err != nil {
 		return nil, err
 	}
 	return opts.apply(payload)
 }
 
-func buildLegacyExportPayload(ctx context.Context, db *store.Store, fs ingest.FileSystem, sessionID string, selection ingest.SessionReadSelection) (*schema.SessionDetailPayload, error) {
-	snapshot, err := db.ReadSessionContentSelected(ctx, sessionID, selection)
+func buildLegacyExportPayload(ctx context.Context, db *store.Store, fs ingest.FileSystem, sessionID string, opts Options) (*schema.SessionDetailPayload, error) {
+	snapshot, err := db.ReadSessionContentSelected(ctx, sessionID, opts.Selection)
 	if err != nil {
 		return nil, fmt.Errorf("export session %s: %w", sessionID, err)
 	}
 	if snapshot == nil {
 		return nil, fmt.Errorf("export session %s: %w", sessionID, ErrSessionNotFound)
 	}
-	detail, dbEntries := snapshot.Detail, snapshot.Entries
+	detail, dbEntries := snapshot.Detail, opts.leaveOut(snapshot.Entries)
 	sid := schema.SessionID(sessionID)
 	// Build an ingest.Session so we can call SessionToDetail.
 	fullSession := &ingest.Session{ID: sid}

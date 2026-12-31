@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/loadedfiles"
 	"github.com/peasant-labs/peasant/internal/transcript"
 	"github.com/peasant-labs/peasant/internal/tui/kit"
 	"github.com/peasant-labs/peasant/internal/tui/theme"
@@ -81,7 +82,11 @@ type PublishedTranscript struct {
 // it is handed nil, so a nil redactor here would draw the recorded text on the
 // screen that promises the published text. This fails closed instead: the pane
 // reports that it cannot show the published transcript, and shows nothing.
-func NewPublishedTurns(entries StoredEntriesFunc, redactor redact.JSONRedactor) PublishedTurnsFunc {
+//
+// leaveOut applies the decision about the instruction and memory files the
+// harness loaded. Without one they are left out, as the push does when nobody
+// chose.
+func NewPublishedTurns(entries StoredEntriesFunc, redactor redact.JSONRedactor, leaveOut ...LeaveOutFunc) PublishedTurnsFunc {
 	return func(sessionID string) (PublishedTranscript, error) {
 		if entries == nil || redactor == nil {
 			return PublishedTranscript{}, fmt.Errorf(
@@ -106,6 +111,11 @@ func NewPublishedTurns(entries StoredEntriesFunc, redactor redact.JSONRedactor) 
 		readable, unread, err := ingest.LeaveOutUnreadParts(stored.Entries)
 		if err != nil {
 			return PublishedTranscript{}, err
+		}
+		if len(leaveOut) > 0 {
+			readable = leaveOut[0](sessionID, readable)
+		} else {
+			readable, _ = loadedfiles.LeaveOut(readable, loadedfiles.Keep{})
 		}
 		redacted, err := RedactEntries(redactor, readable)
 		if err != nil {

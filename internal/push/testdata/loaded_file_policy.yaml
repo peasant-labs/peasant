@@ -1,0 +1,31 @@
+# Who decides about the instruction files of a session. `now` is a flag or the
+# choice of this run, `answer` what the person said when asked, `saved` the choice kept for the transcript, `setting` the
+# standing choice. An empty value is no choice.
+requiredNames:
+  - nobody chose
+  - setting includes
+  - setting leaves out
+  - kept choice includes
+  - kept choice leaves out
+  - kept choice to leave out beats a setting that includes
+  - setting that leaves out beats a kept choice to include
+  - this run beats a setting that leaves out
+  - this run beats a kept choice to include
+  - answer includes
+  - answer to include leaves a kept choice alone
+  - answer to include leaves the setting alone
+  - answer to leave out leaves a kept choice alone
+cases:
+  - {name: nobody chose, include: false, by: nobody}
+  - {name: setting includes, setting: include, include: true, by: setting}
+  - {name: setting leaves out, setting: leave-out, include: false, by: setting}
+  - {name: kept choice includes, saved: include, include: true, by: saved_choice}
+  - {name: kept choice leaves out, saved: leave-out, include: false, by: saved_choice}
+  - {name: kept choice to leave out beats a setting that includes, saved: leave-out, setting: include, include: false, by: saved_choice}
+  - {name: setting that leaves out beats a kept choice to include, saved: include, setting: leave-out, include: false, by: setting}
+  - {name: this run beats a setting that leaves out, now: include, saved: leave-out, setting: leave-out, include: true, by: this_run}
+  - {name: this run beats a kept choice to include, now: leave-out, saved: include, setting: include, include: false, by: this_run}
+  - {name: answer includes, answer: include, include: true, by: this_run}
+  - {name: answer to include leaves a kept choice alone, answer: include, saved: leave-out, include: false, by: saved_choice}
+  - {name: answer to include leaves the setting alone, answer: include, setting: leave-out, include: false, by: setting}
+  - {name: answer to leave out leaves a kept choice alone, answer: leave-out, saved: include, include: true, by: saved_choice}

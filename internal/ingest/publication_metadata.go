@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
+	"github.com/peasant-labs/peasant/internal/loadedfiles"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/schema"
 )
@@ -76,6 +77,10 @@ type PublicationInputBundle struct {
 	// are already left out of Entries and of the hydrated detail when
 	// push.LoadPublicationInput returns, and the review states the count.
 	UnreadParts int
+	// LoadedFiles are the instruction and memory files the harness loaded into
+	// the session. The ones the choice leaves out are already replaced in
+	// Entries and in the hydrated detail when push.LoadPublicationInput returns.
+	LoadedFiles loadedfiles.Found
 }
 
 // PublicationInputReader keeps managed content alive through the

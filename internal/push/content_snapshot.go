@@ -20,7 +20,7 @@ func (p *Pipeline) readPublicationInput(ctx context.Context, candidate ingest.Pu
 	if p.runCfg.LastGood {
 		selection = ingest.SessionReadSelection{LastGood: true}
 	}
-	input, detail, err := LoadPublicationInputSelected(ctx, p.store, candidate.SessionID, selection)
+	input, detail, err := LoadPublicationInputKeeping(ctx, p.store, candidate.SessionID, selection, p.files.Keep(candidate.SessionID))
 	if err != nil || input.Readiness != ingest.PublicationReady {
 		return input, nil, err
 	}

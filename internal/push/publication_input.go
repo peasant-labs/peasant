@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 
+	"github.com/peasant-labs/peasant/internal/indexformat"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/loadedfiles"
 	"github.com/peasant-labs/peasant/internal/transcript"
 	"github.com/peasant-labs/schema"
 )
@@ -17,6 +20,9 @@ import (
 // snapshot; this layer hydrates that same generation before releasing its lock.
 // A legacy input returns a nil detail. A managed error never falls back to a
 // different source. No blob reads are needed after this function returns.
+//
+// It leaves out every instruction and memory file the harness loaded, because it
+// is told of no choice. LoadPublicationInputKeeping takes one.
 func LoadPublicationInput(ctx context.Context, reader ingest.PublicationInputReader, rawID string) (input ingest.PublicationInputBundle, detail *schema.SessionDetailPayload, err error) {
 	return LoadPublicationInputSelected(ctx, reader, rawID, ingest.SessionReadSelection{})
 }
@@ -30,17 +36,33 @@ func LoadPublicationInput(ctx context.Context, reader ingest.PublicationInputRea
 // caller-supplied identifier can select a full read, and every other
 // publication check still applies.
 func LoadPublicationInputSelected(ctx context.Context, reader ingest.PublicationInputReader, rawID string, selection ingest.SessionReadSelection) (input ingest.PublicationInputBundle, detail *schema.SessionDetailPayload, err error) {
+	return LoadPublicationInputKeeping(ctx, reader, rawID, selection, loadedfiles.Keep{})
+}
+
+// LoadPublicationInputKeeping is the read every review and upload goes through.
+// It takes the choice about the instruction and memory files the harness loaded,
+// and returns the files it found in input.LoadedFiles, whether they stay or not.
+// A review shows them, asks, and reads again with the answer.
+func LoadPublicationInputKeeping(ctx context.Context, reader ingest.PublicationInputReader, rawID string, selection ingest.SessionReadSelection, keep loadedfiles.Keep) (input ingest.PublicationInputBundle, detail *schema.SessionDetailPayload, err error) {
 	id, err := ingest.NewSessionID(rawID)
 	if err != nil {
 		return input, nil, fmt.Errorf("load committed publication input: %w", err)
 	}
+	var found loadedfiles.Found
+	leaveOut := func(entries []schema.SessionEntry) []schema.SessionEntry {
+		left, held := loadedfiles.LeaveOut(entries, keep)
+		found.Merge(held)
+		return left
+	}
+	var marks map[int]entryMark
 	err = reader.WithCommittedPublicationInputSelected(ctx, id, selection, func(captured ingest.PublicationInputBundle) error {
 		input = captured
+		marks = generationMarks(captured.Generation)
 		if captured.Readiness != ingest.PublicationReady || captured.Generation == nil {
 			return nil
 		}
 		var hydrateErr error
-		detail, hydrateErr = transcript.SnapshotToDetailValidated(ctx, *captured.Generation, reader)
+		detail, hydrateErr = transcript.SnapshotToDetailValidated(ctx, *captured.Generation, reader, leaveOut)
 		return hydrateErr
 	})
 	if err != nil {
@@ -55,7 +77,50 @@ func LoadPublicationInputSelected(ctx context.Context, reader ingest.Publication
 	if err := leaveOutUnreadParts(&input, detail); err != nil {
 		return ingest.PublicationInputBundle{}, nil, fmt.Errorf("load publication input from peasant.db before publication: %w; nothing uploaded; run peasant ingest and retry", err)
 	}
+	input.Entries = leaveOutOfEntries(input.Entries, marks, leaveOut)
+	input.LoadedFiles = found
 	return input, detail, nil
+}
+
+// entryMark is what the generation records of an entry and the metadata part does
+// not: who wrote it, and its reference.
+type entryMark struct {
+	author *schema.ContentProvenance
+	ref    schema.SourceEntryRef
+}
+
+func generationMarks(generation *indexformat.ReadSnapshot) map[int]entryMark {
+	if generation == nil {
+		return nil
+	}
+	marks := map[int]entryMark{}
+	partitions := [][]schema.SessionEntry{generation.Main.Entries}
+	for _, earlier := range generation.Earlier {
+		partitions = append(partitions, earlier.Content.Entries)
+	}
+	for _, entries := range partitions {
+		for _, entry := range entries {
+			marks[entry.EntryIndex] = entryMark{author: entry.Provenance, ref: entry.SourceEntryRef}
+		}
+	}
+	return marks
+}
+
+// leaveOutOfEntries applies the rule for loaded files to the entries of the
+// metadata part. They lack the marks of the generation, and the rule must see
+// what it saw for the transcript part, or the two parts could disagree.
+func leaveOutOfEntries(entries []schema.SessionEntry, marks map[int]entryMark, leaveOut transcript.EntryRewrite) []schema.SessionEntry {
+	marked := slices.Clone(entries)
+	for i := range marked {
+		if mark := marks[marked[i].EntryIndex]; marked[i].Provenance == nil && marked[i].SourceEntryRef == "" {
+			marked[i].Provenance, marked[i].SourceEntryRef = mark.author, mark.ref
+		}
+	}
+	marked = leaveOut(marked)
+	for i := range marked {
+		marked[i].Provenance, marked[i].SourceEntryRef = entries[i].Provenance, entries[i].SourceEntryRef
+	}
+	return marked
 }
 
 // leaveOutUnreadParts removes the parts peasant could not read from everything
