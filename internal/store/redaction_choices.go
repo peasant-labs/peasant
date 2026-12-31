@@ -293,7 +293,7 @@ func (c RedactionChoices) With(id ingest.SessionID, decided []SessionChoices) Re
 			if choice.Decision != DecisionLeaveIn || one.SessionID != id && len(choice.name()) == 0 {
 				continue
 			}
-			if choice.Kind == ChoiceText {
+			if choice.Kind == ChoiceText && choice.Rule != redactchoice.InsideWord {
 				c.LeftIn = append(slices.Clip(c.LeftIn), choice.Text.Name)
 			}
 			c.Own, c.Elsewhere = without(c.Own, choice, DecisionRedact, true), without(c.Elsewhere, choice, DecisionRedact, true)

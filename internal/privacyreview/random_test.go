@@ -35,7 +35,7 @@ var randomPieces = []string{
 	"password: hunter2FAKEcanary99", "AWS_SECRET_ACCESS_KEY=/home/rosa/abcDEF1234567890", "https://rosa:hunter2pw@example.org/x",
 	"hunter2FAKEcanary99", "/srv/hunter2pw/x", "curl -u admin:clover https://api.example.org", "clover",
 	"she said \"Rosa Example\" & <left>", "C:\\new\\Rosa Example", "C:\\rosa", "C:\\temp\\rosa", "/srv/rosa", "Dr. Müller 🌻", "say \"hi\"\nRosa",
-	"a private user", "7", "a", "null",
+	"a private user", "7", "a", "null", "curl -u admin:abc123 https://api.example.org", "abc123", "9f8abc123d0",
 }
 
 // randomWords are more texts a person redacts: very short ones, and words of the
@@ -444,7 +444,7 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 		return true
 	}
 	for _, one := range about {
-		w.leftIn[one.text] = *answer.Decision == store.DecisionLeaveIn
+		w.leftIn[one.text] = *answer.Decision == store.DecisionLeaveIn && (item == nil || item.Rule != redactchoice.InsideWord)
 		if *answer.Decision == store.DecisionRedact {
 			w.redacted[one] = &remembered{faded: map[schema.SessionID]bool{}, stood: map[schema.SessionID]bool{}, gone: map[schema.SessionID]bool{}}
 			continue
@@ -662,13 +662,38 @@ func (w *randomWorld) secret(t *testing.T, texts []string) string {
 				if !redactchoice.IsNoWord(value) || w.leavesIn(value) {
 					continue
 				}
-				if at := slices.IndexFunc(texts, func(text string) bool { return says(text, value) }); at >= 0 {
+				if at := slices.IndexFunc(texts, func(text string) bool { return says(text, value) && (len(value) >= 8 || saysAlone(text, value)) }); at >= 0 {
 					return fmt.Sprintf("%q in %q", value, texts[at])
 				}
 			}
 		}
 	}
 	return ""
+}
+
+// saysAlone reports whether a text holds a part with no letter and no digit beside
+// it, as it is or after its escapes are undone.
+func saysAlone(text, part string) bool {
+	joins := func(char rune) bool { return unicode.IsLetter(char) || unicode.IsDigit(char) }
+	for {
+		for from := 0; ; {
+			at := strings.Index(text[from:], part)
+			if at < 0 {
+				break
+			}
+			at += from
+			before, after := []rune(text[:at]), []rune(text[at+len(part):])
+			if (len(before) == 0 || !joins(before[len(before)-1])) && (len(after) == 0 || !joins(after[0])) {
+				return true
+			}
+			from = at + 1
+		}
+		next := unescaped(text)
+		if next == text {
+			return false
+		}
+		text = next
+	}
 }
 
 // left returns something the person redacted that is in one of the texts that are

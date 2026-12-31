@@ -213,11 +213,13 @@ var ErrNotApplied = errors.New("what is to be published still holds something yo
 func (s Set) finders() (redacted, secrets, left *finder) {
 	var passages []Text
 	for _, one := range s.LeaveIn {
-		if !one.Whole && one.Rule != NoRule && OwnPattern(one.Rule) {
+		if !one.Whole && one.Rule != NoRule && one.Rule != InsideWord && OwnPattern(one.Rule) {
 			passages = append(passages, one.Text)
 		}
 	}
-	return newFinder(s.Key, s.Redact), newFinder(s.Key, s.Secrets), newFinder(s.Key, passages)
+	secrets = newFinder(s.Key, s.Secrets)
+	secrets.secrets = true
+	return newFinder(s.Key, s.Redact), secrets, newFinder(s.Key, passages)
 }
 
 // NewRedactor puts set on top of base, which is, or wraps, the redaction engine.

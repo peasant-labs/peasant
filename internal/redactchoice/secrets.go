@@ -1,6 +1,7 @@
 package redactchoice
 
 import (
+	"encoding/base64"
 	"slices"
 	"strings"
 	"sync"
@@ -38,6 +39,88 @@ func IsNoWord(value string) bool {
 	}
 	return letter && digit && utf8.RuneCountInString(value) >= secretLength
 }
+
+// tokenLength is the length from which a value of a rule that also matches
+// ordinary settings is taken for one that a program made.
+const tokenLength = 16
+
+var (
+	// madeByProgram is a run of letters and digits in which a letter follows a
+	// digit. Words and versions, such as us-east-1 and python3, have none.
+	madeByProgram = regexp.MustCompile(`[0-9][A-Za-z]`)
+	alphanumeric  = regexp.MustCompile(`[A-Za-z0-9]{8,}`)
+	compactTime   = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z?$`)
+	// tokenName ends what stands before a value that is named a token.
+	tokenName = regexp.MustCompile(`(?i)token(?:\\*["'])?(?::=|[=:\s])\s*(?:\\*["'])?$`)
+)
+
+// isToken reports whether a value is long and random, like one that a program
+// made.
+func isToken(value string) bool {
+	return len(value) >= tokenLength && slices.ContainsFunc(alphanumeric.FindAllString(value, -1), func(run string) bool {
+		return madeByProgram.MatchString(run) && !compactTime.MatchString(run)
+	})
+}
+
+// isAccount reports whether a value is the encoded name and password of a
+// request.
+func isAccount(value string) bool {
+	decoded, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(value, "="))
+	return err == nil && utf8.Valid(decoded) && strings.Contains(string(decoded), ":")
+}
+
+// spreads reports whether a value that a rule matched is redacted everywhere
+// without asking. before is what stands before the match. Some rules know a value
+// only by a word beside it, and match ordinary settings too: the region in a
+// cookie, or a word after "Basic auth:". Of those it has to look like a secret.
+func spreads(rule, value, before string) bool {
+	if !IsNoWord(value) {
+		return false
+	}
+	switch rule {
+	case "cookie_header", "generic_api_key", "bearer_token", "authorization_token":
+		return isToken(value)
+	case "basic_auth":
+		return isAccount(value)
+	case "access_code":
+		return strings.ToUpper(value) == value
+	case "key_name_secret", "url_query_secret":
+		return !tokenName.MatchString(before) || isToken(value)
+	}
+	return true
+}
+
+// aloneLength is the length below which a secret is only redacted without asking
+// where it stands alone. A shorter one can be a part of a longer word, such as
+// the digest of a commit.
+const aloneLength = 8
+
+// standsAlone reports whether no letter and no digit is directly beside a place
+// in a text.
+func standsAlone(text string, start, end int) bool {
+	joins := func(char rune) bool { return unicode.IsLetter(char) || unicode.IsDigit(char) }
+	before, _ := utf8.DecodeLastRuneInString(text[:start])
+	after, _ := utf8.DecodeRuneInString(text[end:])
+	return !joins(before) && !joins(after)
+}
+
+// IsShort reports whether a secret is so short that it is only redacted without
+// asking where it stands alone.
+func (t Text) IsShort() bool {
+	return slices.ContainsFunc(t.Forms, func(mark Mark) bool { return mark.Length < aloneLength })
+}
+
+// HoldsSecret reports whether a text holds a secret where it is redacted without
+// asking.
+func (k Key) HoldsSecret(text string, secret Text) bool {
+	finder := newFinder(k, []Text{secret})
+	finder.secrets = true
+	return len(finder.find(text)) > 0
+}
+
+// InsideWord stands for the rule of a short secret that the person left in inside
+// longer words. Where it stands alone it stays redacted.
+const InsideWord = "inside a word"
 
 // secretIn finds the values in what a rule matches when that is more than the
 // value, such as the name before it. The first group is the value.
@@ -107,7 +190,7 @@ func (k Key) SecretsIn(texts []string) (secrets []Secret, err error) {
 				continue
 			}
 			for _, value := range SecretValues(match.Rule, match.MatchedText) {
-				if !IsNoWord(value) {
+				if !spreads(match.Rule, value, text[:match.Offset]) {
 					continue
 				}
 				n, known := at[value]

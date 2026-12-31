@@ -143,8 +143,8 @@ func (s *Store) addSecretsOnConn(ctx context.Context, conn *sqlite.Conn, id inge
 		return nil
 	}
 	for _, session := range sessions {
-		err := sqlitex.Execute(conn, `SELECT name FROM session_redaction_choices WHERE session_id = ?1 AND decision = 'leave_in' AND kind = 'text'`, &sqlitex.ExecOptions{
-			Args: []any{string(session)},
+		err := sqlitex.Execute(conn, `SELECT name FROM session_redaction_choices WHERE session_id = ?1 AND decision = 'leave_in' AND kind = 'text' AND rule <> ?2`, &sqlitex.ExecOptions{
+			Args: []any{string(session), redactchoice.InsideWord},
 			ResultFunc: func(stmt *sqlite.Stmt) error {
 				var name findings.Digest
 				stmt.ColumnBytes(0, name[:])

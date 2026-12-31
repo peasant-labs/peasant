@@ -248,7 +248,11 @@ func (r Review) countOtherSessions() {
 			}
 			for other, session := range r.Sessions {
 				if other != at && session.facts != nil && slices.ContainsFunc(item.texts, func(text string) bool {
-					return redacted(text) && session.set.Key.First(session.set.Key.Text(text, item.turn), session.facts.texts) != ""
+					named := session.set.Key.Text(text, item.turn)
+					if !state.set.Redacts(text, item.turn) {
+						return redacted(text) && slices.ContainsFunc(session.facts.texts, func(in string) bool { return session.set.Key.HoldsSecret(in, named) })
+					}
+					return session.set.Key.First(named, session.facts.texts) != ""
 				}) {
 					item.OtherSessions++
 				}
@@ -1139,6 +1143,21 @@ func (f *copyFacts) itemsWith(session string, found []Item, set redactchoice.Set
 			add(seen)
 		}
 	}
+	// A short secret is redacted without asking only where it stands alone.
+	for _, secret := range set.Secrets {
+		text := set.Key.First(secret, f.texts)
+		if text == "" || !secret.IsShort() || set.Redacts(text, false) {
+			continue
+		}
+		if places := states.seen([]string{text}); len(places) > 0 {
+			inside := Item{
+				ID: itemID(session, GroupPasswords, "inside", text), SessionID: session, Group: GroupPasswords, Kind: string(privacycheck.HiddenKeys),
+				Rule: redactchoice.InsideWord, Text: text, texts: []string{text}, Places: places, Always: always(text),
+			}
+			inside.Decision, _ = states.of(inside)
+			add(inside)
+		}
+	}
 	for _, suggestion := range suggestions {
 		item := Item{
 			ID: itemID(session, GroupSuggestions, fmt.Sprint(suggestion.ID)), SessionID: session, Group: GroupSuggestions,
@@ -1200,7 +1219,7 @@ func (f *copyFacts) addSecrets(session string, items []Item, states itemStates) 
 		if text == "" {
 			continue
 		}
-		places := f.placesBesideRules(text)
+		places := f.placesBesideRules(states.set.Key, secret, text)
 		left := states.set.IsLeftSecret(text)
 		at := slices.IndexFunc(items, func(item Item) bool {
 			is := slices.ContainsFunc(item.texts, func(one string) bool { return states.set.Key.Name(one) == secret.Name })
@@ -1233,16 +1252,16 @@ func (f *copyFacts) addSecrets(session string, items []Item, states itemStates) 
 	return items
 }
 
-// placesBesideRules returns the places where a text stands and the rules leave
+// placesBesideRules returns the places where a secret stands and the rules leave
 // it.
-func (f *copyFacts) placesBesideRules(text string) (places []Place) {
+func (f *copyFacts) placesBesideRules(key redactchoice.Key, secret redactchoice.Text, text string) (places []Place) {
 	rules, err := redactchoice.NewRedactor(f.engine, redactchoice.Set{})
 	if err != nil {
 		return nil
 	}
 	for _, place := range f.placesOf(text) {
 		if slices.ContainsFunc(redactchoice.TextsOf(f.entry(place.EntryIndex)), func(where string) bool {
-			return redactchoice.Holds(where, text) && redactchoice.Holds(rules.ApplyRules(where), text)
+			return key.HoldsSecret(where, secret) && key.HoldsSecret(rules.ApplyRules(where), secret)
 		}) {
 			places = append(places, place)
 		}

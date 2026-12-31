@@ -139,6 +139,9 @@ type finder struct {
 	texts []Text
 	// starts holds the marks by the length and the value of their start.
 	starts map[int]map[uint32][]found
+	// secrets is set for texts that are redacted without asking. A short one only
+	// counts where it stands alone.
+	secrets bool
 }
 
 // found is a mark, or a place, of the text at an index of finder.texts.
@@ -198,6 +201,9 @@ func (f *finder) findIn(recorded string, view view, places []found) []found {
 			for _, candidate := range starts[rolling.sum()] {
 				end := start + candidate.mark.Length
 				if end > len(text) || f.key.digest(text[start:end]) != candidate.mark.Digest {
+					continue
+				}
+				if f.secrets && f.texts[candidate.text].IsShort() && !standsAlone(text, start, end) {
 					continue
 				}
 				if at := view.at(start, end); f.texts[candidate.text].counts(recorded, at) && !inMark(recorded, at) {

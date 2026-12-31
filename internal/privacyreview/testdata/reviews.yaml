@@ -892,3 +892,28 @@ cases:
       - decide: { turn: 0, choose: take_back }
       - result: true
     want: { approve: ok, notSent: [hunter2pw] }
+
+  - name: a_short_password_is_redacted_where_it_stands_alone
+    messages:
+      - { role: user, text: "curl -u admin:abc123 https://api.example.org" }
+      - { role: assistant, text: "I used abc123 at 9f8abc123d0", tool: Bash, call: c1, input: '{"command":"git show 9f8abc123d0\nabc123"}', output: ok }
+    steps: [{ result: true }]
+    want: { approve: undecided, open: { possible_passwords: 1 }, places: { abc123: [1, 2] }, redactedIn: { abc123: [1, 2] }, sent: ["at 9f8abc123d0"], notSent: ["used abc123"] }
+
+  - name: a_short_password_is_left_in_inside_words_only
+    messages:
+      - { role: user, text: "curl -u admin:abc123 https://api.example.org" }
+      - { role: assistant, text: "I used abc123 at 9f8abc123d0" }
+    steps:
+      - decide: { item: possible_passwords, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["at 9f8abc123d0"], notSent: ["used abc123"] }
+
+  - name: a_short_password_is_redacted_inside_words_too
+    messages:
+      - { role: user, text: "curl -u admin:abc123 https://api.example.org" }
+      - { role: assistant, text: "I used abc123 at 9f8abc123d0" }
+    steps:
+      - decide: { item: possible_passwords, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: [abc123] }
