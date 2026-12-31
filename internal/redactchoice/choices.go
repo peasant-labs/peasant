@@ -221,11 +221,56 @@ func NewRedactor(base Rules, set Set) (*Redactor, error) {
 func (r *Redactor) RedactJSON(value any) any {
 	var own []func(any) any
 	stripped := r.takeOut(value, field{}, nil, &own)
-	redacted := r.withoutRedactedIn(field{}, r.Rules.RedactJSON(stripped))
+	redacted := r.withContract(field{}, stripped, r.Rules.RedactJSON(stripped))
+	redacted = r.withoutRedactedIn(field{}, redacted)
 	for _, put := range own {
 		redacted = put(redacted)
 	}
 	return redacted
+}
+
+// withContract puts back the words of the contract that a pattern of the person
+// matched. A pattern such as "user" is about what the session says. What a rule
+// of Peasant's own matched stays redacted.
+func (r *Redactor) withContract(at field, before, after any) any {
+	switch b := before.(type) {
+	case string:
+		a, ok := after.(string)
+		if !ok || a == b {
+			return after
+		}
+		if _, document := at.extraDocument(b); document {
+			return r.extra(b)
+		}
+		if !at.isText(b) && r.onlyOwnPatterns(b) {
+			return b
+		}
+	case []any:
+		if a, ok := after.([]any); ok && len(a) == len(b) {
+			for i := range a {
+				a[i] = r.withContract(at, b[i], a[i])
+			}
+		}
+	case map[string]any:
+		if a, ok := after.(map[string]any); ok {
+			for name := range a {
+				inner, hasText := at.member(name)
+				if !hasText {
+					inner = field{program: true}
+				}
+				if value, ok := b[name]; ok {
+					a[name] = r.withContract(inner, value, a[name])
+				}
+			}
+		}
+	}
+	return after
+}
+
+// onlyOwnPatterns reports whether no rule of Peasant's own finds anything in a
+// text.
+func (r *Redactor) onlyOwnPatterns(text string) bool {
+	return !slices.ContainsFunc(r.engine.Detect(text), func(match redact.Match) bool { return !OwnPattern(match.Rule) })
 }
 
 // withoutRedactedIn takes out what the person redacted in the strings the rules
@@ -251,8 +296,8 @@ func eachText(at field, value any, change func(at field, text string) string) an
 			return change(at, v)
 		}
 	case json.Number:
-		// Only an open document is read with its numbers as they are written.
-		if text := change(at, v.String()); text != v.String() {
+		// A number of the contract, such as the position of an entry, is no text.
+		if text := change(at, v.String()); at.open && text != v.String() {
 			return text
 		}
 	case []any:
@@ -272,8 +317,10 @@ func eachText(at field, value any, change func(at field, text string) string) an
 // Extra redacts what an entry holds in its extra member.
 func (r *Redactor) Extra(text string) string { return r.extra(r.TakeImages(text)) }
 
-// extra redacts the document an entry holds as a string. The names of its
-// members stay, because a reader looks for them.
+// extra redacts the document an entry holds as a string. What the person chose
+// and their own patterns are about its values. The names of its members stay,
+// because a reader looks for them. The rules of Peasant's own read it as a text
+// once more, because some match a name together with its value.
 func (r *Redactor) extra(text string) string {
 	document, ok := field{key: extraKey}.extraDocument(text)
 	if !ok {
@@ -281,20 +328,26 @@ func (r *Redactor) extra(text string) string {
 	}
 	changed := false
 	document = eachText(extraField, document, func(_ field, text string) string {
-		if len(r.redactedIn(text)) == 0 {
-			return text
-		}
-		changed = true
-		return r.withoutRedacted(text)
+		redacted := r.withoutRedacted(r.engine.Redact(text, r.engine.Detect(text)))
+		changed = changed || redacted != text
+		return redacted
 	})
 	if changed {
-		if out, err := written(document); err == nil {
-			text = out
-		} else {
-			text = TextPlaceholder
+		out, err := written(document)
+		if err != nil {
+			return TextPlaceholder
 		}
+		text = out
 	}
-	return r.engine.Redact(text, r.engine.Detect(text))
+	if out := r.ShippedRules(text); json.Valid([]byte(out)) {
+		return out
+	}
+	return text
+}
+
+// ShippedRules redacts a text with the rules of Peasant's own alone.
+func (r *Redactor) ShippedRules(text string) string {
+	return r.engine.Redact(text, slices.DeleteFunc(r.engine.Detect(text), func(match redact.Match) bool { return OwnPattern(match.Rule) }))
 }
 
 // RedactMetadata implements ingest.TextRedactor. The paths the rules redact in
@@ -302,7 +355,13 @@ func (r *Redactor) extra(text string) string {
 // transcript.
 func (r *Redactor) RedactMetadata(meta *schema.UnifiedMetadata) *schema.UnifiedMetadata {
 	redacted := r.Rules.RedactMetadata(meta)
-	if redacted == nil || len(r.set.Redact) == 0 {
+	if redacted == nil {
+		return nil
+	}
+	if r.onlyOwnPatterns(string(meta.HostSlug)) {
+		redacted.HostSlug = meta.HostSlug
+	}
+	if len(r.set.Redact) == 0 {
 		return redacted
 	}
 	for _, text := range []*string{

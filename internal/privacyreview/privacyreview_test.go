@@ -39,6 +39,8 @@ type message struct {
 	Call   string      `yaml:"call"`
 	Input  string      `yaml:"input"`
 	Output string      `yaml:"output"`
+	// Extra is what the agent program recorded beside the text.
+	Extra string `yaml:"extra"`
 }
 
 type reviewStep struct {
@@ -216,7 +218,7 @@ func (w *world) saveAs(t *testing.T, id schema.SessionID, messages []message) {
 	}
 	for _, m := range messages {
 		parent := len(entries)
-		entries = append(entries, schema.SessionEntry{EntryType: schema.EntryTypeText, Role: m.Role, ContentPreview: text(m.Text)})
+		entries = append(entries, schema.SessionEntry{EntryType: schema.EntryTypeText, Role: m.Role, ContentPreview: text(m.Text), Extra: text(m.Extra)})
 		if m.Tool == "" {
 			continue
 		}
@@ -417,6 +419,9 @@ func says(text, part string) bool {
 			text = out.String()
 		}
 		return text
+	}
+	if json.Valid([]byte(text)) {
+		return strings.Contains(plain(text), plain(part)) // the n of \n is no letter
 	}
 	return strings.Contains(text, part) || strings.Contains(plain(text), plain(part))
 }

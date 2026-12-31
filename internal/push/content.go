@@ -277,6 +277,18 @@ func RedactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.Se
 			}
 			return result, nil
 		}
+		// These two are words of the contract, and the redactor has to know that.
+		rewriteMember := func(name, value string) (string, error) {
+			if redactor == nil {
+				return value, nil
+			}
+			object, _ := redactor.RedactJSON(map[string]any{name: value}).(map[string]any)
+			result, ok := object[name].(string)
+			if !ok {
+				return "", transcriptShapeRedactionError("metadata string changed shape")
+			}
+			return result, nil
+		}
 		for j := range extra.Metadata {
 			m := &extra.Metadata[j]
 			m.Data, err = ingest.SanitizePiMetadataData(m.Data, rewrite)
@@ -284,7 +296,7 @@ func RedactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.Se
 				return nil, err
 			}
 			if m.CustomType != "" {
-				m.CustomType, err = rewrite(m.CustomType)
+				m.CustomType, err = rewriteMember("customType", m.CustomType)
 				if err != nil {
 					return nil, err
 				}
@@ -294,7 +306,7 @@ func RedactEntriesWithInputCap(redactor redact.JSONRedactor, entries []schema.Se
 			}
 		}
 		if extra.Namespace != nil {
-			redactedNamespace, rewriteErr := rewrite(*extra.Namespace)
+			redactedNamespace, rewriteErr := rewriteMember("namespace", *extra.Namespace)
 			if rewriteErr != nil {
 				return nil, rewriteErr
 			}

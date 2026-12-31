@@ -605,8 +605,11 @@ func (f *copyFacts) findingsWith(session string, set redactchoice.Set, ownerEmai
 			}
 		}
 		if entry.Extra != nil {
-			extra := redactor.Extra(*entry.Extra)
-			entry.Extra = &extra
+			extra, err := push.RedactEntryExtra(redactor, entry.Extra)
+			if err != nil {
+				return nil, err
+			}
+			entry.Extra = extra
 		}
 		details.Entries = append(details.Entries, schema.AuthoritativeSessionEntry(entry))
 	}
