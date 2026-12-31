@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -209,20 +210,9 @@ const pullSkipGatePath = pullTranscriptsEndpoint + "/skip-gate"
 // The caller runs NegotiatePull once before this call — it does not preflight the
 // pull window.
 func (c *VillageClient) PullSkipGate(ctx context.Context, request schema.PullSkipGateRequest) (*schema.PullSkipGateResponse, error) {
-	payload, err := json.Marshal(request)
+	resp, err := c.askSkipGate(ctx, request, operationPullSkipGate)
 	if err != nil {
-		return nil, fmt.Errorf("encode pull skip-gate request: %w", err)
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+pullSkipGatePath, bytes.NewReader(payload))
-	if err != nil {
-		return nil, fmt.Errorf("create pull skip-gate request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
-
-	resp, err := c.do(req, operationPullSkipGate)
-	if err != nil {
-		return nil, fmt.Errorf("execute pull skip-gate request: %w", err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 
@@ -235,6 +225,72 @@ func (c *VillageClient) PullSkipGate(ctx context.Context, request schema.PullSki
 		return nil, fmt.Errorf("decode pull skip-gate response: %w", err)
 	}
 	return &result, nil
+}
+
+// askSkipGate sends one question to the skip-gate route and returns the raw
+// answer, whose body the caller closes.
+func (c *VillageClient) askSkipGate(ctx context.Context, request schema.PullSkipGateRequest, operation clientOperation) (*http.Response, error) {
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return nil, fmt.Errorf("encode pull skip-gate request: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+pullSkipGatePath, bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("create pull skip-gate request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	resp, err := c.do(req, operation)
+	if err != nil {
+		return nil, fmt.Errorf("execute pull skip-gate request: %w", err)
+	}
+	return resp, nil
+}
+
+// heldTranscriptsPerRequest bounds one question of HeldTranscripts.
+const heldTranscriptsPerRequest = 1000
+
+// HeldTranscripts reports which of the caller's own transcripts Village still
+// holds. It is for transcripts this account published: the skip-gate answers
+// for every transcript the caller owns, whoever can read it, and leaves out one
+// it does not hold, so an id missing from a complete answer is gone. Thousands
+// of transcripts take a few requests, never one each.
+//
+// Any other end is an error and says nothing about any transcript: no answer, a
+// refusal, a Village without the route, or a 200 that is not this answer.
+func (c *VillageClient) HeldTranscripts(ctx context.Context, ids []schema.TranscriptID) (map[schema.TranscriptID]bool, error) {
+	const operation = "ask which transcripts are still online"
+	held := make(map[schema.TranscriptID]bool, len(ids))
+	for batch := range slices.Chunk(ids, heldTranscriptsPerRequest) {
+		items := make([]schema.PullSkipGateItem, 0, len(batch))
+		for _, id := range batch {
+			// No hash is sent: only whether Village answers for the id counts.
+			items = append(items, schema.PullSkipGateItem{TranscriptID: id})
+		}
+		resp, err := c.askSkipGate(ctx, schema.NewPullSkipGateRequest(items), operationHeldTranscripts)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", operation, err)
+		}
+		raw, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return nil, fmt.Errorf("%s: read peasant online's answer: %w", operation, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, &StatusError{Operation: operation, Path: pullSkipGatePath, StatusCode: resp.StatusCode, Message: villageErrorText(raw)}
+		}
+		var answer schema.PullSkipGateResponse
+		if err := json.Unmarshal(raw, &answer); err != nil {
+			return nil, fmt.Errorf("%s: decode peasant online's answer: %w", operation, err)
+		}
+		if answer.Results == nil {
+			return nil, fmt.Errorf("%s: peasant online's answer names no results", operation)
+		}
+		for _, result := range answer.Results {
+			held[result.TranscriptID] = true
+		}
+	}
+	return held, nil
 }
 
 // ListPullableTranscripts fetches one page of the village's pullable-transcript

@@ -1,0 +1,24 @@
+# The read that says which of this account's transcripts are still online.
+# asked and gone are how many transcripts the caller asks about and how many
+# the site no longer holds. status and body replace the site's answer; closed
+# takes the site away.
+requiredNames:
+  - one-of-two-is-gone
+  - nothing-asked-sends-nothing
+  - a-large-library-takes-few-requests
+  - older-site-without-the-read
+  - login-refused
+  - site-error
+  - a-page-instead-of-an-answer
+  - an-answer-without-results
+  - site-unreachable
+cases:
+  - { name: one-of-two-is-gone, asked: 2, gone: 1, requests: 1 }
+  - { name: nothing-asked-sends-nothing, asked: 0, requests: 0 }
+  - { name: a-large-library-takes-few-requests, asked: 2500, gone: 1200, requests: 3 }
+  - { name: older-site-without-the-read, asked: 1, status: 404, body: "404 page not found", requests: 1, wantErr: true }
+  - { name: login-refused, asked: 1, status: 401, body: '{"error":"Unauthorized"}', requests: 1, wantErr: true }
+  - { name: site-error, asked: 1, status: 500, body: "", requests: 1, wantErr: true }
+  - { name: a-page-instead-of-an-answer, asked: 1, status: 200, body: "<html></html>", requests: 1, wantErr: true }
+  - { name: an-answer-without-results, asked: 1, status: 200, body: "{}", requests: 1, wantErr: true }
+  - { name: site-unreachable, asked: 1, closed: true, requests: 0, wantErr: true }

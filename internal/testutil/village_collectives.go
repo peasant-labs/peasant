@@ -16,6 +16,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/schema"
+	schemaroute "github.com/peasant-labs/schema/route"
 )
 
 // VillageCollective is one collective a CollectiveVillage knows.
@@ -317,6 +318,7 @@ func (v *CollectiveVillage) DeleteTranscript(transcript schema.TranscriptID) {
 	defer v.mu.Unlock()
 	delete(v.transcripts, transcript)
 	delete(v.events, transcript)
+	delete(v.public, transcript)
 	delete(v.pullBlobs, transcript)
 	delete(v.pullAnnotations, transcript)
 	delete(v.pullInfos, transcript)
@@ -1108,11 +1110,32 @@ func (v *CollectiveVillage) pullAnnotationHashesLocked(transcript schema.Transcr
 	return out
 }
 
+// AnswerHeldTranscripts answers the question which transcripts the caller still
+// has online, for a stand-in site that never deletes one: it answers for every
+// id it is asked about. It reports false for any other request.
+func AnswerHeldTranscripts(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method+" "+r.URL.Path != schemaroute.VillagePullSkipGate.MuxPattern() {
+		return false
+	}
+	var request schema.PullSkipGateRequest
+	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+		http.Error(w, `{"error":"bad request"}`, http.StatusBadRequest)
+		return true
+	}
+	results := make([]schema.PullSkipGateResult, 0, len(request.Items))
+	for _, item := range request.Items {
+		results = append(results, schema.PullSkipGateResult{TranscriptID: item.TranscriptID})
+	}
+	_ = json.NewEncoder(w).Encode(schema.NewPullSkipGateResponse(results))
+	return true
+}
+
 // skipGate answers POST /api/v1/pull/transcripts/skip-gate. An id is current
 // exactly when the caller's sent content hash equals the held served-blob hash
-// and the sent annotation-hash set equals the held set. An id the caller may
-// not pull — unknown to the double or public — is ABSENT from Results, withheld
-// by omission rather than answered.
+// and the sent annotation-hash set equals the held set. A transcript published
+// to the double is the caller's own and is answered for whoever can read it, as
+// Village does. Any other id the caller may not pull — unknown to the double or
+// public — is ABSENT from Results, withheld by omission rather than answered.
 func (v *CollectiveVillage) skipGate(w http.ResponseWriter, r *http.Request) {
 	v.mu.Lock()
 	status := v.skipGateStatus
@@ -1134,7 +1157,8 @@ func (v *CollectiveVillage) skipGate(w http.ResponseWriter, r *http.Request) {
 	results := make([]schema.PullSkipGateResult, 0, len(request.Items))
 	for _, item := range request.Items {
 		info, ok := v.pullInfos[item.TranscriptID]
-		if !ok || v.public[item.TranscriptID] {
+		_, published := v.transcripts[item.TranscriptID]
+		if !published && (!ok || v.public[item.TranscriptID]) {
 			continue
 		}
 		contentCurrent := item.ContentHash == info.ContentHash
