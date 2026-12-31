@@ -245,6 +245,13 @@ func filterUnknownBlocks(harness Harness, raw json.RawMessage, line int, pointer
 		}
 		at := pointer + "/" + strconv.Itoa(i)
 		if !slices.Contains(captureContentBlockKinds(harness), kind) {
+			if harness == HarnessClaudeCode {
+				kept, err := json.Marshal(claudeUnreadBlock(fields))
+				if err != nil {
+					return nil, nil, err
+				}
+				block = kept
+			}
 			record, err := NewRetainedUnknown(harness, "content_block", kind, UnknownSourcePosition{Line: line, JSONPointer: at, Public: public}, block)
 			if err != nil {
 				return nil, nil, err

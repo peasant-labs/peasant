@@ -38,9 +38,9 @@ cases:
     payload_prefix: " \t"
     payload_suffix: "\t "
     # Only the conversation in a Claude Code line is kept, and its values exactly.
-    payload: '{ "type" : "future", "integer":42, "uuid":"entry-x", "content":[{"type":"tool_use","other":true,"input":{ "integer":9007199254740993, "decimal":1.2300e+06, "zero":-0, "padding":"BODY", "embedded":"{\"\\u0067hp_SECRET_BODY\":\"\\u0067hp_SECRET_BODY\"}" }}] }'
-    stored: '{"content":[{"input":{"integer":9007199254740993,"decimal":1.2300e+06,"zero":-0,"padding":"BODY","embedded":"{\"\\u0067hp_SECRET_BODY\":\"\\u0067hp_SECRET_BODY\"}"},"type":"tool_use"}],"type":"future","uuid":"entry-x"}'
-    expected: '{"content":[{"input":{"integer":9007199254740993,"decimal":1.2300e+06,"zero":-0,"padding":"BODY","embedded":"{\"\\u003cGITHUB_PAT\\u003e\":\"\\u003cGITHUB_PAT\\u003e\"}"},"type":"tool_use"}],"type":"future","uuid":"entry-x"}'
+    payload: '{ "type" : "future", "integer":42, "uuid":"entry-x", "content":[{"type":"tool_use","name":"read_file","other":true,"input":{ "integer":9007199254740993, "decimal":1.2300e+06, "zero":-0, "padding":"BODY", "embedded":"{\"\\u0067hp_SECRET_BODY\":\"\\u0067hp_SECRET_BODY\"}" }}] }'
+    stored: '{"content":[{"input":{"integer":9007199254740993,"decimal":1.2300e+06,"zero":-0,"padding":"BODY","embedded":"{\"\\u0067hp_SECRET_BODY\":\"\\u0067hp_SECRET_BODY\"}"},"name":"read_file","type":"tool_use"}],"type":"future","uuid":"entry-x"}'
+    expected: '{"content":[{"input":{"integer":9007199254740993,"decimal":1.2300e+06,"zero":-0,"padding":"BODY","embedded":"{\"\\u003cGITHUB_PAT\\u003e\":\"\\u003cGITHUB_PAT\\u003e\"}"},"name":"read_file","type":"tool_use"}],"type":"future","uuid":"entry-x"}'
     namespace: record
     harness: claude-code
     source: |
@@ -83,6 +83,10 @@ cases:
   - name: claude-nested-block-traversal
     namespace: content_block
     harness: claude-code
+    # The same rule holds for a block of a line that is read.
+    payload: '{ "type" : "future", "integer":42, "name":"read_file", "input":{ "integer":9007199254740993, "decimal":1.2300e+06, "zero":-0, "padding":"BODY", "embedded":"{\"\\u0067hp_SECRET_BODY\":\"\\u0067hp_SECRET_BODY\"}" } }'
+    stored: '{"input":{"integer":9007199254740993,"decimal":1.2300e+06,"zero":-0,"padding":"BODY","embedded":"{\"\\u0067hp_SECRET_BODY\":\"\\u0067hp_SECRET_BODY\"}"},"name":"read_file","type":"future"}'
+    expected: '{"input":{"integer":9007199254740993,"decimal":1.2300e+06,"zero":-0,"padding":"BODY","embedded":"{\"\\u003cGITHUB_PAT\\u003e\":\"\\u003cGITHUB_PAT\\u003e\"}"},"name":"read_file","type":"future"}'
     source: |
       {"type":"assistant","timestamp":"2026-01-01T00:00:00Z","cwd":"/workspace","message":{"role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"call_synthetic","name":"read_file","input":{}}]}}
       {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_synthetic","content":[{"type":"text","text":"before"},UNKNOWN,{"type":"text","text":"after"}]},{"type":"text","text":"sibling"},UNKNOWN]}}

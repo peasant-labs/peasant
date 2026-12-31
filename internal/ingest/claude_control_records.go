@@ -174,10 +174,13 @@ func withoutClaudeBookkeeping(transcript []byte) []byte {
 	return kept
 }
 
-// claudePrivateKeys name the account a session ran with. A control record can be
-// exported and published, so it never holds them.
-func claudePrivateKeys() []string {
-	return []string{"account", "credential", "accountUuid", "organizationUuid", "ownerAccountUuid", "ownerOrganizationUuid"}
+// namesClaudeAccount reports whether a field of a control record names the account
+// a session ran with. Such a record can be exported and published, so it never
+// holds one, however the name is written.
+func namesClaudeAccount(field string) bool {
+	name := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(field))
+	name = strings.TrimPrefix(strings.TrimPrefix(name, "oauth"), "owner")
+	return slices.Contains([]string{"credential", "credentials", "account", "accountid", "accountuuid", "organization", "organizationid", "organizationuuid"}, name)
 }
 
 // claudeUnreadPayload is what is kept of a line this build does not read. It can
@@ -230,17 +233,24 @@ func claudeUnreadContent(raw json.RawMessage) (json.RawMessage, bool) {
 		return nil, false
 	}
 	for i, block := range blocks {
-		kept := keepClaudeFields(block, "type", "text", "thinking", "id", "name", "tool_use_id")
-		if value, ok := claudeUnreadContent(block["content"]); ok {
-			kept["content"] = value
-		}
-		if input := block["input"]; len(input) > 0 {
-			kept["input"] = input
-		}
-		blocks[i] = kept
+		blocks[i] = claudeUnreadBlock(block)
 	}
 	encoded, err := json.Marshal(blocks)
 	return encoded, err == nil
+}
+
+// claudeUnreadBlock returns the conversation in a content block this build does
+// not show. The input of a tool call is what the agent wrote, whatever its fields
+// are called, so it is kept whole. A block that names no tool has no such input.
+func claudeUnreadBlock(block map[string]json.RawMessage) map[string]json.RawMessage {
+	kept := keepClaudeFields(block, "type", "text", "thinking", "id", "name", "tool_use_id")
+	if value, ok := claudeUnreadContent(block["content"]); ok {
+		kept["content"] = value
+	}
+	if input := block["input"]; len(input) > 0 && kept["name"] != nil {
+		kept["input"] = input
+	}
+	return kept
 }
 
 // claudeRecordNeedsSidechainMarker reports whether a record that names its agent
@@ -337,7 +347,7 @@ func claudeControlRecordFields(raw []byte, line claudeIndexLine) (partType *stri
 func stripClaudeControlEnvelope(payload map[string]json.RawMessage) map[string]json.RawMessage {
 	stripped := make(map[string]json.RawMessage, len(payload))
 	for key, value := range payload {
-		if claudeControlRecordEnvelopeKeys[key] || slices.Contains(claudePrivateKeys(), key) {
+		if claudeControlRecordEnvelopeKeys[key] || namesClaudeAccount(key) {
 			continue
 		}
 		stripped[key] = value

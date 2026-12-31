@@ -5,13 +5,13 @@
 # kind that carries conversation content, marks the session partial. The line
 # stays in the saved transcript either way and is never uploaded. Beside that
 # transcript, only the conversation in a line that marks the session partial is
-# kept: nothing says what its other fields hold.
+# kept: nothing says what its other fields hold. The same holds for an unknown
+# block of a message. `turns` is how many turns a reader sees for the line.
 # An api-request-blob line repeats a message the conversation lines already
 # hold, so its message doesn't count as unread content.
 # A queue line repeats a prompt that `delivery` then holds, so it is
 # bookkeeping, and the upload holds the prompt once. `shown` is how often a reader
-# sees it: once as a message, and never as an attachment, whose turn says
-# "attachment" only. A prompt that was withdrawn is in its queue line alone, so
+# sees it: once, also when an attachment delivered it. A prompt that was withdrawn is in its queue line alone, so
 # the session is partial.
 requiredNames:
   - a-known-bookkeeping-line-stays-complete
@@ -43,6 +43,9 @@ requiredNames:
   - an-owner-line-with-content-keeps-only-the-content
   - an-unknown-line-does-not-keep-the-account
   - an-unknown-line-with-objects-for-text-does-not-keep-the-account
+  - an-unknown-block-of-a-message-does-not-keep-the-account
+  - an-unknown-block-of-a-tool-result-does-not-keep-the-account
+  - a-control-record-does-not-keep-the-account
   - a-queued-prompt-that-was-delivered
   - a-queued-prompt-that-was-delivered-without-generations
   - a-queued-prompt-that-was-delivered-as-an-attachment
@@ -149,6 +152,20 @@ cases:
     managed: true
     line: '{"type":"future-record","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","summary":{"account":"unread-private"},"result":{"account":"unread-private"},"content":[{"type":"text","text":"bookkeeping-marker"}],"message":{"content":{"account":"unread-private"}}}'
     partial: true
+  - name: an-unknown-block-of-a-message-does-not-keep-the-account
+    managed: true
+    turns: 1
+    line: '{"type":"user","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","message":{"role":"user","content":[{"type":"text","text":"synthetic question"},{"type":"future-block","text":"bookkeeping-marker","account":"unread-private","Account":"unread-private","account_uuid":"unread-private","accountId":"unread-private","accountUuid":"unread-private","credential":"unread-private","organizationUuid":"unread-private","oauthAccount":{"emailAddress":"unread-private"},"source":{"account":"unread-private"},"input":{"account":"unread-private"},"content":[{"type":"text","text":"synthetic part","account":"unread-private","Account":"unread-private","account_uuid":"unread-private","accountId":"unread-private","accountUuid":"unread-private","credential":"unread-private","organizationUuid":"unread-private","oauthAccount":{"emailAddress":"unread-private"}}]}]}}'
+    partial: true
+  - name: an-unknown-block-of-a-tool-result-does-not-keep-the-account
+    managed: true
+    turns: 2
+    line: '{"type":"user","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","message":{"role":"user","content":[{"type":"text","text":"synthetic question"},{"type":"tool_result","tool_use_id":"call-1","content":[{"type":"future-block","text":"bookkeeping-marker","account":"unread-private","Account":"unread-private","account_uuid":"unread-private","accountId":"unread-private","accountUuid":"unread-private","credential":"unread-private","organizationUuid":"unread-private","oauthAccount":{"emailAddress":"unread-private"},"source":{"account":"unread-private"},"input":{"account":"unread-private"},"content":[{"type":"text","text":"synthetic part","account":"unread-private","Account":"unread-private","account_uuid":"unread-private","accountId":"unread-private","accountUuid":"unread-private","credential":"unread-private","organizationUuid":"unread-private","oauthAccount":{"emailAddress":"unread-private"}}]}]}]}}'
+    partial: true
+  - name: a-control-record-does-not-keep-the-account
+    managed: true
+    line: '{"type":"mode","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","mode":"plan","uuid":"bookkeeping-marker","account":"unread-private","Account":"unread-private","account_uuid":"unread-private","accountId":"unread-private","accountUuid":"unread-private","credential":"unread-private","organizationUuid":"unread-private","oauthAccount":{"emailAddress":"unread-private"},"account-id":"unread-private","owner_organization_uuid":"unread-private"}'
+    turns: 1
   - name: a-queued-prompt-that-was-delivered
     managed: true
     line: &queued '{"type":"queue-operation","operation":"enqueue","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"timestamp":"2026-01-01T00:00:02Z","content":"bookkeeping-marker"}'
@@ -161,6 +178,7 @@ cases:
   - name: a-queued-prompt-that-was-delivered-as-an-attachment
     managed: true
     line: *queued
+    shown: 1
     delivery: '{"type":"attachment","sessionId":"11111111-1111-4111-8111-111111111111","agentId":"abc123","isSidechain":true,"uuid":"agent-3","timestamp":"2026-01-01T00:00:02Z","cwd":"/workspace","attachment":{"type":"queued_command","prompt":"bookkeeping-marker","commandMode":"prompt"}}'
   - name: a-queued-notification-that-was-not-delivered
     managed: true

@@ -43,6 +43,7 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 			Delivery string `yaml:"delivery"`
 			Shown    int    `yaml:"shown"`
 			Partial  bool   `yaml:"partial"`
+			Turns    int    `yaml:"turns"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(claudeBookkeepingYAML, &fixture); err != nil {
@@ -150,8 +151,9 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 			if (detail.Diagnostics != nil && detail.Diagnostics.Partial) != c.Partial {
 				t.Errorf("the published transcript says %+v, want partial=%t", detail.Diagnostics, c.Partial)
 			}
-			if len(detail.Turns) != len(lines)-1 {
-				t.Errorf("the published transcript has %d turns, want the %d of the conversation: %+v", len(detail.Turns), len(lines)-1, detail.Turns)
+			turns := len(lines) - 1 + c.Turns
+			if len(detail.Turns) != turns {
+				t.Errorf("the published transcript has %d turns, want %d: %+v", len(detail.Turns), turns, detail.Turns)
 			}
 			request, err := json.Marshal(publisher.AuthoritativeCalls[0])
 			if err != nil {
