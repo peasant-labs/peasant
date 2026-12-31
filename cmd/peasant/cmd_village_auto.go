@@ -247,7 +247,7 @@ func lastPublishedCollectives(ctx context.Context, db *store.Store, client *vill
 	}
 	access, err := client.TranscriptAccess(ctx, latest.Receipt.TranscriptID)
 	if err != nil {
-		return nil, fmt.Errorf("village auto: the collectives of the transcript you published last could not be read from peasant online: %v; nothing was changed; check the connection and your login, then retry", err)
+		return nil, fmt.Errorf("village auto: the collectives of the transcript you published last could not be read from peasant online: %w; nothing was changed; check the connection and your login, then retry", err)
 	}
 	var collectives []village.TranscriptShare
 	for _, share := range access.Shares {

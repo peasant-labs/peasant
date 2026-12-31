@@ -90,6 +90,8 @@ type shareTarget struct {
 type shareTargetError struct {
 	Ref     string `json:"ref"`
 	Message string `json:"message"`
+	// unpublished is a session without a receipt for this account.
+	unpublished bool
 }
 
 // resolveShareTargets turns references and session ids into transcripts, each
@@ -128,7 +130,7 @@ func resolveShareTargets(ctx context.Context, db *store.Store, creds *auth.Crede
 		}
 		receipt, ok := receipts[id]
 		if !ok {
-			failed = append(failed, shareTargetError{Ref: id, Message: fmt.Sprintf("no publication receipt for this account; run `peasant village push --session %s`", id)})
+			failed = append(failed, shareTargetError{Ref: id, Message: fmt.Sprintf("no publication receipt for this account; run `peasant village push --session %s`", id), unpublished: true})
 			continue
 		}
 		add(shareTarget{Transcript: receipt.Receipt.TranscriptID, SessionID: id, URL: receipt.Receipt.TranscriptURL})
@@ -303,11 +305,16 @@ func runVillageShare(cmd *cobra.Command, deps pushCommandDependencies, opts vill
 		doc.Refusal = stopped.Error()
 	}
 	if opts.jsonOutput {
+		for _, entry := range doc.Transcripts {
+			for i := range entry.Steps {
+				entry.Steps[i].Reason = village.RefusalsFrom(ctx).ForLog(entry.Steps[i].Reason)
+			}
+		}
 		if err := clicontract.WriteJSON(cmd.OutOrStdout(), doc); err != nil {
 			return err
 		}
 	} else {
-		printShareDocument(cmd.OutOrStdout(), cmd.ErrOrStderr(), doc, reason)
+		printShareDocument(cmd.OutOrStdout(), cmd.ErrOrStderr(), village.RefusalsFrom(ctx), doc, reason)
 	}
 	if stopped != nil {
 		return &pushNothingAttemptedError{cause: stopped}
@@ -424,7 +431,7 @@ func shareNothingToDo(doc shareDocument) bool {
 	return true
 }
 
-func printShareDocument(stdout, stderr io.Writer, doc shareDocument, emptyReason string) {
+func printShareDocument(stdout, stderr io.Writer, refusals *village.Refusals, doc shareDocument, emptyReason string) {
 	names := make(map[schema.VillageUUID]string, len(doc.Collectives))
 	for _, collective := range doc.Collectives {
 		names[collective.ID] = collective.Name
@@ -437,7 +444,7 @@ func printShareDocument(stdout, stderr io.Writer, doc shareDocument, emptyReason
 		for _, step := range entry.Steps {
 			line := fmt.Sprintf("%s: %s: %s", label, names[*step.CollectiveID], step.Outcome)
 			if step.Reason != "" {
-				line += ": " + step.Reason
+				line += ": " + refusals.ForPeople(step.Reason)
 			}
 			fmt.Fprintln(stdout, line)
 		}
