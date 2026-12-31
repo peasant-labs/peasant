@@ -149,7 +149,7 @@ You can also add them in the web dashboard: open settings, find **redaction**, a
 
 - **They work on top of the built-in rules**, in the transcript and in the metadata published with it. That includes the project name, the git remote and the branch, which the built-in rules leave as they are.
 - **They apply to what you publish from then on.** A transcript that is already published stays as it is until you publish that session again.
-- **A change applies to the next scan and publish, also in a dashboard that is already open.** Re-scan a session to see what the change hides.
+- **A change applies to the next scan and publish, also in a dashboard that is already open.** If you change a setting after the dashboard checked a session, it asks you to re-scan before it publishes.
 - **`peasant export`, `peasant sessions review` and `peasant redact` use them too.**
 - **They match text only.** They do not change what an image shows.
 - **They do not cover labels and notes.** Annotations are published as you wrote them.

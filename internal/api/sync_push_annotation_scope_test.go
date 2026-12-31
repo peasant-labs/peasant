@@ -144,7 +144,9 @@ func TestHandleSyncPush_PublishesOnlyTheAnnotationsOfThePublishedSessions(t *tes
 	cfg := config.BaseConfig()
 	cfg.Output.BasePath = base
 	response := httptest.NewRecorder()
-	hs.handler(db, cfg).handleSyncPush(response, httptest.NewRequest(http.MethodPost, "/api/v1/sync/push",
+	handler := hs.handler(db, cfg)
+	scanForPublish(t, handler, publishedID)
+	handler.handleSyncPush(response, httptest.NewRequest(http.MethodPost, "/api/v1/sync/push",
 		strings.NewReader(`{"sessionIds":["`+publishedID+`"]}`)))
 	var result schema.SyncPushResponse
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != http.StatusOK || result.New != 1 {
