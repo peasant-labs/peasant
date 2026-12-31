@@ -142,26 +142,33 @@ func namesClaudeBookkeeping(raw []byte) bool {
 
 // isClaudeBookkeepingLine reports whether a source line is a bookkeeping line.
 func isClaudeBookkeepingLine(raw []byte) bool {
-	if !namesClaudeBookkeeping(raw) {
-		return false
-	}
+	return namesClaudeBookkeeping(raw) && isClaudeBookkeepingRecord(claudeLineKind(raw))
+}
+
+// claudeLineKind returns the kind of a source line, or "" when it has none.
+func claudeLineKind(raw []byte) string {
 	var line struct {
 		Type claudeRecordType `json:"type"`
 	}
-	return json.Unmarshal(raw, &line) == nil && isClaudeBookkeepingRecord(line.Type.String())
+	if json.Unmarshal(raw, &line) != nil {
+		return ""
+	}
+	return line.Type.String()
 }
 
-// withoutClaudeBookkeeping returns a transcript without its bookkeeping lines. A
-// request line repeats messages of the conversation, commands among them, so a
-// scan of the raw transcript would read one command twice, or one of another
-// session as this one's.
+// withoutClaudeBookkeeping returns a transcript without its bookkeeping lines and
+// its queue lines. A request line repeats messages of the conversation, commands
+// among them, so a scan of the raw transcript would read one command twice, or
+// one of another session as this one's. A queued prompt ran nothing by itself.
 func withoutClaudeBookkeeping(transcript []byte) []byte {
-	if !namesClaudeBookkeeping(transcript) {
+	queueName := []byte(`"` + claudeQueueRecordKind + `"`)
+	if !namesClaudeBookkeeping(transcript) && !bytes.Contains(transcript, queueName) {
 		return transcript
 	}
 	kept := make([]byte, 0, len(transcript))
 	for line := range bytes.Lines(transcript) {
-		if !isClaudeBookkeepingLine(line) {
+		queued := bytes.Contains(line, queueName) && claudeLineKind(line) == claudeQueueRecordKind
+		if !queued && !isClaudeBookkeepingLine(line) {
 			kept = append(kept, line...)
 		}
 	}

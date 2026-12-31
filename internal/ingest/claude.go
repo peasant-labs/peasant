@@ -173,6 +173,8 @@ func (t claudeRecordType) isConversation() bool {
 const (
 	// claudeRecordTypeUser marks a user record.
 	claudeRecordTypeUser claudeRecordType = "user"
+	// claudeRecordTypeHuman marks a user record under its older name.
+	claudeRecordTypeHuman claudeRecordType = "human"
 	// claudeRecordTypeAssistant marks an assistant record.
 	claudeRecordTypeAssistant claudeRecordType = "assistant"
 	// claudeRecordTypeSystem marks a system record.
