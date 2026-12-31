@@ -73,12 +73,14 @@ type sentAnnotation struct {
 type sentRecord struct {
 	hashes   map[string][]string
 	searched map[string]bool
-	said     map[string]int
-	found    map[string]int
+	// known are hashes of annotations a push leaves as they are on Village.
+	known map[string]bool
+	said  map[string]int
+	found map[string]int
 }
 
 func newSentRecord() sentRecord {
-	return sentRecord{hashes: map[string][]string{}, searched: map[string]bool{}, said: map[string]int{}, found: map[string]int{}}
+	return sentRecord{hashes: map[string][]string{}, searched: map[string]bool{}, known: map[string]bool{}, said: map[string]int{}, found: map[string]int{}}
 }
 
 // note adds one line of the record of account.

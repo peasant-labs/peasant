@@ -269,6 +269,13 @@ no annotations.
 folder a session worked in. Peasant never sends it. The next push that covers the
 session removes a copy that an older version published.
 
+**Automatic annotations.** Peasant no longer makes the rule-based ones: the
+session outcome, user frustration, frustration signal and resolution evidence. It
+publishes none that is only on your computer. Those already on village stay there,
+also after Peasant reads a session again or you remove them from this computer. A
+push only replaces their text when redaction changes it. Annotations by people
+and by agents work as before.
+
 **Annotations published earlier.** Versions before this one published
 annotations as they were stored. The next push that covers a session replaces
 them with the redacted form, also when the transcript did not change. The same

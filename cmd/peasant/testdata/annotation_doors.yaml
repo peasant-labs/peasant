@@ -6,8 +6,13 @@ requiredNames: [cli, hook, web, damaged_record, repeat]
 stored:
   - {type: metadata.session_scope, annotator: scope-classifier, value: /Users/dana/code/bluefinch, reason: 'common directory prefix "/Users/dana/code/bluefinch" across 3 file paths'}
   - {type: quality.session_approval, annotator: human-web, value: approve, reason: 'dana@example.com said /Users/dana/code/bluefinch is done'}
+  # Made by a rule. The published one stays, and the one that is only on this
+  # computer (`local`) is not sent.
+  - {type: quality.session_outcome, annotator: outcome-classifier, value: resolved, reason: three turns}
+  - {type: quality.user_frustration, annotator: frustration-classifier, value: detected, reason: one turn, local: true}
 published:
   - 'approve | <EMAIL> said /Users/<USER>/code/<OWN> is done'
+  - 'resolved | three turns'
 hidden: [dana, bluefinch]
 cases:
   - {name: cli, doors: [cli]}

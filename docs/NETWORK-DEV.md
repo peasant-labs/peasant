@@ -106,6 +106,12 @@ annotation that cannot be redacted stops the whole call before any request, also
 **Not sent.** `metadata.session_scope` holds a folder path. `PushAnnotationsSelected()` never
 sends it, does not count it, and retracts a copy while Village's manifest lists one.
 
+**Automatic annotations.** While `defaults.AutomaticAnnotations` is off, a push neither adds
+nor retracts the four `quality.*` types made by Peasant's own rules. It ignores whether
+the local row is active, superseded, retired or without a target. It only replaces one that the
+manifest lists in a form redaction changes. An annotation of the same type by a
+person, an agent or another tool's rule is not automatic.
+
 A person's annotation whose message is no longer in the transcript is not sent either. The
 others are sent. A published copy is retracted like that of a retired annotation, because
 Village would show it on whatever message has its number now. The first push that succeeds
