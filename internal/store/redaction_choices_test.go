@@ -159,8 +159,8 @@ func (s *choiceStore) requireMissing(t *testing.T, want bool) {
 	if errors.Is(err, store.ErrRedactionMissing) != want {
 		t.Fatalf("the publication input gives %v; want something missing: %t", err, want)
 	}
-	if missing, err := s.RedactionMissing(t.Context(), s.id); err != nil || missing != want {
-		t.Fatalf("something is missing: %t, %v; want %t", missing, err, want)
+	if reason, err := s.RedactionHold(t.Context(), s.id); err != nil || (reason != nil) != want {
+		t.Fatalf("the session waits because of %v, %v; want it to wait: %t", reason, err, want)
 	}
 }
 

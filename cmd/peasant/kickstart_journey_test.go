@@ -146,7 +146,7 @@ func TestMountedKickstartJourneyProductionPath(t *testing.T) {
 					ingestedIDs = append(ingestedIDs, session.SessionID)
 				}
 				return &ftue.IngestResult{New: 1}, nil
-			})
+			}, nil)
 			ctx := t.Context()
 			if fixture.CancelBeforeRun {
 				var cancel context.CancelFunc

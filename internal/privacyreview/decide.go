@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/findings"
@@ -33,6 +34,9 @@ type Answer struct {
 	Decision *store.Decision
 	// Always redacts the text in every transcript from now on.
 	Always bool
+	// Done says that the person has gone through the review and has redacted again
+	// what was forgotten. It is about a KindForgotten item, and has no Decision.
+	Done bool
 }
 
 // Decide saves answers and returns the review with them. Either every answer is
@@ -56,13 +60,20 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 		if answer.SessionID == "" {
 			answer.SessionID = id
 		}
-		at := slices.IndexFunc(review.Sessions, func(state SessionState) bool { return state.ID == answer.SessionID })
-		if at < 0 {
+		session := slices.IndexFunc(review.Sessions, func(state SessionState) bool { return state.ID == answer.SessionID })
+		if session < 0 {
 			return Review{}, ErrNoItem
 		}
-		state := review.Sessions[at]
+		state := review.Sessions[session]
 		if state.facts == nil {
 			return Review{}, ErrNoItem // it came after the review started
+		}
+		if at := slices.IndexFunc(state.Items, func(item Item) bool { return item.Kind == KindForgotten && item.ID == answer.ItemID }); at >= 0 || answer.Done {
+			if err := review.mayEnd(at >= 0, answer); err != nil {
+				return Review{}, err
+			}
+			decided[session].Withdrawn = append(decided[session].Withdrawn, state.Items[at].missing...)
+			continue
 		}
 		if err := s.markStanding(ctx, &state, answer.ItemID); err != nil {
 			return Review{}, err
@@ -91,8 +102,8 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 				always = append(always, cmp.Or(state.set.Key.First(state.set.Key.Text(text, false), state.facts.texts), text))
 			}
 		}
-		decided[at].Chosen = append(decided[at].Chosen, chosen...)
-		decided[at].Withdrawn = append(decided[at].Withdrawn, withdrawn...)
+		decided[session].Chosen = append(decided[session].Chosen, chosen...)
+		decided[session].Withdrawn = append(decided[session].Withdrawn, withdrawn...)
 	}
 	redactInAll(review.Sessions, decided)
 	for _, state := range review.Sessions {
@@ -132,6 +143,26 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 		}
 	}
 	return s.Open(ctx, id)
+}
+
+// mayEnd reports why an answer about what was forgotten does not end the wait.
+// The person must have seen the session as it is now, and have answered every
+// other question that holds it back.
+func (r Review) mayEnd(forgotten bool, answer Answer) error {
+	switch {
+	case !forgotten:
+		return ErrNoItem
+	case !answer.Done || answer.Decision != nil:
+		return ErrForgotten
+	case r.Changed() || r.NewMessages() > 0:
+		return push.ErrNotAsReviewed
+	}
+	for _, session := range r.Sessions {
+		if slices.ContainsFunc(session.Items, func(item Item) bool { return item.Blocks() && item.Kind != KindForgotten }) {
+			return ErrNotDone
+		}
+	}
+	return nil
 }
 
 // markStanding notes on the item about missing redactions which of their texts
@@ -246,15 +277,6 @@ func (s SessionState) choicesFor(answer Answer) (chosen, withdrawn []store.Redac
 	if answer.Decision == nil {
 		return nil, choices, nil
 	}
-	// Of a forgotten redaction there is nothing to keep once the person looked.
-	choices = slices.DeleteFunc(choices, func(choice store.RedactionChoice) bool {
-		if choice.Text.IsForgotten() {
-			choice.Decision, choice.Rule = store.DecisionRedact, ""
-			withdrawn = append(withdrawn, choice)
-			return true
-		}
-		return false
-	})
 	store.NoteSeen(s.set.Key, choices, s.facts.entries)
 	item := slices.IndexFunc(s.Items, func(item Item) bool { return item.Kind == KindMissing })
 	if item < 0 || s.Items[item].ID == answer.ItemID {
@@ -274,6 +296,7 @@ func (s SessionState) choicesFor(answer Answer) (chosen, withdrawn []store.Redac
 
 // choicesAbout returns the choices an answer is about, without the decision.
 func (s SessionState) choicesAbout(answer Answer) ([]store.RedactionChoice, error) {
+	redact := answer.Decision != nil && *answer.Decision == store.DecisionRedact
 	switch {
 	case answer.ItemID != "":
 		at := slices.IndexFunc(s.Items, func(item Item) bool { return item.ID == answer.ItemID })
@@ -293,10 +316,16 @@ func (s SessionState) choicesAbout(answer Answer) ([]store.RedactionChoice, erro
 			}
 			return missing, nil
 		}
+		if redact && !item.turn && slices.ContainsFunc(item.texts, onlySigns) {
+			return nil, ErrNoLetter
+		}
 		return s.choicesForItem(item), nil
 	case answer.Text != "":
 		if strings.TrimSpace(answer.Text) == "" {
 			return nil, ErrBlankText
+		}
+		if redact && onlySigns(answer.Text) {
+			return nil, ErrNoLetter
 		}
 		var choices []store.RedactionChoice
 		if len(s.facts.placesOf(answer.Text)) > 0 {
@@ -351,6 +380,11 @@ func (s SessionState) choicesAbout(answer Answer) ([]store.RedactionChoice, erro
 		return choices, nil
 	}
 	return nil, ErrNoItem
+}
+
+// onlySigns reports whether a text has no letter and no digit.
+func onlySigns(text string) bool {
+	return !strings.ContainsFunc(redactchoice.Plain(text), func(char rune) bool { return unicode.IsLetter(char) || unicode.IsNumber(char) })
 }
 
 func (s SessionState) text(text, rule string) store.RedactionChoice {
@@ -413,6 +447,9 @@ func (s *Service) Suggest(ctx context.Context, sessionID string, agent string, s
 		case store.SuggestText:
 			if strings.TrimSpace(suggestion.Text) == "" {
 				return 0, fmt.Errorf("suggestion %d: %w; nothing was saved", i+1, ErrBlankText)
+			}
+			if onlySigns(suggestion.Text) {
+				return 0, fmt.Errorf("suggestion %d: a text to redact needs a letter or a digit; nothing was saved", i+1)
 			}
 			if len(facts.placesOf(suggestion.Text)) == 0 {
 				return 0, fmt.Errorf("suggestion %d: %w; copy the text exactly; nothing was saved", i+1, ErrTextNotFound)
@@ -515,14 +552,19 @@ func (s *Service) approval(ctx context.Context, id string) (string, error) {
 // HoldUndecided says why a publish by hand does not send a publication, or "".
 // It is a push.PipelineConfig.PublicationHold.
 func HoldUndecided(source push.PublicationSource, publication *push.Publication) (string, error) {
-	undecided, err := UndecidedPasswords(source, publication)
-	switch {
-	case err != nil || undecided == 0:
-		return "", err
-	case undecided == 1:
-		return "1 possible password is in it, and you have not decided to redact or leave in; " + ListPasswords(string(publication.Metadata.SessionID)), nil
+	found, err := LookThrough(source, publication)
+	return found.HoldReason(string(publication.Metadata.SessionID)), err
+}
+
+// HoldReason says why a publish by hand does not send the session, or "".
+func (u Unreviewed) HoldReason(sessionID string) string {
+	switch u.Undecided {
+	case 0:
+		return ""
+	case 1:
+		return "1 possible password is in it, and you have not decided to redact or leave in; " + ListPasswords(sessionID)
 	}
-	return fmt.Sprintf("%d possible passwords are in it, and you have not decided to redact or leave in; %s", undecided, ListPasswords(string(publication.Metadata.SessionID))), nil
+	return fmt.Sprintf("%d possible passwords are in it, and you have not decided to redact or leave in; %s", u.Undecided, ListPasswords(sessionID))
 }
 
 // ListPasswords says how to see where the possible passwords of a session are.
@@ -530,29 +572,78 @@ func ListPasswords(sessionID string) string {
 	return fmt.Sprintf("list with `peasant sessions review --session %s --details`", sessionID)
 }
 
-// UndecidedPasswords counts the possible passwords in a publication that the
-// person did not leave in. It asks what a review asks, about the same items.
-func UndecidedPasswords(source push.PublicationSource, publication *push.Publication) (int, error) {
+// Unreviewed is what a publication holds that the person did not decide about.
+type Unreviewed struct {
+	// Undecided counts the possible passwords. It asks what a review asks, about
+	// the same items.
+	Undecided int
+	// Plain counts the messages in which a possible password can be read that a
+	// rule redacts in another place, for example because of the name before it.
+	Plain int
+}
+
+// PlainPasswords says that a session was published with possible passwords that
+// can be read although they are redacted elsewhere, and how to change that.
+func (u Unreviewed) PlainPasswords() string {
+	places := "1 other place"
+	if u.Plain != 1 {
+		places = fmt.Sprintf("%d other places", u.Plain)
+	}
+	return "a possible password that is redacted in one place can be read in " + places + "; to redact it there too, open the session in the Peasant dashboard, review it, and publish it again"
+}
+
+// LookThrough looks for what nobody decided about in a publication.
+func LookThrough(source push.PublicationSource, publication *push.Publication) (Unreviewed, error) {
 	id := string(publication.Metadata.SessionID)
 	check, err := privacycheck.Read(id, publication, nil)
 	if err != nil {
-		return 0, err
+		return Unreviewed{}, err
+	}
+	redactor, err := redactchoice.NewRedactor(source.Redactor, source.Input.Choices)
+	if err != nil {
+		return Unreviewed{}, err
 	}
 	facts := newCopyFacts(source.Input.Entries, nil, source.Redactor)
 	states, err := facts.statesWith(source.Input.Choices, nil)
 	if err != nil {
-		return 0, err
+		return Unreviewed{}, err
 	}
-	undecided := 0
+	var found Unreviewed
+	known := map[string]bool{}
 	for _, item := range facts.findingsOf(id, check) {
+		for _, text := range item.texts {
+			known[text] = true
+		}
 		if !item.Group.Blocks() {
 			continue
 		}
 		if decision, there := states.of(item); there && decision == nil {
-			undecided++
+			found.Undecided++
 		}
 	}
-	return undecided, nil
+	plain := map[int]bool{}
+	for _, text := range facts.texts {
+		for _, match := range redactor.Matches(text) {
+			value := redactchoice.Matched(text[match.Offset : match.Offset+match.Length])
+			if known[value] {
+				continue
+			}
+			known[value] = true
+			kind, err := privacycheck.HiddenKindOf(match.Rule, match.Category)
+			if err != nil || kind != privacycheck.HiddenKeys {
+				continue
+			}
+			item := Item{Kind: string(kind), Text: value, texts: []string{value}, Places: states.seen([]string{value})}
+			if decision, _ := states.of(item); len(item.Places) == 0 || decision != nil {
+				continue
+			}
+			for _, place := range item.Places {
+				plain[place.EntryIndex] = true
+			}
+		}
+	}
+	found.Plain = len(plain)
+	return found, nil
 }
 
 // Approve checks that a session may be published as it was shown, and returns
