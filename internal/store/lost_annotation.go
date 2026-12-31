@@ -5,9 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite/sqlitex"
+	"github.com/peasant-labs/schema"
 )
 
 // lostMessage identifies one message of a lost annotation. While an anchor is
@@ -27,11 +30,27 @@ func lostMessageOf(anchor entryTargetAnchor) lostMessage {
 		EntryID: anchor.entryID, ToolCallID: anchor.toolCallID,
 		EntryType: anchor.entryType, Role: anchor.role, PartType: anchor.partType,
 	}
-	if anchor.contentPreview != "" {
+	if isKnownByItsWords(anchor) {
 		sum := sha256.Sum256([]byte(anchor.contentPreview))
 		message.TextHash = hex.EncodeToString(sum[:])
 	}
 	return message
+}
+
+// isKnownByItsWords reports whether the words of an entry tell it from another
+// one. Only a message somebody wrote does that, when its text is whole. The
+// text of an attachment, an image, a control record or an omitted record comes
+// from its kind, and the stored text of a long message is cut off.
+func isKnownByItsWords(anchor entryTargetAnchor) bool {
+	if anchor.contentPreview == "" || len(anchor.contentPreview) == defaults.ContentPreviewLimit || strings.Contains(anchor.contentPreview, "[image omitted]") {
+		return false
+	}
+	switch schema.EntryType(anchor.entryType) {
+	case schema.EntryTypeText, schema.EntryTypeThinking:
+		return anchor.partType == "" || anchor.partType == string(schema.TurnPartTypeText)
+	default:
+		return false
+	}
 }
 
 func (m lostMessage) hasID() bool { return m.EntryID != "" || m.ToolCallID != "" }

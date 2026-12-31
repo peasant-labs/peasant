@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -30,13 +31,15 @@ func TestAnnotationComesBackWithItsMessage(t *testing.T) {
 	var fixture struct {
 		RequiredNames []string `yaml:"requiredNames"`
 		Cases         []struct {
-			Name   string     `yaml:"name"`
-			Before [][]string `yaml:"before"`
-			From   int        `yaml:"from"`
-			To     int        `yaml:"to"`
-			Gone   [][]string `yaml:"gone"`
-			Back   [][]string `yaml:"back"`
-			Lands  []int      `yaml:"lands"`
+			Name   string              `yaml:"name"`
+			Before [][]string          `yaml:"before"`
+			From   int                 `yaml:"from"`
+			To     int                 `yaml:"to"`
+			Gone   [][]string          `yaml:"gone"`
+			Back   [][]string          `yaml:"back"`
+			Parts  map[string][]string `yaml:"parts"`
+			Cut    bool                `yaml:"cut"`
+			Lands  []int               `yaml:"lands"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeFixtureYAML(returningMessagesYAML, &fixture); err != nil {
@@ -58,7 +61,14 @@ func TestAnnotationComesBackWithItsMessage(t *testing.T) {
 				t.Helper()
 				var entries []schema.SessionEntry
 				for i, message := range messages {
-					entry := reindexContentEntry(i, message[0])
+					words := message[0]
+					if c.Cut {
+						words = strings.Repeat(words+" ", defaults.ContentPreviewLimit)[:defaults.ContentPreviewLimit]
+					}
+					entry := reindexContentEntry(i, words)
+					if part := c.Parts[message[0]]; part != nil {
+						entry.EntryType, entry.PartType = schema.EntryType(part[0]), &part[1]
+					}
 					if len(message) == 2 {
 						entry.EntryID = strPtr(message[1])
 					}
