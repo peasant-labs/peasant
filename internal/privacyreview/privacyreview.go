@@ -1149,12 +1149,14 @@ func (f *copyFacts) itemsWith(session string, found []Item, set redactchoice.Set
 		if text == "" || !secret.IsShort() || set.Redacts(text, false) {
 			continue
 		}
-		if places := states.seen([]string{text}); len(places) > 0 {
+		if places := states.seenInside(text); len(places) > 0 {
 			inside := Item{
 				ID: itemID(session, GroupPasswords, "inside", text), SessionID: session, Group: GroupPasswords, Kind: string(privacycheck.HiddenKeys),
 				Rule: redactchoice.InsideWord, Text: text, texts: []string{text}, Places: places, Always: always(text),
 			}
-			inside.Decision, _ = states.of(inside)
+			if set.Leaves(text, redactchoice.InsideWord, false) {
+				inside.Decision = decision(store.DecisionLeaveIn)
+			}
 			add(inside)
 		}
 	}
@@ -1277,6 +1279,8 @@ type itemStates struct {
 	set    redactchoice.Set
 	always func(text string) bool
 	read   func(text string) redactchoice.Reading
+	// redactor is the one of a publish.
+	redactor *redactchoice.Redactor
 }
 
 func (f *copyFacts) statesWith(set redactchoice.Set, always func(text string) bool) (itemStates, error) {
@@ -1287,7 +1291,7 @@ func (f *copyFacts) statesWith(set redactchoice.Set, always func(text string) bo
 	if err != nil {
 		return itemStates{}, err
 	}
-	return itemStates{facts: f, set: set, always: always, read: f.readWith(redactor, set)}, nil
+	return itemStates{facts: f, set: set, always: always, read: f.readWith(redactor, set), redactor: redactor}, nil
 }
 
 // of returns the state of an item, which is nil while the person has not
@@ -1366,6 +1370,22 @@ func (s itemStates) seen(texts []string) (places []Place) {
 			}
 		}
 	}
+	return places
+}
+
+// seenInside returns the places where readers see a short secret inside longer
+// words. What an agent program recorded beside a message counts too.
+func (s itemStates) seenInside(text string) []Place {
+	places := s.seen([]string{text})
+	for _, entry := range s.facts.entries {
+		if entry.Extra == nil || !redactchoice.Holds(*entry.Extra, text) || slices.ContainsFunc(places, func(place Place) bool { return place.EntryIndex == entry.EntryIndex }) {
+			continue
+		}
+		if redactchoice.Holds(s.redactor.Extra(*entry.Extra), text) {
+			places = append(places, s.facts.place(entry.EntryIndex))
+		}
+	}
+	slices.SortFunc(places, func(a, b Place) int { return a.EntryIndex - b.EntryIndex })
 	return places
 }
 

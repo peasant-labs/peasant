@@ -917,3 +917,10 @@ cases:
       - decide: { item: possible_passwords, choose: redact }
       - result: true
     want: { approve: ok, notSent: [abc123] }
+
+  - name: a_short_password_inside_a_word_beside_a_message_is_asked_about
+    messages:
+      - { role: user, text: "curl -u admin:abc123 https://api.example.org" }
+      - { role: assistant, text: "done", extra: '{"note":"9f8abc123d0"}' }
+    steps: [{ result: true }]
+    want: { approve: undecided, open: { possible_passwords: 1 }, places: { abc123: [1] }, sent: [9f8abc123d0] }

@@ -613,9 +613,11 @@ func LookThrough(source push.PublicationSource, publication *push.Publication) (
 				known[value] = true
 				item := Item{Kind: string(kind), Text: value, texts: []string{value}, Places: states.seen([]string{value})}
 				if source.Input.Choices.IsSecret(value) {
-					item.Rule = redactchoice.InsideWord // it stands inside longer words there
-				}
-				if decision, _ := states.of(item); len(item.Places) == 0 || decision != nil {
+					item.Places = states.seenInside(value)
+					if source.Input.Choices.Leaves(value, redactchoice.InsideWord, false) {
+						continue
+					}
+				} else if decision, _ := states.of(item); decision != nil {
 					continue
 				}
 				for _, place := range item.Places {

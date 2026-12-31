@@ -102,3 +102,4 @@ requiredNames:
   - a_short_password_is_redacted_where_it_stands_alone
   - a_short_password_is_left_in_inside_words_only
   - a_short_password_is_redacted_inside_words_too
+  - a_short_password_inside_a_word_beside_a_message_is_asked_about
