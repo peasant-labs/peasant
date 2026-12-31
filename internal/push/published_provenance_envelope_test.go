@@ -220,7 +220,45 @@ func TestPublishedProvenanceEnvelopeCarriage(t *testing.T) {
 				t.Fatalf("Run: %v", err)
 			}
 			ppeAssertCase(t, fixtureCase, built, publisher, result, db)
+			ppeAssertBuildMatchesUpload(t, fixtureCase, publisher, db)
 		})
+	}
+}
+
+// ppeAssertBuildMatchesUpload proves that BuildPublication, which a check before
+// a publish reads, builds what the run uploaded: the transcript byte for byte,
+// and the request but for the members that belong to the sending.
+func ppeAssertBuildMatchesUpload(t *testing.T, c publishedProvenanceEnvelopeCase, publisher *testutil.StubPublisher, db *store.Store) {
+	t.Helper()
+	if len(publisher.Calls) == 0 {
+		return
+	}
+	input, detail, err := push.LoadPublicationInput(t.Context(), db, string(ppeSessionID))
+	if err != nil {
+		t.Fatalf("load the publication input again: %v", err)
+	}
+	built, err := push.BuildPublication(t.Context(), push.PublicationSource{
+		Input: input, Detail: detail, Emit: defaults.PublishSchemaVersion,
+		Fields: ppeConfig(c.Visibility).Push.Fields, Redactor: ppeRedactor(t, c),
+	})
+	if err != nil {
+		t.Fatalf("BuildPublication: %v", err)
+	}
+	if !bytes.Equal(built.Transcript, publisher.Calls[0].TranscriptBody) {
+		t.Errorf("the built transcript differs from the uploaded one:\nbuilt    %.2000s\nuploaded %.2000s", built.Transcript, publisher.Calls[0].TranscriptBody)
+	}
+	sent := publisher.AuthoritativeCalls[0]
+	sent.VisibilityIntent, sent.Client, sent.License = built.Request.VisibilityIntent, built.Request.Client, built.Request.License
+	want, err := json.Marshal(sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(built.Request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("the built request differs from the uploaded one:\nbuilt    %.2000s\nuploaded %.2000s", got, want)
 	}
 }
 

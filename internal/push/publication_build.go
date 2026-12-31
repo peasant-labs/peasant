@@ -216,3 +216,19 @@ func buildPublication(ctx context.Context, source PublicationSource, observer pu
 	}
 	return &Publication{Metadata: meta, Scan: scan, Request: request, Transcript: transcriptBytes}, nil
 }
+
+// PublicationTitle returns the redacted title of a session whose publication
+// may be refused, so a refusal can name the session. It returns "" when the
+// session has no title, or none that is safe to show.
+func PublicationTitle(source PublicationSource) string {
+	quality := source.Input.Quality
+	if source.Redactor == nil || quality == nil || quality.TitleGenerated == nil {
+		return ""
+	}
+	text, err := publishedTitle(source.Titles, source.Redactor.RedactMetadata(&source.Input.Metadata), *quality.TitleGenerated)
+	if err != nil {
+		return ""
+	}
+	redacted, _ := source.Redactor.RedactJSON(text).(string)
+	return redacted
+}
