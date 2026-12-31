@@ -1,0 +1,69 @@
+# What each kind of `peasant village` command shows a person when peasant online
+# refuses with a sentence of its own, and what --json and the error log keep.
+#
+# {ready} is a local session that is not published, {public} a published one.
+# refused is the request peasant online refuses and body its answer. shows is
+# text stdout, stderr and the error hold together; hides is text a person must
+# not see; json is text the --json document holds, and log the error log.
+requiredNames: [push_one_session, push_one_session_json, push_without_words, push_a_page_of_html, share_step, share_step_json, share_before_anything, pull, pull_without_words, collective_names]
+cases:
+  - name: push_one_session
+    refused: {method: POST, path: /api/v1/transcripts/publish, status: 409, body: &tooLarge '{"error":"This transcript is too large to publish (212 MB), and the limit is 128 MB. Nothing was uploaded.","code":"transcript_too_large"}'}
+    args: [push, --yes, --force, --session, "{ready}"]
+    exit: 1
+    shows: ["This transcript is too large to publish (212 MB), and the limit is 128 MB. Nothing was uploaded."]
+    hides: ['{"error"', "409", "authoritative publish", transcript_too_large]
+    log: ["409 (transcript_too_large)", "authoritative publish", "This transcript is too large to publish (212 MB)"]
+  - name: push_one_session_json
+    refused: {method: POST, path: /api/v1/transcripts/publish, status: 409, body: *tooLarge}
+    args: [push, --yes, --force, --json, --session, "{ready}"]
+    exit: 1
+    json: ["409 (transcript_too_large)", "This transcript is too large to publish (212 MB)"]
+  - name: push_without_words
+    refused: {method: POST, path: /api/v1/transcripts/publish, status: 409, body: '{"error":"Publish conflict"}'}
+    args: [push, --yes, --force, --session, "{ready}"]
+    exit: 1
+    shows: ["peasant online returned 409: Publish conflict"]
+    hides: ['{"error"']
+  - name: push_a_page_of_html
+    refused: {method: POST, path: /api/v1/transcripts/publish, status: 413, body: "<html><h1>413 Request Entity Too Large</h1></html>"}
+    args: [push, --yes, --force, --session, "{ready}"]
+    exit: 1
+    shows: ["peasant online returned 413: no error text"]
+    hides: ["<html>"]
+    log: ["peasant online returned 413: no error text"]
+  - name: share_step
+    refused: {method: POST, path: "/api/v1/transcripts/{public}/share", status: 403, body: &closed '{"error":"This collective is closed for now.","code":"collective_closed"}'}
+    args: [share, "{public}", --collective, research, --yes]
+    exit: 1
+    shows: ["failed: This collective is closed for now.\n"]
+    hides: ["403", collective_closed, "/api/v1"]
+  - name: share_step_json
+    refused: {method: POST, path: "/api/v1/transcripts/{public}/share", status: 403, body: *closed}
+    args: [share, "{public}", --collective, research, --yes, --json]
+    exit: 1
+    json: ["403 (collective_closed)", "This collective is closed for now."]
+  - name: share_before_anything
+    refused: {method: GET, path: /api/v1/collectives, status: 403, body: '{"error":"Your account is paused. Write to support to open it again."}'}
+    args: [share, "{public}", --collective, research, --yes]
+    exit: 3
+    shows: ["Your account is paused. Write to support to open it again."]
+    hides: ["403", "/api/v1"]
+  - name: pull
+    refused: {method: GET, path: "/api/v1/pull/transcripts/{public}", status: 451, body: '{"error":"This transcript was taken down after a report."}'}
+    args: [transcripts, pull, "{public}"]
+    exit: 1
+    shows: ["This transcript was taken down after a report."]
+    hides: ["451", "/api/v1"]
+  - name: pull_without_words
+    refused: {method: GET, path: "/api/v1/pull/transcripts/{public}", status: 500, body: "<html>oops</html>"}
+    args: [transcripts, pull, "{public}"]
+    exit: 1
+    shows: ["500"]
+    hides: ["<html>"]
+  - name: collective_names
+    refused: {method: GET, path: /api/v1/collectives, status: 403, body: '{"error":"Your account is paused. Write to support to open it again."}'}
+    args: [push, --yes, --session, "{ready}", --collective, research]
+    exit: 3
+    shows: ["Your account is paused. Write to support to open it again."]
+    hides: ["403"]

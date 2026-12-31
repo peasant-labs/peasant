@@ -1,0 +1,229 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/spf13/cobra"
+
+	"github.com/peasant-labs/peasant/internal/auth"
+	"github.com/peasant-labs/peasant/internal/pull"
+	"github.com/peasant-labs/peasant/internal/village"
+	"github.com/peasant-labs/schema"
+)
+
+// What village unshare and village delete share: whose transcript it is, who
+// can read it, and what a person is told when peasant online does not answer.
+
+// copiesStay is said by both commands: taking a transcript back reaches no copy.
+const copiesStay = "Anyone who already downloaded a copy keeps it."
+
+// notTranscriptMessage refuses a reference that is neither an id nor a page.
+func notTranscriptMessage(ref string) string {
+	return fmt.Sprintf("%s is not a transcript. Give its id, or the address of its page on peasant online.", quoted(ref))
+}
+
+// takeBackRef reads one transcript id or page address.
+func takeBackRef(raw string) (schema.TranscriptID, error) {
+	ref, err := pull.ParseTranscriptRef(raw)
+	if err != nil {
+		return "", errors.New(notTranscriptMessage(raw))
+	}
+	return ref.ID, nil
+}
+
+// takeBackCredentials returns the saved login. nothing is a sentence that says
+// what the command did not do.
+func takeBackCredentials(cmd *cobra.Command, nothing string) (*auth.Credentials, error) {
+	creds, err := auth.LoadCredentialsFrom(configDirOverride(cmd))
+	if err != nil {
+		return nil, fmt.Errorf("load credentials: %w", err)
+	}
+	if creds == nil || !creds.IsValid() || creds.VillageURL == "" {
+		return nil, fmt.Errorf("You are not logged in. %s Run 'peasant village login' first.", nothing)
+	}
+	return creds, nil
+}
+
+const maxShownTitle = 100
+
+// quoted is text from a transcript or the command line on one line, unable to
+// drive the terminal.
+func quoted(text string) string {
+	text = escapeSnippetControls(strings.TrimSpace(text))
+	if utf8.RuneCountInString(text) > maxShownTitle {
+		text = string([]rune(text)[:maxShownTitle]) + "..."
+	}
+	return `"` + text + `"`
+}
+
+// transcriptName is how a sentence names a transcript.
+func transcriptName(title string, id schema.TranscriptID) string {
+	if strings.TrimSpace(title) == "" {
+		return "Transcript " + id.String()
+	}
+	return quoted(title)
+}
+
+// accessShare is one collective that holds a transcript, or holds it for its
+// owners' approval.
+type accessShare struct {
+	ID     schema.VillageUUID        `json:"id"`
+	Name   string                    `json:"name"`
+	Status schema.VillageShareStatus `json:"status"`
+}
+
+func liveShare(status schema.VillageShareStatus) bool {
+	return status == schema.VillageShareStatusApproved || status == schema.VillageShareStatusPending
+}
+
+// liveShares are the collectives of access that hold the transcript now.
+func liveShares(access village.TranscriptAccess) []accessShare {
+	live := []accessShare{}
+	for _, share := range access.Shares {
+		if liveShare(share.Status) {
+			live = append(live, accessShare{ID: share.CollectiveID, Name: share.Name, Status: share.Status})
+		}
+	}
+	return live
+}
+
+// collectivePolicies is who each collective the caller belongs to lets read. A
+// collective that is missing has a policy the caller cannot see.
+type collectivePolicies map[schema.VillageUUID]schema.VillageGroupDataAccess
+
+func policiesOf(collectives []schema.VillageUserCollective) collectivePolicies {
+	policies := make(collectivePolicies, len(collectives))
+	for _, collective := range collectives {
+		policies[collective.ID] = collective.DataAccess
+	}
+	return policies
+}
+
+// readersOf says who can read a transcript, from peasant online's answer. It
+// restates each collective's own policy and decides nothing.
+func readersOf(access village.TranscriptAccess, policies collectivePolicies) string {
+	switch access.Visibility {
+	case schema.VillageTranscriptVisibilityPublic:
+		return "It is public: anyone can find and read it."
+	case schema.VillageTranscriptVisibilityPrivate:
+		return "Only you can read it."
+	}
+	var members, waiting, others []string
+	for _, share := range liveShares(access) {
+		name := escapeSnippetControls(share.Name)
+		if share.Status == schema.VillageShareStatusPending {
+			waiting = append(waiting, name)
+			continue
+		}
+		switch policies[share.ID] {
+		case schema.VillageGroupDataAccessMembersOnly:
+			members = append(members, name)
+		case schema.VillageGroupDataAccessContributors:
+			others = append(others, fmt.Sprintf("The members of %s, and everyone who publishes to it, can read it.", name))
+		case schema.VillageGroupDataAccessPublic:
+			others = append(others, fmt.Sprintf("%s is a public collective, so anyone may be able to read it.", name))
+		default:
+			others = append(others, fmt.Sprintf("The people who can read %s can read it.", name))
+		}
+	}
+	var lines []string
+	if len(members) > 0 {
+		lines = append(lines, fmt.Sprintf("The members of %s can read it.", inWords(members)))
+	}
+	lines = append(lines, others...)
+	if len(waiting) > 0 {
+		lines = append(lines, fmt.Sprintf("The owners of %s can read it, to review it.", inWords(waiting)))
+	}
+	if len(lines) == 0 {
+		return "No collective holds it, so only you can read it."
+	}
+	return strings.Join(lines, " ")
+}
+
+// inWords joins names as a sentence does.
+func inWords(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// onlineFailure is a failed request in a --json document: the message a person
+// reads, and the status, the code and the whole error behind it.
+type onlineFailure struct {
+	Message string `json:"message"`
+	Status  int    `json:"status,omitempty"`
+	Code    string `json:"code,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+}
+
+func newOnlineFailure(message string, err error) *onlineFailure {
+	failure := &onlineFailure{Message: message, Detail: err.Error()}
+	var refusal *village.StatusError
+	if errors.As(err, &refusal) {
+		failure.Status, failure.Code = refusal.StatusCode, refusal.Code
+	}
+	return failure
+}
+
+// answered reports whether peasant online answered the request behind err, and
+// with which status.
+func answered(err error) (int, bool) {
+	var refusal *village.StatusError
+	if errors.As(err, &refusal) {
+		return refusal.StatusCode, true
+	}
+	return 0, false
+}
+
+// transcriptGone reports a transcript peasant online no longer serves.
+func transcriptGone(err error) bool {
+	status, ok := answered(err)
+	return ok && (status == http.StatusNotFound || status == http.StatusGone)
+}
+
+// whyFailed says in one or two sentences why a request failed and what to do.
+func whyFailed(err error) string {
+	if sentence := village.RefusalSentence(err); sentence != "" {
+		return sentence
+	}
+	var refusal *village.StatusError
+	var transport *url.Error
+	switch {
+	case errors.As(err, &refusal) && refusal.StatusCode == http.StatusUnauthorized:
+		return "Your login no longer works. Run 'peasant village login'."
+	case errors.As(err, &refusal):
+		return fmt.Sprintf("Peasant online answered with an error (%d). Try again in a few minutes.", refusal.StatusCode)
+	case errors.Is(err, village.ErrOwnerNotNamed), errors.Is(err, village.ErrParentNotNamed):
+		return "This peasant online is too old for this command."
+	case errors.Is(err, village.ErrUnreadableAnswer):
+		return "This version of peasant cannot read what peasant online answered. Update peasant, then run the command again."
+	case errors.Is(err, village.ErrListChanged):
+		return "Your list of transcripts changed at the same time. Run the command again."
+	case errors.Is(err, context.Canceled):
+		return "The command was stopped."
+	case errors.As(err, &transport), errors.Is(err, context.DeadlineExceeded):
+		return "Peasant online could not be reached. Check your connection, then run the command again."
+	default:
+		return err.Error()
+	}
+}
+
+// whyNotRead says why a transcript could not be taken as the caller's own.
+// action is what the command does, as in "delete".
+func whyNotRead(id schema.TranscriptID, action string, err error) string {
+	switch {
+	case transcriptGone(err):
+		return fmt.Sprintf("There is no transcript %s that you can read. It may already be deleted.", id)
+	case errors.Is(err, village.ErrNotYours):
+		return fmt.Sprintf("Transcript %s belongs to someone else. You can only %s your own.", id, action)
+	default:
+		return fmt.Sprintf("Transcript %s could not be read. %s", id, whyFailed(err))
+	}
+}

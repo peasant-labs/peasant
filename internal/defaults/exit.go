@@ -25,8 +25,8 @@ const (
 	// ExitUsage is a refusal caused by how the command was invoked: a flag
 	// combination, an input list it cannot read, or a confirmation it cannot
 	// ask for. Nothing was attempted. Cobra's own flag-parse errors still exit
-	// with ExitFailure, or with ExitNothingAttempted from village push and
-	// village share; this status is for the refusals a command raises itself
+	// with ExitFailure, or with ExitNothingAttempted from village push, share,
+	// unshare and delete; this status is for the refusals a command raises itself
 	// through internal/clicontract.
 	ExitUsage ExitCode = 2
 	// ExitNothingAttempted is a command that failed BEFORE it made a single
@@ -37,7 +37,8 @@ const (
 	// It is kept distinct from 2, ExitUsage, the refusal of a command line
 	// that asks for something the command will not do. village push reports
 	// its own refusals with this status, usage refusals included, because its
-	// callers branch on whether anything reached the village.
+	// callers branch on whether anything reached the village. village share,
+	// unshare and delete do the same.
 	ExitNothingAttempted ExitCode = 3
 	// ExitFindings means the review ran to the end and found residue. It is 4:
 	// 2 is a usage error and 3 is ExitNothingAttempted.
