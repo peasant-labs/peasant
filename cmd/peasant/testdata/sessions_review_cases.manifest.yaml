@@ -19,3 +19,7 @@ requiredNames:
   - read_only
   - advisory_hits_leave_the_session_clean
   - bearer_token_residue_blocks
+  - view_nothing_found
+  - view_images_and_secrets
+  - view_too_large
+  - view_subagents

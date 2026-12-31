@@ -7,70 +7,143 @@
     "withFindings": 1,
     "errors": 0,
     "findings": 6,
-    "advisory": 0
+    "advisory": 0,
+    "images": 0
   },
   "sessions": [
     {
       "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
+      "title": "",
+      "titleWithheld": false,
       "status": "findings",
+      "publishable": true,
       "reason": "",
+      "reasonCode": "",
       "subagents": 0,
+      "subagentIds": [],
+      "hidden": {
+        "items": 0,
+        "kinds": []
+      },
+      "decisions": [
+        {
+          "code": "possible_credential",
+          "items": 2
+        },
+        {
+          "code": "credential_file",
+          "items": 2
+        },
+        {
+          "code": "email_of_someone_else",
+          "items": 1
+        },
+        {
+          "code": "link_anyone_can_open",
+          "items": 1
+        }
+      ],
       "findings": [
         {
           "kind": "credential_assignment",
+          "code": "possible_credential",
           "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
-          "entryIndex": 0,
           "role": "user",
           "rule": "credential_name_value",
           "preview": "signing_key=**** (len 32-63)",
-          "advisory": false
+          "advisory": false,
+          "part": "transcript",
+          "entryIndex": 0,
+          "entryIndexes": [
+            0
+          ],
+          "count": 1
         },
         {
           "kind": "credential_file_output",
+          "code": "credential_file",
           "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
-          "entryIndex": 2,
           "role": "tool",
           "rule": "credential_file_name",
           "preview": "credentials.json: content=****",
-          "advisory": false
+          "advisory": false,
+          "part": "transcript",
+          "entryIndex": 2,
+          "entryIndexes": [
+            2
+          ],
+          "count": 1
         },
         {
           "kind": "credential_file_output",
+          "code": "credential_file",
           "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
-          "entryIndex": 3,
           "role": "tool",
           "rule": "secret_env_listing",
           "preview": "2 secret-named lines=****",
-          "advisory": false
+          "advisory": false,
+          "part": "transcript",
+          "entryIndex": 3,
+          "entryIndexes": [
+            3
+          ],
+          "count": 1
         },
         {
           "kind": "foreign_email",
+          "code": "email_of_someone_else",
           "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
-          "entryIndex": 4,
           "role": "user",
           "rule": "foreign_email",
           "preview": "***@***.edu",
-          "advisory": false
+          "advisory": false,
+          "part": "transcript",
+          "entryIndex": 4,
+          "entryIndexes": [
+            4
+          ],
+          "count": 1
         },
         {
           "kind": "shareable_document_link",
+          "code": "link_anyone_can_open",
           "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
-          "entryIndex": 5,
           "role": "user",
           "rule": "share_google_docs",
           "preview": "docs.google.com/document/****",
-          "advisory": false
+          "advisory": false,
+          "part": "transcript",
+          "entryIndex": 5,
+          "entryIndexes": [
+            5
+          ],
+          "count": 1
         },
         {
           "kind": "redaction_residue",
+          "code": "possible_credential",
           "sessionId": "7a7a7a7a-0000-4000-8000-00000000000a",
-          "entryIndex": 6,
           "role": "tool",
           "rule": "residue_bearer_token",
           "preview": "residue_bearer_token: ****",
-          "advisory": false
+          "advisory": false,
+          "part": "transcript",
+          "entryIndex": 6,
+          "entryIndexes": [
+            6
+          ],
+          "count": 1
         }
-      ]
+      ],
+      "images": [],
+      "imagesKeptLocal": 0,
+      "notChecked": [
+        "names",
+        "places",
+        "faces",
+        "private_talk"
+      ],
+      "next": "peasant export sessions --session 7a7a7a7a-0000-4000-8000-00000000000a --stdout"
     }
   ],
   "warnings": []

@@ -1,0 +1,211 @@
+# Whole checks: a store, the real redactor at the standard level, and the parts
+# a publish sends. Every value is made up. {{png N}} and {{jpeg N}} stand for the
+# base64 form of N made-up bytes.
+#
+# sessions are stored in order, and the first one is checked unless check names
+# another id. A session with parent true is a subagent session of the first.
+# capture is full (default) or preview. An entry has role, text, input, output,
+# tool, call, extra, and attached, which makes it an image attached to the entry
+# before it.
+# want: hidden and decisions are the distinct items by code. attached is the
+# number of images that stay on the computer. images lists tool, turns and size.
+# findings lists rule, part and turns of what is found, advisory hits left out.
+# reasons lists why it cannot be published, with the session's position.
+cases:
+  - name: nothing_found
+    sessions:
+      - entries:
+          - { role: user, text: "please fix the failing test in the parser" }
+          - { role: assistant, text: "the parser now handles an empty line" }
+    want: {}
+
+  - name: hidden_values_are_counted_once
+    sessions:
+      - entries:
+          - { role: user, text: "mail first@example.org and second@example.org, then first@example.org again" }
+          - { role: assistant, text: "read /Users/fakeperson/work/notes.txt" }
+          - { role: tool, call: c1, output: "token ghp_FAKEfakeFAKEfakeFAKEfakeFAKEfake0123 for first@example.org" }
+    want:
+      hidden: { keys: 1, paths: 1, emails: 2 }
+
+  - name: claude_code_tool_image
+    sessions:
+      - entries:
+          - { role: user, text: "show me the page" }
+          - { role: assistant, tool: browser_screenshot, call: c1, input: "{}" }
+          - { role: tool, call: c1, output: '[{"type":"text","text":"done"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"{{png 3000}}"}}]' }
+    want:
+      decisions: { image_from_tool: 1 }
+      images: [{ tool: browser_screenshot, type: image/png, bytes: 3000, turns: [2] }]
+
+  - name: codex_tool_image
+    sessions:
+      - entries:
+          - { role: assistant, tool: view_image, call: c1, input: "{}" }
+          - { role: tool, call: c1, output: '[{"type":"input_image","image_url":"data:image/jpeg;base64,{{jpeg 1200}}"}]' }
+          - { role: assistant, text: "that is the page" }
+    want:
+      decisions: { image_from_tool: 1 }
+      images: [{ tool: view_image, type: image/jpeg, bytes: 1200, turns: [1] }]
+
+  - name: opencode_tool_image
+    sessions:
+      - entries:
+          - { role: assistant, tool: read, call: c1, input: "{}" }
+          - { role: tool, call: c1, output: '{"content":[{"type":"file","uri":"data:image/png;base64,{{png 900}}","mime":"image/png"}]}' }
+          - { role: assistant, text: "that is the page" }
+    want:
+      decisions: { image_from_tool: 1 }
+      images: [{ tool: read, type: image/png, bytes: 900, turns: [1] }]
+
+  - name: mcp_tool_image
+    sessions:
+      - entries:
+          - { role: assistant, tool: mcp__browser__shot, call: c1, input: "{}" }
+          - { role: tool, call: c1, output: '{"content":[{"type":"image","data":"{{png 900}}","mimeType":"image/png"}]}' }
+          - { role: assistant, text: "that is the page" }
+    want:
+      decisions: { image_from_tool: 1 }
+      images: [{ tool: mcp__browser__shot, type: image/png, bytes: 900, turns: [1] }]
+
+  - name: one_image_in_two_turns
+    sessions:
+      - entries:
+          - { role: assistant, tool: shot, call: c1, input: "{}" }
+          - { role: tool, call: c1, output: 'data:image/png;base64,{{png 900}}' }
+          - { role: assistant, tool: shot, call: c2, input: "{}" }
+          - { role: tool, call: c2, output: 'data:image/png;base64,{{png 900}} and data:image/png;base64,{{png 1200}}' }
+          - { role: assistant, text: "the same page twice" }
+    want:
+      decisions: { image_from_tool: 2 }
+      images:
+        - { tool: shot, type: image/png, bytes: 900, turns: [1, 3] }
+        - { tool: shot, type: image/png, bytes: 1200, turns: [3] }
+
+  # An image this long holds characters that match a password rule by chance.
+  - name: image_data_is_never_a_password
+    sessions:
+      - entries:
+          - { role: assistant, tool: shot, call: c1, input: "{}" }
+          - { role: tool, call: c1, output: '[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"{{png 150000}}"}}]' }
+          - { role: assistant, text: "that is the page" }
+    want:
+      decisions: { image_from_tool: 1 }
+      images: [{ tool: shot, type: image/png, bytes: 150000, turns: [1] }]
+
+  - name: other_encoded_file_is_not_an_image
+    sessions:
+      - entries:
+          - { role: assistant, tool: read, call: c1, input: "{}" }
+          - { role: tool, call: c1, output: '{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"{{raw 60}}"}}' }
+          - { role: assistant, text: "that is the file" }
+    want: {}
+
+  - name: image_written_in_a_message
+    sessions:
+      - entries:
+          - { role: user, text: "use data:image/png;base64,{{png 300}} as the icon" }
+          - { role: assistant, text: "done" }
+    want:
+      decisions: { image_in_text: 1 }
+      images: [{ type: image/png, bytes: 300, turns: [0] }]
+
+  - name: attached_image_stays_here
+    sessions:
+      - entries:
+          - { role: user, text: "what is wrong on this page" }
+          - { role: user, attached: true }
+          - { role: assistant, text: "the button is cut off" }
+    want:
+      attached: 1
+
+  - name: secret_in_a_provider_field
+    sessions:
+      - entries:
+          - { role: user, text: "run it" }
+          - { role: assistant, text: "done", extra: '{"note":"sent Bearer FAKEcanaryNOTaTOKEN"}' }
+    want:
+      decisions: { possible_credential: 1 }
+      findings: [{ rule: residue_bearer_token, part: transcript, turns: [1] }]
+
+  - name: email_in_a_provider_field_is_hidden
+    sessions:
+      - entries:
+          - { role: user, text: "run it" }
+          - { role: assistant, text: "done", extra: '{"note":"from first@example.org"}' }
+    want:
+      hidden: { emails: 1 }
+
+  - name: identifier_is_not_a_password
+    sessions:
+      - entries:
+          - { role: user, text: "run it" }
+          - { role: assistant, text: "done", extra: '{"requestId":"req_AP9FAKEfakeFAKE01","signature":"xAP9FAKEfakeFAKE01"}' }
+    want: {}
+
+  - name: title_that_holds_a_secret
+    sessions:
+      - title: true
+        entries:
+          - { role: user, text: "signing_key: FAKE-canary-value-not-real-0123456789-abcd" }
+          - { role: assistant, text: "stored" }
+    want:
+      titleWithheld: true
+      decisions: { possible_credential: 1 }
+      findings: [{ rule: credential_name_value, part: transcript, turns: [0] }]
+
+  - name: same_secret_in_a_subagent
+    sessions:
+      - entries:
+          - { role: user, text: "use Bearer FAKEcanaryNOTaTOKEN and mail first@example.org" }
+          - { role: assistant, text: "started a helper" }
+      - parent: true
+        entries:
+          - { role: user, text: "use Bearer FAKEcanaryNOTaTOKEN and mail first@example.org" }
+          - { role: assistant, text: "used Bearer FAKEcanaryOTHERone" }
+    want:
+      hidden: { emails: 1 }
+      decisions: { possible_credential: 2 }
+      findings:
+        - { rule: residue_bearer_token, part: transcript, turns: [0] }
+        - { rule: residue_bearer_token, part: transcript, turns: [0] }
+        - { rule: residue_bearer_token, part: transcript, turns: [1] }
+
+  - name: subagent_without_a_model_reply
+    sessions:
+      - entries:
+          - { role: user, text: "start a helper" }
+          - { role: assistant, text: "started" }
+      - parent: true
+        noModel: true
+        entries:
+          - { role: user, text: "never answered" }
+    want:
+      reasons: [{ session: 1, code: no_model_reply }]
+
+  - name: no_model_reply
+    sessions:
+      - noModel: true
+        entries:
+          - { role: user, text: "never answered" }
+    want:
+      reasons: [{ session: 0, code: no_model_reply }]
+
+  - name: preview_only
+    sessions:
+      - capture: preview
+        entries:
+          - { role: user, text: "please fix the parser" }
+          - { role: assistant, text: "done" }
+    want:
+      reasons: [{ session: 0, code: needs_ingest }]
+
+  - name: not_stored
+    check: 99999999-0000-4000-8000-000000000099
+    want:
+      reasons: [{ session: 0, code: not_stored }]
+
+  - name: not_a_session_id
+    check: "not an id"
+    want:
+      reasons: [{ session: 0, code: invalid_session_id }]

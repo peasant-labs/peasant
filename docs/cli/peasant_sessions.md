@@ -29,7 +29,7 @@ peasant sessions [flags]
 * [peasant sessions grep](peasant_sessions_grep.md)	 - Search entries across sessions
 * [peasant sessions list](peasant_sessions_list.md)	 - List sessions
 * [peasant sessions prompts](peasant_sessions_prompts.md)	 - Print only what the person typed in a session
-* [peasant sessions review](peasant_sessions_review.md)	 - Check sessions for what redaction leaves behind before you publish them
+* [peasant sessions review](peasant_sessions_review.md)	 - Check what publishing a session would show, before you publish it
 * [peasant sessions search](peasant_sessions_search.md)	 - Search indexed session text by relevance
 * [peasant sessions tag](peasant_sessions_tag.md)	 - Manage session tags
 

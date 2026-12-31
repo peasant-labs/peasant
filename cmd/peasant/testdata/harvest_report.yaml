@@ -41,6 +41,7 @@ cases:
     want: |
       indexed 12 new sessions in 1.5s.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: one-new-session
     new: 1
     indexed: 1
@@ -49,6 +50,7 @@ cases:
     want: |
       indexed 1 new session in 900ms. 30 had not changed.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: new-and-updated
     new: 2
     updated: 1
@@ -57,12 +59,14 @@ cases:
     want: |
       indexed 2 new sessions and updated 1 in 1m15s. 9 had not changed.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: only-updated
     updated: 3
     took: "2s"
     want: |
       updated 3 sessions in 2s.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: nothing-new
     unchanged: 500
     took: "2s"
@@ -87,6 +91,7 @@ cases:
       indexed 1 new session in 1s.
       1 session is still being written. a later harvest reads it.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: active-ones-are-included
     active: 2
     indexed: 2
@@ -104,6 +109,7 @@ cases:
       indexed 1 new session in 1s.
       240 sessions are left out, because you didn't choose them. `peasant config` changes that.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: text-still-to-store
     unchanged: 5
     remaining: 3
@@ -120,6 +126,7 @@ cases:
       indexed 2 new sessions in 1s.
       some sessions have parts peasant can't read yet. `peasant harvest --verbose` names them.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: empty-and-kept-sessions
     new: 4
     empty: 1
@@ -130,6 +137,7 @@ cases:
       1 session is empty: no text is stored, here or in what you publish. `peasant harvest --json` says why.
       2 sessions couldn't be indexed again. the earlier copy is kept. `peasant harvest --json` says why.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: two-failed
     new: 1
     failures: ["the file is damaged", "two files claim it\ndo not delete one"]
@@ -145,6 +153,7 @@ cases:
           do not delete one
 
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: many-failed
     failures: ["a", "b", "c", "d", "e"]
     took: "1s"
@@ -172,6 +181,7 @@ cases:
       2 warnings. the harvest log shows them.
       indexed 1 new session in 1s.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   # The summary counts these as unchanged. Nobody read them, so the report
   # doesn't say that they had not changed.
   - name: one-needs-a-newer-peasant
@@ -186,6 +196,7 @@ cases:
       1 warning. the harvest log shows it.
       indexed 1 new session in 1s. 3 had not changed.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: only-ones-that-need-a-newer-peasant
     unchanged: 2
     needNewer: 2
@@ -235,6 +246,7 @@ cases:
       check that the file is still there, then harvest again. the harvest log says more.
       indexed 3 new sessions in 1s. 4 had not changed.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: some-have-no-index-beside-another-warning
     unchanged: 5
     unindexed: 2
@@ -265,6 +277,7 @@ cases:
     want: |
       indexed 254 new sessions in 7s. 46 had not changed.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: left-half-done-with-one-still-being-written
     unchanged: 3
     halfDone: 3
@@ -274,6 +287,7 @@ cases:
       indexed 3 new sessions in 7s.
       1 session is still being written. a later harvest reads it.
       see them with `peasant web start`.
+      before you publish one, check it with `peasant sessions review --session <id>`.
   - name: dry-run-with-a-warning
     new: 1
     dryRun: true

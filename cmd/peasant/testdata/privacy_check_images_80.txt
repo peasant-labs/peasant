@@ -1,0 +1,9 @@
+Privacy check: the menu on the shop page is cut off, sign in and look
+Session            7a7a7a7a-0000-4000-8000-00000000000a
+Hidden for you     2 items: paths 1, emails 1
+Your call          3 images from tools, about 966.8 KiB
+                   2 possible passwords or keys
+                   add --details to see each one
+Stays here         1 image you attached, not published
+Not checked        names, places, faces, private talk, text inside images
+                   ask your agent to read it before you publish

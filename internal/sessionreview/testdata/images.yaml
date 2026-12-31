@@ -1,0 +1,77 @@
+# Texts that hold base64 images, and texts that only look like it. {{png N}},
+# {{jpeg N}}, {{webp N}} and {{raw N}} stand for the base64 form of N made-up
+# bytes; the first three start with the bytes that name their format. The test
+# fills them in, so no image is in this file. {{escape ...}} writes its argument
+# the way JSON holds it inside a string, and {{wrap ...}} breaks it into lines of
+# 76. rest is what the detectors read. images lists the media type and decoded
+# size of each image, in order.
+cases:
+  - name: claude_code_tool_result
+    text: '[{"type":"text","text":"done"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"{{png 3000}}"}}]'
+    rest: '[{"type":"text","text":"done"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"[image]"}}]'
+    images: [{ type: image/png, bytes: 3000 }]
+
+  - name: codex_tool_result
+    text: '[{"type":"input_image","image_url":"data:image/jpeg;base64,{{jpeg 1000}}"}]'
+    rest: '[{"type":"input_image","image_url":"data:image/jpeg;base64,[image]"}]'
+    images: [{ type: image/jpeg, bytes: 1000 }]
+
+  - name: mcp_tool_result_with_type_after_data
+    text: '{"content":[{"type":"image","data":"{{png 900}}","mimeType":"image/png"}]}'
+    rest: '{"content":[{"type":"image","data":"[image]","mimeType":"image/png"}]}'
+    images: [{ type: image/png, bytes: 900 }]
+
+  - name: image_inside_json_held_as_a_string
+    text: '{"output":"{{escape {"data":"PNG","mimeType":"image/png"}}}"}'
+    rest: '{"output":"{\"data\":\"[image]\",\"mimeType\":\"image/png\"}"}'
+    images: [{ type: image/png, bytes: 600 }]
+
+  - name: escaped_slashes
+    text: '{"image_url":"data:image\/jpeg;base64,{{slashes 1200}}"}'
+    rest: '{"image_url":"data:image\/jpeg;base64,[image]"}'
+    images: [{ type: image/jpeg, bytes: 1200 }]
+
+  - name: bare_base64_output
+    text: "{{png 2000}}\nfinished"
+    rest: "[image]\nfinished"
+    images: [{ type: image/png, bytes: 2000 }]
+
+  - name: bare_base64_wrapped_over_lines
+    text: "{{wrap 570}}\nfinished"
+    rest: "[image]\nfinished"
+    images: [{ type: image/png, bytes: 570 }]
+
+  - name: webp_named_by_its_bytes
+    text: "{{webp 600}}"
+    rest: "[image]"
+    images: [{ type: image/webp, bytes: 600 }]
+
+  - name: rare_type_named_by_its_object
+    text: '{"media_type":"image/tiff","data":"{{raw 300}}"}'
+    rest: '{"media_type":"image/tiff","data":"[image]"}'
+    images: [{ type: image/tiff, bytes: 300 }]
+
+  # Redaction can replace a chance match inside the data. It is still one image.
+  - name: image_with_a_redaction_mark_inside
+    text: '{"media_type":"image/png","data":"{{png 300}}<ARTIFACTORY_PASSWORD>{{raw 300}}"}'
+    rest: '{"media_type":"image/png","data":"[image]"}'
+    images: [{ type: image/png, bytes: 600 }]
+
+  - name: two_images_and_text_between
+    text: 'data:image/png;base64,{{png 300}} then data:image/jpeg;base64,{{jpeg 600}}'
+    rest: 'data:image/png;base64,[image] then data:image/jpeg;base64,[image]'
+    images: [{ type: image/png, bytes: 300 }, { type: image/jpeg, bytes: 600 }]
+
+  - name: text_after_an_image_is_kept
+    text: "data:image/png;base64,{{png 300}}\npassword=FAKEcanary\"db_secret: FAKEcanary"
+    rest: "data:image/png;base64,[image]\npassword=FAKEcanary\"db_secret: FAKEcanary"
+    images: [{ type: image/png, bytes: 300 }]
+
+  - name: other_file_data_is_not_an_image
+    text: '{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"{{raw 300}}"}}'
+
+  - name: file_id_beside_an_image_type_is_not_data
+    text: '{"media_type":"image/png","file_id":"file_FAKEcanary0123456789"}'
+
+  - name: ordinary_text_and_paths
+    text: "see internal/sessionreview/testdata/images/screenshot.png and /9j/short, media_type image/png"

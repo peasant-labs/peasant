@@ -1,0 +1,17 @@
+# Required-name manifest for images.yaml: deletion protection by NAME.
+requiredNames:
+  - claude_code_tool_result
+  - codex_tool_result
+  - mcp_tool_result_with_type_after_data
+  - image_inside_json_held_as_a_string
+  - escaped_slashes
+  - bare_base64_output
+  - bare_base64_wrapped_over_lines
+  - webp_named_by_its_bytes
+  - rare_type_named_by_its_object
+  - image_with_a_redaction_mark_inside
+  - two_images_and_text_between
+  - text_after_an_image_is_kept
+  - other_file_data_is_not_an_image
+  - file_id_beside_an_image_type_is_not_data
+  - ordinary_text_and_paths
