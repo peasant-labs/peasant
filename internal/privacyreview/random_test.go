@@ -289,6 +289,9 @@ func (w *randomWorld) step(t *testing.T) {
 		w.look(t)
 	case kind == 9:
 		pattern := w.word()
+		if !strings.ContainsFunc(pattern, unicode.IsLetter) {
+			pattern = "a" // the review refuses signs only
+		}
 		w.note("the settings redact %q", pattern)
 		if _, err := config.AddExactText(t.Context(), w.settings, pattern, time.Now().Add(time.Second)); err != nil {
 			t.Fatal(err)
