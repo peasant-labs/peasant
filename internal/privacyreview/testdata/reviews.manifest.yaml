@@ -49,3 +49,5 @@ requiredNames:
   - a_title_that_holds_a_part_of_a_redacted_text
   - a_title_that_ends_inside_a_redacted_text
   - a_redacted_password_that_the_rules_changed_comes_again
+  - a_password_that_only_the_transcript_shows
+  - a_password_that_only_the_transcript_shows_is_redacted
