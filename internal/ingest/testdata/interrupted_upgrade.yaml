@@ -26,7 +26,7 @@ cases:
   - name: a-forced-harvest-finishes
     runs: [force, harvest]
   - name: an-index-run-finishes
-    runs: [index]
+    runs: [rebuild-index]
   - name: the-original-files-are-back
     damage: original-back
     runs: [harvest]

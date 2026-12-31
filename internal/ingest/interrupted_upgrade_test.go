@@ -22,7 +22,11 @@ import (
 //go:embed testdata/interrupted_upgrade.yaml
 var interruptedUpgradeYAML []byte
 
-const interruptedUpgradeSessions = 6
+const (
+	interruptedUpgradeSessions = 6
+	// beforeUpgrade is the run of the build before the upgrade.
+	beforeUpgrade = "build-before"
+)
 
 // upgradeStopFileSystem ends a harvest once it installed the metadata of a
 // number of sessions. The database has recorded none of them at that point.
@@ -64,7 +68,7 @@ func TestHarvestAfterAnInterruptedUpgrade(t *testing.T) {
 			for number := range interruptedUpgradeSessions {
 				w.writeSource(t, number)
 			}
-			w.harvest(t, "before")
+			w.harvest(t, beforeUpgrade)
 			before := w.savedFiles(t)
 			if err := os.RemoveAll(w.source); err != nil {
 				t.Fatal(err)
@@ -113,7 +117,7 @@ func upgradeRunVersions(run string) map[ingest.Harness]ingest.HarvesterVersions 
 	versions := maps.Clone(ingest.HarvesterVersionRegistry)
 	target := versions[ingest.HarnessClaudeCode]
 	switch run {
-	case "before":
+	case beforeUpgrade:
 		target.AdapterVersion--
 		target.IndexerVersion--
 	case "next-upgrade":
@@ -164,7 +168,7 @@ func (w interruptedUpgradeWorld) harvest(t *testing.T, run string) {
 		Sources: map[ingest.Harness]ingest.SourceConfig{
 			ingest.HarnessClaudeCode: {Enabled: true, Paths: []ingest.ResolvedPath{ingest.ResolvedPath(w.source)}},
 		},
-		OutputDir: ingest.ResolvedPath(w.output), Parallelism: 2, Force: run == "force", Reindex: run == "index",
+		OutputDir: ingest.ResolvedPath(w.output), Parallelism: 2, Force: run == "force", Reindex: run == "rebuild-index",
 	}, ingest.WithHarvesterVersions(upgradeRunVersions(run)), ingest.WithStore(db), ingest.WithMetricsStore(db), ingest.WithIndexers(ingest.NewIndexerRegistry(files, ingest.IndexerRegistryOptions{})))
 	if err != nil {
 		t.Fatal(err)
