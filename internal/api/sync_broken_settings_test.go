@@ -1,0 +1,97 @@
+package api
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/testutil"
+	"github.com/peasant-labs/schema"
+)
+
+//go:embed testdata/sync_broken_settings.yaml
+var syncBrokenSettingsYAML []byte
+
+// TestSyncStopsOnBrokenSettings breaks config.yaml by hand while the server
+// runs. The scan and the publish both refuse, and nothing is sent.
+func TestSyncStopsOnBrokenSettings(t *testing.T) {
+	t.Parallel()
+	var fixture struct {
+		OwnWords      string   `yaml:"ownWords"`
+		RequiredNames []string `yaml:"requiredNames"`
+		Cases         []struct {
+			Name     string `yaml:"name"`
+			Document string `yaml:"document"`
+			Folder   bool   `yaml:"folder"`
+			Absent   bool   `yaml:"absent"`
+			Refused  string `yaml:"refused"`
+		} `yaml:"cases"`
+	}
+	if err := testutil.DecodeNamedFixtureYAML(syncBrokenSettingsYAML, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range fixture.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			t.Parallel()
+			world := newPublishingWorld(t)
+			cfg := config.BaseConfig()
+			cfg.Output.BasePath = filepath.Join(world.hs.Data, "peasant-sync")
+			handler := world.hs.handler(world.db, cfg)
+			handler.configPath = filepath.Join(t.TempDir(), "config.yaml")
+			var err error
+			switch {
+			case tc.Folder:
+				err = os.Mkdir(handler.configPath, 0o700)
+			case !tc.Absent:
+				err = os.WriteFile(handler.configPath, []byte(tc.Document), 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			scan := httptest.NewRecorder()
+			handler.handleSyncRedactions(scan, httptest.NewRequest(http.MethodGet, defaults.RouteSyncRedactions.String()+"?session_id="+insideSessionID, nil))
+			body, err := json.Marshal(schema.SyncPushRequest{SessionIDs: []string{insideSessionID}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			publish := httptest.NewRecorder()
+			handler.handleSyncPush(publish, httptest.NewRequest(http.MethodPost, defaults.RouteSyncPush.String(), bytes.NewReader(body)))
+			uploads := world.village.Publishes()
+
+			if tc.Refused != "" {
+				for door, answer := range map[string]*httptest.ResponseRecorder{"scan": scan, "publish": publish} {
+					var refusal struct {
+						Error string `json:"error"`
+					}
+					if err := json.Unmarshal(answer.Body.Bytes(), &refusal); err != nil || answer.Code != http.StatusInternalServerError {
+						t.Fatalf("%s = %d %s, want a refusal", door, answer.Code, answer.Body)
+					}
+					for _, want := range []string{tc.Refused, "no transcript was scanned or published", handler.configPath} {
+						if !strings.Contains(refusal.Error, want) {
+							t.Errorf("the %s does not say %q: %s", door, want, refusal.Error)
+						}
+					}
+					if strings.Contains(refusal.Error, fixture.OwnWords) {
+						t.Errorf("the %s quotes the settings file: %s", door, refusal.Error)
+					}
+				}
+				if len(uploads) != 0 {
+					t.Errorf("a refused publish sent %d transcripts", len(uploads))
+				}
+				return
+			}
+			if scan.Code != http.StatusOK || publish.Code != http.StatusOK || len(uploads) != 1 {
+				t.Fatalf("scan = %d %s\npublish = %d %s\nuploads = %d", scan.Code, scan.Body, publish.Code, publish.Body, len(uploads))
+			}
+		})
+	}
+}

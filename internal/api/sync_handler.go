@@ -142,6 +142,27 @@ func (h *syncHandler) credentials() (*auth.Credentials, error) {
 	return auth.LoadCredentialsFrom(h.configHome)
 }
 
+// checkSettingsFile refuses a scan or a publish while config.yaml cannot be
+// read. A person can edit the file by hand while the server runs. The server
+// would go on with the patterns it has, and the words the edit was meant to hide
+// would stay in without a word. A missing file is no mistake.
+func (h *syncHandler) checkSettingsFile() error {
+	if h.configPath == "" {
+		return nil
+	}
+	data, err := os.ReadFile(h.configPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		_, err = config.ParseForBrowsing(data)
+	}
+	if err != nil {
+		return fmt.Errorf("your settings can't be used: %s; no transcript was scanned or published; fix %s and retry", strings.TrimPrefix(err.Error(), "config: "), discovery.DisplayFolder(h.configPath))
+	}
+	return nil
+}
+
 func syncUserPatterns(cfg *config.Config) ([]redact.UserPattern, error) {
 	if cfg == nil {
 		return nil, nil
@@ -327,6 +348,10 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	redactLevel := config.ResolveRedactionPolicy(requestedLevel).Effective
+	if err := h.checkSettingsFile(); err != nil {
+		refuseScan(w, failedScan(err.Error()))
+		return
+	}
 	userPatterns, err := syncUserPatterns(h.currentConfig())
 	if err != nil {
 		refuseScan(w, failedScan(err.Error()))
@@ -923,6 +948,10 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	level := config.ResolveRedactionPolicy(requestedLevel).Effective
+	if err := h.checkSettingsFile(); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	userPatterns, err := syncUserPatterns(cfg)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())

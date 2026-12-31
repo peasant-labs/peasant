@@ -1,0 +1,46 @@
+# The web dashboard's scan and publish while config.yaml changed under the
+# running server, which started without any custom pattern. ownWords is in the
+# stored session. document is config.yaml; folder puts a folder in its place,
+# which is a file that cannot be read on every system; absent leaves it out.
+# refused is what both answers must say. Without it both run.
+ownWords: synthetic turn
+requiredNames:
+  - no-settings-file
+  - invalid-selection-still-runs
+  - invalid-pattern
+  - unknown-category
+  - duplicate-id
+  - not-yaml
+  - unreadable-file
+cases:
+  - name: no-settings-file
+    absent: true
+  - name: invalid-selection-still-runs
+    document: |
+      version: 1
+      selection: {mode: sideways}
+  - name: invalid-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: own, category: project, pattern: (synthetic turn}]
+    refused: "redaction.custom_patterns: pattern 1 is not a valid regular expression: missing closing )"
+  - name: unknown-category
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: own, category: synthetic turn, pattern: synthetic turn}]
+    refused: "redaction.custom_patterns: pattern 1 has an unknown category (use secrets, pii, paths or project)"
+  - name: duplicate-id
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: [{id: synthetic turn, category: project, pattern: a}, {id: synthetic turn, category: project, pattern: b}]
+    refused: "redaction.custom_patterns: patterns 1 and 2 have the same id"
+  - name: not-yaml
+    document: |
+      redaction: [synthetic turn
+    refused: the file is not valid YAML
+  - name: unreadable-file
+    folder: true
+    refused: "your settings can't be used: "
