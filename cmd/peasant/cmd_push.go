@@ -798,10 +798,11 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				}
 				client.SetRequestObserver(run.markVillageRequest)
 				runCfg.UpdateHold = autoPublish.updateHold(db, creds, client)
-				// Automatic publishing and --yes are answered beforehand. A
-				// person who publishes by hand decides about a possible password.
-				if !nonInteractive && !automatic {
-					runCfg.PublicationHold = holdUndecidedPasswords
+				// A person who publishes by hand decides about a possible password.
+				// Automatic publishing never asks.
+				undecided := &undecidedPasswords{answered: nonInteractive}
+				if !automatic {
+					runCfg.PublicationHold = undecided.check
 				}
 				observations := collectiveobservations.New(collectiveobservations.Dependencies{Store: db, ConfigHome: configDirOverride(cmd), NewIdentityReader: func(auth.Credentials) collectiveobservations.IdentityReader { return client }})
 				pipeline, err := push.NewPipeline(db, client, creds, cfg, fs, runCfg, pushRedactor, cmd.ErrOrStderr(), push.WithObservations(observations, time.Now))
@@ -946,6 +947,9 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 							}
 							fmt.Fprintf(cmd.ErrOrStderr(), "%s: session %s was not published: %s\n", source, session.SessionID, village.RefusalsFrom(ctx).ForPeople(session.HeldReason))
 						}
+					}
+					if !dryRun {
+						undecided.report(cmd.ErrOrStderr(), result)
 					}
 				}
 				run.annotationSummary = annSummary
@@ -1145,11 +1149,11 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				if !dryRun && run.reachedVillage() {
 					sessionsFailed = failedSessionsError(result, plan)
 				}
-				var undecided error
+				var held error
 				if !dryRun {
-					undecided = undecidedSessionsError(result)
+					held = undecidedSessionsError(result)
 				}
-				return errors.Join(firstPushStageError(transcErr, annErr), shareFailure, sessionsFailed, undecided)
+				return errors.Join(firstPushStageError(transcErr, annErr), shareFailure, sessionsFailed, held)
 			}(ctx)
 
 			// A budget that ran out is reported as itself: the raw "context
