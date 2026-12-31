@@ -711,7 +711,7 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 
 	if project != nil {
 		project.harness = flags.sourceHarness
-		project.selection = cfg.Selection.Mode == config.SelectionModeSelected
+		project.scope = harvestScopeArgs(flags)
 		pipelineCfg.CoverSessions = project.cover
 	}
 
@@ -841,10 +841,12 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 	if options.project != nil {
 		facts.nothingFound = options.project.nothingFound(cmd.Context())
 		facts.leftOut = options.project.leftOut()
-		for _, line := range []string{facts.nothingFound, facts.leftOut} {
-			if !short && line != "" {
-				fmt.Fprintln(cmd.ErrOrStderr(), line)
-			}
+		if !short && facts.nothingFound != "" {
+			fmt.Fprintln(cmd.ErrOrStderr(), facts.nothingFound)
+		}
+		// The JSON document has the left out folders as a list.
+		if options.flags.verbose && !options.flags.jsonOutput && facts.leftOut != "" {
+			fmt.Fprintln(cmd.ErrOrStderr(), facts.leftOut)
 		}
 	}
 	if result.Summary.StoreError != nil {
@@ -867,7 +869,7 @@ func outputHarvest(cmd *cobra.Command, execution harvestExecution, options harve
 		// The run log is written first so the document can name it: stdout
 		// stays one parseable document and stderr stays quiet on success.
 		runLog := writeHarvestRunLogOrWarn(cmd.ErrOrStderr(), result, options)
-		if err := printJSONWithRunLog(cmd.OutOrStdout(), result, runLog); err != nil {
+		if err := printHarvestJSON(cmd.OutOrStdout(), result, runLog, options.project); err != nil {
 			return err
 		}
 		// The exit code must not depend on the output format: a script that
@@ -1630,6 +1632,9 @@ type jsonPipelineResult struct {
 	// RunLog is the path of this run's harvest--<unix>.log; omitted when no
 	// log was written (a dry run, or a write that failed with a warning).
 	RunLog string `json:"runLog,omitempty"`
+	// LeftOutOfProject is what a --project run left out because Peasant can't
+	// tell whose it is; omitted when there is nothing.
+	LeftOutOfProject *harvestLeftOut `json:"leftOutOfProject,omitempty"`
 }
 
 // jsonSessionResult is the JSON-safe equivalent of ingest.SessionResult.
@@ -1647,12 +1652,12 @@ type jsonSessionResult struct {
 // printJSON outputs the pipeline result as JSON.
 // The error field in SessionResult is serialized as a string to ensure JSON compatibility.
 func printJSON(w io.Writer, result *ingest.PipelineResult) error {
-	return printJSONWithRunLog(w, result, "")
+	return printHarvestJSON(w, result, "", nil)
 }
 
-// printJSONWithRunLog is printJSON naming the run's log file, when one was
-// written.
-func printJSONWithRunLog(w io.Writer, result *ingest.PipelineResult, runLog string) error {
+// printHarvestJSON is printJSON naming the run's log file, when one was
+// written, and what a --project run left out.
+func printHarvestJSON(w io.Writer, result *ingest.PipelineResult, runLog string, project *harvestProject) error {
 	out := jsonPipelineResult{
 		RunLog:               runLog,
 		Summary:              result.Summary,
@@ -1661,6 +1666,9 @@ func printJSONWithRunLog(w io.Writer, result *ingest.PipelineResult, runLog stri
 		IndexLog:             result.IndexLog,
 		IndexCoverage:        result.IndexCoverage,
 		DiscoveryDiagnostics: result.DiscoveryDiagnostics,
+	}
+	if project != nil && project.unsure.Sessions > 0 {
+		out.LeftOutOfProject = &project.unsure
 	}
 	for _, sr := range result.Sessions {
 		js := jsonSessionResult{

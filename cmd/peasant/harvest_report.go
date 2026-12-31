@@ -24,7 +24,7 @@ type harvestReportFacts struct {
 	args string
 	// nothingFound replaces the line of a run that found no session.
 	nothingFound string
-	// leftOut is the line about sessions that may be the project's.
+	// leftOut are the lines about sessions that may be the project's.
 	leftOut string
 }
 

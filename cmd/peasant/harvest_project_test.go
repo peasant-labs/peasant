@@ -93,6 +93,13 @@ type harvestProjectStoredCase struct {
 	Args     []string `yaml:"args"`
 	Reports  []string `yaml:"reports"`
 	Prints   string   `yaml:"prints"`
+	// LeftOut are the sessions the run can't place, Folders the deleted folders
+	// a JSON result names for them, and Says what a person reads. NotNamed are
+	// the ones no shown command harvests.
+	LeftOut  []string `yaml:"leftOut"`
+	Folders  []string `yaml:"folders"`
+	NotNamed []string `yaml:"notNamed"`
+	Says     string   `yaml:"says"`
 }
 
 func loadHarvestProjectFixture(t *testing.T) harvestProjectFixture {
@@ -464,6 +471,9 @@ func TestHarvestProjectReadsTheStore(t *testing.T) {
 				if got, want := reportedSessions(t, stdout), fixture.ids(t, c.Reports); !slices.Equal(got, want) {
 					t.Errorf("harvest %d reported sessions\n got %v\nwant %v", run, got, want)
 				}
+				if sessions, folders := leftOutOfProject(t, stdout, computer.home); sessions != len(c.LeftOut) || !slices.Equal(folders, c.Folders) {
+					t.Errorf("harvest %d left out %d sessions of %q, want %d of %q", run, sessions, folders, len(c.LeftOut), c.Folders)
+				}
 				if stderr != c.Prints {
 					t.Errorf("harvest %d printed %q, want %q", run, stderr, c.Prints)
 				}
@@ -473,8 +483,80 @@ func TestHarvestProjectReadsTheStore(t *testing.T) {
 					}
 				}
 			}
+
+			// What a person reads, and what each command in it then harvests.
+			stdout, stderr, err := computer.harvest(slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--json" })...)
+			if err != nil {
+				t.Fatalf("harvest the project without --json: %v\n%s%s", err, stdout, stderr)
+			}
+			verbose, details, err := computer.harvest(append(slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--json" }), "--verbose")...)
+			if err != nil {
+				t.Fatalf("harvest the project with --verbose: %v\n%s%s", err, verbose, details)
+			}
+			for name, text := range map[string]string{"the report": stdout, "the full report": details} {
+				if c.Says == "" && strings.Contains(text, "left out, because Peasant") || !strings.Contains(text, c.Says) {
+					t.Errorf("%s says\n%s\nwant in it\n%s", name, text, c.Says)
+				}
+			}
+			var harvested []string
+			for line := range strings.Lines(c.Says) {
+				command, named := strings.CutPrefix(line, "  peasant harvest ")
+				if !named {
+					continue
+				}
+				stdout, stderr, err := computer.harvest(append(shellWords(t, computer.home, command), "--json")...)
+				if err != nil {
+					t.Fatalf("run %q: %v\n%s%s", line, err, stdout, stderr)
+				}
+				sessions := reportedSessions(t, stdout)
+				if len(sessions) == 0 {
+					t.Errorf("%q harvests nothing", line)
+				}
+				harvested = append(harvested, sessions...)
+			}
+			slices.Sort(harvested)
+			want := slices.DeleteFunc(fixture.ids(t, c.LeftOut), func(id string) bool { return slices.Contains(fixture.ids(t, c.NotNamed), id) })
+			if !slices.Equal(harvested, want) {
+				t.Errorf("the named commands harvest\n got %v\nwant %v", harvested, want)
+			}
 		})
 	}
+}
+
+// leftOutOfProject is what the --json result of a harvest says it left out, with
+// the folders below the home folder.
+func leftOutOfProject(t *testing.T, stdout, home string) (int, []string) {
+	t.Helper()
+	var result struct {
+		LeftOut struct {
+			Sessions int      `json:"sessions"`
+			Folders  []string `json:"folders"`
+		} `json:"leftOutOfProject"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatalf("decode the result: %v\n%s", err, stdout)
+	}
+	var folders []string
+	for _, folder := range result.LeftOut.Folders {
+		name, err := filepath.Rel(home, folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		folders = append(folders, filepath.ToSlash(name))
+	}
+	return result.LeftOut.Sessions, folders
+}
+
+// shellWords are the arguments a shell passes on for a command line.
+func shellWords(t *testing.T, home, line string) []string {
+	t.Helper()
+	command := exec.Command("sh", "-c", "printf '%s\\0' "+line)
+	command.Env = append(os.Environ(), "HOME="+home)
+	out, err := command.Output()
+	if err != nil {
+		t.Fatalf("read the command %q in a shell: %v", line, err)
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 }
 
 // reportedSessions are the ids in the --json result of a harvest, in order.

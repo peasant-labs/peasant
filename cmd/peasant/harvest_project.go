@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,8 +66,9 @@ type harvestProject struct {
 	worktrees ingest.RepositoryCohortKey
 	// harness is the one harness the run looks at, or "" for every one.
 	harness string
-	// selection is whether a saved selection limits a harvest of everything.
-	selection bool
+	// scope are the flags that narrow this run beside the folder, for a command
+	// it names.
+	scope string
 
 	git harvestProjectGit
 	// gone is whether the folder the flag names is not there any more.
@@ -83,9 +85,9 @@ type harvestProject struct {
 	worked  map[string]map[string]bool
 	holders map[string]remoteHolders
 	// found is whether a discovered session belongs to the project, and unsure
-	// how many were left out because they may.
+	// what was left out because it may.
 	found  bool
-	unsure int
+	unsure harvestLeftOut
 }
 
 // checkHarvestProjectFlags refuses the flags --project cannot be combined with.
@@ -155,22 +157,24 @@ func (p *harvestProject) cover(ctx context.Context, sessions []ingest.Discovered
 		byID[session.SessionID] = session
 	}
 	p.recordFolders(sessions)
-	covered, unsure := make(map[ingest.SessionID]bool), make(map[ingest.SessionID]bool)
+	covered, unsure := make(map[ingest.SessionID]bool), make(map[ingest.SessionID]string)
 	for _, session := range sessions {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if covered[session.SessionID] || unsure[session.SessionID] {
+		if covered[session.SessionID] || unsure[session.SessionID] != "" {
 			continue
 		}
-		switch p.place(ctx, startingSession(session, byID)) {
+		starting := startingSession(session, byID)
+		switch p.place(ctx, starting) {
 		case inProject:
 			covered[session.SessionID] = true
 		case maybeInProject:
-			unsure[session.SessionID] = true
+			unsure[session.SessionID] = p.recordedFolder(starting)
 		}
 	}
-	p.found, p.unsure = len(covered) > 0, len(unsure)
+	p.found = len(covered) > 0
+	p.unsure = harvestLeftOut{Sessions: len(unsure), Folders: outermostFolders(slices.Collect(maps.Values(unsure)))}
 	return covered, nil
 }
 
@@ -396,21 +400,57 @@ func (p *harvestProject) bareWorktrees(ctx context.Context, repo autopublish.Rep
 	return identity.CohortKey
 }
 
+// harvestLeftOut are the sessions a --project run left out because Peasant can't
+// tell whose they are, and the deleted folders they worked in.
+type harvestLeftOut struct {
+	Sessions int      `json:"sessions"`
+	Folders  []string `json:"folders"`
+}
+
+// outermostFolders sorts folders and drops each one that is another or lies
+// below it: a run that names a deleted folder covers everything below it.
+func outermostFolders(folders []string) []string {
+	slices.SortFunc(folders, func(a, b string) int { return strings.Compare(physicalFolder(a), physicalFolder(b)) })
+	var outermost []string
+	for _, folder := range folders {
+		if !slices.ContainsFunc(outermost, func(outer string) bool {
+			return pathInsideRoot(physicalFolder(outer), physicalFolder(folder))
+		}) {
+			outermost = append(outermost, folder)
+		}
+	}
+	return outermost
+}
+
+// shownLeftOutFolders is how many commands the line about left out sessions
+// names at most.
+const shownLeftOutFolders = 3
+
 // leftOut says how many sessions the run left out because Peasant can't tell
-// whose they are, or "" for none. A harvest without --project keeps to the saved
-// selection, which can leave the same sessions out, so --all is named then.
+// whose they are, with a command for each folder that harvests them. It is ""
+// for none.
 func (p *harvestProject) leftOut() string {
-	instead := "without --project"
-	if p.selection {
-		instead = "with --all instead of --project"
-	}
-	switch p.unsure {
-	case 0:
+	if p.unsure.Sessions == 0 {
 		return ""
-	case 1:
-		return fmt.Sprintf("1 session from a deleted folder was left out, because Peasant can't tell whether it belongs to this project. Harvest %s to include it.", instead)
 	}
-	return fmt.Sprintf("%d sessions from deleted folders were left out, because Peasant can't tell whether they belong to this project. Harvest %s to include them.", p.unsure, instead)
+	var text strings.Builder
+	if p.unsure.Sessions == 1 {
+		text.WriteString("1 session from a deleted folder was left out, because Peasant couldn't tell whether it belongs to this project. To include it, run:")
+	} else {
+		fmt.Fprintf(&text, "%d sessions from deleted folders were left out, because Peasant couldn't tell whether they belong to this project. To include them, run:", p.unsure.Sessions)
+	}
+	shown := p.unsure.Folders[:min(len(p.unsure.Folders), shownLeftOutFolders)]
+	for _, folder := range shown {
+		fmt.Fprintf(&text, "\n  peasant harvest --%s %s%s", harvestProjectFlag, shellFolder(folder), p.scope)
+	}
+	switch more := len(p.unsure.Folders) - len(shown); more {
+	case 0:
+	case 1:
+		text.WriteString("\nand 1 more folder")
+	default:
+		fmt.Fprintf(&text, "\nand %d more folders", more)
+	}
+	return text.String()
 }
 
 // nothingFound says that the run found no session of the project, or "" when it
@@ -559,7 +599,13 @@ func harvestProjectArgs(flags *harvestFlags) string {
 	if flags.project == "" {
 		return ""
 	}
-	args := " --" + harvestProjectFlag + " " + shellWord(flags.project)
+	return " --" + harvestProjectFlag + " " + shellWord(flags.project) + harvestScopeArgs(flags)
+}
+
+// harvestScopeArgs are the flags beside --project that narrow a run, each with a
+// leading space.
+func harvestScopeArgs(flags *harvestFlags) string {
+	args := ""
 	if flags.sourceHarness != "" {
 		args += " --harness " + shellWord(flags.sourceHarness)
 	}
@@ -570,6 +616,16 @@ func harvestProjectArgs(flags *harvestFlags) string {
 		args += " --since " + shellWord(flags.since)
 	}
 	return args
+}
+
+// shellFolder is a folder as an argument of a named command, short when it is
+// in the home folder. --project reads a quoted "~/" too.
+func shellFolder(folder string) string {
+	name := homeRelative(folder)
+	if rest, inHome := strings.CutPrefix(name, "~/"); inHome && shellWord(rest) == rest {
+		return name
+	}
+	return shellWord(name)
 }
 
 // shellWord quotes a word only when a shell would read it as something else.
