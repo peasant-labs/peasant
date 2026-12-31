@@ -40,7 +40,9 @@ const redactedProjectionSchemaVersion = 86
 // row to redact goes only when the person leaves that very text or image in,
 // which is recorded in its place. seen names the places where a
 // redacted text was last seen, each by a digest of what is around it. While one
-// of them is gone, nothing of the session is published.
+// of them is gone, nothing of the session is published. A fixed value in it marks
+// a secret that a rule recognised in another session, which was pruned. That row
+// is no choice of the person, makes no session wait, and goes with the session.
 //
 // session_redaction_suggestions holds what an agent proposed. Nothing that is
 // published depends on it.

@@ -52,6 +52,9 @@ func (s *Store) applySavedChoicesOnConn(ctx context.Context, conn *sqlite.Conn, 
 	if err != nil {
 		return err
 	}
+	if err := s.addSecretsOnConn(ctx, conn, id, &choices); err != nil {
+		return err
+	}
 	missing, err := s.missingOnConn(ctx, conn, id, choices.Held(), input.Entries)
 	if err != nil {
 		return err
@@ -104,7 +107,7 @@ func TitleWithout(set redactchoice.Set, input ingest.PublicationInputBundle) str
 		return ""
 	}
 	stored := *input.Quality.TitleGenerated
-	if len(set.Redact) == 0 {
+	if len(set.Hidden()) == 0 {
 		return stored
 	}
 	pipeline, err := title.Default()
@@ -138,6 +141,14 @@ func TitleWithout(set redactchoice.Set, input ingest.PublicationInputBundle) str
 // Set is what the choices come to.
 func (c RedactionChoices) Set(key redactchoice.Key) redactchoice.Set {
 	set := redactchoice.Set{Key: key}
+	left := c.left()
+	for _, secret := range c.Secrets {
+		if secret.EndedBy(left) {
+			set.LeftSecrets = append(set.LeftSecrets, secret.Text)
+		} else {
+			set.Secrets = append(set.Secrets, secret.Text)
+		}
+	}
 	for _, choice := range slices.Concat(c.Own, c.Elsewhere) {
 		redacts := choice.Decision == DecisionRedact
 		if choice.Text.IsForgotten() {

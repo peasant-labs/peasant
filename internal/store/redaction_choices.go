@@ -75,6 +75,19 @@ type RedactionChoices struct {
 	// Elsewhere is what they redacted in another session of the same transcript:
 	// the main session or one of its subagent sessions.
 	Elsewhere []RedactionChoice
+	// Secrets are the passwords and keys that Peasant's own rules recognised in
+	// the transcript.
+	Secrets []redactchoice.Secret
+	// LeftIn names what the person left in in any session of the transcript.
+	LeftIn []findings.Digest
+}
+
+func (c RedactionChoices) left() map[findings.Digest]bool {
+	left := map[findings.Digest]bool{}
+	for _, name := range c.LeftIn {
+		left[name] = true
+	}
+	return left
 }
 
 // Held returns the choices to look for in the session: its own, and what a prune
@@ -142,6 +155,9 @@ type SessionChoices struct {
 	// that it is asked again, and forgotten redactions of which the person says
 	// that they have made them again.
 	Withdrawn []RedactionChoice
+	// Secrets names what is no longer left in anywhere in the transcript, so that
+	// a password is redacted again.
+	Secrets []findings.Digest
 }
 
 // SaveRedactionChoices writes what a person decided, all or none. A choice to
@@ -171,6 +187,9 @@ func (s *Store) SaveRedactionChoices(ctx context.Context, decided []SessionChoic
 	// What is left in ends first, so an answer to redact the same text in another
 	// session of the same request stays.
 	for _, one := range decided {
+		if err := noLongerLeftInOnConn(conn, one.SessionID, one.Secrets); err != nil {
+			return err
+		}
 		for _, choice := range one.Withdrawn {
 			if choice.Text.IsForgotten() {
 				if err := endForgottenOnConn(conn, one.SessionID, choice, atMs); err != nil {
@@ -178,7 +197,7 @@ func (s *Store) SaveRedactionChoices(ctx context.Context, decided []SessionChoic
 				}
 				continue
 			}
-			if err := writeChoiceOnConn(conn, one.SessionID, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND kind = ?2 AND name = ?3 AND rule = ?4 AND decision = ?5`, string(choice.Kind), choice.name(), choice.Rule, string(choice.Decision)); err != nil {
+			if err := writeChoiceOnConn(conn, one.SessionID, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND `+choice.sameKinds()+` AND name = ?3 AND rule = ?4 AND decision = ?5`, string(choice.Kind), choice.name(), choice.Rule, string(choice.Decision)); err != nil {
 				return err
 			}
 		}
@@ -274,6 +293,9 @@ func (c RedactionChoices) With(id ingest.SessionID, decided []SessionChoices) Re
 			if choice.Decision != DecisionLeaveIn || one.SessionID != id && len(choice.name()) == 0 {
 				continue
 			}
+			if choice.Kind == ChoiceText && choice.Rule != redactchoice.InsideWord {
+				c.LeftIn = append(slices.Clip(c.LeftIn), choice.Text.Name)
+			}
 			c.Own, c.Elsewhere = without(c.Own, choice, DecisionRedact, true), without(c.Elsewhere, choice, DecisionRedact, true)
 			if one.SessionID == id {
 				c.Own = append(without(c.Own, choice, DecisionLeaveIn, false), choice)
@@ -304,7 +326,10 @@ func (s *Store) RedactionChoices(ctx context.Context, id ingest.SessionID) (choi
 	defer s.pool.Put(conn)
 	end := sqlitex.Save(conn)
 	defer end(&err)
-	return redactionChoicesOnConn(conn, id)
+	if choices, err = redactionChoicesOnConn(conn, id); err != nil {
+		return choices, err
+	}
+	return choices, s.addSecretsOnConn(ctx, conn, id, &choices)
 }
 
 // sqlElsewhereRedacted selects the sessions of the same transcript in which the
@@ -353,6 +378,7 @@ func redactionChoicesOnConn(conn *sqlite.Conn, id ingest.SessionID) (choices Red
 	if err != nil {
 		return RedactionChoices{}, fmt.Errorf("store: read the redaction choices of session %s: %w", id, err)
 	}
+	choices.takeKeptSecrets()
 	return choices, nil
 }
 

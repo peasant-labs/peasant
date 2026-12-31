@@ -33,8 +33,9 @@ var randomPieces = []string{
 	"Rosa Example", "Project Heron", "ask Rosa Example about Project Heron", "I see", "fix the parser",
 	"help@example.org", "write to help@example.org", "Bearer FAKEcanaryNOTaTOKEN", "Bearer help@example.orgXYZ123abcDEF",
 	"password: hunter2FAKEcanary99", "AWS_SECRET_ACCESS_KEY=/home/rosa/abcDEF1234567890", "https://rosa:hunter2pw@example.org/x",
+	"hunter2FAKEcanary99", "/srv/hunter2pw/x", "curl -u admin:clover https://api.example.org", "clover",
 	"she said \"Rosa Example\" & <left>", "C:\\new\\Rosa Example", "C:\\rosa", "C:\\temp\\rosa", "/srv/rosa", "Dr. Müller 🌻", "say \"hi\"\nRosa",
-	"a private user", "7", "a", "null",
+	"a private user", "7", "a", "null", "curl -u admin:abc123 https://api.example.org", "abc123", "9f8abc123d0",
 }
 
 // randomWords are more texts a person redacts: very short ones, and words of the
@@ -428,6 +429,9 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 		}
 	}
 	if answer.Decision == nil {
+		for _, one := range about {
+			delete(w.leftIn, one.text)
+		}
 		return true
 	}
 	w.chose = w.chose || *answer.Decision == store.DecisionRedact
@@ -440,7 +444,7 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 		return true
 	}
 	for _, one := range about {
-		w.leftIn[one.text] = *answer.Decision == store.DecisionLeaveIn
+		w.leftIn[one.text] = *answer.Decision == store.DecisionLeaveIn && (item == nil || item.Rule != redactchoice.InsideWord)
 		if *answer.Decision == store.DecisionRedact {
 			w.redacted[one] = &remembered{faded: map[schema.SessionID]bool{}, stood: map[schema.SessionID]bool{}, gone: map[schema.SessionID]bool{}}
 			continue
@@ -617,6 +621,81 @@ func (w *randomWorld) reviewedTexts(t *testing.T, id schema.SessionID) [][]redac
 	return turns
 }
 
+// leavesIn reports whether the person left in a text, by itself or in a passage.
+func (w *randomWorld) leavesIn(text string) bool {
+	for left, still := range w.leftIn {
+		if still && says(left, text) {
+			return true
+		}
+	}
+	return false
+}
+
+// secret returns a password that a rule recognised in one of the sessions, in the
+// copy it has now or in the reviewed one, and that is in one of the texts that are
+// sent. What the person left in may be sent, by itself or inside a passage.
+func (w *randomWorld) secret(t *testing.T, texts []string) string {
+	t.Helper()
+	var said []string
+	for _, id := range w.ids() {
+		for _, m := range w.sessions[id] {
+			said = append(said, m.Text, m.Input, m.Output)
+		}
+		reviewed, err := push.LoadReviewedCopy(t.Context(), w.db, string(id), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range reviewed.Input.Entries {
+			said = append(said, redactchoice.TextsOf(entry)...)
+		}
+	}
+	rules, err := redact.NewRedactor(redact.Standard, nil, redact.XDGPaths{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range said {
+		for _, match := range rules.Detect(one) {
+			if match.Category != redact.CategorySecrets || w.leftIn[plain(redactchoice.Matched(match.MatchedText))] {
+				continue
+			}
+			for _, value := range redactchoice.SecretValues(match.Rule, match.MatchedText) {
+				if !redactchoice.IsNoWord(value) || w.leavesIn(value) {
+					continue
+				}
+				if at := slices.IndexFunc(texts, func(text string) bool { return says(text, value) && (len(value) >= 8 || saysAlone(text, value)) }); at >= 0 {
+					return fmt.Sprintf("%q in %q", value, texts[at])
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// saysAlone reports whether a text holds a part with no letter and no digit beside
+// it, as it is or after its escapes are undone.
+func saysAlone(text, part string) bool {
+	joins := func(char rune) bool { return unicode.IsLetter(char) || unicode.IsDigit(char) }
+	for {
+		for from := 0; ; {
+			at := strings.Index(text[from:], part)
+			if at < 0 {
+				break
+			}
+			at += from
+			before, after := []rune(text[:at]), []rune(text[at+len(part):])
+			if (len(before) == 0 || !joins(before[len(before)-1])) && (len(after) == 0 || !joins(after[0])) {
+				return true
+			}
+			from = at + 1
+		}
+		next := unescaped(text)
+		if next == text {
+			return false
+		}
+		text = next
+	}
+}
+
 // left returns something the person redacted that is in one of the texts that are
 // sent of a session.
 func (w *randomWorld) left(id schema.SessionID, texts []string) string {
@@ -668,6 +747,9 @@ func (w *randomWorld) check(t *testing.T) {
 		if left := w.left(id, saidIn(t, w.members, publication)); left != "" {
 			t.Errorf("automatic publishing of %s sends %s", id, left)
 		}
+		if secret := w.secret(t, saidIn(t, w.members, publication)); secret != "" {
+			t.Errorf("automatic publishing of %s sends the password %s", id, secret)
+		}
 	}
 	// What the review shows and what its publish sends.
 	review := w.open(t)
@@ -685,6 +767,9 @@ func (w *randomWorld) check(t *testing.T) {
 	for i, state := range review.Sessions {
 		if left := w.left(schema.SessionID(state.ID), saidIn(t, w.members, result.Sessions[i])); left != "" {
 			t.Errorf("publishing the review of %s sends %s", state.ID, left)
+		}
+		if secret := w.secret(t, saidIn(t, w.members, result.Sessions[i])); secret != "" {
+			t.Errorf("publishing the review of %s sends the password %s", state.ID, secret)
 		}
 		w.compare(t, state, result.Sessions[i])
 		reviewed, err := push.LoadReviewedCopy(t.Context(), w.db, state.ID, true)
@@ -754,9 +839,12 @@ func (w *randomWorld) compare(t *testing.T, state privacyreview.SessionState, pu
 		shown := item.Decision == nil && item.Group != privacyreview.GroupRedacted || item.Decision != nil && *item.Decision == store.DecisionLeaveIn
 		if visible && !shown && item.Group == privacyreview.GroupRedacted && item.Decision == nil {
 			// A rule redacts it in one place and not in another one. The review asks
-			// about the other one by itself.
-			shown = slices.ContainsFunc(state.Items, func(other privacyreview.Item) bool {
-				return other.Group != privacyreview.GroupRedacted && says(other.Text, item.Text) && (other.Decision == nil || *other.Decision == store.DecisionLeaveIn)
+			// about the other one by itself, or about the password in it. The person
+			// can have left that in.
+			values := redactchoice.SecretValues(item.Rule, item.Text)
+			shown = slices.ContainsFunc(values, w.leavesIn) || slices.ContainsFunc(state.Items, func(other privacyreview.Item) bool {
+				about := says(other.Text, item.Text) || slices.Contains(values, other.Text)
+				return other.Group != privacyreview.GroupRedacted && about && (other.Decision == nil || *other.Decision == store.DecisionLeaveIn)
 			})
 		}
 		if visible != shown {

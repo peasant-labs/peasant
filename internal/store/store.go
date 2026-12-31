@@ -307,6 +307,8 @@ type Store struct {
 	writeConfig ingest.WriteConfig
 	// attachmentDir is the content-addressed image directory beside the database.
 	attachmentDir string
+	// secrets keeps the names of the passwords and keys found in saved copies.
+	secrets secretCache
 	// dbPath is the analytics database file this store opened. It anchors the
 	// owner permanence file beside it across a database rebuild.
 	dbPath string

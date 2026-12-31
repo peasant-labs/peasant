@@ -91,7 +91,7 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 				item := state.Items[slices.IndexFunc(state.Items, func(item Item) bool { return item.ID == answer.ItemID })]
 				texts = item.texts
 			}
-			if slices.ContainsFunc(texts, state.facts.holdsPassword) {
+			if slices.ContainsFunc(texts, state.holdsPassword) {
 				return Review{}, ErrPasswordAlways
 			}
 			if len(texts) == 0 || texts[0] == "" || s.opts.SaveAlways == nil {
@@ -104,6 +104,7 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 		}
 		decided[session].Chosen = append(decided[session].Chosen, chosen...)
 		decided[session].Withdrawn = append(decided[session].Withdrawn, withdrawn...)
+		decided[session].Secrets = append(decided[session].Secrets, state.secretsOf(withdrawn)...)
 	}
 	redactInAll(review.Sessions, decided)
 	for _, state := range review.Sessions {
@@ -232,7 +233,16 @@ func (s *Service) noteElsewhere(ctx context.Context, review Review) error {
 }
 
 // holdsPassword reports whether a text is or holds a possible password of the
-// session.
+// session, or one that a rule recognised somewhere in the transcript.
+func (s SessionState) holdsPassword(text string) bool {
+	for _, secret := range slices.Concat(s.set.Secrets, s.set.LeftSecrets) {
+		if s.set.Key.First(secret, []string{text}) != "" {
+			return true
+		}
+	}
+	return s.facts.holdsPassword(text)
+}
+
 func (f *copyFacts) holdsPassword(text string) bool {
 	return slices.ContainsFunc(f.items, func(item Item) bool {
 		password := item.Group == GroupPasswords || item.Kind == string(privacycheck.HiddenKeys)
@@ -380,6 +390,20 @@ func (s SessionState) choicesAbout(answer Answer) ([]store.RedactionChoice, erro
 		return choices, nil
 	}
 	return nil, ErrNoItem
+}
+
+// secretsOf returns the names under which the secrets that some choices are about
+// can have been left in.
+func (s SessionState) secretsOf(choices []store.RedactionChoice) (names []findings.Digest) {
+	for _, secret := range s.choices.Secrets {
+		about := func(choice store.RedactionChoice) bool {
+			return choice.Kind == store.ChoiceText && (choice.Text.Name == secret.Name || slices.Contains(secret.In, choice.Text.Name))
+		}
+		if slices.ContainsFunc(choices, about) {
+			names = append(append(names, secret.Name), secret.In...)
+		}
+	}
+	return names
 }
 
 // onlySigns reports whether a text has no letter and no digit.
@@ -578,21 +602,27 @@ func LookThrough(source push.PublicationSource, publication *push.Publication) (
 	plain := map[int]bool{}
 	for _, text := range facts.texts {
 		for _, match := range redactor.Matches(text) {
-			value := redactchoice.Matched(text[match.Offset : match.Offset+match.Length])
-			if known[value] {
-				continue
-			}
-			known[value] = true
 			kind, err := privacycheck.HiddenKindOf(match.Rule, match.Category)
 			if err != nil || kind != privacycheck.HiddenKeys {
 				continue
 			}
-			item := Item{Kind: string(kind), Text: value, texts: []string{value}, Places: states.seen([]string{value})}
-			if decision, _ := states.of(item); len(item.Places) == 0 || decision != nil {
-				continue
-			}
-			for _, place := range item.Places {
-				plain[place.EntryIndex] = true
+			for _, value := range redactchoice.SecretValues(match.Rule, text[match.Offset:match.Offset+match.Length]) {
+				if known[value] || source.Input.Choices.IsLeftSecret(value) {
+					continue
+				}
+				known[value] = true
+				item := Item{Kind: string(kind), Text: value, texts: []string{value}, Places: states.seen([]string{value})}
+				if source.Input.Choices.IsSecret(value) {
+					item.Places = states.seenInside(value)
+					if source.Input.Choices.Leaves(value, redactchoice.InsideWord, false) {
+						continue
+					}
+				} else if decision, _ := states.of(item); decision != nil {
+					continue
+				}
+				for _, place := range item.Places {
+					plain[place.EntryIndex] = true
+				}
 			}
 		}
 	}

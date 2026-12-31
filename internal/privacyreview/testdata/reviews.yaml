@@ -30,6 +30,7 @@
 #   newMessages, always (texts in the settings)
 #   waits      the sessions that automatic publishing holds: main, subagent
 #   places     the entries in which the review asks about a text
+#   redactedIn the entries in which the review shows a text as redacted by a rule
 #   everywhere the items that are redacted in every transcript
 #   states     what the review says about a text: redact, leave_in,
 #              open, or missing when no item shows it
@@ -664,17 +665,17 @@ cases:
     want: { approve: ok, notSent: ['C:\rosa', Rosa], always: ['C:\rosa', "say \"hi\"\nRosa"], everywhere: ['C:\rosa', 'C:\\rosa', "say \\\"hi\\\"\\nRosa", 'C:\\\\rosa'] }
 
   - name: a_value_redacted_by_its_name_stands_in_another_message
-    messages: [{ role: user, text: "it is xK9blueQ7vLm2pRt today" }, { role: assistant, text: "done", tool: Bash, call: c1, input: '{"password":"xK9blueQ7vLm2pRt"}', output: "ok" }]
+    messages: [{ role: user, text: "it is clover today" }, { role: assistant, text: "done", tool: Bash, call: c1, input: '{"command":"curl -u admin:clover https://api.example.org"}', output: "ok" }]
     steps:
       - result: true
-    want: { approve: undecided, open: { possible_passwords: 1 }, places: { xK9blueQ7vLm2pRt: [0] } }
+    want: { approve: undecided, open: { possible_passwords: 1 }, places: { clover: [0] } }
 
   - name: a_value_redacted_by_its_name_is_redacted_everywhere
-    messages: [{ role: user, text: "it is xK9blueQ7vLm2pRt today" }, { role: assistant, text: "done", tool: Bash, call: c1, input: '{"password":"xK9blueQ7vLm2pRt"}', output: "ok" }]
+    messages: [{ role: user, text: "it is clover today" }, { role: assistant, text: "done", tool: Bash, call: c1, input: '{"command":"curl -u admin:clover https://api.example.org"}', output: "ok" }]
     steps:
       - decide: { item: possible_passwords, choose: redact }
       - result: true
-    want: { approve: ok, sent: ["it is [redacted] today"], notSent: [xK9blueQ7vLm2pRt] }
+    want: { approve: ok, sent: ["it is [redacted] today"], notSent: [clover] }
 
   - name: a_password_in_a_redacted_message_stands_in_another_one
     messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN" }, { role: assistant, text: "I used FAKEcanaryNOTaTOKEN" }]
@@ -759,3 +760,167 @@ cases:
       - decide: { text: "Project Heron", choose: redact }
       - result: true
     want: { approve: ok, sent: ["about [redacted]", "claude-fake-1"], notSent: ["acme-secret", "Heron"], always: [acme-secret] }
+
+  - name: a_recognised_password_is_redacted_everywhere
+    messages: [{ role: user, text: "it is hunter2FAKE99 today" }, { role: assistant, text: "done", tool: Bash, call: c1, input: '{"password":"hunter2FAKE99"}', output: "/srv/hunter2FAKE99.sql and xhunter2FAKE99y" }]
+    steps:
+      - result: true
+    want: { approve: ok, open: {}, sent: ["it is [redacted] today", "/srv/[redacted].sql and x[redacted]y"], notSent: [hunter2FAKE99], redactedIn: { hunter2FAKE99: [0, 2, 3] } }
+
+  - name: a_password_recognised_in_a_subagent_is_redacted_in_the_session
+    messages: [{ role: user, text: "it is hunter2FAKE99" }]
+    subagent: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+    steps:
+      - result: true
+    want: { approve: ok, sent: ["it is [redacted]"], notSent: [hunter2FAKE99], redactedIn: { hunter2FAKE99: [0] } }
+
+  - name: a_password_of_a_subagent_is_not_saved_in_the_settings
+    messages: [{ role: user, text: "it is hunter2FAKE99" }]
+    subagent: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+    steps:
+      - decide: { text: "it is hunter2FAKE99", choose: redact, always: true, refused: true }
+    want: { approve: look_again, always: [] }
+
+  - name: a_recognised_password_is_left_in_everywhere
+    messages: [{ role: user, text: "it is hunter2FAKE99" }]
+    subagent: [{ role: user, text: "log in to https://rosa:hunter2FAKE99@example.org/x as hunter2FAKE99" }]
+    steps:
+      - decide: { item: redacted, part: hunter2FAKE99, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["it is hunter2FAKE99", "as hunter2FAKE99"], states: { hunter2FAKE99: leave_in } }
+
+  - name: what_a_rule_matched_is_left_in_and_so_is_the_password
+    messages: [{ role: user, text: "curl -u admin:hunter2FAKE99 https://api.example.org" }, { role: assistant, text: "I used hunter2FAKE99" }]
+    steps:
+      - decide: { item: redacted, part: admin, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["admin:hunter2FAKE99", "I used hunter2FAKE99"], states: { hunter2FAKE99: leave_in } }
+
+  - name: a_recognised_password_is_redacted_again
+    messages: [{ role: user, text: "it is hunter2FAKE99, DB_PASSWORD=hunter2FAKE99" }]
+    steps:
+      - decide: { item: redacted, part: hunter2FAKE99, choose: leave_in }
+      - decide: { item: redacted, part: hunter2FAKE99, choose: take_back }
+      - result: true
+    want: { approve: ok, notSent: [hunter2FAKE99] }
+
+  - name: a_password_left_in_in_a_subagent_is_redacted_again
+    messages: [{ role: user, text: "it is hunter2FAKE99" }]
+    subagent: [{ role: user, text: "curl -u admin:hunter2FAKE99 https://api.example.org" }]
+    steps:
+      - decide: { item: redacted, part: admin, choose: leave_in, subagent: true }
+      - decide: { item: redacted, part: hunter2FAKE99, choose: take_back }
+      - result: true
+    want: { approve: ok, sent: ["it is [redacted]"], notSent: [hunter2FAKE99] }
+
+  - name: a_password_makes_no_session_wait_after_two_prunes
+    messages: [{ role: user, text: "it is hunter2FAKE99" }]
+    subagent: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+    steps:
+      - pruneSubagent: true
+      - changeSubagent: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+      - pruneSubagent: true
+      - changeSubagent: [{ role: user, text: "I used hunter2FAKE99" }]
+      - look: true
+    want: { approve: look_again, waits: [] }
+
+  - name: a_passage_with_a_password_is_left_in_where_it_stands
+    messages: [{ role: user, text: "set DB_PASSWORD=hunter2FAKE99 now" }, { role: assistant, text: "I used hunter2FAKE99" }]
+    steps:
+      - decide: { text: "DB_PASSWORD=hunter2FAKE99 now", choose: leave_in }
+      - result: true
+    want: { approve: undecided, open: { possible_passwords: 1 }, sent: ["set DB_PASSWORD=hunter2FAKE99 now", "I used [redacted]"] }
+
+  - name: a_password_recognised_after_the_review
+    messages: [{ role: user, text: "it is hunter2FAKE99" }]
+    steps:
+      - result: true
+      - grow: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+    want: { approve: look_again, newMessages: 1 }
+
+  - name: a_password_stays_redacted_when_the_subagent_is_pruned
+    messages: [{ role: user, text: "it is hunter2FAKE99" }]
+    subagent: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+    steps:
+      - pruneSubagent: true
+      - alone: true
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["it is [redacted]"], notSent: [hunter2FAKE99], redactedIn: { hunter2FAKE99: [0] } }
+
+  - name: a_password_makes_no_session_wait_after_a_prune
+    messages: [{ role: user, text: "it is hunter2FAKE99" }]
+    subagent: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+    steps:
+      - pruneSubagent: true
+      - changeSubagent: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }]
+      - look: true
+      - result: true
+    want: { approve: ok, sent: ["it is [redacted]"], notSent: [hunter2FAKE99], waits: [] }
+
+  - name: a_word_of_letters_is_asked_about
+    messages: [{ role: user, text: "the clover is green" }, { role: assistant, text: "curl -u admin:clover https://api.example.org" }]
+    steps:
+      - decide: { item: possible_passwords, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["the clover is green"], notSent: ["admin:clover"] }
+
+  - name: a_password_that_is_left_in_is_no_question_of_another_rule
+    messages: [{ role: user, text: "DB_PASSWORD=FAKEcanaryNOT1TOKEN" }, { role: assistant, text: "log in with Bearer FAKEcanaryNOT1TOKEN" }]
+    steps:
+      - decide: { item: redacted, part: FAKEcanaryNOT1TOKEN, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["Bearer FAKEcanaryNOT1TOKEN"], states: { FAKEcanaryNOT1TOKEN: leave_in } }
+
+  - name: a_password_recognised_in_the_reviewed_copy_only
+    messages: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }, { role: assistant, text: "it is hunter2FAKE99" }]
+    steps:
+      - change: [{ role: assistant, text: "it is hunter2FAKE99" }]
+    want: { approve: look_again, redactedIn: { hunter2FAKE99: [0, 1] } }
+
+  - name: a_password_without_a_digit_is_asked_about
+    messages:
+      - { role: user, text: "curl -u admin:correct-horse-battery https://api.example.org" }
+      - { role: assistant, text: "I used correct-horse-battery" }
+    steps: [{ result: true }]
+    want: { approve: undecided, open: { possible_passwords: 1 }, places: { correct-horse-battery: [1] }, sent: ["I used correct-horse-battery"], notSent: ["admin:correct-horse-battery"] }
+
+  - name: a_text_that_was_left_in_is_taken_back_with_its_message
+    messages: [{ role: user, text: "https://rosa:hunter2pw@example.org/x" }]
+    steps:
+      - decide: { text: "https://rosa:hunter2pw@example.org/x", choose: leave_in }
+      - decide: { turn: 0, choose: take_back }
+      - result: true
+    want: { approve: ok, notSent: [hunter2pw] }
+
+  - name: a_short_password_is_redacted_where_it_stands_alone
+    messages:
+      - { role: user, text: "curl -u admin:abc123 https://api.example.org" }
+      - { role: assistant, text: "I used abc123 at 9f8abc123d0", tool: Bash, call: c1, input: '{"command":"git show 9f8abc123d0\nabc123"}', output: ok }
+    steps: [{ result: true }]
+    want: { approve: undecided, open: { possible_passwords: 1 }, places: { abc123: [1, 2] }, redactedIn: { abc123: [1, 2] }, sent: ["at 9f8abc123d0"], notSent: ["used abc123"] }
+
+  - name: a_short_password_is_left_in_inside_words_only
+    messages:
+      - { role: user, text: "curl -u admin:abc123 https://api.example.org" }
+      - { role: assistant, text: "I used abc123 at 9f8abc123d0" }
+    steps:
+      - decide: { item: possible_passwords, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: ["at 9f8abc123d0"], notSent: ["used abc123"] }
+
+  - name: a_short_password_is_redacted_inside_words_too
+    messages:
+      - { role: user, text: "curl -u admin:abc123 https://api.example.org" }
+      - { role: assistant, text: "I used abc123 at 9f8abc123d0" }
+    steps:
+      - decide: { item: possible_passwords, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: [abc123] }
+
+  - name: a_short_password_inside_a_word_beside_a_message_is_asked_about
+    messages:
+      - { role: user, text: "curl -u admin:abc123 https://api.example.org" }
+      - { role: assistant, text: "done", extra: '{"note":"9f8abc123d0"}' }
+    steps: [{ result: true }]
+    want: { approve: undecided, open: { possible_passwords: 1 }, places: { abc123: [1] }, sent: [9f8abc123d0] }
