@@ -1,0 +1,14 @@
+# Required-name manifest for redaction_choices.yaml: deletion protection by NAME.
+requiredNames:
+  - each_kind_is_saved_and_read
+  - a_choice_is_taken_back
+  - an_incomplete_choice_is_refused
+  - choices_stay_when_the_session_grows
+  - choices_stay_when_the_same_text_is_saved_again
+  - a_changed_message_is_asked_again
+  - a_redacted_message_is_not_in_a_publication
+  - a_choice_changes_the_set
+  - the_reviewed_copy_stays
+  - only_the_active_copy_is_reviewed
+  - suggestions_are_kept_apart
+  - a_deleted_session_takes_everything

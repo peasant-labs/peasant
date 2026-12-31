@@ -80,8 +80,8 @@ func sweepBoundedOnConn(ctx context.Context, conn *sqlite.Conn, sid schema.Sessi
 	// generation still references: the parsed rows of the active authority
 	// and the latest attempt live under the owners they read.
 	statements := []string{
-		`SELECT COUNT(*) FROM (SELECT 1 FROM session_entry_bodies b WHERE b.session_id = ? AND NOT EXISTS (SELECT 1 FROM session_generation_entries m WHERE m.session_id = b.session_id AND m.body_digest = b.body_digest AND m.generation_id IN (?, ?, ?, ?)) LIMIT ?)`,
-		`SELECT COUNT(*) FROM (SELECT 1 FROM session_content c WHERE c.session_id = ? AND NOT EXISTS (SELECT 1 FROM session_generation_content d WHERE d.session_id = c.session_id AND d.digest = c.digest AND d.generation_id IN (?, ?, ?, ?)) LIMIT ?)`,
+		`SELECT COUNT(*) FROM (SELECT 1 FROM session_entry_bodies b WHERE b.session_id = ? AND NOT EXISTS (SELECT 1 FROM session_generation_entries m WHERE m.session_id = b.session_id AND m.body_digest = b.body_digest AND m.generation_id IN (?, ?, ?, ?, ?, ?)) LIMIT ?)`,
+		`SELECT COUNT(*) FROM (SELECT 1 FROM session_content c WHERE c.session_id = ? AND NOT EXISTS (SELECT 1 FROM session_generation_content d WHERE d.session_id = c.session_id AND d.digest = c.digest AND d.generation_id IN (?, ?, ?, ?, ?, ?)) LIMIT ?)`,
 	}
 	for _, statement := range statements {
 		if err := sqlitex.Execute(conn, statement, &sqlitex.ExecOptions{

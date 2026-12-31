@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/peasant-labs/peasant/internal/indexformat"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
 	"github.com/peasant-labs/schema"
 )
@@ -76,6 +77,10 @@ type PublicationInputBundle struct {
 	// are already left out of Entries and of the hydrated detail when
 	// push.LoadPublicationInput returns, and the review states the count.
 	UnreadParts int
+	// Choices is what the person chose to redact or to leave in. The messages
+	// they redacted are already taken out of Entries and Generation; a build
+	// applies the rest.
+	Choices redactchoice.Set
 }
 
 // PublicationInputReader keeps managed content alive through the

@@ -4,8 +4,9 @@ package store
 // found in a session, so an unchanged entry is not read by the rules again.
 const redactedProjectionSchemaVersion = 86
 
-// migrationV86 adds two tables. The raw generation stays the only copy of the
-// transcript text: neither table holds text from it.
+// migrationV86 adds what the check before a publish keeps. The raw generation
+// stays the only copy of the transcript text: the first two tables hold no text
+// from it, and the others hold only what a person chose or an agent proposed.
 //
 // session_redaction_findings holds one row per saved entry: positions, rules and
 // replacements, and the digests of the entry before and after redaction. A
@@ -19,7 +20,22 @@ const redactedProjectionSchemaVersion = 86
 // the digest of the whole redacted output. A session has at most one, and
 // deleting its generation deletes it.
 //
-// The step creates two empty tables, writes no row and rewrites none. IF NOT
+// session_redaction_choices holds what a person chose to redact or to leave in.
+// A text to redact is kept as it is, because it also has to be found in messages
+// that come later. A choice about one entry belongs to the row that holds the
+// entry's text. When that row is deleted and the session holds the same text in
+// another row, as after it is read again, the trigger moves the choice there.
+// Without such a row a choice to leave something in is deleted, so it is asked
+// again, and a redacted turn stays without an entry, so a publish can refuse
+// instead of forgetting it.
+//
+// session_redaction_suggestions holds what an agent proposed. Nothing that is
+// published depends on it.
+//
+// session_reviews holds the copy a person looks at before publishing. A sweep
+// keeps its generation.
+//
+// The step creates empty tables, writes no row and rewrites none. IF NOT
 // EXISTS makes the step safe on a database that already has them.
 //
 // The redaction_level set mirrors redact.AllRedactionLevels and the
@@ -47,4 +63,67 @@ CREATE TABLE IF NOT EXISTS session_redacted_projections (
   FOREIGN KEY (session_id, generation_id)
     REFERENCES session_generations(session_id, generation_id) ON DELETE CASCADE
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS session_redaction_choices (
+  choice_id    INTEGER PRIMARY KEY,
+  session_id   TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+  kind         TEXT NOT NULL CHECK(kind IN ('text','finding','turn','image','all_images','instructions','memory')),
+  decision     TEXT NOT NULL CHECK(decision IN ('redact','leave_in')),
+  body_id      INTEGER REFERENCES session_entry_bodies(body_id) ON DELETE SET NULL,
+  finding_id   TEXT,
+  text         TEXT,
+  image_id     TEXT CHECK(image_id IS NULL OR length(image_id) = 64),
+  chosen_at_ms INTEGER NOT NULL CHECK(chosen_at_ms >= 0),
+  CHECK((kind = 'text') = (text IS NOT NULL)),
+  CHECK((kind = 'finding') = (finding_id IS NOT NULL)),
+  CHECK((kind = 'image') = (image_id IS NOT NULL)),
+  CHECK(body_id IS NULL OR kind IN ('finding','turn'))
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_redaction_choices_session ON session_redaction_choices(session_id);
+CREATE INDEX IF NOT EXISTS idx_redaction_choices_body ON session_redaction_choices(body_id) WHERE body_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS session_redaction_suggestions (
+  suggestion_id   INTEGER PRIMARY KEY,
+  session_id      TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+  kind            TEXT NOT NULL CHECK(kind IN ('text','turn','image')),
+  text            TEXT,
+  body_id         INTEGER REFERENCES session_entry_bodies(body_id) ON DELETE CASCADE,
+  image_id        TEXT CHECK(image_id IS NULL OR length(image_id) = 64),
+  reason          TEXT NOT NULL,
+  agent           TEXT NOT NULL,
+  suggested_at_ms INTEGER NOT NULL CHECK(suggested_at_ms >= 0),
+  CHECK((kind = 'text') = (text IS NOT NULL)),
+  CHECK((kind = 'turn') = (body_id IS NOT NULL)),
+  CHECK((kind = 'image') = (image_id IS NOT NULL))
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_redaction_suggestions_session ON session_redaction_suggestions(session_id);
+CREATE INDEX IF NOT EXISTS idx_redaction_suggestions_body ON session_redaction_suggestions(body_id) WHERE body_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS session_reviews (
+  session_id     TEXT NOT NULL PRIMARY KEY,
+  generation_id  TEXT NOT NULL,
+  input          BLOB NOT NULL CHECK(length(input) > 0),
+  policy_digest  TEXT NOT NULL CHECK(length(policy_digest) = 64),
+  reviewed_at_ms INTEGER NOT NULL CHECK(reviewed_at_ms >= 0),
+  agent_state    TEXT NOT NULL CHECK(agent_state IN ('not_asked','waiting','reading','done','stopped')),
+  agent          TEXT NOT NULL,
+  FOREIGN KEY (session_id, generation_id)
+    REFERENCES session_generations(session_id, generation_id) ON DELETE CASCADE
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS session_entry_bodies_keep_choices BEFORE DELETE ON session_entry_bodies
+WHEN EXISTS (SELECT 1 FROM session_redaction_choices WHERE body_id = old.body_id)
+BEGIN
+  UPDATE session_redaction_choices SET body_id = (
+    SELECT n.body_id FROM session_entry_bodies n
+    WHERE n.body_id <> old.body_id AND n.session_id = old.session_id
+      AND n.entry_type IS old.entry_type AND n.role IS old.role
+      AND n.content_preview IS old.content_preview AND n.tool_input IS old.tool_input AND n.tool_output IS old.tool_output
+      AND n.extra IS old.extra AND n.extra_verbatim IS old.extra_verbatim
+    ORDER BY abs(n.entry_index - old.entry_index) LIMIT 1)
+  WHERE body_id = old.body_id;
+  DELETE FROM session_redaction_choices WHERE kind = 'finding' AND body_id IS NULL AND session_id = old.session_id;
+END;
 `

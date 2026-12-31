@@ -1,0 +1,40 @@
+# Cases for the saved choices of a person and for the copy of a session they
+# review. Every value is synthetic. TestRedactionChoices routes each case by
+# name. The session is the one of redacted_projection.yaml: four entries a turn,
+# and the first one is the user's message.
+cases:
+  - name: each_kind_is_saved_and_read
+    asserts: Every kind of choice comes back as it was saved, and a second answer about the same thing replaces the first.
+  - name: a_choice_is_taken_back
+    asserts: Taking a choice back removes it and no other one.
+  - name: an_incomplete_choice_is_refused
+    asserts: A choice that lacks what its kind needs, or is about an entry the copy does not have, writes nothing.
+  - name: choices_stay_when_the_session_grows
+    asserts: >-
+      After new messages are read and the old copy is swept, every choice is
+      still about the same text.
+  - name: choices_stay_when_the_same_text_is_saved_again
+    asserts: >-
+      An entry that keeps its text and gets another row, as after a change in
+      its position or its counts, keeps its choices.
+  - name: a_changed_message_is_asked_again
+    asserts: >-
+      When the text of an entry is gone, a choice to leave something in is gone
+      too. A redacted message refuses a publication, so it is never published
+      because its choice was lost.
+  - name: a_redacted_message_is_not_in_a_publication
+    asserts: >-
+      The input of a publication has no text of a redacted message: not in its
+      entries and not in its transcript.
+  - name: a_choice_changes_the_set
+    asserts: The set a publication is built with is different after each choice.
+  - name: the_reviewed_copy_stays
+    asserts: >-
+      A sweep keeps the copy under review while the session grows, and removes
+      it after the review has ended.
+  - name: only_the_active_copy_is_reviewed
+    asserts: A review cannot start on an older copy, and ending a review that does not exist is not an error.
+  - name: suggestions_are_kept_apart
+    asserts: A suggestion is saved once and changes no set and no publication.
+  - name: a_deleted_session_takes_everything
+    asserts: Nothing is left of the choices, the suggestions and the review of a deleted session.

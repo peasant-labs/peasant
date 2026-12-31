@@ -17,6 +17,21 @@
 # write must move to beginWrite instead.
 deferredBegins:
   # Read-only snapshots and reads.
+  - file: redaction_choices.go
+    function: Store.RedactionChoices
+    begin: sqlitex.Save
+    mode: read-only
+    reason: reads the saved choices and the entries they are about in one snapshot
+  - file: redaction_choices.go
+    function: Store.RedactionSuggestions
+    begin: sqlitex.Save
+    mode: read-only
+    reason: reads the suggestions and the entries they are about in one snapshot
+  - file: session_review.go
+    function: Store.ReviewedSnapshot
+    begin: sqlitex.Save
+    mode: read-only
+    reason: reads the reviewed generation in one snapshot
   - file: annotation_run_state.go
     function: Store.GetAnnotationRunInputs
     begin: sqlitex.Save

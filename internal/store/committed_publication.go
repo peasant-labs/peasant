@@ -83,7 +83,7 @@ func (s *Store) readCommittedPublicationInput(ctx context.Context, id ingest.Ses
 			value := schema.SessionID(*parent)
 			input.Metadata.ParentUUID = &value
 		}
-		return input, nil
+		return input, applySavedChoicesOnConn(conn, id, "", &input)
 	}
 	if !s.GenerationSnapshotsSupported() {
 		return input, fmt.Errorf("store: session %s has an active generation but managed content support is not configured; no committed publication can be read; open the store with WithGenerationArtifacts", id)
@@ -121,5 +121,5 @@ func (s *Store) readCommittedPublicationInput(ctx context.Context, id ingest.Ses
 		meta.ParentUUID = &parent
 	}
 	input.Generation = &snapshot
-	return input, nil
+	return input, applySavedChoicesOnConn(conn, id, snapshot.GenerationID, &input)
 }
