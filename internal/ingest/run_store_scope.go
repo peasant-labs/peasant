@@ -6,6 +6,12 @@ import (
 	"log/slog"
 )
 
+// narrowed reports whether this run named what it covers, by session or by
+// CoverSessions. Kickstart's allowlist is not such a run: it filters a full one.
+func (p *Pipeline) narrowed() bool {
+	return p.config.Scope != nil || p.config.CoverSessions != nil
+}
+
 // runStoreScope returns the store scope every store-wide pass reads. A full run
 // keeps the all-store value, so its SQL result is unchanged. A scoped run
 // derives the scope from the same allowlist the in-memory gate uses, so a pass
@@ -14,9 +20,10 @@ import (
 // The allowlist is the run's upkeep set: every located member a full run would
 // maintain a stored row for, including a stored member whose source could not
 // be read again. LOCATE sets it together with the run's scope, before any pass
-// runs, so a scoped pass never starts from an unset allowlist.
+// runs, so a scoped pass never starts from an unset allowlist. A CoverSessions
+// run starts with an empty allowlist and fills it right after discovery.
 func (p *Pipeline) runStoreScope() StoreScope {
-	if p.config.Scope == nil {
+	if !p.narrowed() {
 		return AllStoredSessions()
 	}
 	ids := make([]SessionID, 0, len(p.config.AllowedSessionIDs))
@@ -32,7 +39,7 @@ func (p *Pipeline) runStoreScope() StoreScope {
 // it lists is this run's upkeep and "outside this run's selection" names nothing
 // the user could act on from the scoped command.
 func (p *Pipeline) reportStaleIndexOutsideSelection(selectionSkipped int) {
-	if selectionSkipped <= 0 || p.config.Scope != nil {
+	if selectionSkipped <= 0 || p.narrowed() {
 		return
 	}
 	p.reportDiagnostic(DiagnosticEntry{

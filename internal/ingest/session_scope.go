@@ -120,6 +120,11 @@ func scopeUnsetPolicyError(refusal scopeRefusal) error {
 // run or whose two narrowing mechanisms disagree. It runs before the first
 // stage, so a refused run touches neither the store nor a source.
 func (c *PipelineConfig) validateScope() error {
+	if c.CoverSessions != nil && (c.Scope != nil || c.AllowedSessionIDs != nil || c.Reindex) {
+		return fmt.Errorf(
+			"ingest: PipelineConfig sets CoverSessions beside Scope, AllowedSessionIDs or Reindex; CoverSessions names the run's sessions from a full discovery, so a second narrowing can disagree with it and a reindex has no discovery to ask about; where: ingest.PipelineConfig.CoverSessions, checked at the start of Pipeline.Run in internal/ingest/pipeline.go; when: %s; impact: %s; fix: set only one of them",
+			scopeRunRefusal.when, scopeRunRefusal.impact)
+	}
 	if c.Scope == nil {
 		return nil
 	}

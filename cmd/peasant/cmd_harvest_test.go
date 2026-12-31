@@ -106,6 +106,7 @@ func TestHarvestCmd_Flags(t *testing.T) {
 		{"source-path", ""},
 		{"output", ""},
 		{"since", ""},
+		{"project", ""},
 	}
 
 	boolFlags := []flagCheck{

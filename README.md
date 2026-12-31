@@ -188,6 +188,7 @@ are replayed once through the ordinary push candidate path.
 | `--force` | Force re-process sessions that match current filters |
 | `--all` | Process ALL sessions (clears filters, implies `--force`) |
 | `--session <ids>` | Filter to specific session IDs (repeatable, comma-separated). Overrides the selection index. |
+| `--project <folder>` | Harvest only this project's sessions, from every enabled harness, with their subagents. Use `.` for the folder you're in. A subfolder, a git worktree and another clone of the same remote are the same project. Overrides the selection index. Not with `--session` or `--all`. |
 | `--no-related` | Process only the named sessions. By default a session-scoped run also processes each named session's child sessions and its ancestors that are not recorded yet. |
 | `--since <time>` | Only sessions newer than this: positive Go durations such as `30m`, `1h30m`, or integer calendar units `7d`, `2w`, `3mo` (months), `1y`, or `YYYY-MM-DD`/RFC3339. `sessions list --since/--until` and `prune --before/--after` accept the same values. Relative spans must be positive and unsigned. Harvest formerly treated `m` as months; use `mo` for months now. |
 | `--source-harness <h>` | Discover only this harness using its configured or default path (`peasant harvest --help` lists the values) |
@@ -206,7 +207,7 @@ are replayed once through the ordinary push candidate path.
 For `sessions list --until`, a date includes the whole UTC day; an RFC3339 timestamp is the exact exclusive cutoff. Previously, timestamp cutoffs incorrectly included another 24 hours.
 
 When a selection index is configured (via `peasant kickstart`), harvest automatically filters to only
-the selected projects, branches, and sessions. The `--session` flag overrides this filter.
+the selected projects, branches, and sessions. The `--session` and `--project` flags override this filter.
 
 ### Scheduled harvest (`peasant service`)
 
