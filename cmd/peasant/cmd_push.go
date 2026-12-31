@@ -352,7 +352,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 
 				cfg, err := loadRunConfig(cmd, cfgPath, dryRun)
 				if err != nil {
-					return settingsError(cfgPath, err)
+					return settingsError(config.NothingPublished, cfgPath, err)
 				}
 
 				// A configured level this version cannot apply refuses the push
@@ -934,7 +934,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				if result != nil {
 					for _, session := range result.Sessions {
 						if session.HeldReason != "" {
-							fmt.Fprintf(cmd.ErrOrStderr(), "auto-publish: session %s was not published: %s\n", session.SessionID, session.HeldReason)
+							fmt.Fprintf(cmd.ErrOrStderr(), "auto-publish: session %s was not published: %s\n", session.SessionID, village.RefusalsFrom(ctx).ForPeople(session.HeldReason))
 						}
 					}
 				}
@@ -1123,7 +1123,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 
 				// Share failures are printed here, so the budget explanation below
 				// cannot hide them.
-				shareFailure := reportAutoPublishShares(cmd.ErrOrStderr(), level == outputQuiet || jsonOutput, shared, shareErr)
+				shareFailure := reportAutoPublishShares(cmd.ErrOrStderr(), village.RefusalsFrom(ctx), level == outputQuiet || jsonOutput, shared, shareErr)
 
 				// Return the fatal errors (transcript before annotation, then
 				// sharing). The budget check below turns them into the budget's own
@@ -2028,7 +2028,7 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 			js.RequiredCapabilities = append(js.RequiredCapabilities, string(capability))
 		}
 		if sr.Error != nil {
-			js.Error = sr.Error.Error()
+			js.Error = village.ForLog(sr.Error)
 		}
 		out.Sessions = append(out.Sessions, js)
 	}
@@ -2067,7 +2067,7 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 // printAnnotationSummary outputs the annotation push summary with user-facing context.
 func printAnnotationSummary(w io.Writer, summary *push.AnnotationPushSummary, err error, dryRun bool) {
 	if err != nil {
-		fmt.Fprintf(w, "\nAnnotations: push failed — %v\n", err)
+		fmt.Fprintf(w, "\nAnnotations: push failed — %s\n", village.ForPeople(err))
 		fmt.Fprintf(w, "  Your transcript push was not affected. Publishable annotations will be retried on next push.\n")
 		printUnpublishableAnnotations(w, summary)
 		return
@@ -2160,8 +2160,8 @@ func (l outputLevel) String() string {
 	}
 }
 
-// writePushErrorLog dumps per-session upload failures (status codes + server
-// bodies) and any annotation error to a timestamped log under the XDG state
+// writePushErrorLog dumps per-session upload failures (status codes + peasant
+// online's own words) and any annotation error to a timestamped log under the XDG state
 // directory, returning the file path. The default summary only shows an error
 // count, so this gives the user the full detail without re-running with --verbose.
 //
@@ -2200,12 +2200,12 @@ func writePushErrorLog(result *push.PushResult, counts pushCounts, annSummary *p
 				if _, notReady := push.NotReadyReasonOf(sr.Error); notReady && counts.fromPlan {
 					label = "not sent (not ready): "
 				}
-				fmt.Fprintf(&b, "%s/%s\t%s%s\n", sr.HostSlug, sr.SessionID, label, sr.Error.Error())
+				fmt.Fprintf(&b, "%s/%s\t%s%s\n", sr.HostSlug, sr.SessionID, label, village.ForLog(sr.Error))
 			}
 		}
 	}
 	if annErr != nil {
-		fmt.Fprintf(&b, "\nannotations error: %v\n", annErr)
+		fmt.Fprintf(&b, "\nannotations error: %s\n", village.ForLog(annErr))
 	}
 
 	if err := os.WriteFile(path, []byte(b.String()), defaults.PrivateFilePerm); err != nil {
@@ -2288,7 +2288,7 @@ func printPushSummary(w io.Writer, result *push.PushResult, counts pushCounts, d
 			}
 
 			if sr.Error != nil {
-				fmt.Fprintf(w, "  %s %s/%s  %s\n", statusLabel, sr.HostSlug, sr.SessionID, sr.Error.Error())
+				fmt.Fprintf(w, "  %s %s/%s  %s\n", statusLabel, sr.HostSlug, sr.SessionID, village.ForPeople(sr.Error))
 			} else if sr.Title != "" {
 				fmt.Fprintf(w, "  %s %s/%s  %s\n", statusLabel, sr.HostSlug, sr.SessionID, sr.Title)
 			} else {

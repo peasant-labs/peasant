@@ -875,8 +875,8 @@ sources:
 	if err == nil {
 		t.Fatal("Parse with empty custom_patterns id: expected error, got nil")
 	}
-	if !strings.Contains(err.Error(), "empty id") {
-		t.Errorf("error = %q, want to contain %q", err.Error(), "empty id")
+	if !strings.Contains(err.Error(), "pattern 1 has no id") {
+		t.Errorf("error = %q, want to contain %q", err.Error(), "pattern 1 has no id")
 	}
 }
 
@@ -903,8 +903,8 @@ sources:
 	if err == nil {
 		t.Fatal("Parse with unknown category: expected error, got nil")
 	}
-	if !strings.Contains(err.Error(), "credentials") {
-		t.Errorf("error = %q, want to contain the unknown value %q", err.Error(), "credentials")
+	if strings.Contains(err.Error(), "credentials") {
+		t.Errorf("error = %q, want it not to quote the configuration", err.Error())
 	}
 	if !strings.Contains(err.Error(), "unknown category") {
 		t.Errorf("error = %q, want to contain %q", err.Error(), "unknown category")
@@ -934,8 +934,8 @@ sources:
 	if err == nil {
 		t.Fatal("Parse with invalid regex: expected error, got nil")
 	}
-	if !strings.Contains(err.Error(), "invalid regex") {
-		t.Errorf("error = %q, want to contain %q", err.Error(), "invalid regex")
+	if !strings.Contains(err.Error(), "not a valid regular expression") {
+		t.Errorf("error = %q, want to contain %q", err.Error(), "not a valid regular expression")
 	}
 }
 
@@ -964,8 +964,8 @@ sources:
 	if err == nil {
 		t.Fatal("Parse with duplicate pattern ID: expected error, got nil")
 	}
-	if !strings.Contains(err.Error(), "duplicate custom pattern id") {
-		t.Errorf("error = %q, want to contain %q", err.Error(), "duplicate custom pattern id")
+	if !strings.Contains(err.Error(), "patterns 1 and 2 have the same id") {
+		t.Errorf("error = %q, want to contain %q", err.Error(), "patterns 1 and 2 have the same id")
 	}
 }
 

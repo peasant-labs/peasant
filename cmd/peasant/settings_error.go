@@ -1,37 +1,44 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
-	"strings"
 
+	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/spf13/cobra"
 )
 
-// unreadableSettingsError says that the settings file stopped a command, and
-// what to do about it. The cause stays reachable, so an exit code or a typed
-// refusal inside it is not lost.
-type unreadableSettingsError struct {
-	path string
-	err  error
-}
-
-// settingsError reports settings a command could not use. path is empty when no
-// file was read.
-func settingsError(path string, err error) error {
-	return &unreadableSettingsError{path: path, err: err}
-}
-
-func (e *unreadableSettingsError) Error() string {
-	text := "your settings can't be used: " + strings.TrimPrefix(e.err.Error(), "config: ")
-	if e.path == "" {
-		return text
+// settingsError reports settings a command could not use. outcome is one of
+// the config sentences, or empty where none is true. path is empty when no file was
+// read. An error about an old config.toml names that file instead.
+func settingsError(outcome, path string, err error) error {
+	var old *oldSettingsError
+	if errors.As(err, &old) {
+		if outcome == "" {
+			return old
+		}
+		return fmt.Errorf("%s %w", outcome, old)
 	}
-	return fmt.Sprintf("%s\nfix %s, then try again", strings.TrimRight(text, ". "), discovery.DisplayFolder(e.path))
+	var other *config.FileError
+	if errors.As(err, &other) {
+		path = other.Path
+	}
+	mistake := &config.Mistake{Outcome: outcome, Err: err}
+	if path != "" {
+		mistake.File = discovery.DisplayFolder(path)
+	}
+	return mistake
 }
 
-func (e *unreadableSettingsError) Unwrap() error { return e.err }
+// oldSettingsError stops a command that only reads when the settings are still in
+// a config.toml, which it would have to convert first. It is no mistake.
+type oldSettingsError struct{}
+
+func (e *oldSettingsError) Error() string {
+	return "Your settings are in an older file that this command can't read. Run `peasant config` once to update it, then try again."
+}
 
 // noSettingsNotice tells a person that a run uses the defaults because there is
 // no settings file. It names the path only when the person chose it, because

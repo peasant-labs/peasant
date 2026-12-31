@@ -57,22 +57,25 @@ func (q *claudeQueue) queue(position int, content json.RawMessage) {
 }
 
 // deliver records the text of a delivered message. A person's prompt is a user
-// line here, also when an attachment delivered it (claudeTypedPrompts). Any other
-// queued_command attachment is shown without its text, so it counts only when the
-// harness wrote that. A text whose author isn't known stays unread evidence.
-func (q *claudeQueue) deliver(line claudeIndexLine, entry schema.SessionEntry) {
-	text := ""
+// line here, also when an attachment delivered it (claudePromptsDelivered). Any
+// other queued_command attachment is shown without its text, so it counts when
+// the harness wrote that, or when the entry keeps it as unread.
+func (q *claudeQueue) deliver(line claudeIndexLine, entry schema.SessionEntry, unread bool) {
+	text, fromHarness := "", line.IsMeta || entry.Role == RoleSystem
 	switch {
 	case line.IsCompactSummary:
 	case line.Type == claudeRecordTypeUser.String() || line.Type == claudeRecordTypeHuman.String():
 		text = claudePromptText(line.Message.Content)
-	case line.Type == claudeAttachmentRecordKind && entry.Extra != nil && strings.Contains(*entry.Extra, `"`+claudeQueuedCommandKind+`"`):
-		if command, ok := claudeQueuedCommandOf(line.Attachment); ok && (line.IsMeta || command.author() == claudeQueuedHarness) {
-			text = claudePromptText(command.Prompt)
+	case line.Type == claudeAttachmentRecordKind:
+		if command, ok := claudeQueuedCommandOf(line.Attachment); ok {
+			fromHarness = line.IsMeta || command.author() == claudeQueuedHarness
+			if fromHarness || unread {
+				text = claudePromptText(command.Prompt)
+			}
 		}
 	}
 	if text != "" {
-		q.delivered = append(q.delivered, claudeDeliveredText{text: text, fromHarness: line.IsMeta || entry.Role == RoleSystem})
+		q.delivered = append(q.delivered, claudeDeliveredText{text: text, fromHarness: fromHarness})
 	}
 }
 

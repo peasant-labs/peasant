@@ -63,7 +63,8 @@ func BuildRedactCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "redact",
 		Short: "Redact local transcripts",
-		Long:  "Apply redaction to locally stored transcripts. Sessions already redacted at the current level are skipped unless content has changed (stale).",
+		Long: "Apply redaction to locally stored transcripts. Sessions already redacted at the current level are skipped unless content has changed (stale).\n\n" +
+			customPatternsHelp,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// --sessions-from replaces --session and --all; the resolver
 			// refuses a combination and an empty list, so a list never widens.
@@ -421,7 +422,8 @@ type builtRedactor struct {
 // buildRedactor is the one construction of the configured redactor: the level
 // from --level or the configuration, its refusals and disclosure, the custom
 // patterns, and redact.NewRedactor. load reads the configuration, which lets a
-// read-only command read it without migrating the file.
+// read-only command read it without migrating the file. A configuration that
+// cannot be read stops the command.
 func buildRedactor(cmd *cobra.Command, level string, refusal redactionRefusalText, load func(string) (*config.Config, error)) (builtRedactor, error) {
 	// Load config for default redaction level.
 	//
@@ -434,8 +436,11 @@ func buildRedactor(cmd *cobra.Command, level string, refusal redactionRefusalTex
 	cfgPath := resolveConfigPath(cmd)
 	cfg, err := load(cfgPath)
 	if err != nil {
-		// Non-fatal: use default config if file not found.
-		cfg = config.BaseConfig()
+		// A missing file loads as the defaults, so this is a file that holds a
+		// mistake or cannot be read. Its custom patterns are unknown, and going on
+		// without them would leave the person's own words in.
+		cmd.SilenceUsage = true
+		return builtRedactor{}, settingsError(refusal.Nothing, cfgPath, err)
 	}
 
 	// Resolve redaction level: --level flag overrides config.
@@ -476,6 +481,9 @@ type redactionRefusalText struct {
 	Operation string
 	Step      string
 	Impact    string
+	// Nothing says that a mistake in the settings file stopped the command
+	// before it did anything.
+	Nothing string
 }
 
 // redactOperationRefusal is the refusal text of `peasant redact`.
@@ -483,6 +491,7 @@ var redactOperationRefusal = redactionRefusalText{
 	Operation: "peasant redact",
 	Step:      "before any stored transcript was read or rewritten",
 	Impact:    "No transcript was changed.",
+	Nothing:   config.NothingRedacted,
 }
 
 // redactionLevelRefusal is what `peasant redact` does with a level before it

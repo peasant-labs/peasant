@@ -2,7 +2,6 @@ package village
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	regexp "github.com/wasilibs/go-re2"
 	"net/http"
@@ -89,12 +88,8 @@ func (c *VillageClient) servedPullEnvelope(resp *http.Response, path string) (sc
 // pullContractRefusedError is the actionable error for a 406: peasant online
 // no longer serves the pull contract this CLI asked for.
 func pullContractRefusedError(op, path string, body []byte) error {
-	reason := strings.TrimSpace(string(body))
-	var payload schema.VillageErrorResponse
-	if err := json.Unmarshal(body, &payload); err == nil && strings.TrimSpace(payload.Error) != "" {
-		reason = strings.TrimSpace(payload.Error)
-	}
-	if reason == "" {
+	reason := readRefusal(body).text
+	if reason == noRefusalWords {
 		reason = "peasant online sent no reason"
 	}
 	return fmt.Errorf(

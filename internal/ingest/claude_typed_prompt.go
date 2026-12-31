@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -26,12 +27,14 @@ const (
 
 // claudeQueuedCommand is the attachment of a delivered queue text.
 type claudeQueuedCommand struct {
-	Type        string          `json:"type"`
-	Prompt      json.RawMessage `json:"prompt"`
-	CommandMode string          `json:"commandMode"`
-	Origin      json.RawMessage `json:"origin"`
-	SourceUUID  string          `json:"source_uuid"`
-	IsMeta      bool            `json:"isMeta"`
+	Prompt      json.RawMessage
+	CommandMode string
+	Origin      json.RawMessage
+	SourceUUID  string
+	IsMeta      bool
+	// unclear is set when a field that says who wrote the text has a type this
+	// build doesn't know.
+	unclear bool
 }
 
 // claudeQueuedAuthor says who wrote a delivered queue text.
@@ -44,10 +47,23 @@ const (
 	claudeQueuedPerson
 )
 
+// claudeQueuedCommandOf reads an attachment of the kind queued_command, and
+// reports false for any other. Each field is read alone, so one of a new type
+// doesn't hide the text beside it.
 func claudeQueuedCommandOf(attachment json.RawMessage) (claudeQueuedCommand, bool) {
-	var command claudeQueuedCommand
-	err := json.Unmarshal(attachment, &command)
-	return command, err == nil && command.Type == claudeQueuedCommandKind
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(attachment, &fields) != nil || jsonString(fields, "type") != claudeQueuedCommandKind {
+		return claudeQueuedCommand{}, false
+	}
+	command := claudeQueuedCommand{Prompt: fields["prompt"], Origin: fields["origin"], SourceUUID: jsonString(fields, "source_uuid")}
+	command.unclear = !readClaudeField(fields["commandMode"], &command.CommandMode) || !readClaudeField(fields["isMeta"], &command.IsMeta)
+	return command, true
+}
+
+// readClaudeField decodes an optional field, and reports false for one of
+// another type.
+func readClaudeField(raw json.RawMessage, value any) bool {
+	return len(raw) == 0 || json.Unmarshal(raw, value) == nil
 }
 
 // origin returns the kind of the origin, "" when there is none. It reports false
@@ -75,7 +91,7 @@ func (c claudeQueuedCommand) author() claudeQueuedAuthor {
 	switch {
 	case c.IsMeta || origin == claudeQueuedNotificationTag || c.CommandMode == claudeQueuedNotificationTag:
 		return claudeQueuedHarness
-	case !known || c.CommandMode != "" && c.CommandMode != claudeQueuedPromptMode:
+	case !known || c.unclear || c.CommandMode != "" && c.CommandMode != claudeQueuedPromptMode:
 		return claudeQueuedUnnamed
 	case origin == claudeQueuedPersonOrigin:
 		return claudeQueuedPerson
@@ -112,66 +128,145 @@ func (c claudeQueuedCommand) content() (json.RawMessage, bool) {
 	return encoded, err == nil
 }
 
-// claudeTypedPrompts returns the attachment lines of a transcript that deliver a
-// person's prompt, by line number, each as the user line it stands for. Every
-// reader of the transcript that counts or shows user messages reads that line
-// instead. An attachment whose prompt is a user line too is not among them.
-func claudeTypedPrompts(transcript []byte) map[int][]byte {
+// claudeDeliveredPrompts are the attachment lines of a transcript that deliver a
+// queued text the harness did not write, by line number.
+type claudeDeliveredPrompts struct {
+	// typed holds a person's prompt as the user line it stands for. Every reader
+	// of the transcript that counts or shows user messages reads that line
+	// instead.
+	typed map[int][]byte
+	// unread holds what no reader of the session would see: a text whose author
+	// this build can't tell, or one that names a user line with another text as
+	// its source. It is the payload of the unread part that marks the session
+	// partial.
+	unread map[int]json.RawMessage
+}
+
+// claudePromptsDelivered sorts the queued_command attachments of a transcript.
+// One whose prompt a user line shows in full is in neither map, and neither is
+// one without any prompt.
+func claudePromptsDelivered(transcript []byte) claudeDeliveredPrompts {
 	name := []byte(`"` + claudeQueuedCommandKind + `"`)
+	delivered := claudeDeliveredPrompts{typed: map[int][]byte{}, unread: map[int]json.RawMessage{}}
 	if !bytes.Contains(transcript, name) {
-		return nil
+		return delivered
 	}
-	typed := make(map[int][]byte)
 	lines := bytes.Split(transcript, []byte("\n"))
 	var ids map[string]int
 	for i, line := range lines {
 		if !bytes.Contains(line, name) {
 			continue
 		}
-		record, command, ok := claudeTypedPromptRecord(line)
-		if !ok {
+		fields, command, ok := claudeQueuedLine(line)
+		if !ok || command.author() == claudeQueuedHarness || !command.hasPrompt() {
 			continue
 		}
 		if ids == nil && command.SourceUUID != "" {
 			ids = claudeLineIDs(lines)
 		}
-		if !claudePromptHasUserLine(lines, ids, i, command) {
-			typed[i+1] = record
+		repeated, shown := claudePromptUserLine(lines, ids, i, command)
+		if shown {
+			continue
+		}
+		if !repeated && command.author() == claudeQueuedPerson {
+			if record, ok := claudeTypedPromptRecord(fields, command); ok {
+				delivered.typed[i+1] = record
+				continue
+			}
+		}
+		delivered.unread[i+1] = command.unreadPayload()
+	}
+	return delivered
+}
+
+// claudeQueuedLine decodes an attachment line that delivers a queued text. A
+// line marked isMeta is the harness's, whatever its attachment says.
+func claudeQueuedLine(raw []byte) (map[string]json.RawMessage, claudeQueuedCommand, bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || jsonString(fields, "type") != claudeAttachmentRecordKind {
+		return nil, claudeQueuedCommand{}, false
+	}
+	command, ok := claudeQueuedCommandOf(fields["attachment"])
+	var isMeta bool
+	if raw := fields["isMeta"]; len(raw) > 0 && json.Unmarshal(raw, &isMeta) == nil && isMeta {
+		command.IsMeta = true
+	}
+	return fields, command, ok
+}
+
+// claudePromptBlocks returns the blocks of a prompt that is a list of them.
+func claudePromptBlocks(content json.RawMessage) ([]map[string]json.RawMessage, bool) {
+	var blocks []map[string]json.RawMessage
+	err := json.Unmarshal(content, &blocks)
+	return blocks, err == nil && blocks != nil
+}
+
+// hasPrompt reports whether there is anything in the prompt. A shape this build
+// doesn't know counts as something.
+func (c claudeQueuedCommand) hasPrompt() bool {
+	if len(c.Prompt) == 0 || bytes.Equal(c.Prompt, []byte("null")) {
+		return false
+	}
+	var text string
+	if json.Unmarshal(c.Prompt, &text) == nil {
+		return strings.TrimSpace(text) != ""
+	}
+	if blocks, ok := claudePromptBlocks(c.Prompt); ok {
+		return slices.ContainsFunc(blocks, func(block map[string]json.RawMessage) bool {
+			var text string
+			return jsonString(block, "type") != claudeContentBlockText || json.Unmarshal(block["text"], &text) != nil || strings.TrimSpace(text) != ""
+		})
+	}
+	return true
+}
+
+// unreadPayload is what is kept of a delivered text no reader sees: the text,
+// and of its blocks what is kept of any unread one.
+func (c claudeQueuedCommand) unreadPayload() json.RawMessage {
+	kept := map[string]json.RawMessage{"type": json.RawMessage(`"` + claudeQueuedCommandKind + `"`)}
+	prompt, ok := claudeUnreadContent(c.Prompt)
+	if !ok {
+		prompt, ok = claudeUnreadContent(slices.Concat([]byte("["), c.Prompt, []byte("]")))
+	}
+	if ok {
+		// Written again, a character the evidence can't hold doesn't cost the text.
+		var value any
+		decoder := json.NewDecoder(bytes.NewReader(prompt))
+		decoder.UseNumber()
+		if decoder.Decode(&value) == nil {
+			kept["prompt"], _ = json.Marshal(value)
 		}
 	}
-	return typed
+	payload, _ := json.Marshal(kept)
+	return payload
+}
+
+// claudeUnreadPrompt is the unread part of an attachment line, at the next
+// position of the traversal.
+func claudeUnreadPrompt(payload json.RawMessage, line int, traversal *unknownJSONLTraversal) (RetainedUnknown, error) {
+	public := traversal.block(traversal.current())
+	return NewRetainedUnknown(HarnessClaudeCode, "content_block", claudeQueuedCommandKind, UnknownSourcePosition{Line: line, JSONPointer: "/attachment", Public: public}, payload)
 }
 
 // claudeTypedPromptRecord writes an attachment line that delivers a person's
 // prompt as the user line it stands for: the same id, parent and time, with the
 // prompt as its message.
-func claudeTypedPromptRecord(raw []byte) ([]byte, claudeQueuedCommand, bool) {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || jsonString(fields, "type") != claudeAttachmentRecordKind {
-		return nil, claudeQueuedCommand{}, false
-	}
-	var isMeta bool
-	if raw := fields["isMeta"]; len(raw) > 0 && (json.Unmarshal(raw, &isMeta) != nil || isMeta) {
-		return nil, claudeQueuedCommand{}, false
-	}
-	command, ok := claudeQueuedCommandOf(fields["attachment"])
-	if !ok || command.author() != claudeQueuedPerson {
-		return nil, command, false
-	}
+func claudeTypedPromptRecord(fields map[string]json.RawMessage, command claudeQueuedCommand) ([]byte, bool) {
 	content, ok := command.content()
 	if !ok {
-		return nil, command, false
+		return nil, false
 	}
 	message, err := json.Marshal(map[string]json.RawMessage{"role": json.RawMessage(`"` + RoleUser.String() + `"`), "content": content})
 	if err != nil {
-		return nil, command, false
+		return nil, false
 	}
+	fields = maps.Clone(fields)
 	delete(fields, "attachment")
 	delete(fields, "content")
 	fields["type"], fields["message"] = json.RawMessage(`"`+claudeRecordTypeUser.String()+`"`), message
 	record, err := json.Marshal(fields)
 	if err != nil {
-		return nil, command, false
+		return nil, false
 	}
 	// A prompt the strict reader refuses would cost the whole transcript. It
 	// stays the attachment it is.
@@ -179,32 +274,65 @@ func claudeTypedPromptRecord(raw []byte) ([]byte, claudeQueuedCommand, bool) {
 	if err == nil {
 		_, err = claudeCaptureRecordValidator(readable)
 	}
-	return record, command, err == nil
+	return record, err == nil
 }
 
-// claudePromptHasUserLine reports whether a prompt that an attachment delivers
-// is written as a user line as well: one with the id the attachment names as its
-// source, or one with the same text and no reply between the two. The same words
-// after a reply were typed again.
-func claudePromptHasUserLine(lines [][]byte, ids map[string]int, at int, command claudeQueuedCommand) bool {
+// claudePromptUserLine looks for the user line that repeats a prompt an
+// attachment delivers: the one with the id the attachment names as its source, or
+// one with the same text and no reply between the two. The same words after a
+// reply were typed again. It reports whether there is one, and whether it shows
+// everything the prompt holds. A source can hold another text.
+func claudePromptUserLine(lines [][]byte, ids map[string]int, at int, command claudeQueuedCommand) (repeated, shown bool) {
 	if id := command.SourceUUID; id != "" {
-		if source, found := ids[id]; found && claudeUserLine(lines[source]).UUID == id {
-			return true
-		}
-	}
-	text := claudePromptText(command.Prompt)
-	if text == "" {
-		return false
-	}
-	for _, step := range []int{-1, 1} {
-		for i := at + step; i >= 0 && i < len(lines) && !claudeLineKindIs(lines[i], claudeRecordTypeAssistant); i += step {
-			line := claudeUserLine(lines[i])
-			if (claudeDeliveredText{text: claudePromptText(line.Message.Content)}).holds(text) {
-				return true
+		if source, found := ids[id]; found {
+			if line := claudeUserLine(lines[source]); line.UUID == id {
+				repeated, shown = true, claudeShowsPrompt(line.Message.Content, command.Prompt)
 			}
 		}
 	}
-	return false
+	text := claudePromptText(command.Prompt)
+	if shown || text == "" {
+		return repeated, shown
+	}
+	for _, step := range []int{-1, 1} {
+		for i := at + step; i >= 0 && i < len(lines) && !claudeLineKindIs(lines[i], claudeRecordTypeAssistant); i += step {
+			content := claudeUserLine(lines[i]).Message.Content
+			if (claudeDeliveredText{text: claudePromptText(content)}).holds(text) {
+				if repeated = true; claudeShowsPrompt(content, command.Prompt) {
+					return true, true
+				}
+			}
+		}
+	}
+	return repeated, false
+}
+
+// claudeShowsPrompt reports whether a user message holds the text of a prompt
+// and as many images. A block of any other kind can't be compared.
+func claudeShowsPrompt(message, prompt json.RawMessage) bool {
+	if text := claudePromptText(prompt); text != "" && !(claudeDeliveredText{text: claudePromptText(message)}).holds(text) {
+		return false
+	}
+	var text string
+	if json.Unmarshal(prompt, &text) == nil {
+		return true
+	}
+	images := func(content json.RawMessage) (count int, only bool) {
+		blocks, ok := claudePromptBlocks(content)
+		for _, block := range blocks {
+			var text string
+			switch kind := jsonString(block, "type"); {
+			case kind == imagePartType:
+				count++
+			case kind != claudeContentBlockText || json.Unmarshal(block["text"], &text) != nil:
+				ok = false
+			}
+		}
+		return count, ok
+	}
+	wanted, comparable := images(prompt)
+	has, _ := images(message)
+	return comparable && has >= wanted
 }
 
 // claudeLineIDs finds the lines by their ids without decoding them. A text can

@@ -123,7 +123,7 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 		}
 		cfg, err := loadCommandConfig(cmd, configPath)
 		if err != nil {
-			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("load saved kickstart config for publication: %w", err)
+			return nil, retrySessions(ftue.StagePublication, ids), settingsError("", configPath, err)
 		}
 		creds, err := auth.LoadCredentialsFrom(configDirOverride(cmd))
 		if err != nil || creds == nil || !creds.IsValid() {

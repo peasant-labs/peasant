@@ -344,7 +344,7 @@ func (s *Server) Listen(ctx context.Context) error {
 
 	// Auto-publish rules: save or remove a rule, and install its hooks in one
 	// recorded repository.
-	aph := &autoPublishHandler{store: s.cfg.Store, config: s.live, configHome: s.cfg.ConfigHome, binding: s.cfg.HookBinding}
+	aph := &autoPublishHandler{store: s.cfg.Store, config: s.live, settingsPath: s.cfg.ConfigPath, configHome: s.cfg.ConfigHome, binding: s.cfg.HookBinding}
 	mux.HandleFunc("PUT "+defaults.RouteAutoPublishRule.String(), aph.handleSaveRule)
 	mux.HandleFunc("DELETE "+defaults.RouteAutoPublishRule.String(), aph.handleDeleteRule)
 	mux.HandleFunc("POST "+defaults.RouteAutoPublishInstall.String(), aph.handleInstall)

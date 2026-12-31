@@ -75,7 +75,11 @@ privacy boundaries, and recovery behavior.
 | `peasant harvest` | Run the data ingestion pipeline |
 | `peasant harvest verify` | Verify database schema integrity |
 | `peasant service install` / `status` / `uninstall` | Run `peasant harvest` on a schedule with a systemd user timer (Linux; see [scheduled harvest](#scheduled-harvest-peasant-service)) |
+| `peasant sessions review` | Check sessions before you publish them: looks for what redaction may have left in, such as credentials and other people's email addresses. Writes nothing (see [what it finds](docs/sessions.md#peasant-sessions-review)) |
 | `peasant village push` | Push ingested transcripts + annotations to the Peasant village (incremental — server-manifest skip-gate + retraction; see [flags](#peasant-village-push-flags)) |
+| `peasant village share` | Share transcripts you already published with your collectives |
+| `peasant village unshare` | Take your transcripts and their subagent transcripts out of a collective, or out of all of them. It says who can read them afterwards |
+| `peasant village delete` | Delete one of your transcripts from peasant online for good, with its subagent transcripts. It always asks first, and the copy on this computer stays |
 | `peasant village auto` | Publish the sessions you start from now on in this repository on every `git push`, redacted and private, to the collectives you published to last: saves an auto-publish rule in `hooks.yaml` (see [the network reference](docs/NETWORK.md#6-hook-triggered-push)) and installs the pre-push hook here |
 | `peasant village login` / `peasant village logout` | Authenticate with / disconnect from the village (reference: [login](docs/cli/peasant_village_login.md), [logout](docs/cli/peasant_village_logout.md), [auth model](docs/auth.md)) |
 | `peasant models sync` | Fetch and sync model reference data from models.dev |
@@ -101,6 +105,17 @@ See [docs/KICKSTART.md](docs/KICKSTART.md) for setup and [docs/TUI.md](docs/TUI.
 
 For Village authentication (`peasant village login`, push, and pull), see
 [docs/auth.md](docs/auth.md).
+
+To hide words of your own when you publish, see
+[your own redaction patterns](docs/NETWORK.md#your-own-redaction-patterns). To make a published
+transcript private again or delete it, see
+[take back a published transcript](docs/NETWORK.md#take-back-a-published-transcript).
+
+### Scripts and coding agents
+
+[The CLI contract](docs/cli-contract.md) says what commands promise a script or a coding agent: JSON
+output, exit statuses, lists of sessions and dry runs. An agent can run the commands, including
+`peasant village login`. The person signs in, and decides what is published.
 
 ### `peasant village push` flags
 
@@ -368,7 +383,7 @@ DISCOVER -> DIFF -> FILTER -> EXTRACT+WRITE -> DB INSERT -> INDEX -> COMPUTE -> 
    directory followed by a rename.
 5. **DB INSERT** — Upsert dimension rows (projects, host_slugs) and session rows into SQLite.
    Best-effort; failures are non-fatal.
-6. **INDEX** — Parse the redacted transcript (on disk) into `session_entries` rows via
+6. **INDEX** — Parse the stored transcript (on disk, as recorded) into `session_entries` rows via
    provider-specific indexers (Claude JSONL, OpenCode JSON). Best-effort; failures are non-fatal.
 7. **COMPUTE** — Run 16 metric functions over indexed entries to populate `session_metrics`.
    Only runs for sessions that were successfully indexed.

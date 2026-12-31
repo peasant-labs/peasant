@@ -237,7 +237,7 @@ func runVillageTranscriptsPullCollectives(ctx context.Context, cmd *cobra.Comman
 			// The gate is an optimization, never a correctness dependency: a village
 			// that cannot answer it must not cost the pull. Say so and check every
 			// transcript individually, which is what the pipeline does anyway.
-			fmt.Fprintf(cmd.ErrOrStderr(), "notice: the pull skip-gate did not answer, so every transcript is checked individually: %v\n", err)
+			fmt.Fprintf(cmd.ErrOrStderr(), "notice: the pull skip-gate did not answer, so every transcript is checked individually: %s\n", village.ForPeople(err))
 			current = map[schema.TranscriptID]store.PulledTranscriptRow{}
 		} else {
 			gateSpan.End(perf.OutcomeOK, nil)

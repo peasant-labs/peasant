@@ -48,7 +48,7 @@ func (c *VillageClient) readObservationJSON(ctx context.Context, operation, path
 		return err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return &StatusError{Operation: operation, Path: path, StatusCode: resp.StatusCode, Message: villageErrorText(raw)}
+		return statusError(ctx, operation, path, resp.StatusCode, raw)
 	}
 	if err := decodeVillageJSON(raw, into); err != nil {
 		return fmt.Errorf("%s: decode complete metadata response: %w; prior observations remain unchanged; correct the peasant online response and retry", operation, err)

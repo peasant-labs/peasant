@@ -497,7 +497,7 @@ func printPullMetadataWarning(cmd *cobra.Command, result *pull.PullResult) {
 		return
 	}
 	issue := result.AssociationMetadata.Warning
-	fmt.Fprintf(cmd.ErrOrStderr(), "warning: transcript %s content succeeded, but association metadata was not refreshed: %s\n  retry: %s\n", result.Ref.ID, issue.Message, issue.Retry)
+	fmt.Fprintf(cmd.ErrOrStderr(), "warning: transcript %s content succeeded, but association metadata was not refreshed: %s\n  retry: %s\n", result.Ref.ID, village.RefusalsFrom(cmd.Context()).ForPeople(issue.Message), issue.Retry)
 }
 
 // printPullSummary writes the human-readable pull summary to stdout, routed by

@@ -83,6 +83,9 @@ type DiffEntry struct {
 	// resolved. The native write path stops there instead of falling back to a
 	// whole-tree lookup for a sidecar the database already knows is missing.
 	repairMetadataPath string
+	// savedPairAhead marks a pairRepair entry whose saved pair is whole and only
+	// ahead of its row (savedPairIsAhead). It is finished from that pair.
+	savedPairAhead bool
 }
 
 // PipelineResult summarizes a pipeline run.
@@ -6595,6 +6598,11 @@ func (p *Pipeline) routePairRepair(ctx context.Context, target reindexTarget, so
 			inBatch[sid] = true
 			return true
 		}
+	}
+	if path := target.repairMetadataPath(); path != "" && p.savedPairIsAhead(ctx, sid, path, nil) {
+		entryByID[sid] = finishSavedPairEntry(p.nativeSessionForTarget(target, nil), path)
+		inBatch[sid] = true
+		return true
 	}
 	p.reportPairRepairUnavailable(ctx, sid, target.originalSourcePath, nil, nil)
 	// Returning false leaves the session out of the extract batch. A forced

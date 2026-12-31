@@ -1,0 +1,141 @@
+# Commands that redact, or that say what redaction leaves, run over one stored
+# session while config.yaml holds a mistake. Every text here is invented.
+#
+# ownWords is what the person wants hidden. It is in the session and, in most
+# cases, in config.yaml, so no command may print it.
+# commands: placeholders are {session}, {repo} and {out}, an output folder that
+#   does not exist. alwaysRuns marks a command that needs no redaction, so the
+#   mistake does not stop it. asHook runs the exact command the installed
+#   pre-push hook runs. wantExit is the exit status of a run the settings
+#   stopped, and says the sentence its error starts with. redact is last,
+#   because it rewrites the session the others read.
+# cases: document is config.yaml. folder puts a folder in its place, which is a
+#   file that cannot be read on every system. absent leaves it out. want is what
+#   the error must say, and none means the command runs. wantNot is what it must
+#   not say. {config} is the path of config.yaml.
+ownWords: bluefinch
+requiredCommands:
+  - redact
+  - redact-dry-run
+  - review
+  - review-json
+  - export-files
+  - export-stdout
+  - push-dry-run
+  - push
+  - push-from-the-git-hook
+  - harvest
+  - auto
+  - hooks-install
+  - hooks-status
+  - hooks-uninstall
+commands:
+  - { name: redact-dry-run, args: [redact, --session, "{session}", --dry-run], wantExit: 1, says: Nothing was redacted. }
+  - { name: review, args: [sessions, review, --session, "{session}"], wantExit: 1, says: Nothing was reviewed. }
+  - { name: review-json, args: [sessions, review, --session, "{session}", --json], wantExit: 1, says: Nothing was reviewed. }
+  - { name: export-files, args: [export, sessions, --session, "{session}", --output-dir, "{out}"], wantExit: 1, says: Nothing was exported. }
+  - { name: export-stdout, args: [export, sessions, --session, "{session}", --stdout], wantExit: 1, says: Nothing was exported. }
+  - { name: push-dry-run, args: [push, --dry-run], wantExit: 3, says: Nothing was published. }
+  - { name: push-from-the-git-hook, asHook: true, wantExit: 3, says: Nothing was published. }
+  - { name: push, args: [push, --non-interactive], wantExit: 3, says: Nothing was published. }
+  - { name: harvest, args: [harvest, --dry-run], wantExit: 1, says: Nothing was harvested. }
+  - { name: auto, args: [village, auto, --dir, "{repo}"], wantExit: 1, says: Automatic publishing wasn't changed. }
+  - { name: hooks-install, args: [village, hooks, install, --event, post-commit, --dir, "{repo}"], wantExit: 1, says: Automatic publishing wasn't changed. }
+  - { name: hooks-status, args: [village, hooks, status, --dir, "{repo}"], alwaysRuns: true }
+  - { name: hooks-uninstall, args: [village, hooks, uninstall, --event, post-commit, --dir, "{repo}"], alwaysRuns: true }
+  - { name: redact, args: [redact, --session, "{session}"], wantExit: 1, says: Nothing was redacted. }
+requiredNames:
+  - invalid-pattern
+  - unknown-category
+  - duplicate-id
+  - not-yaml
+  - wrong-kind-of-value
+  - misspelled-setting
+  - second-document
+  - pattern-without-a-pattern
+  - unreadable-file
+  - no-settings-file
+cases:
+  - name: invalid-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: ticket, category: project, pattern: "ticket-[0-9]+", replacement: <TICKET>}
+          - {id: bluefinch, category: project, pattern: "(bluefinch", replacement: <CODE_NAME>}
+    want:
+      - "There's a mistake in your settings file:\nredaction.custom_patterns: pattern 2 is not a valid regular expression: missing closing )"
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
+  - name: unknown-category
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: code-name, category: bluefinch, pattern: "bluefinch", replacement: <CODE_NAME>}
+    want:
+      - "There's a mistake in your settings file:\nredaction.custom_patterns: pattern 1 has an unknown category (use secrets, pii, paths or project)"
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
+  - name: duplicate-id
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: bluefinch, category: project, pattern: "bluefinch", replacement: <CODE_NAME>}
+          - {id: bluefinch, category: project, pattern: "blue-finch", replacement: <CODE_NAME>}
+    want:
+      - "There's a mistake in your settings file:\nredaction.custom_patterns: patterns 1 and 2 have the same id"
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
+  - name: not-yaml
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: code-name, category: project, pattern: *bluefinch, replacement: <CODE_NAME>}
+    want:
+      - "There's a mistake in your settings file:\nPeasant can't read the file. There's a typo in it."
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
+  - name: wrong-kind-of-value
+    document: |
+      version: 1
+      redaction:
+        custom_patterns: bluefinch
+    want:
+      - "There's a mistake in your settings file:\na setting has the wrong kind of value on line 3"
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
+  - name: misspelled-setting
+    document: |
+      version: 1
+      redaction:
+        custom_pattern:
+          - {id: code-name, category: project, pattern: bluefinch}
+    want:
+      - "There's a mistake in your settings file:\n\"custom_pattern\" on line 3 isn't a real option. Did you mean \"custom_patterns\"?"
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
+  - name: second-document
+    document: |
+      version: 1
+      ---
+      redaction:
+        custom_patterns:
+          - {id: code-name, category: project, pattern: bluefinch}
+    want:
+      - "There's a mistake in your settings file:\neverything after the --- on line 2 would be ignored. Remove that line."
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
+  - name: pattern-without-a-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: ticket, category: project, pattern: "ticket-[0-9]+"}
+          - {id: bluefinch, category: project}
+    want:
+      - "There's a mistake in your settings file:\nyour 2nd custom pattern doesn't say what to hide. Add a pattern to it."
+      - "\n\nThis usually happens when you or your agent edited the file by hand.\nFix it in {config}, or ask your agent to, then try again."
+  - name: unreadable-file
+    folder: true
+    wantNot: This usually happens
+    want:
+      - "There's a mistake in your settings file:\n"
+      - "\n\nFix it in {config}, or ask your agent to, then try again."
+  - name: no-settings-file
+    absent: true

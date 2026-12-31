@@ -81,8 +81,8 @@ func TestSettingsSavedThroughTheDashboardApplyAtOnce(t *testing.T) {
 	}
 
 	// A change made outside the page, as `peasant config` or a hand edit
-	// makes, applies once the settings page reads it, so the page never shows
-	// a value the dashboard does not apply.
+	// makes, decides the next scan at once: someone who just added a pattern
+	// publishes expecting it to work. The settings page then shows the same file.
 	const handRule = "settings-hand-probe"
 	edited := config.BaseConfig()
 	edited.Output.BasePath = basePath
@@ -90,8 +90,8 @@ func TestSettingsSavedThroughTheDashboardApplyAtOnce(t *testing.T) {
 	if err := config.SaveAtomic(path, edited); err != nil {
 		t.Fatal(err)
 	}
-	if before := preview(); strings.Contains(before, handRule) {
-		t.Fatalf("the preview applies %s before the settings read, so it cannot show the read taking effect: %s", handRule, before)
+	if edited := preview(); !strings.Contains(edited, handRule) || strings.Contains(edited, probeRule) {
+		t.Fatalf("the preview does not apply the file's patterns right after a hand edit (%s, not %s): %s", handRule, probeRule, edited)
 	}
 	read, err := http.Get(baseURL + defaults.RouteSettings.String())
 	if err != nil {

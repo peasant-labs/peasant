@@ -345,3 +345,11 @@ func (e *confirmedWithdrawalObservationError) Error() string {
 }
 
 func (e *confirmedWithdrawalObservationError) Unwrap() error { return e.cause }
+
+// WithdrawalConfirmed reports whether err came after Village confirmed that the
+// transcript was taken out of the collective: only the history kept on this
+// computer could not be updated.
+func WithdrawalConfirmed(err error) bool {
+	var observation *confirmedWithdrawalObservationError
+	return errors.As(err, &observation)
+}
