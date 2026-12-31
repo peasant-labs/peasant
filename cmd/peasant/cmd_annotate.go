@@ -35,8 +35,11 @@ func BuildAnnotateCommand() *cobra.Command {
 	listCmd := &cobra.Command{
 		Use:   "list <session-id>",
 		Short: "List annotations for a session",
-		Args:  cobra.ExactArgs(1),
-		RunE:  runAnnotateList,
+		Long: `List annotations for a session
+
+Output is local and is not redacted, as with sessions context.`,
+		Args: cobra.ExactArgs(1),
+		RunE: runAnnotateList,
 	}
 	listCmd.Flags().Bool(defaults.JSONFlagName, false, "Output as one JSON document")
 

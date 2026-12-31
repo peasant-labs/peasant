@@ -2,6 +2,12 @@
 
 List annotations for a session
 
+### Synopsis
+
+List annotations for a session
+
+Output is local and is not redacted, as with sessions context.
+
 ```
 peasant annotate list <session-id> [flags]
 ```
