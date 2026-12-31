@@ -62,8 +62,8 @@ func TestClaudeQueueLines(t *testing.T) {
 				t.Fatalf("%d lines are kept as unread, want %d: %+v", len(captured.RetainedUnknown), len(c.Kept), captured.RetainedUnknown)
 			}
 			for i, record := range captured.RetainedUnknown {
-				if record.Kind != "queue-operation" || !strings.Contains(plainJSON(t, record.Payload), c.Kept[i]) {
-					t.Errorf("unread line %d is %s %s, want the text %q", i, record.Kind, record.Payload, c.Kept[i])
+				if !strings.Contains(plainJSON(t, record.Payload), c.Kept[i]) {
+					t.Errorf("unread part %d is %s %s, want the text %q", i, record.Kind, record.Payload, c.Kept[i])
 				}
 			}
 			without, err := indexer.IndexTranscriptBytesForCapture(t.Context(), session, []byte(conversation.String()))

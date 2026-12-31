@@ -1310,7 +1310,7 @@ func parseClaudeTranscriptMetadataWithIdentity(data []byte, meta *UnifiedMetadat
 	// defaults.MaxJSONLRecordBytes is read whole, and a longer one is skipped
 	// and listed by Oversized() rather than failing the scan.
 	scanner := newJSONLRecordScanner(data, defaults.MaxJSONLRecordBytes)
-	typedPrompts := claudeTypedPrompts(data)
+	typedPrompts := claudePromptsDelivered(data).typed
 
 	for scanner.Scan() {
 		// The reader is the one source of the line number. A counter kept here

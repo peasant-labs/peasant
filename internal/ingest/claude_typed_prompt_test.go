@@ -31,6 +31,7 @@ func TestClaudePromptsTypedWhileTheAgentWorks(t *testing.T) {
 			Attachments []int    `yaml:"attachments"`
 			Harness     []int    `yaml:"harness"`
 			Unread      int      `yaml:"unread"`
+			Kept        []string `yaml:"kept"`
 			Lines       []string `yaml:"lines"`
 		} `yaml:"cases"`
 	}
@@ -58,6 +59,11 @@ func TestClaudePromptsTypedWhileTheAgentWorks(t *testing.T) {
 			}
 			if len(captured.RetainedUnknown) != c.Unread {
 				t.Errorf("%d parts are kept as unread, want %d: %+v", len(captured.RetainedUnknown), c.Unread, captured.RetainedUnknown)
+			}
+			for i, text := range c.Kept {
+				if i < len(captured.RetainedUnknown) && !strings.Contains(plainJSON(t, captured.RetainedUnknown[i].Payload), text) {
+					t.Errorf("unread part %d is %s, want the text %q", i, captured.RetainedUnknown[i].Payload, text)
+				}
 			}
 			preview, err := ingest.NewClaudeIndexer(testutil.NewMemFS()).IndexTranscriptBytes(t.Context(), session, transcript)
 			if err != nil {

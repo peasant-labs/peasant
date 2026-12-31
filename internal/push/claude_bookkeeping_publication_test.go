@@ -44,6 +44,7 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 			Shown    int    `yaml:"shown"`
 			Partial  bool   `yaml:"partial"`
 			Turns    int    `yaml:"turns"`
+			Uploaded int    `yaml:"uploaded"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(claudeBookkeepingYAML, &fixture); err != nil {
@@ -162,7 +163,7 @@ func TestClaudeBookkeepingLinePublication(t *testing.T) {
 			// The bookkeeping lines alone have this time.
 			at := time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC)
 			leftOut := []string{fixture.Private, at.Format(time.DateOnly), strconv.FormatInt(at.UnixMilli(), 10)}
-			sent := 0
+			sent := c.Uploaded
 			if c.Delivery != "" {
 				sent = 1
 			}

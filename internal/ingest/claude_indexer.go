@@ -213,7 +213,7 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 	// assistant entry carries the level that governed it.
 	var levelState claudeThinkingLevelState
 	var queue claudeQueue
-	typedPrompts := claudeTypedPrompts(data)
+	prompts := claudePromptsDelivered(data)
 
 	type replyRecordIdentity struct {
 		uuid   string
@@ -242,7 +242,7 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 		// Unknown-kind retention can replace trimmed with a re-encoded copy, so the
 		// source size is taken first.
 		sourceBytes := len(trimmed)
-		if record, typed := typedPrompts[scanner.Line()]; typed {
+		if record, typed := prompts.typed[scanner.Line()]; typed {
 			raw, trimmed = record, record
 		}
 		var unknown []RetainedUnknown
@@ -268,6 +268,13 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 				continue
 			}
 			trimmed, unknown = filtered, records
+			if payload, unread := prompts.unread[scanner.Line()]; unread {
+				record, err := claudeUnreadPrompt(payload, scanner.Line(), &traversal)
+				if err != nil {
+					return nil, err
+				}
+				unknown = append(unknown, record)
+			}
 		}
 
 		var line claudeIndexLine
@@ -338,7 +345,8 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 		if line.Type == claudeQueueRecordKind && len(line.Message.Content) == 0 {
 			queue.queue(len(entries), line.Content)
 		} else {
-			queue.deliver(line, entry)
+			_, unread := prompts.unread[scanner.Line()]
+			queue.deliver(line, entry, unread)
 		}
 		entries = append(entries, entry)
 		parentIndex := entryIndex

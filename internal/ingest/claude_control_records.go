@@ -179,8 +179,51 @@ func withoutClaudeBookkeeping(transcript []byte) []byte {
 // holds one, however the name is written.
 func namesClaudeAccount(field string) bool {
 	name := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(field))
-	name = strings.TrimPrefix(strings.TrimPrefix(name, "oauth"), "owner")
-	return slices.Contains([]string{"credential", "credentials", "account", "accountid", "accountuuid", "organization", "organizationid", "organizationuuid"}, name)
+	for _, part := range []string{"account", "organization", "credential", "oauth", "email"} {
+		if strings.Contains(name, part) {
+			return true
+		}
+	}
+	return slices.Contains([]string{"org", "orgid", "orguuid", "orgname"}, name)
+}
+
+// withoutClaudeAccount returns a value without the fields that name the account,
+// at any depth. A value that has none is returned as it was written.
+func withoutClaudeAccount(raw json.RawMessage) json.RawMessage {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil || !dropClaudeAccount(value) {
+		return raw
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return json.RawMessage("null")
+	}
+	return encoded
+}
+
+// dropClaudeAccount removes those fields and reports whether there were any.
+func dropClaudeAccount(value any) bool {
+	dropped := false
+	switch value := value.(type) {
+	case map[string]any:
+		for name, field := range value {
+			if namesClaudeAccount(name) {
+				delete(value, name)
+				dropped = true
+			} else if dropClaudeAccount(field) {
+				dropped = true
+			}
+		}
+	case []any:
+		for _, item := range value {
+			if dropClaudeAccount(item) {
+				dropped = true
+			}
+		}
+	}
+	return dropped
 }
 
 // claudeUnreadPayload is what is kept of a line this build does not read. It can
@@ -343,14 +386,14 @@ func claudeControlRecordFields(raw []byte, line claudeIndexLine) (partType *stri
 }
 
 // stripClaudeControlEnvelope returns the payload without its transcript
-// envelope fields and the account. The map is new; the caller's payload is not altered.
+// envelope fields and, at any depth, the account. The map is new; the caller's payload is not altered.
 func stripClaudeControlEnvelope(payload map[string]json.RawMessage) map[string]json.RawMessage {
 	stripped := make(map[string]json.RawMessage, len(payload))
 	for key, value := range payload {
 		if claudeControlRecordEnvelopeKeys[key] || namesClaudeAccount(key) {
 			continue
 		}
-		stripped[key] = value
+		stripped[key] = withoutClaudeAccount(value)
 	}
 	return stripped
 }

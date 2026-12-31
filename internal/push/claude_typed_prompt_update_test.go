@@ -65,7 +65,7 @@ func TestATypedPromptBecomesAMessageAtItsPlace(t *testing.T) {
 			}
 			notes := noteEveryEntry(t, db, c.Session, len(fixture.Lines))
 
-			fixture.harvest(t, db, source, output, fixture.After, time.Hour)
+			fixture.harvest(t, db, source, output, fixture.After, -time.Minute)
 			noted := notedEntries(t, db, c.Session)
 			for index, id := range notes {
 				if at := noted[id]; !slices.Equal(at, []int{index}) {
@@ -110,7 +110,7 @@ func TestATypedPromptBecomesAMessageAtItsPlace(t *testing.T) {
 }
 
 // harvest writes both transcripts with an origin, gives them an age, and runs a
-// harvest over them.
+// harvest over them. A negative age makes them newer than the harvest before.
 func (f claudeTypedPromptUpdate) harvest(t *testing.T, db *store.Store, source, output, origin string, age time.Duration) {
 	t.Helper()
 	const parent = "11111111-1111-4111-8111-111111111111"

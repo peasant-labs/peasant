@@ -174,7 +174,7 @@ cases:
     lines:
       - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
       - '{"type":"attachment","attachment":{"type":"queued_command","prompt":"add a synthetic timer","padding":"@oversized@"}}'
-  # A reader sees this attachment without its text.
+  # A reader sees this attachment without its text, which its entry keeps.
   - name: delivered-by-an-author-that-is-not-known
     kept: [add a synthetic timer]
     lines:
