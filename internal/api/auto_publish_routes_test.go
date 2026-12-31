@@ -524,6 +524,7 @@ func TestPublicationHookBindingFixtures(t *testing.T) {
 			NoStart        bool                      `yaml:"noStart"`
 			Expect         bool                      `yaml:"expect"`
 			ExpectUpdate   *bool                     `yaml:"expectUpdate"`
+			ExpectSince    bool                      `yaml:"expectSince"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(publicationHookBindingsYAML, &fixture); err != nil {
@@ -605,12 +606,15 @@ func TestPublicationHookBindingFixtures(t *testing.T) {
 			if len(got.Publications) != 1 || got.Publications[0].AutoPublish != c.Expect {
 				t.Fatalf("publications: %+v; expected autoPublish=%v", got.Publications, c.Expect)
 			}
+			if since := got.Publications[0].AutoPublishSince; (since != nil) != c.ExpectSince || since != nil && since.UnixMilli() <= recordedSessionStartMs {
+				t.Fatalf("automatic publishing started at %v; want a start after the session: %v", since, c.ExpectSince)
+			}
 			wantUpdate := c.Expect
 			if c.ExpectUpdate != nil {
 				wantUpdate = *c.ExpectUpdate
 			}
 			handler := &publishingHandler{store: world.db, configHome: world.hs.Config}
-			if got := handler.autoPublicationChecker(t.Context())(world.recorded, recordedSessionStartMs, true); got != wantUpdate {
+			if got := handler.autoPublicationChecker(t.Context())(world.recorded, recordedSessionStartMs, true).sends; got != wantUpdate {
 				t.Fatalf("a published session is kept up to date = %v, want %v", got, wantUpdate)
 			}
 			var home schema.LocalSyncSessionPage

@@ -290,6 +290,35 @@ func (h Hook) Decide(rules []Rule, session Session) (Decision, bool) {
 	}
 }
 
+// LeftOutSince returns when the hook started to send the sessions of the
+// repository, when it leaves this one out only because it began earlier: the
+// earliest start of a rule or of the hook itself that is too late for it. It is
+// zero for a session that the hook sends, or does not send for another reason,
+// such as a paused rule or a start that is not known.
+func (h Hook) LeftOutSince(rules []Rule, session Session) (since time.Time) {
+	decision, sends := h.Decide(rules, session)
+	if sends || session.StartMs <= 0 {
+		return since
+	}
+	earliest := func(start time.Time) {
+		if !start.IsZero() && (since.IsZero() || start.Before(since)) {
+			since = start
+		}
+	}
+	outcome := decision.Outcome()
+	if outcome == NotYet {
+		for _, rule := range rules {
+			if slices.Contains(decision.NotYet, rule.ID) {
+				earliest(rule.Since)
+			}
+		}
+	}
+	if outcome == NotYet || outcome == Unbound && !h.RequireRule {
+		earliest(h.Since)
+	}
+	return since
+}
+
 // decide is the one matcher. counts says whether a rule that covers the
 // repository and names the event also counts for the session asked about.
 func decide(rules []Rule, repo Repository, event schema.AutoPublishEvent, counts func(Rule) bool) Decision {

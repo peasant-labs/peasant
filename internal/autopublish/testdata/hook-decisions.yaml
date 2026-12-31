@@ -3,7 +3,8 @@
 # A rule's since and the hook's since are when each started; start is when the
 # session started, absent when that is not known; published says this account
 # already published it. sends says whether the hook sends the session, and
-# collectives who the rules that count share it with.
+# collectives who the rules that count share it with. since is when sending
+# started, for a session that is left out only because it began earlier.
 requiredNames:
   - a-session-started-after-the-rule
   - a-session-started-before-the-rule
@@ -25,6 +26,8 @@ requiredNames:
   - a-plain-hook-updates-an-earlier-session-already-published
   - a-plain-hook-with-a-later-rule-adds-no-collective
   - a-plain-hook-with-an-earlier-rule-shares-as-the-rule-says
+  - the-earliest-of-two-later-rules-is-the-start
+  - the-start-of-a-plain-hook-counts-beside-a-rule
 cases:
   - name: a-session-started-after-the-rule
     hook: {requireRule: true, event: pre-push}
@@ -36,12 +39,12 @@ cases:
     hook: {requireRule: true, event: pre-push}
     rules: *rule
     start: 2026-01-31T08:00:00Z
-    want: {sends: false}
+    want: {sends: false, since: 2026-01-31T09:00:00Z}
   - name: a-session-started-in-the-same-millisecond
     hook: {requireRule: true, event: pre-push}
     rules: *rule
     start: 2026-01-31T09:00:00Z
-    want: {sends: false}
+    want: {sends: false, since: 2026-01-31T09:00:00Z}
   - name: a-session-started-one-millisecond-later
     hook: {requireRule: true, event: pre-push}
     rules: *rule
@@ -52,7 +55,7 @@ cases:
     rules:
       - {id: tools, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [], since: 2026-01-31T09:00:00.0001Z}
     start: 2026-01-31T09:00:00.0009Z
-    want: {sends: false}
+    want: {sends: false, since: 2026-01-31T09:00:00.0001Z}
   - name: a-session-with-no-known-start
     hook: {requireRule: true, event: pre-push}
     rules: *rule
@@ -68,7 +71,7 @@ cases:
     rules:
       - {id: tools, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [], since: 2999-01-01T00:00:00Z}
     start: 2026-01-31T10:00:00Z
-    want: {sends: false}
+    want: {sends: false, since: 2999-01-01T00:00:00Z}
   - name: an-earlier-session-already-published-is-updated-without-new-readers
     hook: {requireRule: true, event: pre-push}
     rules: *rule
@@ -111,7 +114,7 @@ cases:
   - name: a-plain-hook-leaves-an-earlier-session
     hook: {since: 2026-01-31T09:00:00Z}
     start: 2026-01-31T08:00:00Z
-    want: {sends: false}
+    want: {sends: false, since: 2026-01-31T09:00:00Z}
   - name: a-plain-hook-leaves-a-session-with-no-known-start
     hook: {since: 2026-01-31T09:00:00Z}
     want: {sends: false}
@@ -130,3 +133,15 @@ cases:
     rules: *rule
     start: 2026-01-31T10:00:00Z
     want: {sends: true, collectives: [11111111-1111-4111-8111-111111111111]}
+  - name: the-earliest-of-two-later-rules-is-the-start
+    hook: {requireRule: true, event: pre-push}
+    rules:
+      - {id: owner, kind: remote, match: github.com/acme/*, events: [pre-push], collectives: [], since: 2026-01-31T11:00:00Z}
+      - {id: tools, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [], since: 2026-01-31T09:00:00Z}
+    start: 2026-01-31T08:00:00Z
+    want: {sends: false, since: 2026-01-31T09:00:00Z}
+  - name: the-start-of-a-plain-hook-counts-beside-a-rule
+    hook: {since: 2026-01-31T08:30:00Z}
+    rules: *rule
+    start: 2026-01-31T08:00:00Z
+    want: {sends: false, since: 2026-01-31T08:30:00Z}

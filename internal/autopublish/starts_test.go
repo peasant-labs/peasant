@@ -149,6 +149,7 @@ func TestHookDecidesPerSession(t *testing.T) {
 			Want      struct {
 				Sends       bool                 `yaml:"sends"`
 				Collectives []schema.VillageUUID `yaml:"collectives"`
+				Since       time.Time            `yaml:"since"`
 			} `yaml:"want"`
 		} `yaml:"cases"`
 	}
@@ -169,6 +170,9 @@ func TestHookDecidesPerSession(t *testing.T) {
 			}
 			if !sameList(decision.Collectives, c.Want.Collectives) {
 				t.Errorf("collectives = %v, want %v", decision.Collectives, c.Want.Collectives)
+			}
+			if since := hook.LeftOutSince(c.Rules, session); !since.Equal(c.Want.Since) {
+				t.Errorf("only its earlier start leaves the session out, since %v; want %v", since, c.Want.Since)
 			}
 		})
 	}

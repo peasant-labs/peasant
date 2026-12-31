@@ -318,7 +318,7 @@ func (r *syncHomePageReader) autoRootPage(ctx context.Context, page, perPage int
 	checker := r.publishing.autoPublicationChecker(ctx)
 	auto := func(id string) bool {
 		_, published := receipts[id]
-		return checker(directories[id], starts[id], published)
+		return checker(directories[id], starts[id], published).sends
 	}
 	filtered := make([]string, 0, len(roots))
 	for _, id := range roots {
