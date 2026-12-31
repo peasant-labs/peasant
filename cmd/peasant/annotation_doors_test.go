@@ -391,6 +391,12 @@ func TestAnnotationThatLostItsMessageIsReported(t *testing.T) {
 					t.Errorf("failed = %v, %d times the line expected in\n%s", failed, want, said)
 				}
 			}
+			if door == audienceDoorWeb {
+				// The dashboard cannot show it, so the next command says it.
+				if _, said := doors.run(t, audienceRun{Door: audienceDoorCLI}); !strings.Contains(said, strings.ReplaceAll(fixture.Lost.Says, "SESSION", audienceSessionID)) {
+					t.Errorf("the command after the dashboard says\n%s", said)
+				}
+			}
 			held, _ := village.snapshot()
 			if want := slices.Sorted(slices.Values(fixture.Published)); !slices.Equal(held, want) {
 				t.Errorf("the site holds %q, want %q", held, want)

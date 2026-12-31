@@ -1268,10 +1268,7 @@ func remapHarmonizedAnnotations(conn *sqlite.Conn, sessionID schema.SessionID, e
 	if err != nil {
 		return fmt.Errorf("store: read annotation targets for session %s before the harmonized remap: %w; the prior targets are preserved", sessionID, err)
 	}
-	if len(carried) == 0 {
-		return nil
-	}
-	if previousHarmonized != nil {
+	if previousHarmonized != nil && len(carried) > 0 {
 		anchors, err := readHarmonizedBodyAnchors(conn, sessionID, *previousHarmonized)
 		if err != nil {
 			return err

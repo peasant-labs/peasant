@@ -45,6 +45,8 @@ requiredNames:
   - lost_one_waits_for_the_manifest
   - lost_one_is_said_once
   - lost_one_is_said_again_after_a_failed_push
+  - lost_one_that_comes_back
+  - lost_one_said_where_nobody_sees_it
   - lost_one_keeps_no_older_form
   - session_scope_is_retracted_and_never_sent
   - session_scope_on_a_site_that_dropped_it
@@ -60,7 +62,8 @@ annotations:
 cases:
   # `lost` are annotations of people whose message is gone. They are not sent, and
   # a published copy is taken back. `said` is how many of them the push names:
-  # each one once, so all of them when it is not given.
+  # each one once, so all of them when it is not given. `unseen` is a push that
+  # cannot show the line, as from the dashboard.
   - name: lost_one_does_not_stop_the_others
     steps:
       - {active: [plain], lost: [mail_old], site: [all tests pass]}
@@ -90,6 +93,19 @@ cases:
     steps:
       - {active: [plain], lost: [mail_old], turn: 3, refuse: true, site: []}
       - {active: [plain], lost: [mail_old], turn: 3, site: [all tests pass]}
+  - name: lost_one_that_comes_back
+    steps:
+      - {active: [scope], turn: 3, site: [worked in /Users/<USER>/code/demo]}
+      - {lost: [scope], turn: 3, site: []}
+      - {active: [scope], turn: 5, site: [worked in /Users/<USER>/code/demo]}
+      - {lost: [scope], turn: 5, site: []}
+      - {lost: [scope], turn: 5, said: 0, site: []}
+  - name: lost_one_said_where_nobody_sees_it
+    steps:
+      - {active: [plain], turn: 3, site: [all tests pass]}
+      - {lost: [plain], turn: 3, unseen: true, site: []}
+      - {lost: [plain], turn: 3, site: []}
+      - {lost: [plain], turn: 3, said: 0, site: []}
   - name: lost_one_keeps_no_older_form
     steps:
       - {active: [bird], patterns: [bluefinch], turn: 3, site: [the <OWN> release]}

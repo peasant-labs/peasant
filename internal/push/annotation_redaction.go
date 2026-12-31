@@ -95,6 +95,9 @@ type AnnotationRedaction struct {
 	Sent SentAnnotations
 	// ConfigFile is where the person's own patterns are, for a refusal to name.
 	ConfigFile string
+	// LostUnseen is set by a caller that cannot show the person the lost
+	// annotations. They are not marked as said then, so a later push says them.
+	LostUnseen bool
 }
 
 // annotationRedactor redacts the annotations of one push run. Many of them

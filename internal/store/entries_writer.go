@@ -1424,7 +1424,8 @@ ORDER BY m.entry_index`
 }
 
 // restoreEntryAnnotationTargets re-attaches the annotations that were carried
-// across the replacement, to the entries that are still there.
+// across the replacement, to the entries that are still there. An annotation
+// that an earlier re-index lost comes back when its messages do.
 //
 // If the old numeric span no longer points at the same anchored entries, the
 // target moves only when every target entry has one unique contiguous match in
@@ -1439,7 +1440,11 @@ func restoreEntryAnnotationTargets(
 	entries []schema.SessionEntry,
 	stats *ingest.SessionEntryWriteStats,
 ) (int, error) {
-	if len(carried) == 0 {
+	lost, err := readLostAnnotations(conn, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	if len(carried) == 0 && len(lost) == 0 {
 		return 0, nil
 	}
 	remappedTargets := 0
@@ -1455,6 +1460,11 @@ func restoreEntryAnnotationTargets(
 	if stats != nil {
 		stats.AnnotationTargetMatchTime += time.Since(matchStarted)
 	}
+	restored, err := restoreLostAnnotations(conn, sessionID, lost, newAnchors)
+	if err != nil {
+		return 0, err
+	}
+	remappedTargets += restored
 	for _, target := range carried {
 		start, end := target.entryIndex, target.endIndex
 		matchStarted := time.Now()
@@ -1484,7 +1494,12 @@ func restoreEntryAnnotationTargets(
 					state = AnnotationTargetAnchorUnresolved
 				}
 				anchorStarted := time.Now()
-				if err := upsertAnnotationTargetAnchorOnConn(conn, target.annotationID, sessionID, target.entryIndex, target.endIndex, state); err != nil {
+				if state == AnnotationTargetAnchorUnresolved {
+					err = markAnnotationLost(conn, sessionID, target)
+				} else {
+					err = upsertAnnotationTargetAnchorOnConn(conn, target.annotationID, sessionID, target.entryIndex, target.endIndex, state)
+				}
+				if err != nil {
 					if stats != nil {
 						stats.AnnotationTargetAnchorUpsertTime += time.Since(anchorStarted)
 					}

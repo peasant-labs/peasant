@@ -110,7 +110,10 @@ A person's annotation whose message is no longer in the transcript is not sent e
 others are sent. A published copy is retracted like that of a retired annotation, because
 Village would show it on whatever message has its number now. The first push that succeeds
 after the message is gone names it in `Lost`, and `sent-annotations.jsonl` keeps a mark, so
-later ones do not. A dry run names it until then and writes no mark.
+later ones do not. A dry run names it until then and writes no mark. The dashboard cannot show
+it, so its push writes none either. Every re-index looks for the message again. Once it is
+certainly back, the annotation is on it again and the next push publishes it. Certain means the
+same id, or for a message without one the same words, once in the session, at the same place.
 
 **Content hash.** `contentHash` is computed over the redacted form, because Village stores and
 lists annotations by the hash it is sent and never computes one. Each push retracts, in the
