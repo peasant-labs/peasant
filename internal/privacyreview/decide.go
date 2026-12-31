@@ -65,6 +65,9 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 		if state.facts == nil {
 			return Review{}, ErrNoItem // it came after the review started
 		}
+		if err := s.markStanding(ctx, &state, answer.ItemID); err != nil {
+			return Review{}, err
+		}
 		chosen, withdrawn, err := state.choicesFor(answer)
 		if err != nil {
 			return Review{}, err
@@ -132,6 +135,27 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 	return s.Open(ctx, id)
 }
 
+// markStanding notes on the item about missing redactions which of their texts
+// still stand somewhere in the transcript.
+func (s *Service) markStanding(ctx context.Context, state *SessionState, itemID string) error {
+	at := slices.IndexFunc(state.Items, func(item Item) bool { return item.Kind == KindMissing && item.ID == itemID })
+	if at < 0 {
+		return nil
+	}
+	standing, err := s.db.StandingRedactions(ctx, ingest.SessionID(state.ID), state.Items[at].missing)
+	if err != nil {
+		return err
+	}
+	here := slices.Clone(state.Items[at].missing)
+	store.NoteSeen(state.set.Key, here, state.facts.entries)
+	for i := range here {
+		standing[i] = standing[i] || len(here[i].Seen) > 0
+	}
+	state.Items = slices.Clone(state.Items)
+	state.Items[at].standing = standing
+	return nil
+}
+
 // redactInAll adds what is redacted in one session to every other session of the
 // review that holds it, so that a change there is missed too.
 func redactInAll(sessions []SessionState, decided []store.SessionChoices) {
@@ -197,6 +221,10 @@ func (s SessionState) choicesFor(answer Answer) (chosen, withdrawn []store.Redac
 		return slices.ContainsFunc(list, func(c store.RedactionChoice) bool { return c.Decision == store.DecisionRedact && c.SameThing(choice) })
 	}
 	redact := answer.Decision != nil && *answer.Decision == store.DecisionRedact
+	var standing []bool
+	if at := slices.IndexFunc(s.Items, func(item Item) bool { return item.Kind == KindMissing && item.ID == answer.ItemID }); at >= 0 {
+		standing = s.Items[at].standing
+	}
 	for i := range choices {
 		choice := &choices[i]
 		if answer.Decision == nil {
@@ -206,7 +234,13 @@ func (s SessionState) choicesFor(answer Answer) (chosen, withdrawn []store.Redac
 			choice.Decision = store.DecisionLeaveIn
 			continue
 		}
-		if choice.Decision = *answer.Decision; redact {
+		choice.Decision = *answer.Decision
+		if i < len(standing) && standing[i] {
+			// It is gone in one place and stands in another. The item does not say
+			// which text it is, so the answer does not end the redaction there.
+			choice.Decision = store.DecisionRedact
+		}
+		if choice.Decision == store.DecisionRedact {
 			choice.Rule = ""
 		}
 	}

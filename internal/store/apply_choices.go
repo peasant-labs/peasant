@@ -204,6 +204,39 @@ func (s *Store) MissingRedactions(ctx context.Context, id ingest.SessionID, choi
 	return s.missingOnConn(ctx, conn, id, choices, entries)
 }
 
+// StandingRedactions says of each choice whether its text or image is in one of
+// the sessions of the transcript of id, as they are stored now.
+func (s *Store) StandingRedactions(ctx context.Context, id ingest.SessionID, choices []RedactionChoice) ([]bool, error) {
+	sessions, err := s.TranscriptSessions(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: take connection to look for what is redacted in session %s: %w", id, err)
+	}
+	defer s.pool.Put(conn)
+	standing := make([]bool, len(choices))
+	for _, session := range sessions {
+		input, err := s.committedInput(ctx, conn, session)
+		if err != nil {
+			return nil, err
+		}
+		there := slices.Clone(choices)
+		NoteSeen(s.RedactionKey(), there, input.Entries)
+		for i := range there {
+			standing[i] = standing[i] || len(there[i].Seen) > 0
+		}
+	}
+	return standing, nil
+}
+
+func (s *Store) committedInput(ctx context.Context, conn *sqlite.Conn, id ingest.SessionID) (input ingest.PublicationInputBundle, err error) {
+	end := sqlitex.Save(conn)
+	defer end(&err)
+	return s.committedPublicationInputOnConn(ctx, conn, id, ingest.SessionReadSelection{LastGood: true})
+}
+
 // missingOnConn compares a copy with the places that were noted. The copy can be
 // older than the note, and then it does not have the later messages. So a place
 // is only missing when the session as it is now does not have it either.

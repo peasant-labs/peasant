@@ -65,3 +65,4 @@ requiredNames:
   - a_change_in_a_subagent_session_waits
   - a_change_in_a_subagent_session_that_was_not_reviewed_waits
   - a_code_beside_a_redaction_is_not_kept_after_a_prune
+  - a_missing_redaction_that_stands_elsewhere_stays

@@ -133,6 +133,9 @@ type Item struct {
 	checked, live bool
 	// added is true for what it finds only with the choices applied.
 	added bool
+	// standing says of each missing redaction whether its text is still somewhere
+	// in the transcript.
+	standing []bool
 	// missing are the redactions a KindMissing item is about.
 	missing []store.RedactionChoice
 }
@@ -271,6 +274,7 @@ type Store interface {
 	ReviewChanges(ctx context.Context, id ingest.SessionID) (store.ReviewChanges, error)
 	RedactionKey() redactchoice.Key
 	RedactionChoices(ctx context.Context, id ingest.SessionID) (store.RedactionChoices, error)
+	StandingRedactions(ctx context.Context, id ingest.SessionID, choices []store.RedactionChoice) ([]bool, error)
 	MissingRedactions(ctx context.Context, id ingest.SessionID, choices []store.RedactionChoice, entries []schema.SessionEntry) ([]store.RedactionChoice, error)
 	SaveRedactionChoices(ctx context.Context, decided []store.SessionChoices, atMs int64) error
 	TranscriptSessions(ctx context.Context, id ingest.SessionID) ([]ingest.SessionID, error)
