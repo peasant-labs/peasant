@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/peasant/internal/sessionreview"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
@@ -88,6 +89,9 @@ type countingRedactor struct {
 func newCountingRedactor(r redact.Redactor) *countingRedactor {
 	return &countingRedactor{TextRedactor: r, detector: r, values: hiddenValues{}}
 }
+
+// Rules gives the choices of a person access to the engine underneath.
+func (c *countingRedactor) Rules() redactchoice.Rules { return c.TextRedactor }
 
 // RedactJSON implements ingest.TextRedactor.
 func (c *countingRedactor) RedactJSON(value any) any {

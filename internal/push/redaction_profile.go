@@ -8,6 +8,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/perf"
+	"github.com/peasant-labs/peasant/internal/redactchoice"
 	"github.com/peasant-labs/redact"
 )
 
@@ -31,6 +32,9 @@ type profiledRedactor struct {
 }
 
 var _ ingest.TextRedactor = (*profiledRedactor)(nil)
+
+// Rules gives the choices of a person access to the engine underneath.
+func (r *profiledRedactor) Rules() redactchoice.Rules { return r.TextRedactor }
 
 type redactionProfileOperation string
 
