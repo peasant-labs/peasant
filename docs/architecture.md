@@ -757,6 +757,7 @@ candidate to remove. No command opens it.
 | `internal/defaults` | Paths, ports, limits, shared constants. | everywhere |
 | `internal/sessionvisibility`, `internal/selectionprojection` | Origin-only discovery scope for browsing; the saved selection is ingest/push metadata only and never narrows the library. Not access control. | api, kickstart |
 | `internal/export` | Session, annotation, friction and schema export, redacted unless `--unredacted` is given. | `peasant export` |
+| `internal/loadedfiles` | The one rule that finds the instruction and memory files an agent loaded by itself, and leaves them out. | push, api, export, `sessions review` |
 | `internal/annotations` | Annotation type registry and validation. | api, `annotate` |
 | `internal/metrics` | Session metrics and classifiers. | ingest, `metrics` |
 | `internal/sessionorigin`, `internal/salt`, `internal/title`, `internal/projectlabel`, `internal/codexstate` | Origin labels, install salt, title redaction, project labels, Codex rollout pointer. | ingest, store, push |

@@ -181,6 +181,10 @@ func villagePushHelp() helpScreen {
 				{"--collective <name>", "share with this collective (repeat for more)"},
 				{"--visibility <who>", "private or public"},
 			}},
+			{"choose what goes along", []helpRow{
+				{"--instructions <what>", "include or leave-out: CLAUDE.md, AGENTS.md"},
+				{"--memory <what>", "include or leave-out: your agent's memory files"},
+			}},
 			{"check first", []helpRow{
 				{"peasant sessions review --session <id>", ""},
 				{"", "see what is hidden, and what you should look at"},

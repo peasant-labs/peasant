@@ -427,6 +427,11 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				}
 				defer db.Close()
 
+				filePolicy, filesErr := loadedFilePolicy(cmd, cfg)
+				if filesErr != nil {
+					return fmt.Errorf("village push: %w; nothing was published", filesErr)
+				}
+
 				// Fail fast on a bad --license flag: an invalid value would otherwise be
 				// rejected per-session at the client-side schema pre-flight, failing every
 				// upload with the same error. One upfront message is clearer.
@@ -611,7 +616,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					wizardIDs, wizErr := runPushWizard(
 						ctx, db, cfg,
 						wizQuery, runCfg.Selection,
-						push.NewPublishedTurns(storedSessionEntries(ctx, db), pushRedactor),
+						push.NewPublishedTurns(storedSessionEntries(ctx, db), pushRedactor, filePolicy.LeaveOut(ctx, db)),
 						func(sessionIDs []string) (int, error) { return push.CountUnreadParts(ctx, db, sessionIDs) },
 						audience,
 					)
@@ -788,6 +793,25 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					}
 				}
 
+				// The person sees which instruction and memory files their agent
+				// loaded and says whether they go along, before anything is sent.
+				// Where nobody can be asked they are left out, and the output says so.
+				if !dryRun && !jsonOutput && isTTY && !nonInteractive {
+					candidates, queryErr := pushCandidates(ctx, db, force, sourceHarness)
+					if queryErr != nil {
+						return fmt.Errorf("village push: read the sessions to publish: %w; nothing was published", queryErr)
+					}
+					candidates, _ = push.NarrowCandidates(candidates, runCfg)
+					ids := make([]string, len(candidates))
+					for i, candidate := range candidates {
+						ids[i] = candidate.SessionID
+					}
+					var askErr error
+					if filePolicy, askErr = askAboutLoadedFiles(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), db, filePolicy, ids); askErr != nil {
+						return askErr
+					}
+				}
+
 				client := run.sharedClient
 				if client == nil || run.sharedClientBaseURL != creds.VillageURL || run.sharedClientAPIKey != creds.APIKey || resolvedConcurrency > run.sharedClientPoolSize {
 					// No client was built ahead of the clock, or the credentials or
@@ -805,7 +829,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					runCfg.PublicationHold = undecided.check
 				}
 				observations := collectiveobservations.New(collectiveobservations.Dependencies{Store: db, ConfigHome: configDirOverride(cmd), NewIdentityReader: func(auth.Credentials) collectiveobservations.IdentityReader { return client }})
-				pipeline, err := push.NewPipeline(db, client, creds, cfg, fs, runCfg, pushRedactor, cmd.ErrOrStderr(), push.WithObservations(observations, time.Now))
+				pipeline, err := push.NewPipeline(db, client, creds, cfg, fs, runCfg, pushRedactor, cmd.ErrOrStderr(), push.WithObservations(observations, time.Now), push.WithLoadedFiles(filePolicy, db))
 				if err != nil {
 					return fmt.Errorf("create push pipeline: %w", err)
 				}
@@ -1064,13 +1088,19 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					return fmt.Errorf("push pipeline returned nil result")
 				}
 
+				pushCommand := clicommand.Prefix(run.binding.Command()) + " village push"
+				files := reportLoadedFiles(result.Sessions)
+				if result.LoadedFileChoicesError != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %v. This time your choice was applied, but peasant won't know it when you publish again.\n", result.LoadedFileChoicesError)
+				}
+
 				// Handle empty transcript state. EmptyReason already names which
 				// narrowing removed every candidate, states that --force cannot widen
 				// one, and gives the next command; a separate note here restated the
 				// same fact a third time.
 				if result.EmptyReason != "" {
 					if jsonOutput {
-						return printPushJSONWithPlan(cmd.OutOrStdout(), result, annSummary, annErr, plan)
+						return printPushJSONWithPlan(cmd.OutOrStdout(), result, annSummary, annErr, plan, pushCommand)
 					}
 					if plan != nil && level != outputQuiet {
 						printPushPlan(cmd.OutOrStdout(), plan)
@@ -1083,6 +1113,9 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					} else {
 						fmt.Fprintln(cmd.OutOrStdout(), result.EmptyReason)
 					}
+					if level != outputQuiet {
+						files.print(cmd.OutOrStdout(), pushCommand, dryRun)
+					}
 					if level != outputQuiet && (annSummary != nil || annErr != nil) {
 						printAnnotationSummary(cmd.OutOrStdout(), annSummary, annErr, dryRun)
 					} else if level == outputQuiet {
@@ -1093,11 +1126,16 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 
 				// Print results, routed by the resolved verbosity (--json unaffected).
 				if jsonOutput {
-					if err := printPushJSONWithPlan(cmd.OutOrStdout(), result, annSummary, annErr, plan); err != nil {
+					if err := printPushJSONWithPlan(cmd.OutOrStdout(), result, annSummary, annErr, plan, pushCommand); err != nil {
 						return err
 					}
 				} else if level == outputQuiet {
 					printPushResultLine(cmd.OutOrStdout(), runCounts(result, plan), dryRun)
+					// Nobody is asked when a hook publishes, so it says what it
+					// left out by itself.
+					if leftOut := files.leftOut.List(); leftOut != "" && files.byNobody && !dryRun {
+						fmt.Fprintf(cmd.OutOrStdout(), "left out: %s\n", leftOut)
+					}
 					// --quiet suppresses the annotation summary, but content
 					// that will NEVER be published is not a summary detail: a
 					// hook would otherwise report a clean push on every commit
@@ -1107,6 +1145,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					printQuietUnpublishableNotice(cmd.ErrOrStderr(), annSummary, run.repositoryCommand())
 				} else {
 					printPushSummary(cmd.OutOrStdout(), result, runCounts(result, plan), dryRun, level == outputVerbose)
+					files.print(cmd.OutOrStdout(), pushCommand, dryRun)
 					if plan != nil {
 						printPushPlan(cmd.OutOrStdout(), plan)
 					}
@@ -1201,6 +1240,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 	cmd.Flags().BoolVar(&withoutSubagents, pushWithoutSubagentsFlag, false, "Leave out the subagent sessions of the named main sessions, the whole tree; the plan counts them under subagentsOmitted")
 	cmd.Flags().DurationVar(&timeout, "timeout", 0, "Overall time budget for the whole upload (e.g. 5s). The per-request client timeout does not bound a push, which issues several requests in sequence, so a peasant online server that accepts a connection and never answers can stall for minutes. On expiry the push gives up and reports what did and did not reach peasant online. Default: no budget. Git hooks always pass one.")
 
+	registerLoadedFileFlags(cmd)
 	setHelpScreen(cmd, villagePushHelp, func() bool { return verbose })
 	flagErrorsSentNothing(cmd)
 	return cmd
@@ -1957,6 +1997,18 @@ type jsonPushSession struct {
 	// UnreadParts is how many parts of the session peasant can't read. They are
 	// left out of the upload.
 	UnreadParts int `json:"unread_parts,omitempty"`
+	// LoadedFiles are the instruction and memory files the agent loaded into the
+	// session, and whether they were published.
+	LoadedFiles []jsonLoadedFiles `json:"loaded_files,omitempty"`
+	// UnknownAgentData names kinds of agent data peasant doesn't know. They were
+	// left out, because they could hold such files.
+	UnknownAgentData []string `json:"unknown_agent_data,omitempty"`
+	// LoadedFilesNotFound says that the agent loaded AGENTS.md, and peasant did
+	// not find where the transcript has it.
+	LoadedFilesNotFound bool `json:"loaded_files_not_found,omitempty"`
+	// LoadedFilesStillPublished says that the published transcript has such
+	// files from before, and was not sent again because it did not change.
+	LoadedFilesStillPublished bool `json:"loaded_files_still_published,omitempty"`
 }
 
 // jsonPushPlan is the plan of a push that names its sessions: one entry per
@@ -1977,9 +2029,12 @@ type jsonPushPlan struct {
 	inputWarnings []clicontract.Warning
 }
 
+// defaultPushCommand is the push a message names when no other paths are bound.
+const defaultPushCommand = "peasant village push"
+
 // printPushJSON outputs the push result as JSON including annotation summary.
 func printPushJSON(w io.Writer, result *push.PushResult, annSummary *push.AnnotationPushSummary, annErr error) error {
-	return printPushJSONWithPlan(w, result, annSummary, annErr, nil)
+	return printPushJSONWithPlan(w, result, annSummary, annErr, nil, defaultPushCommand)
 }
 
 // printPushPlan prints the plan of a push that names its sessions, one line
@@ -2010,7 +2065,7 @@ func printPushPlan(w io.Writer, plan *jsonPushPlan) {
 
 // printPushJSONWithPlan is printPushJSON with the plan of a push that names
 // its sessions. A nil plan prints the document printPushJSON always printed.
-func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *push.AnnotationPushSummary, annErr error, plan *jsonPushPlan) error {
+func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *push.AnnotationPushSummary, annErr error, plan *jsonPushPlan, command string) error {
 	meta := clicontract.NewMeta()
 	if result.EmptyReason != "" {
 		meta.EmptyCode = result.EmptyCode
@@ -2041,6 +2096,11 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 			Status:    sr.Status.String(),
 
 			UnreadParts: sr.UnreadParts,
+
+			LoadedFiles:               jsonLoadedFilesOf(sr.SessionID, sr.LoadedFiles, command),
+			UnknownAgentData:          sr.LoadedFiles.Found.UnknownKinds,
+			LoadedFilesNotFound:       sr.LoadedFiles.Found.Unplaced,
+			LoadedFilesStillPublished: sr.LoadedFiles.StillPublished,
 		}
 		for _, capability := range sr.RequiredCapabilities {
 			js.RequiredCapabilities = append(js.RequiredCapabilities, string(capability))

@@ -278,6 +278,29 @@ func (w *selectedWorld) seed(t *testing.T, seed selectedSeed, order int64) {
 	switch seed.Kind {
 	case "ready", "latest_attempt":
 		testutil.SeedReadyPublication(t, db, entry.Metadata, nil)
+	case "loaded_files", "loaded_instructions":
+		// Claude Code loaded a CLAUDE.md, and with loaded_files two memory files.
+		files := `{"path":"/home/someone/CLAUDE.md","type":"Project","content":"secret-instruction"}`
+		if seed.Kind == "loaded_files" {
+			files += `,{"path":"/m/one.md","type":"AutoMem","content":"secret-memory"},{"path":"/m/two.md","type":"AutoMem","content":"secret-memory"}`
+		}
+		text, attachment, part, extra := "tidy the desk", "attachment", "attachment", `{"type":"attachment","attachment":{"type":"instructions","files":[`+files+`]}}`
+		testutil.SeedReadyPublication(t, db, entry.Metadata, []schema.SessionEntry{
+			{SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessClaudeCode, EntryType: schema.EntryTypeText, Role: schema.RoleUser, ContentPreview: &text},
+			{SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessClaudeCode, EntryIndex: 1, EntryType: schema.EntryTypeSystem, Role: schema.RoleSystem, PartType: &part, ContentPreview: &attachment, Extra: &extra},
+		})
+	case "loaded_unknown":
+		// Claude Code wrote a kind of data this build does not know.
+		text, attachment, part, extra := "tidy the desk", "attachment", "attachment", `{"type":"attachment","attachment":{"type":"guidance_v9","text":"secret-instruction"}}`
+		testutil.SeedReadyPublication(t, db, entry.Metadata, []schema.SessionEntry{
+			{SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessClaudeCode, EntryType: schema.EntryTypeText, Role: schema.RoleUser, ContentPreview: &text},
+			{SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessClaudeCode, EntryIndex: 1, EntryType: schema.EntryTypeSystem, Role: schema.RoleSystem, PartType: &part, ContentPreview: &attachment, Extra: &extra},
+		})
+	case "loaded_key":
+		text := "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nsigning_key: FAKE-canary-value-not-real-0123456789-abcd\n</system-reminder>\ntidy the desk"
+		testutil.SeedReadyPublication(t, db, entry.Metadata, []schema.SessionEntry{{
+			SessionID: schema.SessionID(seed.ID), Harness: schema.HarnessClaudeCode, EntryType: schema.EntryTypeText, Role: schema.RoleUser, ContentPreview: &text,
+		}})
 	case "no_model_reply", "model_gap":
 		// A verified capture whose source names no model: with only a user
 		// entry the session has not reached a model; with an assistant reply
