@@ -45,17 +45,17 @@ func buildSessionsSearchCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "search <query>",
 		Short: "Search indexed session text by relevance",
-		Long: "Search ranked full-text over indexed transcript text, already redacted at\n" +
-			"ingest and potentially preview-capped. FTS matches whole tokens, not substrings\n" +
-			"or regular expressions. Quote multi-word queries. Session ids and project hashes\n" +
-			"resolve directly, ignoring scope filters with a warning.\n\n" +
+		Long: "Search ranked full-text over indexed transcript text. The text is indexed as it\n" +
+			"was recorded: it is not redacted, and it may be preview-capped. FTS matches whole\n" +
+			"tokens, not substrings or regular expressions. Quote multi-word queries. Session\n" +
+			"ids and project hashes resolve directly, ignoring scope filters with a warning.\n\n" +
 			"At most " + strconv.Itoa(codemap.SearchMaxLimit) + " rows are returned per page; a larger --limit is clamped, and\n" +
 			"--offset addresses at most " + strconv.Itoa(codemap.SearchMaxOffset) + " rows into the ranked stream. Unlike sessions\n" +
 			"list, --limit 0 is refused, and subagent sessions are never hidden. Scope filters\n" +
 			"narrow the ranked set before ranking; an identity query ignores them with a warning.\n" +
-			"A date-only --until covers that whole day. Output is local and receives no\n" +
-			"publish-time redaction pass. --json preserves the search payload (including\n" +
-			"score) alongside warnings and explicit empty reasons.",
+			"A date-only --until covers that whole day. The output is not redacted, so it can\n" +
+			"hold secrets and personal details: read it before you pass it on. --json preserves\n" +
+			"the search payload (including score) alongside warnings and explicit empty reasons.",
 		// Errors belong on stderr, never a usage dump on JSON's stdout.
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

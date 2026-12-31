@@ -2,6 +2,24 @@
 
 Edit peasant configuration
 
+### Synopsis
+
+Edit peasant's settings on one screen in the terminal.
+
+Your own redaction patterns are not on this screen.
+Peasant can also hide words of your own, such as the code name of a project.
+Add them in the web dashboard (settings, redaction) or in config.yaml:
+
+  redaction:
+    custom_patterns:
+      - id: code-name              # a name of your choice, used once
+        category: project          # secrets, pii, paths or project
+        pattern: "(?i)bluefinch"   # a regular expression (Go syntax)
+        replacement: "<CODE_NAME>" # leave it empty to remove the match
+
+They apply to what you publish from then on, not to what is already published.
+They match text only, never what an image shows.
+
 ```
 peasant config [flags]
 ```

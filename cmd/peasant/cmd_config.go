@@ -83,7 +83,9 @@ func buildConfigCommand(deps configCommandDeps) *cobra.Command {
 		Use:     "config",
 		Aliases: []string{"settings"},
 		Short:   "Edit peasant configuration",
-		Args:    cobra.NoArgs,
+		Long: "Edit peasant's settings on one screen in the terminal.\n\n" +
+			"Your own redaction patterns are not on this screen.\n" + customPatternsHelp,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := validateConfigCommandDeps(deps); err != nil {
 				return err

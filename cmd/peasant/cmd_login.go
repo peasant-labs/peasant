@@ -36,6 +36,14 @@ func BuildLoginCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "Log in to peasant online via GitHub",
+		Long: "Sign in to peasant online with your GitHub account.\n\n" +
+			"The command prints a link, opens it in your browser and waits up to " + auth.LoginWaitWords() + "\n" +
+			"while you sign in. Ctrl+C stops it. A script or a coding agent can start it; a\n" +
+			"person then signs in in the browser.\n\n" +
+			"If no browser opens, open the printed link yourself. The link only works on this\n" +
+			"computer, and there is no other way to sign in. On a machine without a browser\n" +
+			"the command waits, then fails, and you stay logged out.\n\n" +
+			"If you are already logged in, run peasant village logout first.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfgPath := resolveConfigPath(cmd)
 			configDir := configDirOverride(cmd)
