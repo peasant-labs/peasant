@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	regexp "github.com/wasilibs/go-re2"
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/peasant-labs/schema"
 )
@@ -26,6 +26,9 @@ func IsCollectiveID(id schema.VillageUUID) bool { return canonicalUUID.MatchStri
 
 // collectivesEndpoint lists the collectives the signed-in user belongs to.
 const collectivesEndpoint = "/api/v1/collectives"
+
+// ErrUnreadableAnswer is an answer this version of Peasant cannot read.
+var ErrUnreadableAnswer = errors.New("decode peasant online's answer")
 
 // collectiveResponseLimit bounds how much of one collective or share answer is
 // read. The answers are small rows; the limit keeps a misbehaving server from
@@ -54,16 +57,36 @@ func shareEventsPath(id schema.TranscriptID, collective schema.VillageUUID) stri
 
 // StatusError is a Village answer outside 2xx to a collective read or a share
 // change. Message is Village's own error text when it sent one, so a caller can
-// show why Village refused.
+// show why Village refused. Code is the machine-readable reason of the routes
+// that send one.
 type StatusError struct {
 	Operation  string
 	Path       string
 	StatusCode int
 	Message    string
+	Code       string
+
+	excerpt string
 }
 
 func (e *StatusError) Error() string {
-	return fmt.Sprintf("%s: peasant online answered %d for %s: %s", e.Operation, e.StatusCode, e.Path, e.Message)
+	status := refusalWords{code: e.Code}.status(e.StatusCode)
+	return fmt.Sprintf("%s: peasant online answered %s for %s: %s", e.Operation, status, e.Path, e.Message)
+}
+
+// Sentence is Message when Village wrote it for people, and "" otherwise.
+func (e *StatusError) Sentence() string { return sentenceForPeople(e.Message) }
+
+// Excerpt is the start of an answer that had no error text.
+func (e *StatusError) Excerpt() string { return e.excerpt }
+
+// statusError is the error of one refused request, remembered for the command
+// that made it (see Refusals).
+func statusError(ctx context.Context, operation, path string, statusCode int, raw []byte) *StatusError {
+	words := readRefusal(raw)
+	refusal := &StatusError{Operation: operation, Path: path, StatusCode: statusCode, Message: words.text, Code: words.code, excerpt: words.excerpt}
+	RefusalsFrom(ctx).note(refusal)
+	return refusal
 }
 
 // ListCollectives returns the collectives the signed-in user belongs to, with
@@ -116,15 +139,28 @@ type TranscriptAccess struct {
 // outside its closed set fails the read, so a caller never reports access it
 // cannot name.
 func (c *VillageClient) TranscriptAccess(ctx context.Context, id schema.TranscriptID) (TranscriptAccess, error) {
-	var response struct {
-		transcriptVisibility
-		Shares         []schema.VillageTranscriptShare         `json:"shares"`
-		EnrichedShares []schema.VillageEnrichedTranscriptShare `json:"enriched_shares"`
-	}
-	operation := "read who can read transcript " + id.String()
+	var response transcriptAccessAnswer
+	operation := accessOperation(id)
 	if err := c.readCollectiveJSON(ctx, operation, transcriptPath(id), &response); err != nil {
 		return TranscriptAccess{}, err
 	}
+	return c.accessOf(ctx, id, response)
+}
+
+func accessOperation(id schema.TranscriptID) string {
+	return "read who can read transcript " + id.String()
+}
+
+// transcriptAccessAnswer is what the transcript read says about access.
+type transcriptAccessAnswer struct {
+	transcriptVisibility
+	Shares         []schema.VillageTranscriptShare         `json:"shares"`
+	EnrichedShares []schema.VillageEnrichedTranscriptShare `json:"enriched_shares"`
+}
+
+// accessOf reads the statuses the answer leaves out and returns the access.
+func (c *VillageClient) accessOf(ctx context.Context, id schema.TranscriptID, response transcriptAccessAnswer) (TranscriptAccess, error) {
+	operation := accessOperation(id)
 	visibility, err := response.known(operation)
 	if err != nil {
 		return TranscriptAccess{}, err
@@ -243,14 +279,14 @@ func (c *VillageClient) ShareTranscriptCollectives(ctx context.Context, id schem
 	if err != nil {
 		return fmt.Errorf("share transcript %s with requested collectives: encode request: %w", id, err)
 	}
-	return c.changeShare(ctx, http.MethodPost, fmt.Sprintf("share transcript %s with requested collectives %v", id, collectives), transcriptSharePath(id), body)
+	return c.sendChange(ctx, http.MethodPost, fmt.Sprintf("share transcript %s with requested collectives %v", id, collectives), transcriptSharePath(id), body)
 }
 
 // UnshareTranscript takes one owned transcript back from one collective
 // (DELETE /api/v1/transcripts/{id}/share/{groupID}). Its members lose access.
 // Village answers 2xx also when the collective held no live share.
 func (c *VillageClient) UnshareTranscript(ctx context.Context, id schema.TranscriptID, collective schema.VillageUUID) error {
-	return c.changeShare(ctx, http.MethodDelete, "take transcript "+id.String()+" back from collective "+collective.String(), transcriptUnsharePath(id, collective), nil)
+	return c.sendChange(ctx, http.MethodDelete, "take transcript "+id.String()+" back from collective "+collective.String(), transcriptUnsharePath(id, collective), nil)
 }
 
 // These reads and share changes do not go through c.do: they are not stages of
@@ -274,15 +310,17 @@ func (c *VillageClient) readCollectiveJSON(ctx context.Context, operation, path 
 		return fmt.Errorf("%s: peasant online's answer exceeds the complete-response byte limit; no partial metadata is usable; narrow the source or upgrade peasant online and retry", operation)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return &StatusError{Operation: operation, Path: path, StatusCode: resp.StatusCode, Message: villageErrorText(raw)}
+		return statusError(ctx, operation, path, resp.StatusCode, raw)
 	}
 	if err := decodeVillageJSON(raw, into); err != nil {
-		return fmt.Errorf("%s: decode peasant online's answer: %w", operation, err)
+		return fmt.Errorf("%s: %w: %w", operation, ErrUnreadableAnswer, err)
 	}
 	return nil
 }
 
-func (c *VillageClient) changeShare(ctx context.Context, method, operation, path string, body []byte) error {
+// sendChange sends one change. It follows no redirect: a client that follows
+// one turns a DELETE into a GET, and the page it finds would read as success.
+func (c *VillageClient) sendChange(ctx context.Context, method, operation, path string, body []byte) error {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -295,33 +333,18 @@ func (c *VillageClient) changeShare(ctx context.Context, method, operation, path
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.httpClient.Do(req)
+	client := *c.httpClient
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("%s: reach peasant online: %w", operation, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, collectiveResponseLimit))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &StatusError{Operation: operation, Path: path, StatusCode: resp.StatusCode, Message: villageErrorText(raw)}
+		return statusError(ctx, operation, path, resp.StatusCode, raw)
 	}
 	return nil
-}
-
-// villageErrorText returns the error text of Village's {"error": ...} envelope,
-// or the start of the body when it sent another shape.
-func villageErrorText(raw []byte) string {
-	var envelope schema.VillageErrorResponse
-	if err := json.Unmarshal(raw, &envelope); err == nil && strings.TrimSpace(envelope.Error) != "" {
-		return envelope.Error
-	}
-	text := strings.TrimSpace(string(raw))
-	if len(text) > 512 {
-		text = text[:512] + "..."
-	}
-	if text == "" {
-		return "no error text"
-	}
-	return text
 }
 
 func isShareStatus(status schema.VillageShareStatus) bool {

@@ -11,6 +11,8 @@ requiredNames:
   - push-of-the-last-good-from-a-plain-hook
   - push-without-a-login
   - share-with-an-unknown-flag
+  - unshare-with-an-unknown-flag
+  - delete-with-an-unknown-flag
   - another-command-with-an-unknown-flag
 cases:
   - {name: push-with-an-unknown-flag, args: [village, push, --nosuch], wantExit: 3, wantSaid: ["unknown flag: --nosuch", "run 'peasant village push --help' to see its flags"]}
@@ -22,5 +24,7 @@ cases:
   - {name: push-of-the-last-good-from-a-plain-hook, args: [village, push, --last-good, --started-since, "2026-01-31T09:00:00Z"], wantExit: 3, wantSaid: [--last-good cannot be combined]}
   - {name: push-without-a-login, args: [village, push, --non-interactive], wantExit: 3, wantSaid: []}
   - {name: share-with-an-unknown-flag, args: [village, share, --nosuch], wantExit: 3, wantSaid: ["unknown flag: --nosuch", "run 'peasant village share --help' to see its flags"]}
+  - {name: unshare-with-an-unknown-flag, args: [village, unshare, --nosuch], wantExit: 3, wantSaid: ["unknown flag: --nosuch", "run 'peasant village unshare --help' to see its flags"]}
+  - {name: delete-with-an-unknown-flag, args: [village, delete, --nosuch], wantExit: 3, wantSaid: ["unknown flag: --nosuch", "run 'peasant village delete --help' to see its flags"]}
   # Every other command keeps the status its contract documents.
   - {name: another-command-with-an-unknown-flag, args: [harvest, --nosuch], wantExit: 1, wantSaid: ["unknown flag: --nosuch"], wantUsage: true}

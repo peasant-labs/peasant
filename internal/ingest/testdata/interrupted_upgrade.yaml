@@ -1,0 +1,44 @@
+# A new build reads the stored sessions again and is stopped after it saved the
+# new files of some of them, before the database recorded any. The original
+# files are gone. Each case can spoil what is saved, then makes its runs. `left`
+# is how many of the six sessions stay on an earlier build's index.
+#
+#   none            every saved file is as the stopped harvest left it
+#   older-files     the upgrade is finished, then every saved file is again the one
+#                   from before it, as after a restored backup
+#   torn            one saved transcript is not the one its metadata names
+#   no-checksum     one saved metadata file has lost its checksum
+#   original-back   the original files are there again
+requiredNames:
+  - the-next-harvest-finishes
+  - a-second-stop-changes-nothing
+  - a-forced-harvest-finishes
+  - an-index-run-finishes
+  - the-original-files-are-back
+  - files-older-than-the-database-are-not-taken
+  - a-torn-pair-is-not-taken
+  - a-pair-without-a-checksum-is-not-taken
+cases:
+  - name: the-next-harvest-finishes
+    runs: [harvest]
+  - name: a-second-stop-changes-nothing
+    runs: [stopped, harvest]
+  - name: a-forced-harvest-finishes
+    runs: [force, harvest]
+  - name: an-index-run-finishes
+    runs: [rebuild-index]
+  - name: the-original-files-are-back
+    damage: original-back
+    runs: [harvest]
+  - name: files-older-than-the-database-are-not-taken
+    damage: older-files
+    runs: [next-upgrade]
+    left: 6
+  - name: a-torn-pair-is-not-taken
+    damage: torn
+    runs: [harvest, harvest]
+    left: 1
+  - name: a-pair-without-a-checksum-is-not-taken
+    damage: no-checksum
+    runs: [harvest, harvest]
+    left: 1

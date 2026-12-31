@@ -73,7 +73,7 @@ func (p *Pipeline) negotiate(ctx context.Context) (emit schema.PushContractVersi
 		// hook already emits.
 		if !p.runCfg.Quiet {
 			fmt.Fprintf(p.stderr,
-				"notice: schema-version preflight unavailable (%v); emitting CLI contract v%s\n", err, cli)
+				"notice: schema-version preflight unavailable (%s); emitting CLI contract v%s\n", village.ForPeople(err), cli)
 		}
 		return cli, RemoteCapabilitySupport{Known: false, Unavailable: err}, nil
 	}

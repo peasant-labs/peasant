@@ -17,6 +17,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/schema"
 )
 
@@ -559,7 +560,7 @@ func explainOne(id string, in planInputs, rows map[string]ingest.PushSessionRow,
 			}
 			entry.Verdict = PlanFailed
 			if sr.Error != nil {
-				entry.Detail = sr.Error.Error()
+				entry.Detail = village.ForLog(sr.Error)
 			}
 		}
 		return entry

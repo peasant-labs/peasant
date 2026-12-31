@@ -15,6 +15,8 @@ Peasant is a local-first tool. All ingestion, indexing, and analysis happens on 
 | [Hook-triggered push](#6-hook-triggered-push) | `git commit` or `git push` | Village API | Same as the two rows above; under an auto-publish rule, also a share of each sent transcript with the rule's collectives | **Yes — after an explicit per-repository install** |
 | [`peasant village auto`](#6-hook-triggered-push) | `peasant village auto` | Village API | Nothing (GET only): the shares of the transcript you published last, and your collectives' names | No — explicit command |
 | [Waiting prompt request lookup](#7-waiting-prompt-request-lookup) | `peasant village push` (by hand or from a hook) | Village API | Nothing (GET only) | Yes — whenever a logged-in push runs |
+| [Unshare](#take-back-a-published-transcript) | `peasant village unshare` | Village API | The ids of the transcript, its subagent transcripts and the collective | No — explicit command |
+| [Delete](#take-back-a-published-transcript) | `peasant village delete` | Village API | The id of the transcript | No — asks first, about that one transcript |
 | [Login](#3-login) | `peasant village login` | Village API | OAuth code exchange | No — explicit command |
 | [Logout](#4-logout) | `peasant village logout` | Village API | API key revocation | No — explicit command |
 | [Model registry fetch](#5-model-registry-fetch) | `peasant ingest` | models.dev | Nothing (GET only) | Yes — during ingest |
@@ -165,15 +167,19 @@ There are two ways: stop other people from reading it, or delete it from peasant
 - On its page on peasant online, open the **more** menu, choose **edit title**, set **visibility** to **private**, and save.
 - Or run `peasant village push --session <id> --visibility private`. This also covers the subagent sessions published with it; add `--without-subagents` to leave them out. If the session changed since you published it, the command publishes the new content too.
 
-**Take it back from one collective.** On its page, open the **more** menu, choose **manage access**, and remove the collective. A public transcript stays public.
+**Take it out of a collective.** When it leaves its last collective, only you can read it. A public transcript stays public. The command takes its subagent transcripts out of the same collectives too.
 
-**Delete it.** Do this on peasant online. No `peasant` command deletes a published transcript.
+- Run `peasant village unshare <transcript> --collective <name>`, or give `--all-collectives`. It does not ask first, and it says who can read the transcript afterwards.
+- Or, on its page, open the **more** menu, choose **manage access**, and remove the collective.
 
-1. Open the account menu, then **profile**.
-2. Find the transcript in the list and choose the bin, "delete transcript".
-3. Answer **yes**.
+The command reads your account, the transcript, your collectives and the list of everything you published, to find the subagent transcripts. If it cannot count them, it changes nothing. It sends `DELETE {village}/api/v1/transcripts/{id}/share/{collectiveId}` with no body for each of these transcripts and each collective that has it.
 
-Deleting cannot be undone. The sessions of its subagents are transcripts of their own, so delete those too. Pushes from this computer do not put it back online by themselves, also when automatic publishing is on for its repository. If you prune the session here and index it again, a push does. To publish the session again, name it with `peasant village push --session <id>` or publish it from its own page in the dashboard.
+**Delete it.** Deleting cannot be undone.
+
+- Run `peasant village delete <transcript>`. It shows the title, who can read it now and how many subagent transcripts go with it, and then asks. Without a terminal, or with `--json`, it deletes nothing and prints the command to run after the person has said yes to that transcript. If the transcript changes in between, that command deletes nothing.
+- Or, on peasant online, open the account menu, then **profile**, choose the bin next to the transcript ("delete transcript"), and answer **yes**.
+
+The command reads your account, the transcript and the list of everything you published, to count the subagent transcripts. If it cannot count them, it deletes nothing. It then sends one `DELETE {village}/api/v1/transcripts/{id}` with no body. It then reads the list again. It names any subagent transcript that is still there, as an older peasant online leaves them, and any other transcript that is gone too. Pushes from this computer do not put it back online by themselves, also when automatic publishing is on for its repository. If you prune the session here and index it again, a push does. To publish the session again, name it with `peasant village push --session <id>` or publish it from its own page in the dashboard.
 
 `peasant prune` is something else: it removes sessions from this computer and leaves published transcripts online.
 

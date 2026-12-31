@@ -277,7 +277,7 @@ func (c *VillageClient) HeldTranscripts(ctx context.Context, ids []schema.Transc
 			return nil, fmt.Errorf("%s: read village's answer: %w", operation, err)
 		}
 		if resp.StatusCode != http.StatusOK {
-			return nil, &StatusError{Operation: operation, Path: pullSkipGatePath, StatusCode: resp.StatusCode, Message: villageErrorText(raw)}
+			return nil, statusError(ctx, operation, pullSkipGatePath, resp.StatusCode, raw)
 		}
 		var answer schema.PullSkipGateResponse
 		if err := json.Unmarshal(raw, &answer); err != nil {
@@ -478,30 +478,31 @@ func (c *VillageClient) newAuthedGet(ctx context.Context, url string) (*http.Req
 }
 
 // pullStatusError formats an actionable error for a non-2xx pull response. It
-// names the operation, the endpoint path, the status code, and the (truncated)
-// server body, and gives status-specific remediation for the common 401/404
-// cases so the caller can act without inspecting the raw response.
+// names the operation, the endpoint path, the status code, and Village's own
+// words, never the raw body, and gives status-specific remediation for the
+// common 401/404 cases so the caller can act without inspecting the response.
 func pullStatusError(op, path string, resp *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
-		return fmt.Errorf(
+		return explained(fmt.Errorf(
 			"%s: peasant online returned 401 Unauthorized\n"+
 				"  what: the pull request to %s was rejected as unauthenticated\n"+
 				"  why:  your credentials are missing, expired, or invalid for this peasant online server\n"+
 				"  fix:  re-authenticate with `peasant village login`, then re-run the pull",
-			op, path)
+			op, path), body)
 	case http.StatusNotFound:
-		return fmt.Errorf(
+		return explained(fmt.Errorf(
 			"%s: peasant online returned 404 Not Found\n"+
 				"  what: %s is not pullable for your account\n"+
 				"  why:  the transcript does not exist, or is not owned by or group-shared with you (public transcripts are not pullable)\n"+
 				"  fix:  verify the transcript ID/URL, or ask the owner to share it with a group you belong to\n"+
 				"  (%w)",
-			op, path, ErrPullNotFound)
+			op, path, ErrPullNotFound), body)
 	case http.StatusNotAcceptable:
 		return pullContractRefusedError(op, path, body)
 	default:
-		return fmt.Errorf("%s: peasant online returned %d for %s: %s", op, resp.StatusCode, path, string(body))
+		words := readRefusal(body)
+		return explained(fmt.Errorf("%s: peasant online returned %s for %s: %s", op, words.status(resp.StatusCode), path, words.text), body)
 	}
 }

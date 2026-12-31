@@ -421,9 +421,10 @@ func reportAutoPublishPlan(w io.Writer, quiet bool, plan autoPublishPlan) {
 
 // reportAutoPublishShares prints what sharing did, and every session that was
 // published but not shared as its rule asks, whatever else ended the run.
-// quiet keeps the summary line out, never a failure. It returns an error when
-// any session was not shared.
-func reportAutoPublishShares(w io.Writer, quiet bool, results []schema.SyncPushSessionResult, err error) error {
+// quiet keeps the summary line out, never a failure. refusals puts what
+// peasant online refused in its own words. It returns an error when any session
+// was not shared.
+func reportAutoPublishShares(w io.Writer, refusals *village.Refusals, quiet bool, results []schema.SyncPushSessionResult, err error) error {
 	if err != nil {
 		fmt.Fprintf(w, "auto-publish: the push ran, but what it published could not be read back, so no transcript was shared with its rule's collectives: %v\n", err)
 		return fmt.Errorf("auto-publish: no transcript was shared with its rule's collectives: %w", err)
@@ -432,7 +433,7 @@ func reportAutoPublishShares(w io.Writer, quiet bool, results []schema.SyncPushS
 	for _, result := range results {
 		if result.Status == schema.SyncPushSessionError {
 			failed++
-			fmt.Fprintf(w, "auto-publish: session %s was published private but not shared with every collective of its rule: %s\n", result.SessionID, result.Error)
+			fmt.Fprintf(w, "auto-publish: session %s was published private but not shared with every collective of its rule: %s\n", result.SessionID, refusals.ForPeople(result.Error))
 			continue
 		}
 		for _, step := range result.Steps {

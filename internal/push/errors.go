@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/peasant/third_party/zombiezen-sqlite"
 )
 
@@ -114,7 +115,7 @@ func ClassifyPushError(err error) PushErrorCategory {
 }
 
 // ErrorTypeCount is one row in the error-summary table: a category, how many
-// sessions failed with it, and one example message for context.
+// sessions failed with it, and one example message for a person to read.
 type ErrorTypeCount struct {
 	Category PushErrorCategory
 	Count    int
@@ -141,7 +142,7 @@ func SummarizePushErrors(result *PushResult) []ErrorTypeCount {
 			counts[cat] = &ErrorTypeCount{
 				Category: cat,
 				Count:    1,
-				Example:  sr.Error.Error(),
+				Example:  village.ForPeople(sr.Error),
 			}
 		}
 	}
