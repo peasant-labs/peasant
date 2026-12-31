@@ -182,9 +182,6 @@ func ParseDocument(data []byte) (*yaml.Node, *Config, error) {
 	if data == nil {
 		return &yaml.Node{}, BaseConfig(), nil
 	}
-	if err := requireOneDocument(data); err != nil {
-		return nil, nil, err
-	}
 	cfg, err := Parse(data)
 	if err != nil {
 		return nil, nil, err
@@ -214,6 +211,9 @@ func readConfigBytes(path string) ([]byte, error) {
 	return data, nil
 }
 
+// requireOneDocument refuses a file whose settings are not all in its first YAML
+// document. Peasant reads only that one, so settings after another "---" would be
+// left out without a word. An empty document holds no settings.
 func requireOneDocument(data []byte) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	for count := 0; ; count++ {
@@ -225,11 +225,8 @@ func requireOneDocument(data []byte) error {
 		if err != nil {
 			return yamlError(err)
 		}
-		if count == 1 {
-			return errors.New(
-				"config: the file holds more than one YAML document; " +
-					"Peasant reads only the first, and a change here would drop the others; " +
-					"merge them into one document by hand")
+		if count > 0 && document.Content[0].ShortTag() != "!!null" {
+			return errors.New("config: the file has more than one YAML document, and only the first would be used")
 		}
 	}
 }

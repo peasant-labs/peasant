@@ -622,6 +622,51 @@ type RedactionConfig struct {
 	CustomPatterns []CustomPattern       `yaml:"custom_patterns,omitempty"`
 }
 
+// UnmarshalYAML refuses a setting this section does not have. The decoder would
+// leave it out without a word, so a misspelled custom_patterns would lose the
+// person's own patterns. No release ever wrote another setting here. The error
+// names the line, because the text can be the words the person wants hidden.
+func (c *RedactionConfig) UnmarshalYAML(node *yaml.Node) error {
+	// Decoding first refuses a section that contains itself, which the walk
+	// below would follow for ever.
+	type fields RedactionConfig
+	if err := node.Decode((*fields)(c)); err != nil {
+		return err
+	}
+	if line := unknownRedactionSetting(node); line > 0 {
+		return fmt.Errorf("redaction: line %d has a setting Peasant doesn't know", line)
+	}
+	return nil
+}
+
+// unknownRedactionSetting is the line of the first setting the redaction section
+// does not have, or 0. It follows merged sections, whose settings count too.
+func unknownRedactionSetting(node *yaml.Node) int {
+	switch node.Kind {
+	case yaml.AliasNode:
+		return unknownRedactionSetting(node.Alias)
+	case yaml.SequenceNode:
+		for _, merged := range node.Content {
+			if line := unknownRedactionSetting(merged); line > 0 {
+				return line
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			switch key := node.Content[i]; key.Value {
+			case "level", "custom_patterns":
+			case "<<":
+				if line := unknownRedactionSetting(node.Content[i+1]); line > 0 {
+					return line
+				}
+			default:
+				return key.Line
+			}
+		}
+	}
+	return 0
+}
+
 // SourcesConfig defines which conversation harnesses are enabled and where their
 // data lives on disk. YAML keys use canonical bestiary.Harness identifiers.
 type SourcesConfig struct {
@@ -817,7 +862,7 @@ func loadWithSourceFallback(path string, fs ingest.FileSystem, git ingest.GitRes
 			tomlPath := strings.TrimSuffix(path, ext) + ".toml"
 			if _, statErr := fs.Stat(tomlPath); statErr == nil {
 				if migErr := MigrateTOML(tomlPath, path); migErr != nil {
-					return nil, fmt.Errorf("config: migrate TOML: %w", migErr)
+					return nil, migErr
 				}
 				// Re-read the now-created YAML file.
 				data, err = fs.ReadFile(path)
@@ -875,6 +920,9 @@ func parse(data []byte, selectionRequired bool) (*Config, error) {
 func parseWithSourceFallback(data []byte, selectionRequired bool, harnessOnly *defaults.Harness) (*Config, error) {
 	cfg := BaseConfig()
 
+	if err := requireOneDocument(data); err != nil {
+		return nil, err
+	}
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, yamlError(err)
 	}
@@ -899,7 +947,7 @@ func parseWithSourceFallback(data []byte, selectionRequired bool, harnessOnly *d
 // suitable for passing to redact.NewRedactor. Each pattern is validated:
 //   - ID must be non-empty
 //   - Category must be a known redact.Category value (cast + IsValid check)
-//   - Pattern must be a valid regular expression
+//   - Pattern must be a non-empty, valid regular expression
 //
 // Returns an error on the first invalid pattern (fail-closed). The error names the pattern by
 // its place in the list and never quotes it: a pattern, or a category typed in its place, can
@@ -921,6 +969,9 @@ func CustomPatternsToUserPatterns(patterns []CustomPattern) ([]redact.UserPatter
 			}
 			return nil, fmt.Errorf("config: redaction.custom_patterns: pattern %d has %s (use %s, %s, %s or %s)",
 				i+1, problem, CategorySecrets, CategoryPII, CategoryPaths, CategoryProject)
+		}
+		if p.Pattern == "" {
+			return nil, fmt.Errorf("config: redaction.custom_patterns: pattern %d has no pattern", i+1)
 		}
 		// Deliberately keep the stdlib parser: the pinned redact executor uses
 		// stdlib regexp, which rejects RE2-only syntax such as \C. regexp.Compile's

@@ -1,8 +1,11 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -41,14 +44,14 @@ func MigrateTOML(tomlPath, yamlPath string) error {
 	// 1. Read TOML.
 	tomlData, err := os.ReadFile(tomlPath)
 	if err != nil {
-		return fmt.Errorf("read TOML: %w", err)
+		return &FileError{Path: tomlPath, Err: fmt.Errorf("config: %w", err)}
 	}
 
 	// 2. Parse TOML into intermediate struct.
 	// Unknown sections are silently dropped by the TOML decoder.
 	var raw tomlConfig
 	if err := toml.Unmarshal(tomlData, &raw); err != nil {
-		return fmt.Errorf("parse TOML: %w", err)
+		return &FileError{Path: tomlPath, Err: tomlError(err)}
 	}
 
 	// 3. Map TOML fields to Config via BaseConfig() for safe defaults.
@@ -81,19 +84,19 @@ func MigrateTOML(tomlPath, yamlPath string) error {
 	// 4. Marshal to YAML.
 	yamlData, err := yaml.Marshal(cfg)
 	if err != nil {
-		return fmt.Errorf("marshal YAML: %w", err)
+		return fmt.Errorf("config: marshal YAML: %w", err)
 	}
 
 	// 5. Verify round-trip: parse the generated YAML to ensure validity before
 	// writing to disk. This is the safety gate — we don't touch disk until we
 	// know the output is valid.
 	if _, err := Parse(yamlData); err != nil {
-		return fmt.Errorf("verify migrated YAML: %w", err)
+		return &FileError{Path: tomlPath, Err: err}
 	}
 
 	// 6. Write YAML.
 	if err := os.WriteFile(yamlPath, yamlData, defaults.PublicFilePerm); err != nil {
-		return fmt.Errorf("write YAML: %w", err)
+		return fmt.Errorf("config: write YAML: %w", err)
 	}
 
 	// 7. Remove TOML only after successful write + verify.
@@ -104,4 +107,21 @@ func MigrateTOML(tomlPath, yamlPath string) error {
 
 	fmt.Fprintf(os.Stderr, "Migrated %s → %s\n", tomlPath, yamlPath)
 	return nil
+}
+
+// tomlError says where an old config.toml cannot be read. The parser's own text
+// quotes the file, so only the line number is kept, as yamlError does.
+func tomlError(err error) error {
+	var parseErr toml.ParseError
+	if errors.As(err, &parseErr) && parseErr.Position.Line > 0 {
+		return fmt.Errorf("config: the file is not valid TOML, near line %d", parseErr.Position.Line)
+	}
+	problem := "a setting has the wrong kind of value"
+	if rest, named := strings.CutPrefix(err.Error(), "toml: line "); named {
+		number, _, _ := strings.Cut(rest, " ")
+		if line, convErr := strconv.Atoi(number); convErr == nil {
+			problem += " on line " + strconv.Itoa(line)
+		}
+	}
+	return errors.New("config: " + problem)
 }

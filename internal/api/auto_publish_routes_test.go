@@ -497,7 +497,7 @@ func TestAutoPublishInstallRefusesBrokenSettings(t *testing.T) {
 	}
 	status, body := world.request(t, http.MethodPost, installRoute("work"), schema.AutoPublishInstallRequest{Path: world.recorded})
 	refusal := decodeRefusal(t, status, body, http.StatusBadRequest, autoPublishInvalidCode)
-	if !strings.Contains(refusal.Error, "Automatic publishing was not turned on. There's a mistake in your settings file: ") || !strings.Contains(refusal.Error, path) || strings.Contains(refusal.Error, "bluefinch") || prePushHook(t, world.recorded) != nil {
+	if !strings.Contains(refusal.Error, "Nothing was changed. There's a mistake in your settings file: ") || !strings.Contains(refusal.Error, path) || strings.Contains(refusal.Error, "bluefinch") || prePushHook(t, world.recorded) != nil {
 		t.Fatalf("refusal %q; it names the file, quotes nothing, and installs nothing", refusal.Error)
 	}
 }

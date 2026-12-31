@@ -533,12 +533,13 @@ func renderRedactionLevelWarning(cmd *cobra.Command, events []githooks.Event) {
 // The upload a managed hook runs refuses under an unsupported redaction level, or
 // while the settings file cannot be used, and a managed hook fires on every
 // commit - so installing one would hand the user an error on every commit, which
-// is the failure this whole surface exists to avoid. Refusing to create it is better than creating one that always fails.
+// is the failure this whole surface exists to avoid. Refusing to create it is
+// better than creating one that always fails. A hook installed earlier stays.
 func checkHookSettings(cmd *cobra.Command) error {
 	path := resolveConfigPath(cmd)
 	cfg, cfgErr := loadConfig(path)
 	if cfgErr != nil {
-		return settingsError(config.AutomaticPublishingOff, path, cfgErr)
+		return settingsError(config.NothingChanged, path, cfgErr)
 	}
 	if config.RedactionLevelSupported(cfg.Redaction.Level) {
 		return nil

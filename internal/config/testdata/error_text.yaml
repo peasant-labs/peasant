@@ -13,6 +13,12 @@ requiredNames:
   - pattern-that-repeats-nothing
   - two-patterns-with-one-id
   - words-in-place-of-the-list
+  - misspelled-list-of-patterns
+  - misspelled-setting-in-a-merged-section
+  - section-that-contains-itself
+  - patterns-in-a-second-document
+  - patterns-after-an-empty-document
+  - pattern-without-a-pattern
   - unknown-anchor
   - unclosed-quote
   - setting-written-twice
@@ -79,6 +85,50 @@ cases:
       redaction:
         custom_patterns: bluefinch
     error: "config: a setting has the wrong kind of value on line 3"
+  - name: misspelled-list-of-patterns
+    document: |
+      version: 1
+      redaction:
+        level: standard
+        bluefinch: [{id: code-name, category: project, pattern: bluefinch}]
+    error: "config: redaction: line 4 has a setting Peasant doesn't know"
+  - name: misspelled-setting-in-a-merged-section
+    document: |
+      version: 1
+      shared: &shared
+        custom_pattern: [{id: code-name, category: project, pattern: bluefinch}]
+      redaction:
+        <<: *shared
+        level: standard
+    error: "config: redaction: line 3 has a setting Peasant doesn't know"
+  - name: section-that-contains-itself
+    document: |
+      version: 1
+      redaction: &bluefinch
+        <<: *bluefinch
+    error: "config: the file is not valid YAML"
+  - name: patterns-in-a-second-document
+    document: |
+      version: 1
+      ---
+      redaction:
+        custom_patterns: [{id: code-name, category: project, pattern: bluefinch}]
+    error: "config: the file has more than one YAML document, and only the first would be used"
+  - name: patterns-after-an-empty-document
+    document: |
+      ---
+      ---
+      redaction:
+        custom_patterns: [{id: code-name, category: project, pattern: bluefinch}]
+    error: "config: the file has more than one YAML document, and only the first would be used"
+  - name: pattern-without-a-pattern
+    document: |
+      version: 1
+      redaction:
+        custom_patterns:
+          - {id: ticket, category: project, pattern: ticket}
+          - {id: bluefinch, category: project}
+    error: "config: redaction.custom_patterns: pattern 2 has no pattern"
   - name: unknown-anchor
     document: |
       version: 1

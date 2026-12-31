@@ -1,0 +1,17 @@
+# Mistakes in the config.toml an old version left behind. Each document holds
+# "bluefinch", which no error may print. error is the whole error.
+hidden: bluefinch
+requiredNames:
+  - not-toml
+  - wrong-kind-of-value
+cases:
+  - name: not-toml
+    document: |
+      [village]
+      connected = bluefinch
+    error: "config: the file is not valid TOML, near line 2"
+  - name: wrong-kind-of-value
+    document: |
+      [import]
+      sources = "bluefinch"
+    error: "config: a setting has the wrong kind of value on line 2"

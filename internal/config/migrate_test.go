@@ -166,8 +166,8 @@ func TestMigrateTOML_InvalidTOML(t *testing.T) {
 	if err == nil {
 		t.Fatal("MigrateTOML with invalid TOML: expected error, got nil")
 	}
-	if !strings.Contains(err.Error(), "parse TOML") {
-		t.Errorf("error = %q, want to contain %q", err.Error(), "parse TOML")
+	if !strings.Contains(err.Error(), "not valid TOML") {
+		t.Errorf("error = %q, want to contain %q", err.Error(), "not valid TOML")
 	}
 
 	// YAML should not have been created.
