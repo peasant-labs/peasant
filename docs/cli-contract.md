@@ -27,14 +27,14 @@ commands do today.
 | 0 | The command succeeded. An empty result is a success. |
 | 1 | The command failed after it had started its work. |
 | 2 | The command refused how it was called: flags that cannot be combined, a flag value outside its closed set, a `--sessions-from` input it cannot read, or a confirmation it cannot ask for. Nothing was attempted. Fix the call; retrying it unchanged fails again. |
-| 3 | `village push` or `village share` stopped before it sent peasant online anything to change. Nothing was published or shared, and nothing was recorded as published. |
+| 3 | `village push`, `village share`, `village unshare` or `village delete` stopped before it sent peasant online anything to change. Nothing was published, shared, unshared or deleted, and nothing was recorded as published. |
 | 4 | `sessions review` ran to the end and found residue. No session failed, and at least one has blocking findings. Advisory findings alone never make it exit 4. A session it could not review makes it exit 1 instead. |
 | 130 | ctrl+c stopped the command at a question. The line on the terminal says what was not done. |
 | 143 | A terminate signal stopped the command at a question, in the same way. |
 
 Status 2 is raised by the refusals that `internal/clicontract` owns. An unknown
 flag or a flag with a missing value is reported by the flag parser and still
-exits 1. `village push` and `village share` are the exception: they exit 3,
+exits 1. `village push`, `village share`, `village unshare` and `village delete` are the exception: they exit 3,
 because their callers read the status as whether anything was sent.
 
 ## Session ids in: `--sessions-from`
@@ -77,8 +77,8 @@ is refused with the line or array index of the fault. An input that names no id
 at all is refused: a list that selects nothing never widens to every session.
 
 `--sessions-from` replaces the other ways to choose sessions. It cannot be
-combined with `--session` or `--all`, except on `village push` and
-`village share`, where `--session` adds to the list: the repeated `--session` ids come first, then the
+combined with `--session` or `--all`, except on `village push`,
+`village share` and `village unshare`, where `--session` adds to the list: the repeated `--session` ids come first, then the
 list, each id once. A filter such as `--since` on `sessions grep` is not a way
 to choose sessions: it intersects with the list.
 
@@ -179,6 +179,24 @@ difference: its refusal exits 3, like the other `village share` stops, and under
 `--json` it names `--yes` in the document's `refusal` field. A run with nothing
 to ask, because every collective already has a share, shows no prompt.
 
+`village unshare` never asks, because a transcript can be shared again on peasant
+online.
+
+`village delete` always asks, and has no `--yes`. Where it cannot ask, under
+`--json` or without a terminal, it exits 3, deletes nothing, and gives the
+command to run after the person has said yes to that transcript, in the
+document's `confirm_command` field under `--json`. That command repeats the
+transcript's id in `--confirm`, so one yes never covers another transcript. An
+agent shows the person what would be deleted and asks before it runs it.
+
+## What a refusal from peasant online says
+
+When peasant online refuses a request with a sentence written for people, a
+`village` command shows only that sentence. The operation, the HTTP status and
+the code stay in the `--json` document and in the push error log. A refusal
+without such a sentence keeps the operation, the status and peasant online's
+short error text. The body itself is never printed.
+
 ## The `village share` document
 
 `village share` offers transcripts you already published to collectives. It
@@ -213,6 +231,48 @@ store, a `--collective` that is unknown, ambiguous, or not one you belong to, or
 every target failing before a request. A dry run sends no request, so a dry run
 with a failed target also exits 3. Every exit-3 run names its cause in the
 document's `refusal` field.
+
+## The `village unshare` document
+
+`village unshare` takes your own transcripts out of the collectives that
+`--collective` names, or out of every one with `--all-collectives`. Its `--json`
+document has these keys, with `warnings` and the empty fields beside them:
+
+| key | meaning |
+|---|---|
+| `collectives` | The collectives the run acted on, as `{id, name}`. |
+| `transcripts` | One entry per transcript of yours, with `transcript_id`, `title`, `steps`, and what peasant online said afterwards: `visibility`, `readers`, a sentence that says who can read it, and `collectives`, those that still have it, as `{id, name, status}`. |
+| `errors` | One `{ref, message}` per reference that did not resolve to a transcript of yours, with `status`, `code` and `detail` when peasant online refused it. |
+| `notes` | What else a person should know. |
+| `refusal` | Why a run changed nothing and exited 3. Only on such a run. |
+
+Each step is a `remove_collective`. A collective that does not have the
+transcript is `skipped`, and nothing is sent for it. An entry whose change or
+closing read failed has an `error`, `{message, status, code, detail}`. When the
+closing read failed, `visibility` and `readers` are absent. With nothing to do,
+`empty_code` is `nothing_changed` and the run exits 0. It exits 1 when it sent a
+change and anything failed, and 3 when it sent none and anything failed. Running
+the same command again is safe.
+
+## The `village delete` document
+
+`village delete` deletes one transcript of yours from peasant online.
+
+| key | meaning |
+|---|---|
+| `transcript_id`, `title`, `visibility`, `readers`, `collectives` | The transcript, and who could read it before the deletion. |
+| `subagents` | How many subagent transcripts go with it. Absent when they were not counted, and then nothing is deleted. |
+| `deleted` | Whether the transcript is gone from peasant online. |
+| `subagents_left` | The ids of counted subagent transcripts that are still online after the deletion. Absent when that is not known. |
+| `confirm_command` | The command that deletes it, for after the person said yes. Only when the run could not ask. |
+| `error` | What failed, as `{message, status, code, detail}`. |
+| `notes` | What else a person should know. |
+| `refusal` | Why a run deleted nothing and exited 3. Only on such a run. |
+
+It exits 0 when the transcript and every counted subagent transcript are gone,
+and also when the question is answered with no. It exits 1 when it asked for the
+deletion and anything went wrong, also when the transcript is gone and a subagent
+transcript is not.
 
 ## The `village push` plan
 
@@ -303,6 +363,8 @@ resolves the names), or a `--collective` confirmation it cannot ask for. Under
 | `sessions review` | `--sessions-from`, `--json` with `warnings` |
 | `village push` | `--json` with `warnings`, `empty_code` and `empty_reason`, and `unread_parts` on a session whose upload leaves out parts Peasant can't read; `-y`; `--sessions-from`, with a per-session `plan` (below) |
 | `village share` | `--json` with `warnings`, `empty_code` and `empty_reason`; `-y`; `--sessions-from`; `--dry-run` |
+| `village unshare` | `--json` with `warnings`, `empty_code` and `empty_reason`; `--sessions-from` |
+| `village delete` | `--json` with `warnings`, `empty_code` and `empty_reason`; `--confirm <transcript id>` instead of `--yes` |
 | `upgrade` | `-y` |
 
 `sessions list --json` prints a bare array, which has no place for `warnings`.

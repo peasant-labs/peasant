@@ -77,6 +77,9 @@ privacy boundaries, and recovery behavior.
 | `peasant service install` / `status` / `uninstall` | Run `peasant harvest` on a schedule with a systemd user timer (Linux; see [scheduled harvest](#scheduled-harvest-peasant-service)) |
 | `peasant sessions review` | Check sessions before you publish them: looks for what redaction may have left in, such as credentials and other people's email addresses. Writes nothing (see [what it finds](docs/sessions.md#peasant-sessions-review)) |
 | `peasant village push` | Push ingested transcripts + annotations to the Peasant village (incremental — server-manifest skip-gate + retraction; see [flags](#peasant-village-push-flags)) |
+| `peasant village share` | Share transcripts you already published with your collectives |
+| `peasant village unshare` | Take your transcripts out of a collective, or out of all of them. It says who can read them afterwards |
+| `peasant village delete` | Delete one of your transcripts from peasant online for good, with its subagent transcripts. It always asks first, and the copy on this computer stays |
 | `peasant village auto` | Publish the sessions you start from now on in this repository on every `git push`, redacted and private, to the collectives you published to last: saves an auto-publish rule in `hooks.yaml` (see [the network reference](docs/NETWORK.md#6-hook-triggered-push)) and installs the pre-push hook here |
 | `peasant village login` / `peasant village logout` | Authenticate with / disconnect from the village (reference: [login](docs/cli/peasant_village_login.md), [logout](docs/cli/peasant_village_logout.md), [auth model](docs/auth.md)) |
 | `peasant models sync` | Fetch and sync model reference data from models.dev |
