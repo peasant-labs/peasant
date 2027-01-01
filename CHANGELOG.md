@@ -6,6 +6,19 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.51.0] - 2027-01-01
+
+- list annotations on messages, also when the message is gone (#1645)
+- redact annotations before they are published (#1629)
+- stop making automatic annotations (#1632)
+- harvest Claude subagents whose files hold lines Peasant doesn't know (#1620)
+- harvest one project with --project (#1621)
+- say how many missing messages an update adds (#1643)
+- keep deleted transcripts deleted (#1626)
+- leave the publication state to the page (#1648)
+- take back the old copy of an annotation that moved (#1653)
+- remove place and camera details from images in tool results (#1644)
+
 ## [0.50.2] - 2026-12-31
 
 - redact the whole private key (#1647)
