@@ -106,3 +106,23 @@ cases:
     gone: [subagent, nested]
     want:
       main: { sent: ["ask [redacted]"], notSent: ["Rosa Example"] }
+
+  - name: a_short_text_beside_a_message_stays_redacted_after_a_prune
+    main: [{ role: user, text: "hello" }, { role: assistant, text: "I see", extra: '{"note":"ask clover"}' }]
+    subagent: [{ role: user, text: "the name is clover" }]
+    gone: [subagent, nested]
+    before:
+      - decide: { text: clover, choose: redact, subagent: true }
+      - pruneSubagent: true
+    want:
+      main: { sent: ["I see", "ask [redacted]"], notSent: [clover] }
+
+  - name: a_short_text_in_the_details_of_a_session_stays_redacted_after_a_prune
+    main: [{ role: user, text: "hello" }]
+    subagent: [{ role: user, text: "the folder is tools" }]
+    gone: [subagent, nested]
+    before:
+      - decide: { text: tools, choose: redact, subagent: true }
+      - pruneSubagent: true
+    want:
+      main: { sent: ["hello"], notSent: [tools] }

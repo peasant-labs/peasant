@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -522,11 +523,15 @@ func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.C
 			input, err := s.committedPublicationInputOnConn(ctx, conn, ingest.SessionID(id), ingest.SessionReadSelection{LastGood: true})
 			readable := err == nil
 			NoteSeen(s.RedactionKey(), others, input.Entries)
+			said, err := everythingSaid(input)
+			if err != nil {
+				return err
+			}
 			for _, choice := range others {
 				switch {
 				case choice.Text.IsForgotten():
 					choice.Seen = []redactchoice.Anchor{notLookedAt}
-				case !choice.Text.IsGuessable() || len(choice.Seen) > 0:
+				case !choice.Text.IsGuessable() || len(choice.Seen) > 0 || s.RedactionKey().First(choice.Text, said) != "":
 				case together(from, id), slices.Contains(pruned, id) && !slices.Contains(pruned, from):
 					continue // what is redacted there goes on to count here
 				case readable && !slices.Contains(pruned, id):
@@ -577,6 +582,35 @@ func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.C
 		}
 	}
 	return nil
+}
+
+// everythingSaid returns every string that a publish of a session can send: its
+// messages, the data beside them, the earlier versions of both, and the details of
+// the session, such as its title and its branch.
+func everythingSaid(input ingest.PublicationInputBundle) (said []string, err error) {
+	add := func(entries []schema.SessionEntry) {
+		for _, entry := range entries {
+			said = append(said, redactchoice.TextsOf(entry)...)
+			if entry.Extra != nil {
+				said = append(said, *entry.Extra)
+			}
+		}
+	}
+	add(input.Entries)
+	if input.Generation != nil {
+		add(input.Generation.Main.Entries)
+		for _, earlier := range input.Generation.Earlier {
+			add(earlier.Content.Entries)
+		}
+	}
+	details, err := json.Marshal(struct {
+		Metadata any
+		Quality  any
+	}{input.Metadata, input.Quality})
+	if err != nil {
+		return nil, fmt.Errorf("store: read the details of session %s: %w", input.Metadata.SessionID, err)
+	}
+	return append(said, string(details)), nil
 }
 
 // forgetPlacesOnConn replaces the places of a redaction of which so little is

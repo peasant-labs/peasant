@@ -593,7 +593,9 @@ type copyFacts struct {
 	recorded, ruled any
 	positions       map[int]push.TranscriptPosition
 	items           []Item
-	engine          ingest.TextRedactor
+	// extras holds the data beside each entry after the rules.
+	extras map[int]string
+	engine ingest.TextRedactor
 
 	// What the copy reads like with the choices applied, for the last set of
 	// choices that was asked about.
@@ -763,6 +765,18 @@ func (f *copyFacts) changedBy(redactor *redactchoice.Redactor, set redactchoice.
 			changed[entry.EntryIndex] = true
 		}
 	}
+	// The check names one place of a text that the data beside another message says
+	// too. When that place reads differently now, the other one is still a question.
+	for _, item := range f.items {
+		if !item.checked || !slices.ContainsFunc(item.Places, func(place Place) bool { return changed[place.EntryIndex] }) {
+			continue
+		}
+		for index, extra := range f.extras {
+			if !changed[index] && slices.ContainsFunc(item.texts, func(text string) bool { return redactchoice.Holds(extra, text) }) {
+				changed[index] = true
+			}
+		}
+	}
 	return changed
 }
 
@@ -915,6 +929,12 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 		return nil, err
 	}
 	facts.input, facts.details = reviewed.Input, publication.Request
+	facts.extras = map[int]string{}
+	for _, entry := range publication.Request.Entries {
+		if entry.Extra != nil {
+			facts.extras[entry.EntryIndex] = *entry.Extra
+		}
+	}
 	facts.details.Entries = nil
 	if err := facts.addTranscript(reviewed, rules, publication.Transcript); err != nil {
 		return nil, err
