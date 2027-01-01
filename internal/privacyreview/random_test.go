@@ -25,6 +25,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
+	regexp "github.com/wasilibs/go-re2"
 )
 
 // randomPieces are the parts the messages of TestRandomReviews are made of.
@@ -36,6 +37,41 @@ var randomPieces = []string{
 	"hunter2FAKEcanary99", "/srv/hunter2pw/x", "curl -u admin:clover https://api.example.org", "clover",
 	"she said \"Rosa Example\" & <left>", "C:\\new\\Rosa Example", "C:\\rosa", "C:\\temp\\rosa", "/srv/rosa", "Dr. Müller 🌻", "say \"hi\"\nRosa",
 	"a private user", "7", "a", "null", "curl -u admin:abc123 https://api.example.org", "abc123", "9f8abc123d0",
+}
+
+// rulesMarks are the marks of the rules in a text that is sent.
+var rulesMarks = regexp.MustCompile(`<[A-Z_]+>`)
+
+// alike surrounds a piece with the same long words in messages that say different
+// things at their start or their end.
+func (w *randomWorld) alike(piece string) string {
+	start := []string{"demo.json", "court-case-1442.json", "court-case-7.json"}[w.rng.IntN(3)]
+	return start + alikeBefore + piece + alikeAfter + []string{"", " today", " at last"}[w.rng.IntN(3)]
+}
+
+const (
+	alikeBefore = ": the court lists every field of the case in this order, and then "
+	alikeAfter  = " stands between two long lists of fields that are always the same"
+)
+
+// leaveInAlike redacts a piece apart from where it stands in such a message.
+func (w *randomWorld) leaveInAlike(t *testing.T, id schema.SessionID, piece string) {
+	t.Helper()
+	w.look(t)
+	redacts := store.DecisionRedact
+	w.decide(t, privacyreview.Answer{SessionID: string(id), Text: piece, Decision: &redacts}, id, nil)
+	for _, item := range w.open(t).Sessions[slices.Index(w.ids(), id)].Items {
+		answer := privacyreview.Answer{SessionID: string(id), Decision: &redacts}
+		for _, spot := range item.Spots {
+			if strings.HasSuffix(alikeBefore, spot.Before[max(0, len(spot.Before)-20):]) && spot.Before != "" {
+				answer.LeaveInAt = append(answer.LeaveInAt, spot.ID)
+			}
+		}
+		if len(answer.LeaveInAt) > 0 {
+			w.decide(t, answer, id, &item)
+			return
+		}
+	}
 }
 
 // randomWords are more texts a person redacts: very short ones, and words of the
@@ -72,6 +108,37 @@ type remembered struct {
 	gone map[schema.SessionID]bool
 }
 
+// leftPlace is a single place that the person left in, with the messages that they
+// can have meant, as they read then.
+type leftPlace struct {
+	privacyreview.Spot
+	in []string
+}
+
+// saidHere reports whether a text that is sent is one of those messages, apart
+// from what is redacted in it. A message that only resembles one is another.
+func (p leftPlace) saidHere(sent string) bool {
+	parts := strings.Split(withoutEscapes.Replace(sent), "\x00")
+	return slices.ContainsFunc(p.in, func(message string) bool {
+		rest, ok := strings.CutPrefix(withoutEscapes.Replace(message), parts[0])
+		for i, part := range parts[1:] {
+			if last := i == len(parts)-2; last {
+				ok = ok && strings.HasSuffix(rest, part)
+				continue
+			}
+			var found bool
+			_, rest, found = strings.Cut(rest, part)
+			ok = ok && found
+		}
+		return ok && (len(parts) > 1 || rest == "")
+	})
+}
+
+// withoutEscapes takes out what is left of an escape, or looks like one, as in a
+// path of Windows. A mark next to it changes how it is read. It takes out quotes
+// too, as a mark for a number or for true comes in a pair of them.
+var withoutEscapes = strings.NewReplacer(`"`, "", `\`, "", "\t", "", "\r", "", "\n", "", "\b", "", "\f", "")
+
 type randomWorld struct {
 	*world
 	rng *rand.Rand
@@ -86,7 +153,7 @@ type randomWorld struct {
 	// leftIn are the texts the person left in and did not redact since.
 	leftIn map[string]bool
 	// places are the single places where the person left in a redacted text.
-	places map[schema.SessionID][]privacyreview.Spot
+	places map[schema.SessionID][]leftPlace
 	// earlier holds the places of each item as a page showed them some time ago.
 	earlier map[string][]privacyreview.Spot
 	// chose is set by any redaction since everything was left in. An answer about a
@@ -121,7 +188,7 @@ func TestRandomReviews(t *testing.T) {
 				rng:      rand.New(rand.NewPCG(uint64(seed), 0)),
 				sessions: map[schema.SessionID][]message{}, removed: map[schema.SessionID][]message{},
 				redacted: map[redaction]*remembered{}, members: textMembers(t), leftIn: map[string]bool{},
-				places: map[schema.SessionID][]privacyreview.Spot{}, earlier: map[string][]privacyreview.Spot{},
+				places: map[schema.SessionID][]leftPlace{}, earlier: map[string][]privacyreview.Spot{},
 			}
 			defer func() {
 				if t.Failed() {
@@ -171,6 +238,9 @@ func (w *randomWorld) message() message {
 	var parts []string
 	for range 1 + w.rng.IntN(3) {
 		parts = append(parts, w.piece())
+	}
+	if w.rng.IntN(4) == 0 {
+		parts = []string{w.alike(w.piece())}
 	}
 	m := message{Role: []schema.Role{schema.RoleUser, schema.RoleAssistant}[w.rng.IntN(2)], Text: strings.Join(parts, []string{" ", ", ", "\n", ""}[w.rng.IntN(4)])}
 	// The rules refuse a login in a URL there: their match reaches past the quote.
@@ -252,7 +322,7 @@ func (w *randomWorld) step(t *testing.T) {
 	if len(messages) > 0 {
 		at = w.rng.IntN(len(messages))
 	}
-	switch kind := w.rng.IntN(23); {
+	switch kind := w.rng.IntN(26); {
 	case kind < 2:
 		w.note("%s: a message comes", id)
 		w.sessions[id] = append(messages, w.message())
@@ -326,6 +396,28 @@ func (w *randomWorld) step(t *testing.T) {
 		}
 	case kind == 12:
 		w.undoAll(t)
+	case kind >= 23:
+		// The message becomes one that is alike, as a place must not move there.
+		at := slices.IndexFunc(messages, func(m message) bool { return strings.Contains(m.Text, alikeBefore) })
+		if at < 0 {
+			messages, at = append(messages, message{Role: schema.RoleUser, Text: w.alike(w.piece())}), len(messages)
+		} else {
+			_, rest, _ := strings.Cut(messages[at].Text, alikeBefore)
+			piece, _, _ := strings.Cut(rest, alikeAfter)
+			if w.rng.IntN(3) > 0 {
+				w.leaveInAlike(t, id, piece)
+			}
+			one := messages[at]
+			if one.Text = w.alike(piece); w.rng.IntN(3) == 0 {
+				one.Call = fmt.Sprintf("call-%d", w.rng.IntN(1<<30))
+				messages = append(messages, one) // and the first one stays
+			} else {
+				messages[at] = one
+			}
+		}
+		w.note("%s: a message alike is at %d: %q", id, at, messages[at].Text)
+		w.sessions[id] = messages
+		w.harvest(t, id)
 	case kind < 16:
 		w.note("the person looks again")
 		w.look(t)
@@ -489,7 +581,7 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	}
 	for _, one := range about {
 		if *answer.Decision == store.DecisionRedact && !one.whole {
-			w.places[id] = slices.DeleteFunc(slices.Clone(w.places[id]), func(spot privacyreview.Spot) bool { return says(one.text, spot.Text) })
+			w.places[id] = slices.DeleteFunc(slices.Clone(w.places[id]), func(spot leftPlace) bool { return says(one.text, spot.Text) })
 		}
 		if *answer.Decision == store.DecisionLeaveIn || len(stays) == 0 {
 			w.forgetPlaces(one)
@@ -502,7 +594,17 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 		delete(w.redacted, redaction{text: one.text})
 		delete(w.redacted, redaction{text: one.text, whole: true})
 	}
-	w.places[id] = append(w.places[id], stays...)
+	for _, spot := range stays {
+		place := leftPlace{Spot: spot}
+		for _, turn := range w.reviewedTexts(t, id) {
+			for _, text := range turn {
+				if strings.Contains(text.text, plain(spot.Before)+plain(spot.Text)+plain(spot.After)) {
+					place.in = append(place.in, text.text)
+				}
+			}
+		}
+		w.places[id] = append(w.places[id], place)
+	}
 	return true
 }
 
@@ -510,7 +612,7 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 // person redacted all of them or left the text in.
 func (w *randomWorld) forgetPlaces(one redaction) {
 	for id, places := range w.places {
-		w.places[id] = slices.DeleteFunc(slices.Clone(places), func(spot privacyreview.Spot) bool { return !one.whole && plain(spot.Text) == one.text })
+		w.places[id] = slices.DeleteFunc(slices.Clone(places), func(spot leftPlace) bool { return !one.whole && plain(spot.Text) == one.text })
 	}
 }
 
@@ -519,10 +621,10 @@ func (w *randomWorld) forgetPlaces(one redaction) {
 // words around them.
 func (w *randomWorld) withoutPlaces(id schema.SessionID, text, part string) string {
 	for _, spot := range w.places[id] {
-		if !says(spot.Text, part) {
+		if !says(spot.Text, part) || !spot.saidHere(rulesMarks.ReplaceAllString(strings.ReplaceAll(plain(text), "¤", "\x00"), "\x00")) {
 			continue
 		}
-		text = plain(text)
+		text = strings.ReplaceAll(plain(text), "¤", "\x00") // one byte, so that no cut splits it
 		said, before, after := plain(spot.Text), plain(spot.Before), plain(spot.After)
 		for from := 0; ; {
 			at := strings.Index(text[from:], said)
@@ -533,7 +635,7 @@ func (w *randomWorld) withoutPlaces(id schema.SessionID, text, part string) stri
 			from = at + 1
 			end := at + len(said)
 			left, right := text[max(0, at-6):at], text[end:min(len(text), end+6)]
-			same := func(sent, recorded string) bool { return sent == recorded || strings.ContainsAny(sent, "[]<>¤\x00") }
+			same := func(sent, recorded string) bool { return sent == recorded || strings.ContainsAny(sent, "[]<>\x00") }
 			if same(left, before[max(0, len(before)-len(left)):]) && same(right, after[:min(len(after), len(right))]) {
 				text = text[:at] + "\x00" + text[end:]
 			}
@@ -589,7 +691,7 @@ func (w *randomWorld) undoAll(t *testing.T) {
 	for one := range maps.Clone(w.redacted) {
 		if !w.decide(t, privacyreview.Answer{Text: one.text, Decision: &leave}, reviewedSession, nil) &&
 			!w.decide(t, privacyreview.Answer{Text: one.text, Decision: &leave, SessionID: subagentSession}, subagentSession, nil) &&
-			len(w.redacted[one].faded)+len(w.redacted[one].gone) == 0 {
+			w.redacted[one] != nil && len(w.redacted[one].faded)+len(w.redacted[one].gone) == 0 {
 			t.Errorf("the redaction of %q cannot be ended", one.text)
 		}
 	}
