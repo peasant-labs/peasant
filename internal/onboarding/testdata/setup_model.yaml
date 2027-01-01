@@ -11,11 +11,11 @@ requiredNames:
 stops:
   - key: village
     kind: connection
-    title: how you'll use
+    title: usage
     fields:
       - key: village-connect
         kind: action
-        label: how you'll use peasant
+        label: usage
         description: ""
         options:
           - {value: skip, label: local, description: everything stays on this computer.}
@@ -27,7 +27,7 @@ stops:
       - key: auto-ingest-new-branches
         kind: toggle
         label: new Git branches
-        description: sessions on a new Git branch come in without asking.
+        description: when you start working on a new branch of a project you chose, its sessions are imported too. turn this off to pick new branches yourself.
         path: [selection, autoIngestNewBranches]
         options:
           - {value: "true", label: import automatically}
@@ -44,7 +44,7 @@ stops:
       - key: redaction-level
         kind: choice
         label: redaction
-        description: hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay.
+        description: redacts keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay.
         path: [redaction, level]
         options:
           - {value: standard, label: standard}
@@ -72,7 +72,7 @@ claims:
     - an-https-git-link-stays
     - an-ssh-git-link-stays
   cases:
-    - {name: a-key-is-hidden, phrase: hides keys, sample: token ghp_abcdefghijklmnopqrstuvwxyz0123456789, secret: ghp_abcdefghijklmnopqrstuvwxyz0123456789, stays: false}
+    - {name: a-key-is-hidden, phrase: redacts keys, sample: token ghp_abcdefghijklmnopqrstuvwxyz0123456789, secret: ghp_abcdefghijklmnopqrstuvwxyz0123456789, stays: false}
     - {name: a-password-is-hidden, phrase: and passwords, sample: password=hunter2secret, secret: hunter2secret, stays: false}
     - {name: an-email-is-hidden, phrase: emails, sample: write to wren@example.com, secret: wren@example.com, stays: false}
     - {name: a-phone-number-is-hidden, phrase: and phone numbers, sample: call +1 415 555 0132 today, secret: 415 555 0132, stays: false}

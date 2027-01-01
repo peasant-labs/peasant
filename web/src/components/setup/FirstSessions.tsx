@@ -26,7 +26,7 @@ import { ServerText } from '@/components/ServerText';
 
 const NO_ROWS: readonly ForestNode[] = [];
 const NO_IDS: readonly string[] = [];
-const TITLE = 'first sessions';
+const TITLE = 'import sessions';
 
 const SAVED_IDS: ReadonlySet<string> = new Set(SAVED_STEPS.map((step) => step.id));
 const ALL_IDS: ReadonlySet<string> = new Set([...SAVED_IDS, FIRST_SESSIONS_STEP]);
@@ -186,6 +186,7 @@ export function FirstSessions({
             <ConflictPane copy={copy} session={session} rows={conflicts} resolve={(key, resolution) => void api.resolve(key, resolution)} />
           )}
           {session !== null && <StaleNotice session={session} overwritten={api.overwritten} dismiss={api.dismissOverwritten} />}
+          {listing && <p className="setup-sub">{SETUP_COPY.importLead}</p>}
           <ScanProgress api={api} />
           <ScanNotice scan={scan} />
           {api.treeError !== null && (

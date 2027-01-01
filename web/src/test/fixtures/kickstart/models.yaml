@@ -496,13 +496,13 @@ cases:
       stops:
         - key: village
           kind: connection
-          title: how you'll use
+          title: usage
           visible: true
           guide: {}
           fields:
             - key: village-connect
               kind: action
-              label: how you'll use peasant
+              label: usage
               value: null
               options:
                 - {value: skip, label: local, description: everything stays on this computer.}
@@ -516,7 +516,7 @@ cases:
             - key: auto-ingest-new-branches
               kind: toggle
               label: new Git branches
-              description: sessions on a new Git branch come in without asking.
+              description: when you start working on a new branch of a project you chose, its sessions are imported too. turn this off to pick new branches yourself.
               value: false
               options:
                 - {value: "true", label: import automatically}
@@ -534,7 +534,7 @@ cases:
             - key: redaction-level
               kind: choice
               label: redaction
-              description: "hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay."
+              description: "redacts keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay."
               value: standard
               options:
                 - {value: standard, label: standard}
@@ -598,7 +598,7 @@ cases:
         - key: redaction-level
           kind: choice
           label: redaction
-          description: "hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay."
+          description: "redacts keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay."
           value: standard
           options:
             - {value: standard, label: standard}

@@ -342,22 +342,14 @@
 .setup-example-from {
   color: var(--del-text);
 }
+/* What the redactor put in place of the text is boxed, so it reads as replaced. */
 .setup-example-to {
+  padding-inline: var(--sp-2);
+  border: var(--bd-strong);
   color: var(--add-text);
 }
-.setup-soon {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  margin: var(--sp-1) 0 0;
-  font-family: var(--font-mono);
-  font-size: var(--fs-label);
-  color: var(--ink-4);
-}
-.setup-tag {
-  padding: 0 var(--sp-2);
-  border: var(--bd);
-  line-height: var(--target-min);
+.setup-patterns {
+  margin-top: var(--sp-2);
 }
 
 /* Step 3. */

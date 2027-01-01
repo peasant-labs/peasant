@@ -34,7 +34,7 @@ cases:
       - expectText: [welcome to peasant, set up peasant in three short steps., "this is entirely local, and nothing gets sent over the network unless you opt in to it."]
       - expectNoText: [review & save]
       - click: start setup
-      - expectText: [how you'll use, import & privacy, review & save, first sessions (optional)]
+      - expectText: [usage, import & privacy, review & save, import sessions (optional)]
       - expectControl: {role: radio, name: local, checked: true}
       - expectText: [everything stays on this computer., log in to peasant online to share your sessions with others.]
       - expectNoText: [agent, recorded, village, collective]
@@ -180,7 +180,7 @@ cases:
       - expectControl: {role: switch, name: new Git branches, checked: true}
       - select: {name: claude code sessions, value: "99999"}
       - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {values: {claude-retention-days: "99999"}}}
-      - expectText: ["hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay.", wren@example.com, <EMAIL>, your own patterns, soon]
+      - expectText: ["redacts keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay.", wren@example.com, <EMAIL>, you can add your own custom patterns in settings.]
       # Redaction has one level, so it is stated and not asked.
       - expectControl: {role: combobox, name: redaction, present: false}
 
@@ -200,7 +200,7 @@ cases:
       - click: start setup
       - click: next
       - click: next
-      - expectText: [how you'll use peasant, new Git branches, import automatically, "don't delete", standard]
+      - expectText: [usage, new Git branches, import automatically, "don't delete", standard]
       - expectDetails: {summary: changes to config.yaml, open: false}
       - expectControl: {role: button, name: edit redaction, present: false}
       - click: edit new Git branches

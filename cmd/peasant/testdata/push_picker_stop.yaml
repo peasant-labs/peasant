@@ -176,7 +176,7 @@ cases:
     theme: dark
     steps:
       - {wait: "set up here in the terminal", keys: [down, enter]}
-      - {wait: "how you'll use"}
+      - {wait: "1. usage"}
     signal: terminate
     wantEnd: "\nstopped. no settings were saved.\n"
     wantExit: 143
@@ -185,8 +185,8 @@ cases:
     theme: dark
     steps:
       - {wait: "set up here in the terminal", keys: [down, enter]}
-      - {wait: "how you'll use", keys: [enter]}
-      - {wait: "your own patterns", keys: [down, down, enter]}
+      - {wait: "1. usage", keys: [enter]}
+      - {wait: "your own custom patterns", keys: [down, down, enter]}
       - {wait: "change any of this later with", keys: [enter]}
       - {wait: "didn't find any sessions"}
     signal: terminate

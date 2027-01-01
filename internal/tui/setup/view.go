@@ -292,8 +292,6 @@ func (p *Program) privacyPage(out *page) {
 	for _, field := range p.answers.fields(onboarding.FlowImportPrivacy) {
 		p.settingRow(out, field, at.setting != nil && at.setting.Key() == field.Key())
 	}
-	b.add(valueRow(p.look.ink4, "your own patterns", p.look.ink4, "soon"))
-	b.wideGap()
 	p.rowIn(b, at.id == chooseContinue, "continue")
 	p.said(b)
 }
@@ -340,6 +338,9 @@ func (p *Program) settingRow(out *page, field onboarding.Field, at bool) {
 		b.add(valueRow(p.look.ink3, field.Label(), p.look.ink3, now.value()))
 	}
 	b.text(p.look.ink3, indent, field.Description())
+	if field.Key() == onboarding.FieldPrivacy {
+		b.text(p.look.ink3, indent, onboarding.SetupOwnPatterns)
+	}
 	b.wideGap()
 }
 

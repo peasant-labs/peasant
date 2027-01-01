@@ -27,7 +27,7 @@ The first page offers two places:
 
 Then come three steps. A line at the top shows where you are, and a finished step is green.
 
-1. **How you'll use.** `local` keeps everything on this computer. `online` logs you in to peasant
+1. **Usage.** `local` keeps everything on this computer. `online` logs you in to peasant
    online with GitHub. The page shows the login address for a browser that did not open; it works
    only on this computer, and `c` copies it. If the login does not finish, the step says why, names
    the log file, and lets you choose again.
@@ -91,7 +91,7 @@ your first sessions. The steps, their words and their rules come from the server
 when it shows, and whether an answer is valid are decided there, and the page draws them. Setup fills
 the whole screen, without the sidebar.
 
-1. **How you'll use.** `local` keeps everything on this computer. `online` asks you to log in to
+1. **Usage.** `local` keeps everything on this computer. `online` asks you to log in to
    peasant online with GitHub, on the same row. You can go on with `online` only once you are logged
    in. If the login does not finish, the choice goes back to `local` and the row says why.
 2. **Import & privacy.** Whether sessions on a new Git branch come in without asking, how long Claude
@@ -102,7 +102,7 @@ the whole screen, without the sidebar.
 Saving comes before choosing sessions, so leaving after the third step loses nothing. The save imports
 nothing by itself.
 
-- **First sessions (optional).** After the save you can choose sessions and import them, or skip. Only
+- **Import sessions (optional).** After the save you can choose sessions and import them, or skip. Only
   sessions that peasant already holds, or that you saved before, start chosen. Search, a harness
   filter and grouping by Git branch change which rows are listed, and never what is chosen. Skipping
   saves no selection, so a later `peasant harvest` still imports every session; `/selection` narrows

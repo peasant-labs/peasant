@@ -138,7 +138,7 @@ cases:
     wantShown: ["peasant was stopped, so the page in your browser no longer answers.", "› set up in your browser"]
   - name: set-up-here-instead
     press: [enter, enter]
-    wantShown: ["1. how you'll use", "› local"]
+    wantShown: ["1. usage", "› local"]
   - name: logged-in-on-the-browser-page
     login: refused
     connectsAfter: 1
@@ -147,7 +147,7 @@ cases:
   - name: the-first-step
     press: [down, enter]
     wantShown:
-      - "1. how you'll use"
+      - "1. usage"
       - "2. import & privacy"
       - "3. review & save"
       - "› local"
@@ -185,7 +185,7 @@ cases:
   - name: waiting-for-the-login-can-stop
     login: waits
     press: [down, enter, down, enter, esc]
-    wantShown: ["1. how you'll use", "› online", esc back]
+    wantShown: ["1. usage", "› online", esc back]
     wantHidden: [logging in, didn't finish]
   - name: a-login-that-takes-long-can-be-tried-again
     login: waits
@@ -210,7 +210,7 @@ cases:
     wantUnbroken: /state/peasant/logs/login--error--2026-12-23T14-00-00.log
   - name: a-login-that-works
     press: [down, enter, down, enter, down, down, enter]
-    wantShown: ["how you'll use  online", "› save"]
+    wantShown: ["usage  online", "› save"]
   - name: a-login-that-was-already-saved
     login: already
     press: [down, enter, down, enter]
@@ -223,15 +223,14 @@ cases:
       - "› new Git branches"
       - import automatically
       - leave out
-      - sessions on a new Git branch come in without asking.
+      - when you start working on a new branch of a project you chose, its sessions are imported too. turn this off to pick new branches yourself.
       - claude code sessions
       - don't delete
       - claude code deletes them after 30 days by default.
       - redaction
       - standard
-      - hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay.
-      - your own patterns
-      - soon
+      - redacts keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay.
+      - you can add your own custom patterns in the browser settings.
       - continue
       - to change
   - name: changing-how-long-sessions-are-kept
@@ -243,7 +242,7 @@ cases:
   - name: review-names-every-answer
     press: [down, enter, enter, down, down, enter]
     wantShown:
-      - "how you'll use  local"
+      - "usage  local"
       - "new Git branches  import automatically"
       - "claude code sessions  don't delete"
       - save also changes this in claude code's own settings.
@@ -381,7 +380,7 @@ cases:
   - name: finished-steps-are-ticked-on-one-side
     sizes: [60x20]
     press: [down, enter, enter, down, down, enter, enter]
-    wantShown: ["✓ how you'll use  ✓ import & privacy  ✓ review & save"]
+    wantShown: ["✓ usage  ✓ import & privacy  ✓ review & save"]
   - name: sessions-found
     press: [down, enter, enter, down, down, enter, enter]
     wantShown:

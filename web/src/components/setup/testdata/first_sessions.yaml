@@ -47,15 +47,15 @@ requiredNames:
 cases:
   - name: nothing-is-chosen-and-skip-imports-nothing
     steps:
-      - expectText: [ledger, orchard, 3 sessions, what you leave out stays out. choose it any time in settings.]
+      - expectText: ["choose which past sessions to bring into peasant. they are copied on this computer, and nothing is published.", ledger, orchard, 3 sessions, what you leave out stays out. choose it any time in settings.]
       - expectNoText: [chosen, last active]
       - expectControl: {role: button, name: import, disabled: true}
       # No number: the step is an extra after the three. The dashed mark shows it is
       # optional, and the name says it, so the label keeps to one line as the others do.
-      - expectControl: {role: button, name: first sessions (optional), shows: +first sessions}
+      - expectControl: {role: button, name: import sessions (optional), shows: +import sessions}
       - expectControl: {role: button, name: review & save}
       - click: skip for now
-      - expectNoControlMatching: {role: button, pattern: "review & save|first sessions"}
+      - expectNoControlMatching: {role: button, pattern: "review & save|import sessions"}
       - expectText: [peasant is set up, no sessions imported yet.]
       - expectNoCalls: "/commit"
       - expectLink: {name: choose sessions, href: /selection}
@@ -483,7 +483,7 @@ cases:
       - click: import 2
       - expectText: [importing your sessions, review & save]
       # The finished steps stay on the rail as words: there is nothing to press.
-      - expectNoControlMatching: {role: button, pattern: "how you'll use|import & privacy|review & save"}
+      - expectNoControlMatching: {role: button, pattern: "usage|import & privacy|review & save"}
 
   - name: nothing-is-said-missing-while-the-list-is-read-again
     server:

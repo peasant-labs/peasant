@@ -24,13 +24,13 @@ export function opensFirstSessions(raw: string | null | undefined): boolean {
  */
 export const FIRST_SESSIONS_RAIL_STEP = Object.freeze({
   id: FIRST_SESSIONS_STEP,
-  label: <>first sessions<span className="sr-only"> (optional)</span></>,
+  label: <>import sessions<span className="sr-only"> (optional)</span></>,
   optional: true,
 });
 
 /** The rail while the server's steps are not in hand: after the save, on a reload. */
 export const SAVED_STEPS = Object.freeze([
-  { id: 'village', label: "how you'll use" },
+  { id: 'village', label: 'usage' },
   { id: 'import-privacy', label: 'import & privacy' },
   { id: 'review', label: 'review & save' },
 ] as const);
