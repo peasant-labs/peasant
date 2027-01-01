@@ -64,6 +64,8 @@ type reviewStep struct {
 		// LeaveInAt are the places of the item, counted from 0, where the text is
 		// left in although it is redacted.
 		LeaveInAt []int `yaml:"leaveInAt"`
+		// Shown takes the item and its places from the last show step.
+		Shown bool `yaml:"shown"`
 		// Refused says that the answer is refused and changes nothing.
 		Refused bool `yaml:"refused"`
 	} `yaml:"decide"`
@@ -83,6 +85,7 @@ type reviewStep struct {
 	Publish        bool      `yaml:"publish"`
 	Alone          bool      `yaml:"alone"`
 	Look           bool      `yaml:"look"`
+	Show           bool      `yaml:"show"`
 	Result         bool      `yaml:"result"`
 }
 
@@ -129,6 +132,9 @@ type reviewCase struct {
 		// when readers do not see it there, left_in when the person left in that
 		// place, and seen.
 		Spots map[string][]string `yaml:"spots"`
+		// Likely are the places of a text, counted from 0, where it looks like a
+		// password.
+		Likely map[string][]int `yaml:"likely"`
 		// Around holds the end of the words before each place of a text, and the
 		// words after it.
 		Around map[string][]string `yaml:"around"`
@@ -177,6 +183,8 @@ type world struct {
 	// subagents are published with the session.
 	subagents []string
 	parents   map[schema.SessionID]schema.SessionID
+	// shown is the review as a page showed it some steps ago.
+	shown privacyreview.Review
 }
 
 func newWorld(t *testing.T, messages []message) *world {
@@ -270,14 +278,14 @@ func (w *world) open(t *testing.T) privacyreview.Review {
 	return review
 }
 
-func (w *world) item(t *testing.T, subagent bool, group privacyreview.Group, part string) privacyreview.Item {
+func itemOf(t *testing.T, review privacyreview.Review, subagent bool, group privacyreview.Group, part string) privacyreview.Item {
 	t.Helper()
 	var found []privacyreview.Item
 	session := 0
 	if subagent {
 		session = 1
 	}
-	for _, item := range w.open(t).Sessions[session].Items {
+	for _, item := range review.Sessions[session].Items {
 		if item.Group == group && strings.Contains(item.Text, part) {
 			found = append(found, item)
 		}
@@ -298,7 +306,11 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		d := step.Decide
 		answer := privacyreview.Answer{Text: d.Text, Turn: d.Turn, All: d.All, Always: d.Always}
 		if d.Item != "" {
-			item := w.item(t, d.Subagent, d.Item, d.Part)
+			review := w.open(t)
+			if d.Shown {
+				review = w.shown
+			}
+			item := itemOf(t, review, d.Subagent, d.Item, d.Part)
 			answer.ItemID = item.ID
 			for _, n := range d.LeaveInAt {
 				answer.LeaveInAt = append(answer.LeaveInAt, item.Spots[n].ID)
@@ -363,6 +375,8 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		}
 	case step.Alone:
 		w.subagents = nil
+	case step.Show:
+		w.shown = w.open(t)
 	case step.Look:
 		if _, err := w.service.Start(t.Context(), reviewedSession); err != nil {
 			t.Fatal(err)
@@ -587,6 +601,19 @@ func TestReview(t *testing.T) {
 				}
 				if !slices.Equal(got, want) {
 					t.Errorf("the places of %q are %q, want %q", text, got, want)
+				}
+			}
+			for text, want := range tc.Want.Likely {
+				var got []int
+				for _, item := range review.Sessions[0].Items {
+					for i, spot := range item.Spots {
+						if item.Text == text && spot.Likely {
+							got = append(got, i)
+						}
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("%q looks like a password in the places %v, want %v", text, got, want)
 				}
 			}
 			for text, want := range tc.Want.Places {

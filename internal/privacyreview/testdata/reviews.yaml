@@ -11,6 +11,7 @@
 #            something else, and missing the item about a redaction that is not
 #            where it was. choose is redact, leave_in or take_back. leaveInAt
 #            are the places of the item, from 0, where a redacted text stays.
+#            shown takes the item and its places from the last show step.
 #   suggest  what an agent proposes
 #   grow     messages that come later, and a harvest reads them
 #   change   the text of one message, as when the session is read again
@@ -21,6 +22,7 @@
 #            pruneSubagent does so for the subagent session, and it stays gone
 #   publish  automatic publishing sends the session as it is
 #   alone    the subagent session is not part of the review from now on
+#   show     a page shows the review, and is not loaded again
 #   look     the person starts a new review
 #   result   the person is shown what would be sent
 # After the steps, want says what holds:
@@ -34,6 +36,7 @@
 #   redactedIn the entries in which the review shows a text as redacted by a rule
 #   spots      what the review says about each place of a text: rule or redacted,
 #              left_in for a single place that the person left in, or seen
+#   likely     the places of a text, from 0, where it looks like a password
 #   around     the ends of the words before and after each place, with | between
 #   transcript texts that the published transcript itself shows
 #   everywhere the items that are redacted in every transcript
@@ -1029,7 +1032,7 @@ cases:
     steps:
       - decide: { item: redacted, part: hunter2FAKE99, choose: redact, leaveInAt: [1] }
       - result: true
-    want: { approve: ok, transcript: ["I used hunter2FAKE99 here"], notSent: ["PASSWORD=hunter2FAKE99"] }
+    want: { approve: ok, likely: { hunter2FAKE99: [0] }, transcript: ["I used hunter2FAKE99 here"], notSent: ["PASSWORD=hunter2FAKE99"] }
 
   - name: a_password_stays_where_a_rule_finds_it
     messages: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }, { role: assistant, text: "I used hunter2FAKE99 here" }]
@@ -1043,7 +1046,7 @@ cases:
     steps:
       - decide: { item: possible_passwords, choose: redact, leaveInAt: [0] }
       - result: true
-    want: { approve: ok, spots: { FAKEcanaryNOTaTOKEN: [left_in, redacted] }, transcript: ["Bearer FAKEcanaryNOTaTOKEN"], notSent: ["FAKEcanaryNOTaTOKEN did"] }
+    want: { approve: ok, likely: { FAKEcanaryNOTaTOKEN: [0] }, spots: { FAKEcanaryNOTaTOKEN: [left_in, redacted] }, transcript: ["Bearer FAKEcanaryNOTaTOKEN"], notSent: ["FAKEcanaryNOTaTOKEN did"] }
 
   - name: a_place_is_refused_for_a_text_that_is_left_in
     messages:
@@ -1089,6 +1092,69 @@ cases:
       - decide: { item: redacted, part: help@example.org, choose: redact, leaveInAt: [0] }
       - result: true
     want: { approve: ok, spots: { help@example.org: [left_in, rule] }, transcript: ["write to help@example.org"], notSent: ["wrote to help@example.org"] }
+
+  - name: a_page_of_an_earlier_copy_names_the_same_place
+    messages: [{ role: user, text: "hello there, and a good morning to all of you" }, { role: user, text: "my dog is clover and she is old" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - show: true
+      - change: [{ role: user, text: "the login is clover, so keep it" }, { role: user, text: "hello there, and a good morning to all of you" }, { role: user, text: "my dog is clover and she is old" }]
+      - look: true
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0], shown: true }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, left_in] }, transcript: ["my dog is clover and she"], notSent: ["login is clover"] }
+
+  - name: a_place_that_is_gone_is_refused
+    messages: [{ role: user, text: "my dog is clover and she is old" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - show: true
+      - change: [{ role: user, text: "the login is clover, so keep it" }]
+      - look: true
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0], shown: true, refused: true }
+      - decide: { missing: true, choose: redact }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted] }, notSent: [clover] }
+
+  - name: to_redact_a_text_in_a_subagent_takes_the_places_back
+    messages: [{ role: user, text: "my dog is clover and she is old" }]
+    subagent: [{ role: user, text: "clover is her name" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - decide: { text: clover, choose: redact, subagent: true }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted] }, notSent: [clover] }
+
+  - name: places_of_two_sessions_stay
+    messages: [{ role: user, text: "my dog is clover and she is old" }]
+    subagent: [{ role: user, text: "clover is her name, and the login is clover" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0], subagent: true }
+      - result: true
+    want: { approve: ok, spots: { clover: [left_in] }, sent: ["my dog is clover and she", "clover is her name"], notSent: ["login is clover"] }
+
+  - name: a_password_redacted_in_a_subagent_was_left_in_before
+    messages: [{ role: user, text: "https://rosa:hunter2pw@example.org/x" }, { role: assistant, text: "see /srv/hunter2pw/x" }]
+    subagent: [{ role: user, text: "https://rosa:hunter2pw@example.org/x" }]
+    steps:
+      - decide: { text: "://rosa:hunter2pw@", choose: leave_in }
+      - change: [{ role: assistant, text: "see /srv/hunter2pw/x" }]
+      - look: true
+      - decide: { text: "://rosa:hunter2pw@", choose: redact, subagent: true }
+      - result: true
+    want: { approve: ok, notSent: [hunter2pw] }
+
+  - name: a_short_password_beside_a_redacted_message_is_no_question
+    messages:
+      - { role: user, text: "curl -u admin:abc123 https://api.example.org" }
+      - { role: assistant, text: "it did work", extra: '{"note":"9f8abc123d0"}' }
+    steps:
+      - decide: { turn: 1, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: [9f8abc123d0] }
 
   - name: a_password_without_a_digit_is_asked_about
     messages:

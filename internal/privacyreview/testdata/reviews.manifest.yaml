@@ -118,6 +118,12 @@ requiredNames:
   - a_place_beside_a_redacted_image_stays
   - a_message_that_reads_like_one_with_a_place_is_redacted
   - an_email_stays_at_a_single_place
+  - a_page_of_an_earlier_copy_names_the_same_place
+  - a_place_that_is_gone_is_refused
+  - to_redact_a_text_in_a_subagent_takes_the_places_back
+  - places_of_two_sessions_stay
+  - a_password_redacted_in_a_subagent_was_left_in_before
+  - a_short_password_beside_a_redacted_message_is_no_question
   - a_password_without_a_digit_is_asked_about
   - a_text_that_was_left_in_is_taken_back_with_its_message
   - a_short_password_is_redacted_where_it_stands_alone

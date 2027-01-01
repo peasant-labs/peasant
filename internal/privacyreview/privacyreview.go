@@ -101,7 +101,9 @@ type Place struct {
 
 // Spot is one place of a text.
 type Spot struct {
-	// ID names the place in this review. It is not stored.
+	// ID names the place by what is around it, and not by its number. So it stays
+	// the same when the session grows, and an answer from a page that shows an
+	// earlier copy never reaches another place. It is not stored.
 	ID string
 	Place
 	// Before and After are the words around it.
@@ -109,6 +111,9 @@ type Spot struct {
 	// ByRule says that a rule redacts the text there, for example because of the
 	// name before it. It is what a review starts with.
 	ByRule bool
+	// Likely says that it looks like a password there, or like something else that
+	// a rule or the check finds. A list of the places starts with these ticked.
+	Likely bool
 	// Redacted says that readers do not see it there now, and LeftIn that the
 	// person left in this place of a text that is redacted.
 	Redacted, LeftIn bool
@@ -156,6 +161,8 @@ type Item struct {
 	// checked is true for what the check found, and live while it finds it in
 	// what is sent with the choices applied.
 	checked, live bool
+	// foundIn are the entries where the check found it.
+	foundIn []int
 	// added is true for what it finds only with the choices applied.
 	added bool
 	// standing says of each missing redaction whether its text is still somewhere
@@ -975,6 +982,7 @@ func (f *copyFacts) findingsOf(session string, check privacycheck.Session) (item
 		item.ID = itemID(session, item.Group, finding.Rule, hex.EncodeToString(finding.Value[:]))
 		for _, place := range finding.Places {
 			if place.EntryIndex >= 0 {
+				item.foundIn = append(item.foundIn, place.EntryIndex)
 				item.Places = append(item.Places, f.place(place.EntryIndex))
 			}
 		}
@@ -1004,7 +1012,7 @@ func sameFinding(items []Item, item Item) int {
 
 // addFinding adds the places of a finding that asks about the same thing.
 func (i *Item) addFinding(other Item) {
-	i.live, i.Places = true, slices.Clone(i.Places)
+	i.live, i.Places, i.foundIn = true, slices.Clone(i.Places), slices.Concat(i.foundIn, other.foundIn)
 	for _, place := range other.Places {
 		if !slices.ContainsFunc(i.Places, func(p Place) bool { return p.EntryIndex == place.EntryIndex }) {
 			i.Places = append(i.Places, place)
@@ -1266,6 +1274,7 @@ func (s itemStates) addSpots(items []Item) {
 		for _, text := range item.placeTexts() {
 			found := all[text]
 			first, last := 0, 0 // the places in one string
+			same := map[redactchoice.Anchor]int{}
 			for n, place := range found.Places {
 				in := s.facts.texts[place.String]
 				if n == last {
@@ -1274,9 +1283,11 @@ func (s itemStates) addSpots(items []Item) {
 					}
 				}
 				spot := Spot{
-					ID:    itemID(item.SessionID, item.Group, "place", text, fmt.Sprint(n)),
+					ID:    itemID(item.SessionID, "", "place", text, hex.EncodeToString(place.Anchor[:]), fmt.Sprint(same[place.Anchor])),
 					Place: s.facts.place(s.facts.textOf[place.String]), ByRule: found.ByRule[n], Text: text, anchor: place.Anchor,
 				}
+				same[place.Anchor]++
+				spot.Likely = spot.ByRule || slices.Contains(item.foundIn, spot.EntryIndex)
 				spot.Redacted, spot.LeftIn = s.read(in).At(s.set.Key, in, text, found.Places[first:last], n-first)
 				if words[place.String] == nil {
 					words[place.String] = redactchoice.Around(in)
@@ -1377,6 +1388,8 @@ type itemStates struct {
 	set    redactchoice.Set
 	always func(text string) bool
 	read   func(text string) redactchoice.Reading
+	// messages are the entries without what belongs to those redacted whole.
+	messages []schema.SessionEntry
 	// redactor is the one of a publish.
 	redactor *redactchoice.Redactor
 }
@@ -1389,7 +1402,11 @@ func (f *copyFacts) statesWith(set redactchoice.Set, always func(text string) bo
 	if err != nil {
 		return itemStates{}, err
 	}
-	return itemStates{facts: f, set: set, always: always, read: f.readWith(redactor, set), redactor: redactor}, nil
+	messages, err := set.RedactMessages(f.entries)
+	if err != nil {
+		return itemStates{}, err
+	}
+	return itemStates{facts: f, set: set, always: always, read: f.readWith(redactor, set), messages: messages, redactor: redactor}, nil
 }
 
 // of returns the state of an item, which is nil while the person has not
@@ -1477,7 +1494,7 @@ func (s itemStates) seen(texts []string) (places []Place) {
 // words. What an agent program recorded beside a message counts too.
 func (s itemStates) seenInside(text string) []Place {
 	places := s.seen([]string{text})
-	for _, entry := range s.facts.entries {
+	for _, entry := range s.messages {
 		if entry.Extra == nil || !redactchoice.Holds(*entry.Extra, text) || slices.ContainsFunc(places, func(place Place) bool { return place.EntryIndex == entry.EntryIndex }) {
 			continue
 		}

@@ -87,6 +87,8 @@ type randomWorld struct {
 	leftIn map[string]bool
 	// places are the single places where the person left in a redacted text.
 	places map[schema.SessionID][]privacyreview.Spot
+	// earlier holds the places of each item as a page showed them some time ago.
+	earlier map[string][]privacyreview.Spot
 	// chose is set by any redaction since everything was left in. An answer about a
 	// message can also be about how the rules left its text.
 	chose bool
@@ -119,7 +121,7 @@ func TestRandomReviews(t *testing.T) {
 				rng:      rand.New(rand.NewPCG(uint64(seed), 0)),
 				sessions: map[schema.SessionID][]message{}, removed: map[schema.SessionID][]message{},
 				redacted: map[redaction]*remembered{}, members: textMembers(t), leftIn: map[string]bool{},
-				places: map[schema.SessionID][]privacyreview.Spot{},
+				places: map[schema.SessionID][]privacyreview.Spot{}, earlier: map[string][]privacyreview.Spot{},
 			}
 			defer func() {
 				if t.Failed() {
@@ -361,6 +363,13 @@ func (w *randomWorld) holds(id schema.SessionID, one redaction) bool {
 func (w *randomWorld) answer(t *testing.T) {
 	t.Helper()
 	review := w.open(t)
+	if w.rng.IntN(3) == 0 {
+		for _, session := range review.Sessions {
+			for _, item := range session.Items {
+				w.earlier[item.ID] = item.Spots
+			}
+		}
+	}
 	state := review.Sessions[w.rng.IntN(len(review.Sessions))]
 	id := schema.SessionID(state.ID)
 	leave, redacts := store.DecisionLeaveIn, store.DecisionRedact
@@ -372,6 +381,9 @@ func (w *randomWorld) answer(t *testing.T) {
 			answer.Done, answer.Decision = true, nil
 		}
 		if answer.Decision == &redacts && w.rng.IntN(2) == 0 {
+			if earlier := w.earlier[item.ID]; len(earlier) > 0 && w.rng.IntN(2) == 0 {
+				item.Spots = earlier // the page was not loaded again since
+			}
 			for _, spot := range item.Spots {
 				if w.rng.IntN(3) == 0 {
 					answer.LeaveInAt = append(answer.LeaveInAt, spot.ID)
@@ -439,6 +451,16 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 		return false
 	case errors.Is(err, privacyreview.ErrRedactionStays) && answer.Decision == nil:
 		return true
+	case errors.Is(err, privacyreview.ErrNoItem) && len(stays) > 0:
+		now := w.open(t).Sessions[slices.Index(w.ids(), id)].Items
+		for _, one := range now {
+			if one.ID == item.ID && !slices.ContainsFunc(stays, func(old privacyreview.Spot) bool {
+				return !slices.ContainsFunc(one.Spots, func(spot privacyreview.Spot) bool { return spot.ID == old.ID })
+			}) {
+				t.Fatal("places that the review has are refused")
+			}
+		}
+		return false
 	case err != nil:
 		t.Fatalf("an answer is refused: %v", err)
 	}
@@ -460,14 +482,17 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 		for one := range w.redacted {
 			if *answer.Decision == store.DecisionLeaveIn && !w.stands(t, one) && !w.known(t, one) {
 				delete(w.redacted, one) // it was the one that is missing
+				w.forgetPlaces(one)
 			}
 		}
 		return true
 	}
 	for _, one := range about {
-		again := func(spot privacyreview.Spot) bool { return says(one.text, spot.Text) }
-		if *answer.Decision == store.DecisionRedact {
-			w.places[id] = slices.DeleteFunc(slices.Clone(w.places[id]), func(spot privacyreview.Spot) bool { return !one.whole && again(spot) })
+		if *answer.Decision == store.DecisionRedact && !one.whole {
+			w.places[id] = slices.DeleteFunc(slices.Clone(w.places[id]), func(spot privacyreview.Spot) bool { return says(one.text, spot.Text) })
+		}
+		if *answer.Decision == store.DecisionLeaveIn || len(stays) == 0 {
+			w.forgetPlaces(one)
 		}
 		w.leftIn[one.text] = *answer.Decision == store.DecisionLeaveIn && (item == nil || item.Rule != redactchoice.InsideWord)
 		if *answer.Decision == store.DecisionRedact {
@@ -479,6 +504,14 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	}
 	w.places[id] = append(w.places[id], stays...)
 	return true
+}
+
+// forgetPlaces forgets the single places of a text in the whole transcript, as the
+// person redacted all of them or left the text in.
+func (w *randomWorld) forgetPlaces(one redaction) {
+	for id, places := range w.places {
+		w.places[id] = slices.DeleteFunc(slices.Clone(places), func(spot privacyreview.Spot) bool { return !one.whole && plain(spot.Text) == one.text })
+	}
 }
 
 // withoutPlaces returns a text that is sent without the single places where the
