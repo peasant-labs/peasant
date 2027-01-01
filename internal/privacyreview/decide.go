@@ -281,13 +281,21 @@ func (s SessionState) placesFor(answer Answer) (places []redactchoice.LeftPlaces
 		places = append(places, redactchoice.LeftPlaces{Name: s.set.Key.Name(text)})
 	}
 	for _, id := range answer.LeaveInAt {
-		spot := slices.IndexFunc(item.Spots, func(spot Spot) bool { return spot.ID == id })
-		if spot < 0 {
+		if !slices.ContainsFunc(item.Spots, func(spot Spot) bool { return spot.ID == id }) {
 			return nil, ErrNoItem
 		}
-		name := s.set.Key.Name(item.Spots[spot].Text)
+	}
+	for _, spot := range item.Spots {
+		// The same message can stand twice, and nothing tells the two apart. Leaving
+		// one of them in would leave in the other when only that one is left.
+		if slices.ContainsFunc(item.Spots, func(twin Spot) bool {
+			return twin.Text == spot.Text && twin.anchor == spot.anchor && !slices.Contains(answer.LeaveInAt, twin.ID)
+		}) {
+			continue
+		}
+		name := s.set.Key.Name(spot.Text)
 		n := slices.IndexFunc(places, func(one redactchoice.LeftPlaces) bool { return one.Name == name })
-		places[n].At = append(places[n].At, item.Spots[spot].anchor)
+		places[n].At = append(places[n].At, spot.anchor)
 	}
 	return places, nil
 }

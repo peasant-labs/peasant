@@ -136,5 +136,11 @@ requiredNames:
   - a_place_partly_inside_another_redacted_text_is_redacted
   - the_words_around_a_place_are_as_they_read
   - to_leave_a_text_in_forgets_its_places_for_every_session
-  - the_same_words_around_a_later_place_make_it_uncertain
+  - the_same_words_around_a_later_place_are_another_place
   - a_password_beside_a_user_name_stays_where_a_rule_finds_it
+  - a_place_does_not_move_to_a_message_that_replaces_its_own
+  - a_place_does_not_move_when_its_own_message_goes
+  - one_of_two_equal_messages_is_no_single_place
+  - the_name_beside_a_password_stays_redacted
+  - a_cookie_left_in_shows_no_other_cookie
+  - a_part_of_a_password_is_no_single_place

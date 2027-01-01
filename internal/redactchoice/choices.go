@@ -709,6 +709,7 @@ func (r *Redactor) text(object map[string]any, at field, text string) string {
 			return text
 		}
 		if one, ok := r.prepared[text]; ok {
+			r.Rules.RedactJSON(one.counted)
 			return one.result
 		}
 	}
@@ -779,9 +780,6 @@ func (r *Redactor) hidden(text string, matches []redact.Match) (places []span, a
 
 // hiddenBeside is hidden with single places that the person left in.
 func (r *Redactor) hiddenBeside(text string, matches []redact.Match, kept []keptPlace) (places []span, applied []redact.Match) {
-	if len(kept) > 0 {
-		matches = slices.DeleteFunc(slices.Clone(matches), func(match redact.Match) bool { return leavesPlace(r.set.Key, text, match, kept) })
-	}
 	var left []span
 	for _, match := range matches {
 		if r.leavesMatch(text, match) {
@@ -790,6 +788,14 @@ func (r *Redactor) hiddenBeside(text string, matches []redact.Match, kept []kept
 	}
 	for _, place := range r.left.find(text) {
 		left = append(left, place.at)
+	}
+	if len(kept) > 0 {
+		// What the person left in as a whole hides nothing, around a place neither.
+		var parts []span
+		matches, parts = withoutPlaces(text, slices.DeleteFunc(slices.Clone(matches), func(match redact.Match) bool {
+			return r.leavesMatch(text, match) || !OwnPattern(match.Rule) && slices.ContainsFunc(left, func(l span) bool { return l != spanOf(match) && l.holds(spanOf(match)) })
+		}), kept)
+		places = append(places, parts...)
 	}
 	end := 0
 	for _, match := range matches {
@@ -801,7 +807,7 @@ func (r *Redactor) hiddenBeside(text string, matches []redact.Match, kept []kept
 		end = at.end
 		applied = append(applied, match)
 	}
-	places = r.redactedBeside(text, kept)
+	places = append(places, r.redactedBeside(text, kept)...)
 	for _, match := range applied {
 		places = append(places, spanOf(match))
 	}

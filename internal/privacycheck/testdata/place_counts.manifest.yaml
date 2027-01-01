@@ -1,0 +1,6 @@
+# Required-name manifest for testdata/place_counts.yaml.
+requiredNames:
+  - a_part_of_a_match
+  - a_whole_match
+  - a_whole_match_beside_another
+  - a_cookie_of_several

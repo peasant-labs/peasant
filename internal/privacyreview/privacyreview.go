@@ -101,8 +101,8 @@ type Place struct {
 
 // Spot is one place of a text.
 type Spot struct {
-	// ID names the place by what is around it, and not by its number. So it stays
-	// the same when the session grows, and an answer from a page that shows an
+	// ID names the place by the message it stands in, and not by its number. So it
+	// stays the same when the session grows, and an answer from a page that shows an
 	// earlier copy never reaches another place. It is not stored.
 	ID string
 	Place
@@ -1294,7 +1294,10 @@ func (s itemStates) addSpots(items []Item) {
 		for _, text := range item.placeTexts() {
 			found := all[text]
 			first, last := 0, 0 // the places in one string
-			same := map[redactchoice.Anchor]int{}
+			same, all := map[redactchoice.Anchor]int{}, map[redactchoice.Anchor]int{}
+			for _, place := range found.Places {
+				all[place.Anchor]++
+			}
 			for n, place := range found.Places {
 				in := s.facts.texts[place.String]
 				if n == last {
@@ -1303,7 +1306,7 @@ func (s itemStates) addSpots(items []Item) {
 					}
 				}
 				spot := Spot{
-					ID:    itemID(item.SessionID, "", "place", text, hex.EncodeToString(place.Anchor[:]), fmt.Sprint(same[place.Anchor])),
+					ID:    itemID(item.SessionID, "", "place", text, hex.EncodeToString(place.Anchor[:]), fmt.Sprint(same[place.Anchor], all[place.Anchor])),
 					Place: s.facts.place(s.facts.textOf[place.String]), ByRule: found.ByRule[n], Text: text, anchor: place.Anchor,
 				}
 				same[place.Anchor]++
