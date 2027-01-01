@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/schema"
 )
 
@@ -25,13 +26,16 @@ var searchedTurns = [...]struct{ from, to int }{{0, 5_000}, {5_000, 50_000}}
 // use. A Git hook gives the whole push a few seconds.
 const searchShare = 4
 
-// turnSearch looks for the unredacted copies of one annotation that Village
-// holds on other turns of its session. A re-index can move an annotation after
+// turnSearch looks for the copies of one annotation, in its stored form, that
+// Village holds on other turns of its session. A re-index can move an annotation after
 // an older version published it. The old turn is not kept, but it is part of
 // the hash, so the copy is found by trying each turn.
 type turnSearch struct {
 	annotationID string
 	item         schema.AnnotationPushItem
+	// madeOn, when set, limits the search to the turn the annotation was made
+	// on. Any other copy could be another annotation with the same text.
+	madeOn func(turn int) bool
 	// copies are the hashes found.
 	copies []string
 	// complete is false when the time ran out first.
@@ -97,7 +101,7 @@ func (s *turnSearch) run(ctx context.Context, from, to int, wanted map[[32]byte]
 		document = append(document, turnTemplateEnd...)
 		document = strconv.AppendInt(document, int64(turn+width), 10)
 		document = append(document, after...)
-		if hash, ok := wanted[sha3.Sum256(document)]; ok {
+		if hash, ok := wanted[sha3.Sum256(document)]; ok && (s.madeOn == nil || s.madeOn(turn)) {
 			s.copies = append(s.copies, hash)
 		}
 	}
@@ -125,4 +129,25 @@ func turnTemplate(item schema.AnnotationPushItem) (before, after []byte, width i
 		return nil, nil, 0, fmt.Errorf("look for the older copies of an annotation: its encoded form has no turn")
 	}
 	return append(bytes.Clone(before), start...), after, width, nil
+}
+
+// madeOnTurn returns a test for the turn that row was made on, or nil when the
+// store kept no hash that proves it. Only an import and Peasant's own rules
+// keep one. It can leave out the end of the span and the provenance.
+func madeOnTurn(row ingest.AnnotationPushRow) func(turn int) bool {
+	if row.ContentHash == nil || row.EntryIndex == nil || row.EntryEndIndex == nil {
+		return nil
+	}
+	width := *row.EntryEndIndex - *row.EntryIndex
+	return func(turn int) bool {
+		end := turn + width
+		for _, end := range []*int{&end, nil} {
+			for _, provenance := range []*schema.Provenance{nil, row.Provenance} {
+				if *row.ContentHash == schema.ComputeAnnotationHash(row.AnnotationTypeID, row.AnnotatorID, row.Value, row.SessionID, &turn, end, row.Confidence, row.Reason, provenance) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 }

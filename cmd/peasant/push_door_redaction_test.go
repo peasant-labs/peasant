@@ -314,6 +314,11 @@ func partNames(parts map[string]string) []string {
 // planted text, through the production writer the ingest pipeline uses.
 func seedEntryCarrying(t *testing.T, dir, sessionID, content string) {
 	t.Helper()
+	seedEntryCarryingAt(t, dir, sessionID, content, 1)
+}
+
+func seedEntryCarryingAt(t *testing.T, dir, sessionID, content string, index int) {
+	t.Helper()
 	dbPath := string(defaults.ResolveDBFilePathWith(dir))
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		t.Fatal(err)
@@ -330,7 +335,7 @@ func seedEntryCarrying(t *testing.T, dir, sessionID, content string) {
 	}
 	testutil.SeedReadyPublication(t, db, &input.Metadata, []schema.SessionEntry{{
 		SessionID:      schema.SessionID(sessionID),
-		EntryIndex:     1,
+		EntryIndex:     index,
 		Depth:          0,
 		Role:           schema.RoleUser,
 		Harness:        schema.Harness(defaults.HarnessClaudeCode),
