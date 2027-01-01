@@ -1,0 +1,191 @@
+# Lines about the queue of prompts that wait while the agent works. The texts of
+# `kept` are in no other line, so the session is partial and holds each once.
+# A case without any is complete, and its queue lines add no text to it.
+requiredNames:
+  - delivered-as-a-message
+  - delivered-as-an-attachment
+  - delivered-as-an-attachment-with-blocks
+  - delivered-before-the-remove-line
+  - delivered-beside-an-image
+  - delivered-together-in-one-message
+  - delivered-after-a-reminder
+  - delivered-by-the-harness
+  - withdrawn
+  - withdrawn-word-inside-another-message
+  - withdrawn-line-of-a-text-the-harness-wrote
+  - withdrawn-line-of-a-delivered-notification
+  - withdrawn-text-that-a-tool-printed
+  - withdrawn-text-that-the-agent-wrote
+  - withdrawn-beside-a-delivered-one
+  - withdrawn-text-that-quotes-a-command
+  - notification-never-delivered
+  - teammate-message-never-delivered
+  - notifications-never-delivered-together
+  - notification-with-a-prompt-after-it
+  - notification-with-a-prompt-between-two
+  - teammate-message-with-a-prompt-after-it
+  - notification-that-is-not-closed
+  - attachment-of-a-notification-with-a-prompt-after-it
+  - attachment-that-quotes-a-command
+  - reminder-with-a-prompt-after-it
+  - unknown-tag-never-delivered
+  - cut-off-before-the-delivery
+  - the-same-file-after-the-delivery
+  - oversized-attachment
+  - delivered-by-an-author-that-is-not-known
+  - content-that-is-no-text
+  - no-text-at-all
+cases:
+  - name: delivered-as-a-message
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+      - '{"type":"queue-operation","operation":"dequeue"}'
+      - '{"type":"user","message":{"role":"user","content":"add a synthetic timer"}}'
+  - name: delivered-as-an-attachment
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+      - '{"type":"queue-operation","operation":"remove","content":"add a synthetic timer","reason":"delivered"}'
+      - '{"type":"attachment","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt"}}'
+  - name: delivered-as-an-attachment-with-blocks
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+      - '{"type":"attachment","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"add a synthetic timer"}]}}'
+  - name: delivered-before-the-remove-line
+    lines:
+      - '{"type":"user","message":{"role":"user","content":"add a synthetic timer"}}'
+      - '{"type":"queue-operation","operation":"remove","content":"add a synthetic timer"}'
+  - name: delivered-beside-an-image
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"copy this synthetic layout"}'
+      - '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"copy this synthetic layout"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}}'
+  - name: delivered-together-in-one-message
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+      - '{"type":"queue-operation","operation":"enqueue","content":"then test it\nand report"}'
+      - '{"type":"user","message":{"role":"user","content":"add a synthetic timer\nthen test it\nand report"}}'
+  - name: delivered-after-a-reminder
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+      - '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>synthetic</system-reminder>"},{"type":"text","text":"add a synthetic timer"}]}}'
+  - name: delivered-by-the-harness
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"synthetic scheduled prompt"}'
+      - '{"type":"user","isMeta":true,"message":{"role":"user","content":"synthetic scheduled prompt"}}'
+  # The enqueue and the remove line hold the same text. It is kept once.
+  - name: withdrawn
+    kept: [forget the synthetic timer]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"forget the synthetic timer"}'
+      - '{"type":"queue-operation","operation":"remove","content":"forget the synthetic timer"}'
+  - name: withdrawn-word-inside-another-message
+    kept: [timer]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"timer"}'
+      - '{"type":"user","message":{"role":"user","content":"add a synthetic timer now"}}'
+  - name: withdrawn-line-of-a-text-the-harness-wrote
+    kept: [run the synthetic tests]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"run the synthetic tests"}'
+      - '{"type":"user","isMeta":true,"message":{"role":"user","content":"Base directory for this skill: /workspace\nrun the synthetic tests\ndone"}}'
+      - '{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"run the synthetic tests"}}'
+  - name: withdrawn-line-of-a-delivered-notification
+    kept: [run the synthetic tests]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"run the synthetic tests"}'
+      - '{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>\nrun the synthetic tests\n</task-notification>","commandMode":"task-notification"}}'
+      - '{"type":"user","message":{"role":"user","content":"<task-notification>\nrun the synthetic tests\n</task-notification>"}}'
+  - name: withdrawn-text-that-a-tool-printed
+    kept: [synthetic output]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"synthetic output"}'
+      - '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"synthetic"}}]}}'
+      - '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"synthetic output"}]}}'
+  - name: withdrawn-text-that-the-agent-wrote
+    kept: [the synthetic timer works]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"the synthetic timer works"}'
+      - '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"the synthetic timer works"}]}}'
+  - name: withdrawn-beside-a-delivered-one
+    kept: [forget the synthetic timer]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+      - '{"type":"queue-operation","operation":"enqueue","content":"forget the synthetic timer"}'
+      - '{"type":"user","message":{"role":"user","content":"add a synthetic timer"}}'
+  - name: withdrawn-text-that-quotes-a-command
+    kept: ["why does it print <command-name>/clear</command-name> here"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"why does it print <command-name>/clear</command-name> here"}'
+  - name: notification-never-delivered
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<summary>synthetic task done</summary>\n</task-notification>"}'
+      - '{"type":"queue-operation","operation":"remove","content":"<task-notification>\n<summary>synthetic task done</summary>\n</task-notification>"}'
+  - name: teammate-message-never-delivered
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<teammate-message teammate_id=\"synthetic\">done</teammate-message>"}'
+  - name: notifications-never-delivered-together
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>done</task-notification>\n<task-notification>done</task-notification> <system-reminder>synthetic</system-reminder>\n"}'
+  - name: notification-with-a-prompt-after-it
+    kept: ["forget the synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>done</task-notification>\nforget the synthetic timer"}'
+  - name: notification-with-a-prompt-between-two
+    kept: ["forget the synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>done</task-notification>forget the synthetic timer<task-notification>done</task-notification>"}'
+  - name: teammate-message-with-a-prompt-after-it
+    kept: ["forget the synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<teammate-message teammate_id=\"synthetic\">done</teammate-message> forget the synthetic timer"}'
+  - name: notification-that-is-not-closed
+    kept: ["forget the synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>forget the synthetic timer"}'
+  # The attachment names no author, and a reader sees it without its text.
+  - name: attachment-of-a-notification-with-a-prompt-after-it
+    kept: ["forget the synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>done</task-notification>\nforget the synthetic timer"}'
+      - '{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>done</task-notification>\nforget the synthetic timer","commandMode":"prompt"}}'
+  - name: attachment-that-quotes-a-command
+    kept: ["why does it print"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"why does it print <command-name>/clear</command-name> here"}'
+      - '{"type":"attachment","attachment":{"type":"queued_command","prompt":"why does it print <command-name>/clear</command-name> here","commandMode":"prompt"}}'
+  - name: reminder-with-a-prompt-after-it
+    kept: ["forget the synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<system-reminder>synthetic</system-reminder>forget the synthetic timer"}'
+  - name: unknown-tag-never-delivered
+    kept: [synthetic future notice]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"<future-notice>synthetic future notice</future-notice>"}'
+  - name: cut-off-before-the-delivery
+    kept: [add a synthetic timer]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+  - name: the-same-file-after-the-delivery
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+      - '{"type":"queue-operation","operation":"dequeue"}'
+      - '{"type":"user","message":{"role":"user","content":"add a synthetic timer"}}'
+      - '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}'
+  - name: oversized-attachment
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+      - '{"type":"attachment","attachment":{"type":"queued_command","prompt":"add a synthetic timer","padding":"@oversized@"}}'
+  # A reader sees this attachment without its text, which its entry keeps.
+  - name: delivered-by-an-author-that-is-not-known
+    kept: [add a synthetic timer]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+      - '{"type":"attachment","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"synthetic-future-origin"}}}'
+  - name: content-that-is-no-text
+    kept: [synthetic block]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":[{"type":"text","text":"synthetic block"}]}'
+      - '{"type":"user","message":{"role":"user","content":"synthetic question"}}'
+  - name: no-text-at-all
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":" "}'
+      - '{"type":"user","message":{"role":"user","content":"synthetic question"}}'

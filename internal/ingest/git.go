@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -360,6 +361,20 @@ func newRepositoryIdentityError(
 		return fmt.Errorf("%s", message)
 	}
 	return fmt.Errorf("%s: %w", message, cause)
+}
+
+// TrackedFolder reports whether a repository has, or ever had, files in a folder.
+// A submodule is one entry of its repository and not a folder of it.
+func (g *ExecGitResolver) TrackedFolder(ctx context.Context, root, folder string) bool {
+	rest, err := filepath.Rel(root, folder)
+	if err != nil {
+		return false
+	}
+	rest = filepath.ToSlash(rest)
+	names, err := runGit(ctx, "git", "--literal-pathspecs", "-C", root, "log", "--all", "-1", "--format=", "--name-only", "-z", "--", rest)
+	return err == nil && slices.ContainsFunc(strings.Split(names, "\x00"), func(name string) bool {
+		return strings.HasPrefix(strings.TrimSpace(name), rest+"/")
+	})
 }
 
 // ResolveRepositoryRoot returns Git's canonical worktree root for dir.

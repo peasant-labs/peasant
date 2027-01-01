@@ -106,6 +106,18 @@
   fallback: parse
   reason: adapter_behind
   lane: stored-metadata
+- id: claude-adapter-7
+  harness: claude-code
+  kind: metadata-adapter
+  from: 6
+  to: 7
+  change_scope: metadata-only
+  input: stored-transcript
+  output_proof: [content-hash, metadata-context-digest]
+  precheck: adapter-context-equivalence
+  fallback: parse
+  reason: adapter_behind
+  lane: stored-metadata
 - id: claude-indexer-25
   harness: claude-code
   kind: transcript-indexer
@@ -207,6 +219,18 @@
   kind: transcript-indexer
   from: 32
   to: 33
+  change_scope: index-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: reindex-stored
+  reason: indexer_behind
+  lane: stored-index
+- id: claude-indexer-34-managed
+  harness: claude-code
+  kind: transcript-indexer
+  from: 33
+  to: 34
   change_scope: index-only
   input: stored-transcript
   output_proof: []
@@ -783,6 +807,18 @@
   kind: redaction-rules
   from: 3.2.0
   to: 3.2.1
+  change_scope: publication-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: none
+  reason: none
+  lane: none
+
+- id: redaction-rules-3-2-2
+  kind: redaction-rules
+  from: 3.2.1
+  to: 3.2.2
   change_scope: publication-only
   input: stored-transcript
   output_proof: []

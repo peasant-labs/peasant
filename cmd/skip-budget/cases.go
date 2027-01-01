@@ -667,7 +667,7 @@ func newPipeline(db *store.Store, metricsStore ingest.MetricsStore, harness inge
 		ingest.WithIndexers(indexers), ingest.WithGenerationID(generationIDs),
 		ingest.WithLogger(db), ingest.WithIndexLogger(db),
 		ingest.WithAnalyzer(metrics.NewEngineWithModels(db, db)),
-		ingest.WithClassifier(metrics.NewClassifierAnnotator(db, db)))
+		ingest.WithClassifier(metrics.AutomaticAnnotations(db, db)))
 }
 
 // prepareBase writes the synthetic corpus, imports it once into a managed

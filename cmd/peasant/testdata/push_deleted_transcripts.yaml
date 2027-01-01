@@ -312,6 +312,56 @@ cases:
         wantOutputOmits: ["the others in this run were sent", "may be published"]
         wantQuestions: 1
 
+  # The annotation of a deleted transcript stays here until it is published again.
+  - name: annotations_stay_with_a_deleted_transcript
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    annotated: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantPublished: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantQuestions: 2
+      - args: ["--non-interactive", "--session", "0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantQuestions: 2
+        wantAnnotations: 1
+
+  # One went out, one was refused, and one was deleted: the others were not all
+  # sent.
+  - name: sent_refused_and_deleted_does_not_say_the_others_were_sent
+    seeds:
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+      - { id: 0c0c0c0c-0000-4000-8000-00000000000c, kind: ready, published: true }
+    later:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready }
+      - { id: 0e0e0e0e-0000-4000-8000-00000000000e, kind: ready }
+    refusePublish: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantExit: 1
+        wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
+        wantOutputContains: ["village push: 1 session(s) could not be published; part of the work may be published; the per-session errors are"]
+        wantOutputOmits: ["the others in this run were sent"]
+        wantQuestions: 1
+
+  - name: sent_and_refused_says_the_others_were_sent
+    seeds:
+      - { id: 0c0c0c0c-0000-4000-8000-00000000000c, kind: ready, published: true }
+    later:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready }
+      - { id: 0e0e0e0e-0000-4000-8000-00000000000e, kind: ready }
+    refusePublish: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+    runs:
+      - args: ["--non-interactive"]
+        wantExit: 1
+        wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
+        wantOutputContains: ["village push: 1 session(s) could not be published; the others in this run were sent, so part of the work may be published; the per-session errors are"]
+        wantQuestions: 1
+
   # A was refused and B could not be checked: two failures, and nothing went out.
   - name: a_refusal_beside_no_answer_says_nothing_was_sent
     seeds:

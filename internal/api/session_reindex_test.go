@@ -157,6 +157,26 @@ func harvestLikeTheCLI(t *testing.T, dbPath string, cfg *config.Config) {
 // unstring-allow: go-endpoint-literal — the one-session ingest route is not yet declared in the pinned schema route package.
 const sessionIngestPath = "/api/v1/sync/ingest/session?session_id="
 
+// addRuleBasedAnnotation stores a session outcome as the rules made it.
+func addRuleBasedAnnotation(t *testing.T, db *store.Store, sessionID string) string {
+	t.Helper()
+	annotator, err := db.GetAnnotatorIDByName(t.Context(), "outcome-classifier")
+	if err != nil {
+		t.Fatal(err)
+	}
+	annotationType, err := db.GetAnnotationTypeID(t.Context(), testutil.TestTypeIDSessionOutcome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := db.CreateAnnotation(t.Context(), store.CreateAnnotationParams{
+		SessionID: &sessionID, AnnotatorID: annotator, AnnotationTypeID: annotationType, Value: "resolved",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 // TestSessionReindexRoute drives the mounted one-session re-index over a real
 // Claude Code source and SQLite: the run re-reads the session only, from a
 // stable view of a file still being written, answers within its bound, and
@@ -211,6 +231,10 @@ func TestSessionReindexRoute(t *testing.T) {
 			t.Cleanup(func() { _ = db.Close() })
 			handler := hs.handler(db, cfg)
 
+			// A rule made this one before automatic annotations were off. A
+			// re-index neither retires it nor adds another.
+			ruleBased := addRuleBasedAnnotation(t, db, sessionID)
+
 			// The recordings move on after the index was written: the
 			// session gains turns (and maybe a broken or half-written
 			// record), and so does its neighbour.
@@ -255,6 +279,9 @@ func TestSessionReindexRoute(t *testing.T) {
 			handler.handleSyncIngestSession(response, httptest.NewRequest(http.MethodPost, sessionIngestPath+target, nil))
 			if response.Code != c.Status {
 				t.Fatalf("status = %d, want %d; body %s", response.Code, c.Status, response.Body.String())
+			}
+			if kept, err := db.ListSystemAnnotations(t.Context()); err != nil || len(kept) != 1 || kept[0].ID != ruleBased {
+				t.Fatalf("after the re-index the store holds %+v, err %v; want only the earlier rule-based annotation", kept, err)
 			}
 			var body struct {
 				Status     string   `json:"status"`

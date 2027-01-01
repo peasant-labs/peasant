@@ -1319,8 +1319,13 @@ type entryAnnotationTarget struct {
 	anchors       []entryTargetAnchor
 }
 
+// attachmentPartType is the part type of an attachment entry, whose preview
+// never holds what was attached.
+const attachmentPartType = "attachment"
+
 type entryTargetAnchor struct {
 	entryIndex     int
+	sourceEntryRef string
 	entryID        string
 	toolCallID     string
 	entryType      string
@@ -1392,7 +1397,7 @@ func readSessionEntryAnchors(conn *sqlite.Conn, sessionID string) (map[int]entry
 	}
 	query := sqlSelectSessionEntryAnchors
 	if shimmed {
-		query = `SELECT m.entry_index, b.entry_id, b.tool_call_id, b.entry_type, b.role, b.part_type, b.content_preview
+		query = `SELECT m.entry_index, b.entry_id, b.tool_call_id, b.entry_type, b.role, b.part_type, b.content_preview, m.source_entry_ref
 FROM session_generation_entries m
 JOIN session_entry_bodies b
   ON b.session_id = m.session_id AND b.body_digest = m.body_digest
@@ -1413,6 +1418,9 @@ ORDER BY m.entry_index`
 				partType:       stmt.ColumnText(5),
 				contentPreview: stmt.ColumnText(6),
 			}
+			if shimmed {
+				anchor.sourceEntryRef = stmt.ColumnText(7)
+			}
 			anchors[anchor.entryIndex] = anchor
 			return nil
 		},
@@ -1424,7 +1432,8 @@ ORDER BY m.entry_index`
 }
 
 // restoreEntryAnnotationTargets re-attaches the annotations that were carried
-// across the replacement, to the entries that are still there.
+// across the replacement, to the entries that are still there. An annotation
+// that an earlier re-index lost comes back when its messages do.
 //
 // If the old numeric span no longer points at the same anchored entries, the
 // target moves only when every target entry has one unique contiguous match in
@@ -1439,7 +1448,11 @@ func restoreEntryAnnotationTargets(
 	entries []schema.SessionEntry,
 	stats *ingest.SessionEntryWriteStats,
 ) (int, error) {
-	if len(carried) == 0 {
+	lost, err := readLostAnnotations(conn, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	if len(carried) == 0 && len(lost) == 0 {
 		return 0, nil
 	}
 	remappedTargets := 0
@@ -1455,6 +1468,11 @@ func restoreEntryAnnotationTargets(
 	if stats != nil {
 		stats.AnnotationTargetMatchTime += time.Since(matchStarted)
 	}
+	restored, err := restoreLostAnnotations(conn, sessionID, lost, newAnchors)
+	if err != nil {
+		return 0, err
+	}
+	remappedTargets += restored
 	for _, target := range carried {
 		start, end := target.entryIndex, target.endIndex
 		matchStarted := time.Now()
@@ -1484,7 +1502,12 @@ func restoreEntryAnnotationTargets(
 					state = AnnotationTargetAnchorUnresolved
 				}
 				anchorStarted := time.Now()
-				if err := upsertAnnotationTargetAnchorOnConn(conn, target.annotationID, sessionID, target.entryIndex, target.endIndex, state); err != nil {
+				if state == AnnotationTargetAnchorUnresolved {
+					err = markAnnotationLost(conn, sessionID, target)
+				} else {
+					err = upsertAnnotationTargetAnchorOnConn(conn, target.annotationID, sessionID, target.entryIndex, target.endIndex, state)
+				}
+				if err != nil {
 					if stats != nil {
 						stats.AnnotationTargetAnchorUpsertTime += time.Since(anchorStarted)
 					}
@@ -1624,6 +1647,11 @@ func remapEntryAnnotationTarget(target entryAnnotationTarget, newAnchors []entry
 }
 
 func uniqueAnchorMatch(anchor entryTargetAnchor, indexByKey map[string][]int) (int, bool) {
+	if anchor.partType == attachmentPartType {
+		// The preview of an attachment names its kind or a count, so another
+		// attachment can have the same one.
+		anchor.contentPreview = ""
+	}
 	for _, key := range anchor.matchKeys() {
 		matches := indexByKey[key]
 		if len(matches) == 1 {
@@ -1635,9 +1663,10 @@ func uniqueAnchorMatch(anchor entryTargetAnchor, indexByKey map[string][]int) (i
 
 func entryTargetAnchorFromEntry(entry *schema.SessionEntry) entryTargetAnchor {
 	anchor := entryTargetAnchor{
-		entryIndex: entry.EntryIndex,
-		entryType:  entry.EntryType.String(),
-		role:       entry.Role.String(),
+		entryIndex:     entry.EntryIndex,
+		sourceEntryRef: string(entry.SourceEntryRef),
+		entryType:      entry.EntryType.String(),
+		role:           entry.Role.String(),
 	}
 	if entry.EntryID != nil {
 		anchor.entryID = *entry.EntryID
@@ -1655,7 +1684,12 @@ func entryTargetAnchorFromEntry(entry *schema.SessionEntry) entryTargetAnchor {
 }
 
 func (anchor entryTargetAnchor) matchKeys() []string {
-	keys := make([]string, 0, 3)
+	keys := make([]string, 0, 4)
+	if anchor.sourceEntryRef != "" {
+		// A managed generation keeps no native entry id. This ref stays with the
+		// source record when a later build reads its role or its text differently.
+		keys = append(keys, "source_entry_ref\x00"+anchor.sourceEntryRef)
+	}
 	if anchor.entryID != "" {
 		keys = append(keys, "entry_id\x00"+anchor.entryID)
 	}

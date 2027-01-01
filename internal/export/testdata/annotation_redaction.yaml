@@ -1,0 +1,18 @@
+# The own pattern matches "bad", "friction" and "bluefinch". Made-up data.
+pattern: bad|friction|bluefinch
+hidden: [dana, bluefinch]
+cases:
+  - name: a_type_of_peasant_keeps_its_name_and_closed_value
+    type: research.friction_episode
+    origin: system
+    permissible: '["bad_handoff"]'
+    value: bad_handoff
+    reason: bluefinch waited for dana@example.com
+    annotator: bluefinch-reviewer
+    want: {type: research.friction_episode, value: bad_handoff, reason: <OWN> waited for <EMAIL>, annotator: <OWN>-reviewer}
+  - name: a_type_a_person_named_is_text
+    type: user.dana@example.com
+    origin: user
+    value: about bluefinch
+    annotator: reviewer
+    want: {type: <EMAIL>, value: about <OWN>, annotator: reviewer}

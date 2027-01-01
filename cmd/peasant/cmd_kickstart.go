@@ -596,7 +596,7 @@ func buildFTUEIngestRunnerWithProgress(cmd *cobra.Command, configPath string) (f
 		pipelineOpts := append(db.PipelineOptions(),
 			ingest.WithIndexers(ingest.NewIndexerRegistry(fs, ingest.IndexerRegistryOptions{})),
 			ingest.WithAnalyzer(metrics.NewEngineWithModels(db, db)),
-			ingest.WithClassifier(metrics.NewClassifierAnnotator(db, db)),
+			ingest.WithClassifier(metrics.AutomaticAnnotations(db, db)),
 			ingest.WithLogger(db),
 			ingest.WithIndexLogger(db),
 			// A session's commits are part of its identity, not an optional

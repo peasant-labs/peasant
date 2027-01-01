@@ -68,6 +68,7 @@ type refreshLaneFixture struct {
 	Transcript            []string          `yaml:"transcript"`
 	AppendRecord          string            `yaml:"append_record"`
 	RetainedUnknownRecord string            `yaml:"retained_unknown_record"`
+	RetainedUnknownStored string            `yaml:"retained_unknown_stored"`
 	OversizedRecord       string            `yaml:"oversized_record"`
 	MalformedRecord       string            `yaml:"malformed_record"`
 	Cases                 []refreshLaneCase `yaml:"cases"`
@@ -895,7 +896,7 @@ func TestRefreshLaneDecisionsOnTheProductionPipeline(t *testing.T) {
 							}
 							retained = append(retained, records...)
 						}
-						if len(retained) != 1 || string(retained[0].Payload) != fixture.RetainedUnknownRecord {
+						if len(retained) != 1 || string(retained[0].Payload) != fixture.RetainedUnknownStored {
 							t.Fatalf("publication input lost or changed the retained unknown record: %+v", retained)
 						}
 					}

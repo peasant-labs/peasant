@@ -1052,7 +1052,7 @@ reason or an annotator name that holds an email comes back changed.`,
 			for _, sid := range sessionIDs {
 				annotations, err := export.ExportAnnotations(ctx, db, sid)
 				if err == nil {
-					annotations, err = redactExported(redaction, annotations, "annotations")
+					annotations, err = redaction.annotations(ctx, db, annotations)
 				}
 				if err != nil {
 					fmt.Fprintf(errW, "warning: export annotations for session %s: %v\n", sid, err)

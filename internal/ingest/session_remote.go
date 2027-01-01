@@ -1,6 +1,9 @@
 package ingest
 
-import "context"
+import (
+	"cmp"
+	"context"
+)
 
 // sessionRemoteEvidence is everything that can say which git remote a session
 // belongs to. SessionRemoteFor builds it from the discovered session and the
@@ -10,8 +13,12 @@ type sessionRemoteEvidence struct {
 	// StoredRemote is the remote an earlier import stored for the session. It
 	// counts only when StoredKnown is set: the session is stored and its source
 	// has not changed since, which is what KnownSessionIndex.Reusable reports.
+	// It also stands in for a git that names none when KeepsStored says so: git
+	// cannot answer for the folder the session ran in, and the harness names no
+	// other project folder.
 	StoredRemote string
 	StoredKnown  bool
+	KeepsStored  func() bool
 	// Recorded is the branch the session's transcript recorded, and Explicit the
 	// remote the harness's own recording names (DiscoveredSession.RecordedRemote).
 	Recorded string
@@ -24,17 +31,27 @@ type sessionRemoteEvidence struct {
 // SessionRemoteFor is the git remote a discovered session belongs to. It builds
 // the evidence for the session from what its recording names and from what the
 // known-session index holds for it (record and stored are the result of
-// KnownSessionIndex.Reusable; the zero record and false when there is none) and
-// lets resolveSessionRemote decide. The tree and the import filter both call it,
-// as they call SessionBranchFor, so a session listed under one repository is
-// judged by that repository, and the extractors store the remote it names.
+// KnownSessionIndex.Reusable; the zero record when there is none) and lets
+// resolveSessionRemote decide. The tree and the import filter both call it, as
+// they call SessionBranchFor, so a session listed under one repository is judged
+// by that repository, and the extractors store the remote it names.
 func SessionRemoteFor(ctx context.Context, git GitResolver, session DiscoveredSession, record KnownSession, stored bool) string {
+	directory := SessionProjectDirectory(session)
 	return resolveSessionRemote(ctx, git, sessionRemoteEvidence{
 		StoredRemote: record.GitRemote,
 		StoredKnown:  stored,
-		Recorded:     session.Branch,
-		Explicit:     session.RecordedRemote,
-		Directory:    SessionProjectDirectory(session),
+		KeepsStored: func() bool {
+			files := &OSFileSystem{}
+			if folderAnswers(ctx, files, git, cmp.Or(directory, record.WorkingDirectory())) {
+				return false
+			}
+			project := session.ProjectWorktree
+			moved := project != record.CanonicalCwd && folderAnswers(ctx, files, git, project)
+			return !moved || folderHasRemote(ctx, git, project, record.GitRemote)
+		},
+		Recorded:  session.Branch,
+		Explicit:  session.RecordedRemote,
+		Directory: directory,
 	})
 }
 
@@ -48,7 +65,10 @@ func SessionRemoteFor(ctx context.Context, git GitResolver, session DiscoveredSe
 //     upstream of the branch it recorded, else origin, else (no recorded
 //     branch) the checkout's upstream. The extractors store the answer of the
 //     same function over the same inputs, so the remote a session is listed
-//     under before its import is the remote the import stores.
+//     under before its import is the remote the import stores;
+//  3. the remote the store holds, when git names none because it cannot answer
+//     for the folder the session ran in. The import keeps that remote too
+//     (keepStoredProject).
 //
 // A stored session is not asked about again: the earlier import already looked
 // at git for it. A session whose source changed is not stored evidence, so it
@@ -61,5 +81,9 @@ func resolveSessionRemote(ctx context.Context, git GitResolver, evidence session
 	if evidence.StoredKnown {
 		return evidence.StoredRemote
 	}
-	return ResolveGitRemoteURL(ctx, git, evidence.Directory, evidence.Recorded, evidence.Explicit)
+	remote := ResolveGitRemoteURL(ctx, git, evidence.Directory, evidence.Recorded, evidence.Explicit)
+	if remote == "" && evidence.StoredRemote != "" && evidence.KeepsStored != nil && evidence.KeepsStored() {
+		return evidence.StoredRemote
+	}
+	return remote
 }

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/schema"
 	schemaroute "github.com/peasant-labs/schema/route"
@@ -809,7 +810,11 @@ func (v *CollectiveVillage) publish(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"receipt"}`, http.StatusInternalServerError)
 		return
 	}
-	transcript := schema.TranscriptID(request.Identity.SessionID)
+	transcript, err := schema.NewTranscriptID(string(request.Identity.SessionID))
+	if err != nil {
+		// The id of a subagent session is no transcript id.
+		transcript = schema.TranscriptID(uuid.NewSHA1(uuid.NameSpaceOID, []byte(request.Identity.SessionID)).String())
+	}
 	v.mu.Lock()
 	onPublish := v.onPublish
 	v.mu.Unlock()

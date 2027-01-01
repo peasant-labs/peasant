@@ -23,6 +23,7 @@ func TestSyncStatusNamesWhyAHeldRowWaits(t *testing.T) {
 			Name           string `yaml:"name"`
 			MetricsMissing bool   `yaml:"metricsMissing"`
 			MetadataReady  bool   `yaml:"metadataReady"`
+			LacksMessages  bool   `yaml:"lacksMessages"`
 			Ingested       int64  `yaml:"ingested"`
 			PushedAt       *int64 `yaml:"pushedAt"`
 			Expect         struct {
@@ -38,7 +39,7 @@ func TestSyncStatusNamesWhyAHeldRowWaits(t *testing.T) {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
 			row := ingest.PushSessionRow{SessionID: "s-1", IngestedMs: c.Ingested, PushedAt: c.PushedAt}
-			status, hold := computeSyncStatus(row, c.MetricsMissing, c.MetadataReady)
+			status, hold := computeSyncStatus(row, c.MetricsMissing, c.MetadataReady, c.LacksMessages)
 			if status != c.Expect.Status || hold != c.Expect.HoldReason {
 				t.Fatalf("status = %q, hold = %q; want %q, %q", status, hold, c.Expect.Status, c.Expect.HoldReason)
 			}

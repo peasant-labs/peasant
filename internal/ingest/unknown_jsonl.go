@@ -35,6 +35,14 @@ func prepareUnknownJSONL(harness Harness, raw []byte, line int, traversal *unkno
 	namespace := "record"
 	switch harness {
 	case HarnessClaudeCode:
+		if isClaudeBookkeepingRecord(kind) {
+			envelope, ignored := claudeBookkeepingEnvelope(kind, fields)
+			if ignored {
+				return envelope, nil, false, nil
+			}
+			unknown = true
+			break
+		}
 		unknown = kind != "" && !slices.Contains(claudeStrictRecordKinds(), kind) && !isClaudeControlRecordType(kind)
 		if kind == "progress" || kind == "queue-operation" || kind == "file-history-snapshot" {
 			var message map[string]json.RawMessage
@@ -102,6 +110,12 @@ func prepareUnknownJSONL(harness Harness, raw []byte, line int, traversal *unkno
 		unknown = kind != "" && !isKnownAntigravityCLIRecordKind(kind)
 	}
 	if unknown {
+		if harness == HarnessClaudeCode {
+			var err error
+			if raw, err = claudeUnreadPayload(raw); err != nil {
+				return nil, nil, false, err
+			}
+		}
 		record, err := NewRetainedUnknown(harness, namespace, kind, UnknownSourcePosition{Line: line, Public: public}, raw)
 		return nil, []RetainedUnknown{record}, true, err
 	}
@@ -231,6 +245,13 @@ func filterUnknownBlocks(harness Harness, raw json.RawMessage, line int, pointer
 		}
 		at := pointer + "/" + strconv.Itoa(i)
 		if !slices.Contains(captureContentBlockKinds(harness), kind) {
+			if harness == HarnessClaudeCode {
+				kept, err := json.Marshal(claudeUnreadBlock(fields))
+				if err != nil {
+					return nil, nil, err
+				}
+				block = kept
+			}
 			record, err := NewRetainedUnknown(harness, "content_block", kind, UnknownSourcePosition{Line: line, JSONPointer: at, Public: public}, block)
 			if err != nil {
 				return nil, nil, err
