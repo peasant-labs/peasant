@@ -115,8 +115,8 @@ func validateFixtureIndex(m *fixtureIndex) error {
 	if scenario.AuthorTime <= 0 || scenario.PushedAt <= scenario.AuthorTime {
 		return fmt.Errorf("association_roundtrip must define positive author_time and a later pushed_at, got author_time=%d pushed_at=%d", scenario.AuthorTime, scenario.PushedAt)
 	}
-	if scenario.Annotation.TypeID != "quality.session_outcome" || scenario.Annotation.Value != "resolved" || scenario.Annotation.Annotator != "outcome-classifier" || !scenario.Annotation.Primary {
-		return fmt.Errorf("association_roundtrip.annotation must be type_id=quality.session_outcome, value=resolved, annotator=outcome-classifier, primary=true")
+	if scenario.Annotation.TypeID != "quality.session_outcome" || scenario.Annotation.Value != "resolved" || scenario.Annotation.Annotator != "human-web" || !scenario.Annotation.Primary {
+		return fmt.Errorf("association_roundtrip.annotation must be type_id=quality.session_outcome, value=resolved, annotator=human-web, primary=true")
 	}
 	if scenario.ExpectedAnnotationCount != 1 {
 		return fmt.Errorf("association_roundtrip.expected_annotation_count = %d, want 1 association annotation", scenario.ExpectedAnnotationCount)

@@ -29,6 +29,6 @@ association_roundtrip:
   annotation:
     type_id: "quality.session_outcome"
     value: "resolved"
-    annotator: "outcome-classifier"
+    annotator: "human-web"
     primary: true
   expected_annotation_count: 1
