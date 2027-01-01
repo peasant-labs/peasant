@@ -32,6 +32,7 @@ const reclaimSeamAfterRows = "after-rows-before-directories"
 // instead of vanishing into a parent cascade. The catalog tables close the
 // list; their cascades find no remaining children.
 var reclaimTableNames = []string{
+	redactedProjectionTable,
 	"session_context_segment_refs",
 	"session_section_native_metadata",
 	"session_generation_entries",
@@ -90,6 +91,8 @@ func reclaimCountField(counts *ReclaimTableCounts, table string) *int64 {
 		return &counts.GenerationTitleRefs
 	case "session_generations":
 		return &counts.SessionGenerations
+	case redactedProjectionTable:
+		return &counts.RedactedProjections
 	default:
 		return nil
 	}
@@ -118,6 +121,7 @@ type ReclaimTableCounts struct {
 	GenerationDiagnostics  int64
 	GenerationTitleRefs    int64
 	SessionGenerations     int64
+	RedactedProjections    int64
 }
 
 // Total is the sum of every table count.
@@ -126,7 +130,8 @@ func (c ReclaimTableCounts) Total() int64 {
 		c.ProjectionSections + c.ContextSegments + c.RelationshipEvidence + c.Generations +
 		c.SegmentRefs + c.NativeMetadata + c.GenerationEntries + c.GenerationContent +
 		c.GenerationSubagents + c.GenerationCommits + c.GenerationAssociations +
-		c.GenerationDiagnostics + c.GenerationTitleRefs + c.SessionGenerations
+		c.GenerationDiagnostics + c.GenerationTitleRefs + c.SessionGenerations +
+		c.RedactedProjections
 }
 
 // Add accumulates another count into this one.
@@ -148,6 +153,7 @@ func (c *ReclaimTableCounts) Add(other ReclaimTableCounts) {
 	c.GenerationDiagnostics += other.GenerationDiagnostics
 	c.GenerationTitleRefs += other.GenerationTitleRefs
 	c.SessionGenerations += other.SessionGenerations
+	c.RedactedProjections += other.RedactedProjections
 }
 
 // ReclaimGeneration is one superseded generation selected for reclaim: its

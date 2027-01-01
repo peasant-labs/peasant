@@ -1,0 +1,25 @@
+requiredNames:
+  - replaces-in-order
+  - skips-a-finding-under-another
+  - a-finding-left-out-shows-the-one-below
+  - every-finding-left-out-gives-the-source
+  - a-finding-a-person-adds-can-come-last
+  - copies-a-captured-range-from-the-source
+  - refuses-a-range-past-the-end
+  - refuses-a-capture-past-the-end
+  - refuses-a-replacement-of-the-wrong-shape
+  - second-pass-rewrites-a-placeholder
+  - second-pass-starts-inside-a-placeholder
+  - second-pass-covers-two-findings
+  - second-pass-beside-a-finding
+  - second-pass-after-a-removed-text
+  - a-field-for-the-matched-text
+  - another-version
+  - a-rule-index-past-the-table
+  - a-negative-position
+  - half-a-capture
+  - an-unknown-category
+  - a-rule-nothing-uses
+  - findings-of-an-uncovered-entry
+  - text-after-the-document
+  - not-json

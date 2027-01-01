@@ -84,6 +84,7 @@ requiredNames:
   - v83-owner-claims
   - v84-incomplete-settle
   - v85-commit-repository
+  - v86-redacted-projections
 requiredGuardNames:
   - deleted-required-slot
   - shared-needle

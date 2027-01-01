@@ -102,6 +102,13 @@ ALTER TABLE session_commits DROP COLUMN repository;
 ALTER TABLE session_generation_commits DROP COLUMN repository;
 `
 
+// undoRedactedProjectionsScript undoes migration v86: the tables of stored
+// redactions.
+const undoRedactedProjectionsScript = `
+DROP TABLE session_redacted_projections;
+DROP TABLE session_redaction_findings;
+`
+
 // undoLocalOwnerAndIncompleteSettleScript undoes migrations v83 and v84: the
 // local owner tables/columns and the incomplete active generation settle
 // columns on sessions. sessions_parent_state_au is dropped first because
@@ -162,7 +169,7 @@ func BuildCleanV75Store(t *testing.T, path string) {
 			t.Errorf("close the v75 store: %v", err)
 		}
 	}()
-	if err := sqlitex.ExecuteScript(conn, legacySearchIndexScript+undoImportProfileScript+undoSourceDiagnosticLanesScript+undoMappingSetScript+undoCommitRepositoryScript+`
+	if err := sqlitex.ExecuteScript(conn, legacySearchIndexScript+undoImportProfileScript+undoSourceDiagnosticLanesScript+undoMappingSetScript+undoCommitRepositoryScript+undoRedactedProjectionsScript+`
 INSERT INTO session_entries_fts(session_entries_fts) VALUES('rebuild');
 DROP TABLE pending_recounts;
 -- The store was built at head. Remove the later local-owner and incomplete-settle
@@ -208,8 +215,8 @@ func BuildRecountOwedHeadStore(t *testing.T, path string) {
 }
 
 // BuildQuickV78Store writes a real version-78 store that holds no session:
-// the current schema with migrations v79, v81, v82, v83, and v84 undone,
-// stamped 78. Its availability ledger is empty, so its upgrade plan contains
+// the current schema with migrations v79 and v81 through v86 undone, stamped
+// 78. Its availability ledger is empty, so its upgrade plan contains
 // only quick steps. Every store below 78 plans step 78, which copies the
 // session tables and is long, so this is the quick behind store an entry-point
 // policy test needs.
@@ -231,7 +238,7 @@ func BuildQuickV78Store(t *testing.T, path string) {
 			t.Errorf("close the v78 store: %v", err)
 		}
 	}()
-	if err := sqlitex.ExecuteScript(conn, undoImportProfileScript+undoSourceDiagnosticLanesScript+undoMappingSetScript+undoCommitRepositoryScript+undoLocalOwnerAndIncompleteSettleScript+`
+	if err := sqlitex.ExecuteScript(conn, undoImportProfileScript+undoSourceDiagnosticLanesScript+undoMappingSetScript+undoCommitRepositoryScript+undoRedactedProjectionsScript+undoLocalOwnerAndIncompleteSettleScript+`
 PRAGMA user_version = 78;`, nil); err != nil {
 		t.Fatalf("restore the v78 shape: %v", err)
 	}

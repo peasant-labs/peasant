@@ -387,6 +387,7 @@ var dbSchema = sqlitemigration.Schema{
 		migrationV83,
 		migrationV84,
 		migrationV85,
+		migrationV86,
 	},
 	// V16 rebuilds annotation tables with new FKs; disable FK checking during
 	// the migration transaction so renamed/recreated tables don't cause violations.
@@ -466,5 +467,6 @@ var dbSchema = sqlitemigration.Schema{
 		nil,                        // V83: local owner, append-only claim log, owner pointers (additive, no FK on pointers)
 		nil,                        // V84: incomplete_new active generation settle columns (additive, no FK)
 		nil,                        // V85: one nullable repository column on the two commit projections (no rebuild; FKs stay on)
+		nil,                        // V86: stored redactions, as findings per entry and one projection per session (two new tables; FKs stay on)
 	},
 }

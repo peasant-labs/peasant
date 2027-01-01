@@ -1,0 +1,162 @@
+# Cases for redaction recorded as findings. Each parity entry goes through
+# push.RedactEntries, which is what a publication carries today, and through the
+# recorder and a rebuild with no rules. The results must be the same bytes.
+# Every value is synthetic. INVALID stands for a byte that is not UTF-8.
+
+policy:
+  level: standard
+  patterns:
+    # Keeps a part of its match, so the finding must name it by position.
+    - {id: example-ticket, category: project, pattern: 'ticket ([A-Z]+)-(?P<number>\d+)', replacement: 'ticket ${1}-<N>'}
+    # Two patterns that match the same text: the first one decides.
+    - {id: example-first, category: pii, pattern: 'zebra\w*', replacement: <FIRST>}
+    - {id: example-second, category: pii, pattern: 'zebra\w*', replacement: <SECOND>}
+    # Matches what the engine writes for an address.
+    - {id: example-placeholder, category: pii, pattern: '<EMAIL>', replacement: <MAIL>}
+    # Swaps two parts and writes a dollar sign.
+    - {id: example-swap, category: pii, pattern: 'swap (\w+) (\w+)', replacement: 'swap ${2} $$ ${1}${missing}'}
+  dataHome: /data/example/share
+
+# The digest of every redacted parity entry, in order. When it changes and the
+# redact module does not, what Peasant does around the engine changed: raise
+# store.RedactionStepsVersion, then update this value.
+wantOutput: 5b976bdbfdcc50fb4a3f6cc38331a37c6195e1d54c85b0da44e650f5a09124b9
+
+# rules lists the rules that must appear in the findings, so a case cannot stop
+# testing what its name says. absent must be in the entry and not in the
+# stored document.
+parity:
+  - name: text-without-a-match
+    text: Nothing private here.
+  - name: match-in-every-text-field
+    text: Mail alice@example.test today
+    toolInput: '{"to":"bob@example.test"}'
+    toolOutput: "sent to carol@example.test\n"
+    rules: [email]
+    absent: [alice@example.test, bob@example.test, carol@example.test]
+  - name: match-in-an-identifier
+    text: text
+    entryID: entry-dave@example.test
+    rules: [email]
+    absent: [dave@example.test]
+  - name: overlapping-matches
+    text: password=alice@example.test1 and token=zebra12345678
+    rules: [key_name_secret]
+    absent: [alice@example.test, zebra12345678]
+  - name: replacement-that-keeps-a-part-of-the-match
+    text: see ticket ABCSENTINEL-4242 for details
+    rules: [example-ticket]
+    absent: [ABCSENTINEL, "4242"]
+  - name: replacement-that-reorders-parts
+    text: now swap leftsentinel rightsentinel please
+    rules: [example-swap]
+    absent: [leftsentinel, rightsentinel]
+  - name: two-patterns-on-the-same-text
+    text: a zebra42 b
+    rules: [example-first, example-second]
+    absent: [zebra42]
+  - name: text-that-holds-a-placeholder
+    text: the word <EMAIL> was typed here
+    rules: [example-placeholder]
+  - name: home-paths
+    text: "open /Users/example/dev/app/main.go and /home/two words/x and C:\\Users\\example\\dev"
+    rules: [unix_home_path, unix_home_path_spaced, windows_home_path]
+    absent: [example/dev, two words]
+  - name: path-below-a-configured-folder
+    text: wrote /data/example/share/peasant.db
+    rules: [xdg_data_home]
+  - name: characters-of-many-bytes-before-a-match
+    text: "é 😀 漢字 alice@example.test 😀"
+    rules: [email]
+    absent: [alice@example.test]
+  - name: bytes-that-are-not-utf-8
+    text: "INVALIDINVALID alice@example.test INVALID"
+    rules: [email]
+  - name: extra-path-written-twice
+    # The first pass writes an escaped placeholder, and the text pass matches
+    # the path with the placeholder in it and writes a plain one.
+    text: text
+    extra: '{"cwd":"/Users/example/dev/app"}'
+    rules: [unix_home_path]
+  - name: extra-two-words-path
+    text: text
+    extra: '{"cwd":"\n/home/two words/x","cost":0.4111111111111111}'
+    rules: [unix_home_path, unix_home_path_spaced]
+  - name: extra-value-under-a-secret-name
+    text: text
+    extra: '{"password":"hunter2sentinel9","cost":0.4111111111111111,"mail":"alice@example.test"}'
+    rules: [key_name_secret, email]
+    absent: [hunter2sentinel9, alice@example.test]
+  - name: extra-document-in-a-string
+    text: text
+    extra: '{"state":"{\"author\":\"\\u003calice@example.test\\u003e\",\"cwd\":\"/home/example/dev\"}"}'
+    rules: [email, unix_home_path]
+    absent: [alice@example.test]
+  - name: extra-capture-behind-an-escape
+    text: text
+    extra: '{"note":"é😀\n\"\u003cx\u003e ticket ABCSENTINEL-4242 \u0026 more"}'
+    rules: [example-ticket]
+    absent: [ABCSENTINEL]
+  - name: extra-model-is-put-back
+    text: text
+    extra: '{"model_id":"zebra-model","cwd":"/home/example/dev","a":"zebra1"}'
+    rules: [example-first, unix_home_path]
+  - name: extra-of-antigravity-loses-its-private-part
+    harness: antigravity-cli
+    text: text
+    extra: '{"subagent_role":"Review /home/example/dev/x.go","commit":"by \u003ccarol@example.test\u003e"}'
+    rules: [email]
+    absent: [carol@example.test]
+
+# Entries the findings cannot express. A rule that changes one string of an
+# extra document makes the engine write that whole string again, in Go's
+# spelling. A string that spells other characters in another way then changes
+# where no rule matched. The entry is redacted, and its record says that the
+# rules must read it again.
+uncovered:
+  - name: extra-spelled-with-other-escapes
+    extra: '{"note":"caf\u00e9 alice@example.test"}'
+
+# An entry RedactEntries refuses. The recorder refuses it too.
+refusedToday:
+  - name: extra-that-is-not-json
+    extra: 'not json: alice@example.test'
+  - name: extra-that-a-rule-breaks
+    extra: '{"repository":"https://github.com/example/app"}'
+
+# Parts that TestFindingsOfGeneratedEntries joins into entries at random, from a
+# fixed seed.
+fragments:
+  - alice@example.test
+  - <bob@example.test>
+  - " "
+  - "\n"
+  - "\t"
+  - /Users/example/dev/app/main.go
+  - /home/two words/x
+  - password=hunter2secret9
+  - '"password":"hunter2secret9"'
+  - ticket ABC-123
+  - swap one two
+  - zebra9
+  - <EMAIL>
+  - é
+  - 😀
+  - '"'
+  - '\'
+  - "token: abcd1234efgh5678"
+  - github.com/example/app
+  - 4111 1111 1111 1111
+  - "0.4111111111111111"
+  - https://user:pass1234@example.test/x?token=abcdef123456
+  - "Authorization: Bearer abcdefghijklmnop1234567890"
+  - /data/example/share/x
+  - plain words here
+  - "{"
+  - "}"
+  - "["
+  - ","
+  - 192.0.2.10
+  - "Cookie: a=b1234567; c=d"
+  - curl -u me:secretpass1 https://example.test
+  - 'C:\Users\example\dev'
