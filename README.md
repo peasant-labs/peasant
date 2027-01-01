@@ -76,7 +76,7 @@ privacy boundaries, and recovery behavior.
 | `peasant harvest verify` | Verify database schema integrity |
 | `peasant service install` / `status` / `uninstall` | Run `peasant harvest` on a schedule with a systemd user timer (Linux; see [scheduled harvest](#scheduled-harvest-peasant-service)) |
 | `peasant sessions review` | Check sessions before you publish them: looks for what redaction may have left in, such as credentials and other people's email addresses. Writes nothing (see [what it finds](docs/sessions.md#peasant-sessions-review)) |
-| `peasant village push` | Push ingested transcripts + annotations to village, the site where you share transcripts (incremental — server-manifest skip-gate + retraction; see [flags](#peasant-village-push-flags)) |
+| `peasant village push` | Push ingested transcripts + annotations to village, the site where you share sessions with others (incremental — server-manifest skip-gate + retraction; see [flags](#peasant-village-push-flags)) |
 | `peasant village share` | Share transcripts you already published with your collectives |
 | `peasant village unshare` | Take your transcripts and their subagent transcripts out of a collective, or out of all of them. It says who can read them afterwards |
 | `peasant village delete` | Delete one of your transcripts from village for good, with its subagent transcripts. It always asks first, and the copy on this computer stays |

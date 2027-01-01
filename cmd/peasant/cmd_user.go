@@ -297,7 +297,7 @@ func userOwnershipAccount(ctx context.Context, cmd *cobra.Command) (*store.Owner
 	creds := snapshot.Credentials()
 	base, err := auth.NormalizeVillageURL(creds.VillageURL)
 	if err != nil {
-		return nil, fmt.Errorf("read the selected account for ownership counts: normalize the saved Village URL: %w", err)
+		return nil, fmt.Errorf("read the selected account for ownership counts: normalize the saved village URL: %w", err)
 	}
 	return &store.OwnershipAccount{VillageURL: base, UserID: creds.UserID}, nil
 }
@@ -315,7 +315,7 @@ func readUserPrompt(ctx context.Context, cmd *cobra.Command, owner store.LocalOw
 	creds := snapshot.Credentials()
 	base, err := auth.NormalizeVillageURL(creds.VillageURL)
 	if err != nil {
-		return userPromptReport{}, fmt.Errorf("read the local ownership prompt state: normalize the saved Village URL: %w", err)
+		return userPromptReport{}, fmt.Errorf("read the local ownership prompt state: normalize the saved village URL: %w", err)
 	}
 	state, err := claimprompt.Load(claimprompt.DefaultPath(defaults.ResolveStateDirPathWith(stateDirOverride(cmd)).String()))
 	if err != nil {
@@ -351,7 +351,7 @@ func runUserClaim(cmd *cobra.Command, all, yes, jsonOutput bool) error {
 	creds := snapshot.Credentials()
 	normalizedURL, err := auth.NormalizeVillageURL(creds.VillageURL)
 	if err != nil {
-		return fmt.Errorf("claim local artifacts: normalize the saved Village URL: %w; nothing was claimed", err)
+		return fmt.Errorf("claim local artifacts: normalize the saved village URL: %w; nothing was claimed", err)
 	}
 
 	db, cleanup, err := openDB(cmd)

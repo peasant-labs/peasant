@@ -429,16 +429,16 @@ export function createPublishWorld(fixture, entry, { sessionId, turns }) {
         const include = query.get('include')
         if (include !== null && include !== 'audience') return refuse(400, `query field "include" is ${JSON.stringify(include)}, and the only value it takes is "audience".`, 'publications_include_unknown')
         if (include === 'audience' && signedIn && publication.state === 'published') {
-          if (entry.publication.audienceRead === 'unreachable') return refuse(502, 'The publication state could not name who can read the transcript because Village could not be read.', 'village_unreachable')
+          if (entry.publication.audienceRead === 'unreachable') return refuse(502, 'The publication state could not name who can read the transcript because village could not be read.', 'village_unreachable')
           // The server found that the owner deleted the transcript, until a publish makes a new one.
           if (entry.publication.audienceRead === 'deleted' && pushes === 0) Object.assign(publication, { state: 'unpublished', publishedAt: undefined, audience: [] })
         }
         return { status: 200, json: { publications: [publicationRow(include === 'audience')] } }
       }
       case 'GET /api/v1/village/collectives':
-        if (!signedIn) return refuse(401, 'The Village collectives could not be listed because this computer is not logged in to Village.', 'village_signed_out')
+        if (!signedIn) return refuse(401, 'The village collectives could not be listed because this computer is not logged in to village.', 'village_signed_out')
         if (query.get('sessionId') !== sessionId) return refuse(400, 'the collectives read names no session to suggest collectives for')
-        if (entry.village === 'unreachable') return refuse(502, 'The Village collectives could not be listed because Village could not be read: connection refused.', 'village_unreachable')
+        if (entry.village === 'unreachable') return refuse(502, 'The village collectives could not be listed because village could not be read: connection refused.', 'village_unreachable')
         return {
           status: 200,
           json: {

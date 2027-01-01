@@ -160,8 +160,8 @@ func allHelp() helpScreen {
 func villagePushHelp() helpScreen {
 	return helpScreen{
 		intro: []string{
-			"publish sessions to village, the site where you share them. only you can read",
-			"them until you add a collective or make them public.",
+			"publish sessions to village, the site where you share sessions with others.",
+			"only you can read them until you add a collective or make them public.",
 			"it shows what will leave this computer and asks before it sends anything.",
 			"",
 			"usage",

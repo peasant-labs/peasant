@@ -1031,7 +1031,7 @@ func (p Program) View() string {
 // are shown as a bulleted list above the confirm in the centered dialog, and
 // wrapped to the terminal width rather than hard-wrapped in the source.
 var villageContextBullets = []string{
-	"village is the site where you share transcripts with others.",
+	"village is the site where you share sessions with others.",
 	"local mode keeps all data on this machine.",
 	"connecting sends nothing until a later explicit publish.",
 	"publishing is separate. it is explicit and opt-in.",

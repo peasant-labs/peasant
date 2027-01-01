@@ -1153,7 +1153,7 @@ func decodeSyncPushRequest(body io.Reader) (schema.SyncPushRequest, push.Collect
 		}{{"collectives.add", req.Collectives.Add}, {"collectives.remove", req.Collectives.Remove}} {
 			for _, id := range list.ids {
 				if !village.IsCollectiveID(id) {
-					return refuse(fmt.Sprintf("%s names %q, which is not a Village collective identifier; name each collective by its lowercase Village UUID", list.name, id))
+					return refuse(fmt.Sprintf("%s names %q, which is not a village collective identifier; name each collective by its lowercase village UUID", list.name, id))
 				}
 			}
 		}

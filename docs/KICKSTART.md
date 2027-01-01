@@ -27,10 +27,10 @@ The first page offers two places:
 
 Then come three steps. A line at the top shows where you are, and a finished step is green.
 
-1. **How you'll use.** `local` keeps everything on this computer. `online` logs you in to village,
-   the site where you share sessions, with GitHub. The page shows the login address for a browser
-   that did not open; it works only on this computer, and `c` copies it. If the login does not
-   finish, the step says why, names the log file, and lets you choose again.
+1. **How you'll use.** `local` keeps everything on this computer. `online` logs you in with GitHub
+   to village, the site where you share sessions with others. The page shows the login address for
+   a browser that did not open; it works only on this computer, and `c` copies it. If the login does
+   not finish, the step says why, names the log file, and lets you choose again.
 2. **Import & privacy.** Whether sessions on a new Git branch come in without asking, how long Claude
    Code keeps its sessions (when Claude Code is on this computer), and what redaction hides. Local
    imports stay original unless you run `peasant redact`; redaction applies to what you publish.

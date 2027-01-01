@@ -32,7 +32,7 @@ cases:
     errorContains: both added and removed
   - name: collective-named-by-name-is-refused
     body: '{"sessionIds":["s-1"],"collectives":{"add":["Acme Platform"]}}'
-    errorContains: 'collectives.add names "Acme Platform", which is not a Village collective identifier'
+    errorContains: 'collectives.add names "Acme Platform", which is not a village collective identifier'
   - name: uppercase-collective-id-is-refused
     body: '{"sessionIds":["s-1"],"collectives":{"remove":["11111111-1111-4111-8111-11111111111A"]}}'
     errorContains: 'collectives.remove names "11111111-1111-4111-8111-11111111111A"'

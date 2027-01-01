@@ -58,7 +58,7 @@ func writeObservationJSON(w http.ResponseWriter, status int, value any) {
 	body, err := json.Marshal(value)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError,
-			"The collective observation response could not be encoded as JSON: "+err.Error()+". Nothing was returned. Retry; if the failure repeats, check the Village version and report it.",
+			"The collective observation response could not be encoded as JSON: "+err.Error()+". Nothing was returned. Retry; if the failure repeats, check the village version and report it.",
 			"")
 		return
 	}
@@ -119,7 +119,7 @@ func (h *collectiveObservationHandler) list(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if len(r.URL.Query()) != 0 {
-		writeAPIError(w, http.StatusBadRequest, "Saved collective listing accepts no query parameters; use the dedicated metadata fetch operation to contact Village.", "")
+		writeAPIError(w, http.StatusBadRequest, "Saved collective listing accepts no query parameters; use the dedicated metadata fetch operation to contact village.", "")
 		return
 	}
 	response, err := h.service.List(r.Context())

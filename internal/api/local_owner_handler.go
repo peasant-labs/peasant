@@ -246,7 +246,7 @@ func (h *localOwnerHandler) handleClaimLocalOwner(w http.ResponseWriter, r *http
 	creds := snapshot.Credentials()
 	base, err := auth.NormalizeVillageURL(creds.VillageURL)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "claim local artifacts: normalize the saved Village URL: "+err.Error()+"; nothing was claimed", "local_owner_claim_failed")
+		writeAPIError(w, http.StatusInternalServerError, "claim local artifacts: normalize the saved village URL: "+err.Error()+"; nothing was claimed", "local_owner_claim_failed")
 		return
 	}
 	nowMs := h.nowMs()
@@ -301,7 +301,7 @@ func (h *localOwnerHandler) handleDeclineLocalOwnerPrompt(w http.ResponseWriter,
 	creds := snapshot.Credentials()
 	base, err := auth.NormalizeVillageURL(creds.VillageURL)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "decline the local ownership prompt: normalize the saved Village URL: "+err.Error()+"; the decision was not recorded", "local_owner_decline_failed")
+		writeAPIError(w, http.StatusInternalServerError, "decline the local ownership prompt: normalize the saved village URL: "+err.Error()+"; the decision was not recorded", "local_owner_decline_failed")
 		return
 	}
 	if err := h.recordDecision(r.Context(), base, creds.UserID, claimprompt.NotNow, h.nowMs()); err != nil {

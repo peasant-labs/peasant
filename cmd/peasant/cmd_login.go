@@ -36,7 +36,7 @@ func BuildLoginCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "Log in to village via GitHub",
-		Long: "Log in to village, the site where you publish transcripts, with your GitHub account.\n\n" +
+		Long: "Log in with your GitHub account to village, the site where you share sessions with others.\n\n" +
 			"The command prints a link, opens it in your browser and waits up to " + auth.LoginWaitWords() + "\n" +
 			"while you sign in. Ctrl+C stops it. A script or a coding agent can start it; a\n" +
 			"person then signs in in the browser.\n\n" +

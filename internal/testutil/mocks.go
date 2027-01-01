@@ -75,7 +75,7 @@ const (
 	TestContentHash2    = "b4e6dac2c3e5f7b9d1f3c5e7f9b1d3f5c7e9f1b3d5f7b9d1f3c5e7f9b1d3f5c7"
 	TestContentHash3    = "c5f7ecd3d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e8b0d2f4a6c8"
 	// The pull surface carries people as schema.VillagePublicOwner, whose
-	// profile id is a canonical Village UUID, so the test accounts are UUIDs.
+	// profile id is a canonical village UUID, so the test accounts are UUIDs.
 	TestOwnerUserID      = "0a000000-0000-4000-8000-000000000001"
 	TestOwnerUsername    = "alice"
 	TestAuthorUserID     = "0a000000-0000-4000-8000-000000000002"

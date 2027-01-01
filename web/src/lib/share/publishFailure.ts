@@ -5,13 +5,13 @@
  * (a web address, a host and port, a Go request error, an HTTP status, JSON,
  * or "village answered 502") carries nothing the reader can act on, so the
  * line keeps only its step and the reason goes to details. So does the Local
- * API's own account of a failed read, which writes the name with a capital in
- * the middle of a sentence ("because Village could not be read"). Any other
- * reason stays, on one line.
+ * API's own account of a read that failed ("the village collectives could not
+ * be listed because ..."), which says the step again. Any other reason stays,
+ * on one line.
  */
 const UNREACHABLE = /connection refused|dial tcp|no such host|i\/o timeout|network is unreachable|could not be reached|failed to fetch|econnrefused|connection reset|deadline exceeded|timed out/i;
 const TRANSPORT = /https?:\/\/|\/api\/v\d|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|localhost:\d+|\b(?:get|post|put|patch|delete) "|\(\d{3}\)|\bhttp\b|[{}]|\bvillage answered \d{3}\b/i;
-const LOCAL_API_ACCOUNT = /[a-z,] Village\b/;
+const LOCAL_API_ACCOUNT = /^the village collectives could not\b|^publication audience could not\b|\bbecause village (?:refused this computer|could not be read)\b|^village's collectives break\b/i;
 
 export const UNREACHABLE_REASON = 'can’t reach village right now';
 

@@ -10,6 +10,7 @@ requiredNames:
   - fetch-failed-in-the-browser
   - status-and-envelope
   - local-api-account
+  - local-api-account-of-the-readers
   - village-account
   - village-refused
   - plain-server-reason
@@ -24,7 +25,7 @@ requiredNames:
   - empty
 cases:
   - name: collectives-connection-refused
-    message: 'The Village collectives could not be listed because Village could not be read: list collectives: reach village: Get "http://127.0.0.1:3001/api/v1/collectives": dial tcp 127.0.0.1:3001: connect: connection refused'
+    message: 'The village collectives could not be listed because village could not be read: list collectives: reach village: Get "http://127.0.0.1:3001/api/v1/collectives": dial tcp 127.0.0.1:3001: connect: connection refused'
     reason: can’t reach village right now
   - name: fetch-failed-in-the-browser
     message: Failed to fetch
@@ -33,7 +34,10 @@ cases:
     message: 'collectives failed (500): {"error":"internal"}'
     reason: ''
   - name: local-api-account
-    message: The Village collectives could not be listed because this computer is not logged in to Village.
+    message: The village collectives could not be listed because this computer is not logged in to village.
+    reason: ''
+  - name: local-api-account-of-the-readers
+    message: The publication state could not name who can read the transcript because village could not be read.
     reason: ''
   - name: village-account
     message: the village account for this computer is not linked

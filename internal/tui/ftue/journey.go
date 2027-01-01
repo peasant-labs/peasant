@@ -212,7 +212,7 @@ func (r JourneyResult) Validate() error {
 				return fmt.Errorf("journey result summary does not match the authoritative receipt for session %q", effect.SessionID)
 			}
 			if effect.VillageOrigin == "" || effect.OwnerUserID == "" || effect.ProjectHash == "" || effect.SessionID == "" {
-				return fmt.Errorf("journey result receipt identity is incomplete for session %q; Village origin, owner, project, and session are required", effect.SessionID)
+				return fmt.Errorf("journey result receipt identity is incomplete for session %q; village origin, owner, project, and session are required", effect.SessionID)
 			}
 		} else if effect.Stage == StageReceipt && effect.Status == StatusPersisted {
 			return fmt.Errorf("journey result persisted receipt stage for session %q without the complete authoritative receipt", effect.SessionID)

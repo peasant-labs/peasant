@@ -247,7 +247,7 @@ type jsonLocalOwner struct {
 
 // localListOwner builds the owner object from the stored pulled row alone.
 // It never consults the local owner, claim entries, or credentials, and it
-// never fabricates a Village URL: villageHost stays its own per-row field.
+// never fabricates a village URL: villageHost stays its own per-row field.
 func localListOwner(r *store.PulledTranscriptRow) jsonLocalOwner {
 	if r.OwnerUserID != "" {
 		owner := jsonLocalOwner{Kind: schema.LocalArtifactIdentityKindForeign, UserID: r.OwnerUserID}

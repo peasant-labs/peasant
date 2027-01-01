@@ -4,7 +4,7 @@ Log in to village via GitHub
 
 ### Synopsis
 
-Log in to village, the site where you publish transcripts, with your GitHub account.
+Log in with your GitHub account to village, the site where you share sessions with others.
 
 The command prints a link, opens it in your browser and waits up to 5 minutes
 while you sign in. Ctrl+C stops it. A script or a coding agent can start it; a

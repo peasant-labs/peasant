@@ -116,7 +116,7 @@ func (p *DestinationPage) Update(msg tea.Msg) (Page, tea.Cmd) {
 func (p *DestinationPage) View(width, height int) string {
 	options := []string{"Keep local only"}
 	if p.connected {
-		options = append(options, "Publish privately to Village", "Publish publicly to Village")
+		options = append(options, "Publish privately to village", "Publish publicly to village")
 	}
 	var b strings.Builder
 	b.WriteString(PageTitle.Render(p.Title()) + "\n\n")

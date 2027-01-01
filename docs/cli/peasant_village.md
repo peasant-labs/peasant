@@ -4,7 +4,7 @@ Publish to village, and work with the transcripts there
 
 ### Synopsis
 
-Village is the site where you publish transcripts. These commands log in, publish, share and pull.
+Village is the site where you share sessions with others. These commands log in, publish, share and pull.
 
 ```
 peasant village [flags]

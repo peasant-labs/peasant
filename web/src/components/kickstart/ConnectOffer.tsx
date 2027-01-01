@@ -21,7 +21,7 @@ export function ConnectOffer({ connect, signIn }: { connect: KickstartConnect; s
       <h2 className="ks-title" id={CONNECT_OFFER_PROMPT_ID}>
         {connect.prompt ?? 'connect to village now?'}
       </h2>
-      <p className="ks-help">village is the site where you share transcripts with others. connecting logs this computer in and publishes nothing.</p>
+      <p className="ks-help">village is the site where you share sessions with others. connecting logs this computer in and publishes nothing.</p>
       <SignInState signIn={signIn} />
     </section>
   );
