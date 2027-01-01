@@ -131,4 +131,4 @@ cases:
       - { index: 2, role: system, part_type: attachment, content: attachment }
     want_state: unresolved
     want_no_target: true
-    want_push_error: true
+    want_lost: true

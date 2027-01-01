@@ -9,11 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/peasant-labs/peasant/internal/auth"
 	"github.com/peasant-labs/peasant/internal/clicommand"
 	"github.com/peasant-labs/peasant/internal/clicontract"
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -202,10 +205,29 @@ func runVillageDelete(cmd *cobra.Command, opts villageDeleteOptions, args []stri
 			fmt.Fprintln(cmd.OutOrStdout(), note)
 		}
 	}
+	if doc.Deleted {
+		if err := markDeletedHere(cmd, creds, append([]schema.TranscriptID{id}, deletion.alsoGone...)); err != nil {
+			slog.DebugContext(ctx, "record the deletion on this computer", "error", err)
+		}
+	}
 	if deletion.failure != nil {
 		return &readableError{text: deletion.failure.Message, cause: errors.New(deletion.failure.Detail)}
 	}
 	return nil
+}
+
+// markDeletedHere records on this computer that transcripts were deleted. The
+// deletion itself is done, so a failure here is no failure of the command.
+func markDeletedHere(cmd *cobra.Command, creds *auth.Credentials, ids []schema.TranscriptID) error {
+	if _, err := os.Stat(string(defaults.ResolveDBFilePathWith(dataDirOverride(cmd)))); err != nil {
+		return err
+	}
+	db, done, err := openDB(cmd)
+	if err != nil {
+		return err
+	}
+	defer done()
+	return db.MarkTranscriptsDeleted(cmd.Context(), creds.VillageURL, creds.UserID, ids)
 }
 
 // deletionPlan is what one deletion takes, as a person is shown it.

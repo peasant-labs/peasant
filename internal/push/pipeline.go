@@ -1329,6 +1329,10 @@ func (p *Pipeline) pushSession(
 		if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
 			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
 		}
+		added := 0
+		if status == PushStatusUpdated {
+			added = p.addedMessages(ctx, sess.SessionID)
+		}
 		return SessionPushResult{
 			SessionID:            sess.SessionID,
 			HostSlug:             sess.HostSlug,
@@ -1336,6 +1340,7 @@ func (p *Pipeline) pushSession(
 			Status:               status,
 			RequiredCapabilities: scan.Required,
 			UnreadParts:          input.UnreadParts,
+			AddedMessages:        added,
 		}
 	}
 	// The freshly fetched receiver must advertise every token this payload
@@ -1431,7 +1436,12 @@ func (p *Pipeline) pushSession(
 	var (
 		receipt    schema.AuthoritativePublishResponse
 		statusCode int
+		added      int
 	)
+	if publishedBefore && !held {
+		// The receipt of this update replaces what the count is made from.
+		added = p.addedMessages(ctx, sess.SessionID)
+	}
 	operationID := actionOperationID()
 	if err := p.observations.current(ctx, func() error { return nil }); err != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: err}
@@ -1560,6 +1570,10 @@ func (p *Pipeline) pushSession(
 	if statusCode == 200 {
 		status = PushStatusUpdated
 	}
+	if receipt.Created || previous != nil && receipt.TranscriptID != previous.Receipt.TranscriptID {
+		// The old transcript was deleted, so this is a whole new one.
+		added = 0
+	}
 
 	return SessionPushResult{
 		SessionID:            sess.SessionID,
@@ -1568,7 +1582,17 @@ func (p *Pipeline) pushSession(
 		Status:               status,
 		RequiredCapabilities: scan.Required,
 		UnreadParts:          input.UnreadParts,
+		AddedMessages:        added,
 	}
+}
+
+// addedMessages counts the messages an update of the session adds.
+func (p *Pipeline) addedMessages(ctx context.Context, sessionID string) int {
+	reader, ok := p.store.(AddedMessagesReader)
+	if !ok {
+		return 0
+	}
+	return new(AddedMessages).Count(ctx, reader, p.creds, p.cfg.Output.BasePath, []string{sessionID})[sessionID]
 }
 
 // updateHeldReason is the one place a run decides whether to hold an update:

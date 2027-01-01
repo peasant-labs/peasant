@@ -239,6 +239,13 @@ func (m PushWizardModel) WithUnreadParts(count UnreadPartsFunc) PushWizardModel 
 	return m
 }
 
+// WithAddedMessages makes the last page say how many messages the updates among
+// the selected sessions add.
+func (m PushWizardModel) WithAddedMessages(count AddedMessagesFunc) PushWizardModel {
+	m.review.added = count
+	return m
+}
+
 // startConfirm asks the first page's question. Yes sends nothing, so it is the
 // answer enter gives.
 func startConfirm(th theme.Theme, sessions []PushWizardSession) kit.Confirm {
@@ -1117,6 +1124,9 @@ func (m PushWizardModel) receiptBody(width, height int) string {
 		if line != "" {
 			after = append(after, line)
 		}
+	}
+	if m.review.messages > 0 {
+		after = append(after, AddedMessagesText(m.review.messages, false)...)
 	}
 	after = append(after, "nothing is removed from this computer.")
 
