@@ -1,14 +1,17 @@
 # The reason a publish popup line may show for a message the server or the
 # network gave. An unreachable online service reads one plain phrase; transport
-# text (web address, host and port, Go request error, HTTP status, JSON, the
-# online service's name in anything but the words peasant writes for people) ends the reason at the clause that carries
-# it, and the whole message goes to details; anything else stays on one line. reason is empty when the line keeps
-# only its step. requiredNames pins the cases.
+# text (web address, host and port, Go request error, HTTP status, JSON) and
+# the Local API's own account of a failed read end the reason at the clause that
+# carries them, and the whole message goes to details; anything else stays on
+# one line. reason is empty when the line keeps only its step. requiredNames
+# pins the cases.
 requiredNames:
   - collectives-connection-refused
   - fetch-failed-in-the-browser
   - status-and-envelope
-  - internal-service-name
+  - local-api-account
+  - village-account
+  - village-refused
   - plain-server-reason
   - multi-line-reason
   - remedy-command
@@ -21,17 +24,23 @@ requiredNames:
   - empty
 cases:
   - name: collectives-connection-refused
-    message: 'The Village collectives could not be listed because Village could not be read: list collectives: reach peasant online: Get "http://127.0.0.1:3001/api/v1/collectives": dial tcp 127.0.0.1:3001: connect: connection refused'
-    reason: can’t reach peasant online right now
+    message: 'The Village collectives could not be listed because Village could not be read: list collectives: reach village: Get "http://127.0.0.1:3001/api/v1/collectives": dial tcp 127.0.0.1:3001: connect: connection refused'
+    reason: can’t reach village right now
   - name: fetch-failed-in-the-browser
     message: Failed to fetch
-    reason: can’t reach peasant online right now
+    reason: can’t reach village right now
   - name: status-and-envelope
     message: 'collectives failed (500): {"error":"internal"}'
     reason: ''
-  - name: internal-service-name
-    message: the village account for this computer is not linked
+  - name: local-api-account
+    message: The Village collectives could not be listed because this computer is not logged in to Village.
     reason: ''
+  - name: village-account
+    message: the village account for this computer is not linked
+    reason: the village account for this computer is not linked
+  - name: village-refused
+    message: 'Village refused the share, so this collective cannot read the transcript: it is closed'
+    reason: 'Village refused the share, so this collective cannot read the transcript: it is closed'
   - name: plain-server-reason
     message: this collective only takes sessions from its own repositories
     reason: this collective only takes sessions from its own repositories

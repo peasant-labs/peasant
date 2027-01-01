@@ -15,7 +15,8 @@ describe('plainReason', () => {
     it(row.name, () => {
       const reason = plainReason(row.message);
       expect(reason ?? '').toBe(row.reason);
-      expect(reason ?? '').not.toMatch(/https?:\/\/|\d+\.\d+\.\d+\.\d+|(?<!\b(?:peasant|reach|with|your|from|on) )village|[{}]|\(\d{3}\)/i);
+      expect(reason ?? '').not.toMatch(/https?:\/\/|\d+\.\d+\.\d+\.\d+|village answered \d|[{}]|\(\d{3}\)/i);
+      expect(reason ?? '').not.toMatch(/[a-z,] Village\b/);
     });
   }
 });

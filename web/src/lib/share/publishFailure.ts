@@ -1,18 +1,19 @@
 /**
  * The plain words a publish popup line may carry for a reason the server or
- * the network gave. A reason that says peasant online cannot be reached reads
- * "can’t reach peasant online right now". A reason that carries transport text
+ * the network gave. A reason that says village cannot be reached reads
+ * "can’t reach village right now". A reason that carries transport text
  * (a web address, a host and port, a Go request error, an HTTP status, JSON,
- * or what "village answered") carries nothing the reader can act on, so the
- * line keeps only its step and the reason goes to details. The words peasant
- * writes for people about village ("couldn't reach village", "your village
- * login") and a `peasant village …` command stay. Any other reason stays, on
- * one line.
+ * or "village answered 502") carries nothing the reader can act on, so the
+ * line keeps only its step and the reason goes to details. So does the Local
+ * API's own account of a failed read, which writes the name with a capital in
+ * the middle of a sentence ("because Village could not be read"). Any other
+ * reason stays, on one line.
  */
 const UNREACHABLE = /connection refused|dial tcp|no such host|i\/o timeout|network is unreachable|could not be reached|failed to fetch|econnrefused|connection reset|deadline exceeded|timed out/i;
-const TRANSPORT = /https?:\/\/|\/api\/v\d|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|localhost:\d+|\b(?:get|post|put|patch|delete) "|\(\d{3}\)|\bhttp\b|[{}]|(?<!\b(?:peasant|reach|with|your|from|on) )village/i;
+const TRANSPORT = /https?:\/\/|\/api\/v\d|\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|localhost:\d+|\b(?:get|post|put|patch|delete) "|\(\d{3}\)|\bhttp\b|[{}]|\bvillage answered \d{3}\b/i;
+const LOCAL_API_ACCOUNT = /[a-z,] Village\b/;
 
-export const UNREACHABLE_REASON = 'can’t reach peasant online right now';
+export const UNREACHABLE_REASON = 'can’t reach village right now';
 
 /** One line of a message: its first line, trimmed, without a trailing stop. */
 function firstLine(text: string, limit = 220): string {
@@ -32,13 +33,13 @@ export function plainReason(message: string | undefined | null): string | null {
   if (UNREACHABLE.test(text)) return UNREACHABLE_REASON;
   const kept: string[] = [];
   for (const clause of text.split(/:\s+/)) {
-    if (TRANSPORT.test(clause)) break;
+    if (TRANSPORT.test(clause) || LOCAL_API_ACCOUNT.test(clause)) break;
     kept.push(clause);
   }
   return kept.length ? firstLine(kept.join(': ')) : null;
 }
 
-/** A step and, when it may stand there, its reason: "reading your collectives: can’t reach peasant online right now". */
+/** A step and, when it may stand there, its reason: "reading your collectives: can’t reach village right now". */
 export function stepWithReason(step: string, message: string | undefined | null): string {
   const reason = plainReason(message);
   return reason ? `${step}: ${reason}` : step;
