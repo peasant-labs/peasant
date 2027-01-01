@@ -29,7 +29,6 @@ type claudeIdentityFixtures struct {
 	RetainedExpectations         map[string]claudeRetainedExpectation `yaml:"retained_expectations"`
 	RequiredCacheUpgradeNames    []string                             `yaml:"required_cache_upgrade_names"`
 	CacheUpgrades                []claudeCacheUpgrade                 `yaml:"cache_upgrades"`
-	RequiredUnmarkedRequestKinds []string                             `yaml:"required_unmarked_request_record_kinds"`
 	RequiredCaseNames            []string                             `yaml:"required_case_names"`
 	RequiredRetainedRefusalNames []string                             `yaml:"required_retained_refusal_names"`
 	Cases                        []claudeIdentityCase                 `yaml:"cases"`

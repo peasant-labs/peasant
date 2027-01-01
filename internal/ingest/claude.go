@@ -173,6 +173,8 @@ func (t claudeRecordType) isConversation() bool {
 const (
 	// claudeRecordTypeUser marks a user record.
 	claudeRecordTypeUser claudeRecordType = "user"
+	// claudeRecordTypeHuman marks a user record under its older name.
+	claudeRecordTypeHuman claudeRecordType = "human"
 	// claudeRecordTypeAssistant marks an assistant record.
 	claudeRecordTypeAssistant claudeRecordType = "assistant"
 	// claudeRecordTypeSystem marks a system record.
@@ -759,7 +761,8 @@ func (a *ClaudeAdapter) mineClaudeRootTranscript(path ResolvedPath, info os.File
 
 	for scanner.Scan() {
 		raw := scanner.Bytes()
-		if lineNumber < claudeHintLineLimit && !hints.complete() {
+		bookkeeping := isClaudeBookkeepingLine(raw)
+		if !bookkeeping && lineNumber < claudeHintLineLimit && !hints.complete() {
 			applyClaudeHints(&hints, raw)
 		}
 		lineNumber++
@@ -777,6 +780,10 @@ func (a *ClaudeAdapter) mineClaudeRootTranscript(path ResolvedPath, info os.File
 		}
 		addClaudeIdentityRecord(value, &evidence, spawnCalls)
 		validRecords++
+		if bookkeeping {
+			// Its names and folders are the request's, not the session's.
+			continue
+		}
 		if recordType, present := value["type"]; present {
 			text, isText := recordType.(string)
 			switch {
@@ -830,7 +837,7 @@ func (a *ClaudeAdapter) mineClaudeRootTranscript(path ResolvedPath, info os.File
 		evidence.Identity = identity
 	}
 	complete := scanner.Err() == nil && len(scanner.Oversized()) == 0
-	evidence.NativeAgentValid = evidence.NativeAgentValid && evidence.NativeAgentID != "" && complete
+	finishClaudeAgentProof(&evidence, complete)
 	evidence.HasConversationRecord = conversation || malformed || scanner.Err() != nil || validRecords == 0
 	evidence.Title = hints.title
 	evidence.Branch = hints.branch
@@ -1303,6 +1310,7 @@ func parseClaudeTranscriptMetadataWithIdentity(data []byte, meta *UnifiedMetadat
 	// defaults.MaxJSONLRecordBytes is read whole, and a longer one is skipped
 	// and listed by Oversized() rather than failing the scan.
 	scanner := newJSONLRecordScanner(data, defaults.MaxJSONLRecordBytes)
+	typedPrompts := claudePromptsDelivered(data).typed
 
 	for scanner.Scan() {
 		// The reader is the one source of the line number. A counter kept here
@@ -1316,7 +1324,10 @@ func parseClaudeTranscriptMetadataWithIdentity(data []byte, meta *UnifiedMetadat
 		}
 
 		var line claudeJSONLLine
-		if err := json.Unmarshal(raw, &line); err != nil {
+		err := json.Unmarshal(raw, &line)
+		// A field of another type does not stop the decoder, so the kind is known.
+		bookkeeping := isClaudeBookkeepingRecord(line.Type.String())
+		if err != nil && !bookkeeping {
 			meta.Diagnostics.Warnings = append(meta.Diagnostics.Warnings, DiagnosticEntry{
 				ErrorType:   "parse_error",
 				Location:    fmt.Sprintf("line %d", lineNum),
@@ -1331,6 +1342,10 @@ func parseClaudeTranscriptMetadataWithIdentity(data []byte, meta *UnifiedMetadat
 		identityMismatch := foreignSession && foreignParent && !allowed[line.SessionID]
 		if identityMismatch {
 			return nil, fmt.Errorf("Claude metadata capture for %s: transcript sessionId disagrees with the discovered session or parent identity; no capture was written; restore the matching source and rerun peasant ingest", meta.SessionID)
+		}
+		if bookkeeping {
+			// Its version and time are the request's, not the session's.
+			continue
 		}
 		if literalCWD == "" {
 			literalCWD = line.CWD
@@ -1379,7 +1394,7 @@ func parseClaudeTranscriptMetadataWithIdentity(data []byte, meta *UnifiedMetadat
 		}
 
 		// Count turns.
-		if line.Type.isConversation() {
+		if _, typed := typedPrompts[lineNum]; typed || line.Type.isConversation() {
 			turnCount++
 		}
 
