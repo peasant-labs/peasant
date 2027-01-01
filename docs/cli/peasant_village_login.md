@@ -1,10 +1,10 @@
 ## peasant village login
 
-Log in to peasant online via GitHub
+Log in to village via GitHub
 
 ### Synopsis
 
-Sign in to peasant online with your GitHub account.
+Log in to village, the site where you publish transcripts, with your GitHub account.
 
 The command prints a link, opens it in your browser and waits up to 5 minutes
 while you sign in. Ctrl+C stops it. A script or a coding agent can start it; a
@@ -38,5 +38,5 @@ peasant village login [flags]
 
 ### SEE ALSO
 
-* [peasant village](peasant_village.md)	 - Interact with peasant online
+* [peasant village](peasant_village.md)	 - Publish to village, and work with the transcripts there
 

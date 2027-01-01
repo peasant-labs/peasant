@@ -38,7 +38,7 @@ peasant [flags]
 * [peasant upgrade](peasant_upgrade.md)	 - Upgrade Peasant
 * [peasant user](peasant_user.md)	 - Inspect the local owner and claim local sessions
 * [peasant version](peasant_version.md)	 - Print the version
-* [peasant village](peasant_village.md)	 - Interact with peasant online
+* [peasant village](peasant_village.md)	 - Publish to village, and work with the transcripts there
 * [peasant web](peasant_web.md)	 - Open peasant in your browser, or stop it
 
 

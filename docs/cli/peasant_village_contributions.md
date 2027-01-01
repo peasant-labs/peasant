@@ -24,6 +24,6 @@ peasant village contributions [flags]
 
 ### SEE ALSO
 
-* [peasant village](peasant_village.md)	 - Interact with peasant online
+* [peasant village](peasant_village.md)	 - Publish to village, and work with the transcripts there
 * [peasant village contributions list](peasant_village_contributions_list.md)	 - List one saved evidence category offline; page >1 requires its traversal revision
 

@@ -1,23 +1,23 @@
 ## peasant village transcripts pull
 
-Pull one transcript, or a collective's transcripts, from peasant online (login required)
+Pull one transcript, or a collective's transcripts, from village (login required)
 
 ### Synopsis
 
 Pull one transcript (and the annotations authored on it), or every transcript an
-accessible collective holds, from peasant online into the local
+accessible collective holds, from village into the local
 village-pulls/ namespace and the pulled-transcripts index. Pulled data is foreign
 and one-way: it never enters ingest, analytics, or your annotate-push candidate
 set.
 
 Choose exactly one selection. A transcript reference is its UUID or a pasted
-peasant online web URL. --collective names a server-visible collective by its exact
-name, UUID, or selected peasant online's /collectives/<uuid> or legacy /groups/<uuid>
+village web URL. --collective names a server-visible collective by its exact
+name, UUID, or selected village's /collectives/<uuid> or legacy /groups/<uuid>
 page URL. Full installation base paths must match. It is repeatable, and several
 values pull the union, each transcript once. A collective holds the transcripts
 offered to it and approved, so a transcript the caller owns but never shared with
 a listed collective is not part of the selection. --user keeps only the
-transcripts one peasant online account contributed: combine it with --collective for a
+transcripts one village account contributed: combine it with --collective for a
 single collective, or pass it alone to span every collective the caller can pull
 from.
 
@@ -60,8 +60,8 @@ peasant village transcripts pull [<uuid|url>] [--collective <ref>]... [flags]
       --profile-trace string     Write an optional JSONL trace of profile events to this file (mode 0600). Requires --profile-output and a distinct regular-file destination with an existing parent. JSON records an opaque trace reference, not the path; the actual path is printed to stderr unless --quiet.
       --quiet                    Suppress the summary; print only errors and a final result line
       --timing                   Measure and report per-stage pull timing (negotiation, listing, skip-gate, per-transcript stages) to stderr, plus a per-run JSONL log under the state dir. Off by default.
-      --user string              Keep only the transcripts contributed by this peasant online account. Combine with --collective for one collective; alone, it spans every collective you can pull from
-      --verbose                  Show extra pull detail (peasant online host, pull directory, served-blob hash)
+      --user string              Keep only the transcripts contributed by this village account. Combine with --collective for one collective; alone, it spans every collective you can pull from
+      --verbose                  Show extra pull detail (village host, pull directory, served-blob hash)
 ```
 
 ### Options inherited from parent commands
@@ -76,5 +76,5 @@ peasant village transcripts pull [<uuid|url>] [--collective <ref>]... [flags]
 
 ### SEE ALSO
 
-* [peasant village transcripts](peasant_village_transcripts.md)	 - Pull, list, and view transcripts from peasant online
+* [peasant village transcripts](peasant_village_transcripts.md)	 - Pull, list, and view transcripts from village
 
