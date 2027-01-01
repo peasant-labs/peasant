@@ -33,7 +33,8 @@ ON CONFLICT(annotation_id) DO UPDATE SET
     entry_type = excluded.entry_type,
     role = excluded.role,
     part_type = excluded.part_type,
-    content_fingerprint = excluded.content_fingerprint,
+    -- A lost message has no entry to read them from, so its words stay.
+    content_fingerprint = IIF(excluded.state = 'resolved', excluded.content_fingerprint, annotation_target_anchors.content_fingerprint),
     updated_at = excluded.updated_at`
 
 	sqlSelectAnchorEntryForSpan = `SELECT entry_index, entry_id, tool_call_id, entry_type, role, part_type, content_preview

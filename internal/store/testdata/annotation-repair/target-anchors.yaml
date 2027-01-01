@@ -115,3 +115,20 @@ cases:
     want_state: unresolved
     want_no_target: true
     want_stays_local: true
+  # A later build reads the attachment at entry 1 as a message and no longer
+  # stores its entry id. The other attachment looks the same and is not it.
+  - name: unresolved-attachment-that-became-a-message
+    annotator: human-web
+    type_id: quality.frustration_signal
+    old_entries:
+      - { index: 0, entry_id: entry-0, content: alpha }
+      - { index: 1, entry_id: entry-1, role: system, part_type: attachment, content: attachment }
+      - { index: 2, entry_id: entry-2, role: system, part_type: attachment, content: attachment }
+    target: { start: 1, end: 2 }
+    new_entries:
+      - { index: 0, content: alpha }
+      - { index: 1, role: user, content: synthetic prompt }
+      - { index: 2, role: system, part_type: attachment, content: attachment }
+    want_state: unresolved
+    want_no_target: true
+    want_lost: true

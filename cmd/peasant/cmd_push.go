@@ -539,6 +539,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					}
 					runCfg.FilterSessionIDs = expanded.ids()
 					runCfg.InheritSelection = expanded.inheritance()
+					runCfg.NamedSessionIDs = selection.Named
 				}
 
 				// Home paths and PII are stripped from metadata on the way out even
@@ -572,6 +573,25 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				hook, hookErr := uploadHook(ctx, cmd, runCfg.Repository, requireAutoPublishRule, event, startedSince)
 				if hookErr != nil {
 					return hookErr
+				}
+
+				// A person who confirms this push is told before that how many
+				// messages its updates add. Otherwise its result says it.
+				addedMessages := func(sessionIDs []string) int {
+					total := 0
+					for _, added := range new(push.AddedMessages).Count(ctx, db, creds, cfg.Output.BasePath, sessionIDs) {
+						total += added
+					}
+					return total
+				}
+				toldAddedMessages := false
+				tellAddedMessages := func(candidates []ingest.PushSessionRow) {
+					ids := make([]string, len(candidates))
+					for i, candidate := range candidates {
+						ids[i] = candidate.SessionID
+					}
+					printAddedMessages(cmd.ErrOrStderr(), addedMessages(ids), false)
+					toldAddedMessages = true
 				}
 
 				// Run the push wizard for interactive confirmation.
@@ -612,6 +632,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						wizQuery, runCfg.Selection,
 						push.NewPublishedTurns(storedSessionEntries(ctx, db), pushRedactor),
 						func(sessionIDs []string) (int, error) { return push.CountUnreadParts(ctx, db, sessionIDs) },
+						addedMessages,
 						audience,
 					)
 					if ask.Interrupted(wizErr) {
@@ -625,6 +646,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 						return nil
 					}
 					runCfg.FilterSessionIDs = wizardIDs
+					toldAddedMessages = true
 				}
 
 				// The auto-publish rules the developer set up decide the audience
@@ -669,6 +691,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 							return fmt.Errorf("village push: read the sessions to confirm: %w; nothing was uploaded", queryErr)
 						}
 						kept, _ := push.NarrowCandidates(candidates, runCfg)
+						tellAddedMessages(kept)
 						confirmed, promptErr := promptCollectiveConfirmation(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), len(kept), collectiveNames)
 						if promptErr != nil {
 							return promptErr
@@ -687,6 +710,17 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					runCfg.PinnedSessionIDs = autoPublish.pinned
 					runCfg.StartedBefore = autoPublish.startedBefore
 					runCfg.UnknownFolder = len(autoPublish.unknownFolder)
+					if len(runCfg.NamedSessionIDs) > 0 && len(autoPublish.collectives) > 0 {
+						lookup := run.sharedClient
+						if lookup == nil {
+							lookup = deps.newVillageClient(creds.VillageURL, creds.APIKey, village.NewPooledHTTPClient(creds.VillageURL, 1))
+						}
+						republished, republishErr := push.RepublishedByName(ctx, db, lookup, creds, runCfg)
+						if republishErr != nil {
+							return fmt.Errorf("village push: %w", republishErr)
+						}
+						autoPublish = autoPublish.leaveOutRepublished(republished)
+					}
 				}
 				if autoPublish.publicHeld == nil {
 					autoPublish.publicHeld = &sync.Map{}
@@ -699,7 +733,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					}
 					cfg, runCfg = push.CollectiveAudience(cfg, runCfg)
 				}
-				reportAutoPublishPlan(cmd.ErrOrStderr(), level == outputQuiet, autoPublish)
+				reportAutoPublishPlan(cmd.ErrOrStderr(), level == outputQuiet, autoPublish, runCfg.ChangeVisibility && runCfg.Visibility == schema.VisibilityPublic)
 
 				if redactionPolicy.Raised() {
 					fmt.Fprintln(cmd.ErrOrStderr(),
@@ -777,6 +811,16 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					return errors.New("village push: " + publicConsentJSONRefusal)
 				}
 				if !dryRun && !jsonOutput && effectiveVisibility == config.VisibilityPublic {
+					if isTTY && !nonInteractive && !toldAddedMessages {
+						candidates, queryErr := push.QueryPushCandidates(ctx, db, push.PushCandidateQuery{
+							Force: runCfg.Force, SourceProvider: runCfg.SourceProvider, Method: cfg.Push.Method, Sources: cfg.Push.Sources,
+						})
+						if queryErr != nil {
+							return fmt.Errorf("village push: read the sessions to confirm: %w; nothing was uploaded", queryErr)
+						}
+						kept, _ := push.NarrowCandidates(candidates, runCfg)
+						tellAddedMessages(kept)
+					}
 					consented, promptErr := promptPublicConsent(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), nonInteractive, isTTY, push.NewLicenseChoice(runCfg, cfg))
 					if promptErr != nil {
 						return fmt.Errorf("consent prompt: %w", promptErr)
@@ -949,7 +993,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				var shared []schema.SyncPushSessionResult
 				var shareErr error
 				if len(autoPublish.collectives) > 0 && !dryRun {
-					shared, shareErr = push.RuleShare{Store: db, Village: pipeline.CollectiveSharer(client), Creds: creds, Retry: run.repositoryCommand() + " --force"}.Run(runCtx, result, autoPublish.collectives)
+					shared, shareErr = push.RuleShare{Store: db, Village: pipeline.CollectiveSharer(client), Creds: creds, Retry: run.repositoryCommand() + " --force", Rules: !explicitCollective}.Run(runCtx, result, autoPublish.collectives)
 				}
 
 				// The per-session plan of an explicit selection: one entry per
@@ -1128,10 +1172,21 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					}
 				}
 
+				if !jsonOutput && !toldAddedMessages {
+					added := 0
+					for _, session := range result.Sessions {
+						added += session.AddedMessages
+					}
+					printAddedMessages(cmd.OutOrStdout(), added, !dryRun)
+				}
+
 				// The summary only shows a count, so point the user at the log with
 				// the detail. The path is announced on STDERR so it never pollutes
 				// --json/stdout.
-				announcePushErrorLog(cmd.ErrOrStderr(), logPath, annErr)
+				if _, readers := push.ReadersSummary(result); readers == 0 || !run.reachedVillage() {
+					// The error the run ends with names the log otherwise.
+					announcePushErrorLog(cmd.ErrOrStderr(), logPath, annErr)
+				}
 
 				// Share failures are printed here, so the budget explanation below
 				// cannot hide them.
@@ -1144,8 +1199,8 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// session failed, even though the others went out: exit 1 says
 				// part of the work may be published.
 				var sessionsFailed error
-				if !dryRun && run.reachedVillage() {
-					sessionsFailed = failedSessionsError(result, plan)
+				if !dryRun && run.reachedVillage() && !errors.Is(transcErr, push.ErrVillageUnanswered) {
+					sessionsFailed = failedSessionsError(result, plan, logPath)
 				}
 				if transcErr != nil && annErr != nil {
 					fmt.Fprintln(cmd.ErrOrStderr(), annErr)
@@ -1192,7 +1247,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 	cmd.Flags().StringVar(&profileTrace, "profile-trace", "", "Write an optional JSONL trace of profile events to this file (mode 0600). Requires --profile-output and a distinct regular-file destination with an existing parent. JSON records an opaque trace reference, not the path; the actual path is printed to stderr unless --quiet.")
 	cmd.Flags().IntVar(&concurrency, "concurrency", 0, "Number of parallel uploads and HTTP connection-pool size. Must be >= 1. Overrides push.concurrency in config. Default: max(1, NumCPU/2) (tuned for steady-state re-push). For a one-time large COLD push, raise it to about 2x NumCPU and confirm throughput with --timing.")
 	cmd.Flags().StringVar(&repository, "repository", "", "Only push sessions carrying this Git repository's canonical project identity (a path). Peasant first uses the normalized checkout upstream remote when there is one it can normalize, then the normalized origin remote, so separate clones using the same remote share an identity. If neither is usable — including when there is no origin remote or a remote is a local path or file:// URL — identity instead comes from the worktree paths the sessions were recorded in, which belong to that directory alone. A repository nested inside another keeps its own identity and never inherits the outer one's. Which identity was used is printed when the push runs. Default: every configured session")
-	cmd.Flags().StringArrayVar(&sessionIDs, pushSessionFlag, nil, "Push only this session (repeatable; combines with --sessions-from). The selection is an AND with --repository, --source-harness, the saved selection and readiness; a session that fails one is reported, never sent. The subagent sessions of each named main session travel with it, nested ones included, and follow its saved-selection decision. Skips the push wizard. A real run refuses an id the local store does not hold")
+	cmd.Flags().StringArrayVar(&sessionIDs, pushSessionFlag, nil, "Push only this session (repeatable; combines with --sessions-from). The selection is an AND with --repository, --source-harness, the saved selection and readiness; a session that fails one is reported, never sent. The subagent sessions of each named main session travel with it, nested ones included, and follow its saved-selection decision. Skips the push wizard. A real run refuses an id the local store does not hold. It also publishes a transcript you deleted from village again, as a private one unless you ask for something else")
 	clicontract.RegisterSessionsFrom(cmd)
 	cmd.Flags().StringArrayVar(&collectiveRefs, pushCollectiveFlag, nil, "Share each sent transcript with this collective: a name, UUID or page URL, as in village pull (repeatable; needs --session or --sessions-from). Publishes private and unlicensed and skips your auto-publish rules for the named sessions, so it asks for confirmation once unless --yes is given. A --dry-run reads the collective list to resolve the names, and the visibility of any transcript it would update, and writes nothing")
 	cmd.Flags().BoolVar(&withoutSubagents, pushWithoutSubagentsFlag, false, "Leave out the subagent sessions of the named main sessions, the whole tree; the plan counts them under subagentsOmitted")
@@ -1758,13 +1813,18 @@ func raisedBudget(budget time.Duration) time.Duration {
 
 // runPushStages preserves both stage outcomes while enforcing the ordering
 // required by transcript-backed annotation targets. The same context is passed
-// to both stages, including when the transcript stage returns an error.
+// to both stages, including when the transcript stage returns an error. A run
+// that village left a question of unanswered sends no annotations: the line it
+// ends with says that nothing was published, or how much was not.
 func runPushStages(
 	ctx context.Context,
 	transcriptStage func(context.Context) (*push.PushResult, error),
 	annotationStage func(context.Context, *push.PushResult) (*push.AnnotationPushSummary, error),
 ) (result *push.PushResult, transcriptErr error, annotationSummary *push.AnnotationPushSummary, annotationErr error) {
 	result, transcriptErr = transcriptStage(ctx)
+	if push.Unanswered(result, transcriptErr) {
+		return
+	}
 	annotationSummary, annotationErr = annotationStage(ctx, result)
 	return
 }
@@ -1778,7 +1838,7 @@ func annotationSelectionForRun(selection push.AnnotationSelection, chooserNarrow
 	if chooserNarrowed {
 		return selection.WithinPublishedSessions(published)
 	}
-	return selection
+	return selection.WithoutLeftOut(published)
 }
 
 // failedSessions counts the sessions a run tried to send and could not: an
@@ -1808,20 +1868,65 @@ func failedSessions(result *push.PushResult, plan *jsonPushPlan) int {
 
 // pushSessionsFailedError is the error of a run that reached peasant online
 // and could not send some of its sessions. It exits 1.
-type pushSessionsFailedError struct{ failed int }
-
-func (e *pushSessionsFailedError) Error() string {
-	return fmt.Sprintf("village push: %d session(s) could not be published; the others in this run were sent, so part of the work may be published; the per-session errors are in the command's output and the push error log; fix them and re-run the push", e.failed)
+type pushSessionsFailedError struct {
+	failed int
+	// published is what the run published besides, as a clause of its own, or "".
+	published string
 }
 
-// failedSessionsError is the error of a run with failed sessions, nil when
-// none failed.
-func failedSessionsError(result *push.PushResult, plan *jsonPushPlan) error {
-	failed := failedSessions(result, plan)
-	if failed == 0 {
-		return nil
+func (e *pushSessionsFailedError) Error() string {
+	return fmt.Sprintf("village push: %d session(s) could not be published; %sthe per-session errors are in the command's output and the push error log; fix them and re-run the push", e.failed, e.published)
+}
+
+// publishedBesides says that part of a run with failures may be published. It
+// speaks of the others only when each session besides the failed ones is online:
+// a session that was held, not ready or excluded, or that has a line of its own,
+// was not sent.
+func publishedBesides(result *push.PushResult, plan *jsonPushPlan, failed int) string {
+	sent, maySent := result.SentToVillage()
+	if !sent && !maySent {
+		return ""
 	}
-	return &pushSessionsFailedError{failed: failed}
+	counts, errored := runCounts(result, plan), 0
+	for _, session := range result.Sessions {
+		if session.Status == push.PushStatusError {
+			errored++
+		}
+	}
+	if !sent || errored > failed || counts.Held+counts.NotReady+counts.Excluded+counts.UnknownSession > 0 {
+		return "part of the work may be published; "
+	}
+	return "the others in this run were sent, so part of the work may be published; "
+}
+
+// pushEndedError is the error of a run whose failures have lines of their own:
+// what happened and what to do. It exits 1.
+type pushEndedError struct{ lines []string }
+
+func (e *pushEndedError) Error() string { return strings.Join(e.lines, "\n") }
+
+// failedSessionsError is the error of a run with failed sessions, nil when
+// none failed. logPath is the error log the run wrote, or empty.
+func failedSessionsError(result *push.PushResult, plan *jsonPushPlan, logPath string) error {
+	failed := failedSessions(result, plan)
+	var said []string
+	if line, unanswered := push.UnansweredSummary(result); unanswered > 0 {
+		said, failed = append(said, line), failed-unanswered
+	}
+	if lines, readers := push.ReadersSummary(result); readers > 0 {
+		said, failed = append(append(said, lines...), push.IfThisKeepsHappening(logPath)), failed-readers
+	}
+	switch {
+	case failed <= 0 && len(said) == 0:
+		return nil
+	case failed <= 0:
+		return &pushEndedError{lines: said}
+	}
+	rest := &pushSessionsFailedError{failed: failed, published: publishedBesides(result, plan, failed)}
+	if len(said) == 0 {
+		return rest
+	}
+	return errors.Join(&pushEndedError{lines: said}, rest)
 }
 
 // firstPushStageError retains the existing transcript-before-annotation error
@@ -1956,6 +2061,9 @@ type jsonPushSession struct {
 	Title     string `json:"title,omitempty"`
 	Status    string `json:"status"`
 	Error     string `json:"error,omitempty"`
+	// LeftOut says why a held session was not published: transcript_deleted,
+	// parent_transcript_deleted or no_transcripts_online.
+	LeftOut string `json:"not_published,omitempty"`
 	// RequiredCapabilities lists the exact receiver capability tokens this
 	// session's durable payload requires, derived locally without any network
 	// call. It is populated on a dry-run scan and on a real push; it describes
@@ -1964,6 +2072,9 @@ type jsonPushSession struct {
 	// UnreadParts is how many parts of the session peasant can't read. They are
 	// left out of the upload.
 	UnreadParts int `json:"unread_parts,omitempty"`
+	// AddedMessages is how many messages an update adds that were typed before
+	// the session was published and that the published version lacked.
+	AddedMessages int `json:"added_messages,omitempty"`
 }
 
 // jsonPushPlan is the plan of a push that names its sessions: one entry per
@@ -2046,8 +2157,10 @@ func printPushJSONWithPlan(w io.Writer, result *push.PushResult, annSummary *pus
 			HostSlug:  sr.HostSlug,
 			Title:     sr.Title,
 			Status:    sr.Status.String(),
+			LeftOut:   string(sr.LeftOut),
 
-			UnreadParts: sr.UnreadParts,
+			UnreadParts:   sr.UnreadParts,
+			AddedMessages: sr.AddedMessages,
 		}
 		for _, capability := range sr.RequiredCapabilities {
 			js.RequiredCapabilities = append(js.RequiredCapabilities, string(capability))
@@ -2342,6 +2455,16 @@ func printPushResultLine(w io.Writer, counts pushCounts, dryRun bool) {
 	}
 }
 
+// printAddedMessages says how many messages the updates of a push add, or added.
+func printAddedMessages(w io.Writer, messages int, published bool) {
+	if messages == 0 {
+		return
+	}
+	for _, line := range push.AddedMessagesText(messages, published) {
+		fmt.Fprintln(w, line)
+	}
+}
+
 // printPushSummary outputs the human-readable push summary.
 // Per-session detail rows are only printed when verbose=true. The counts are
 // runCounts: a plan's tally when the push names its sessions.
@@ -2366,6 +2489,8 @@ func printPushSummary(w io.Writer, result *push.PushResult, counts pushCounts, d
 
 			if sr.Error != nil {
 				fmt.Fprintf(w, "  %s %s/%s  %s\n", statusLabel, sr.HostSlug, sr.SessionID, village.ForPeople(sr.Error))
+			} else if sr.LeftOut != "" {
+				fmt.Fprintf(w, "  %s %s/%s  %s\n", statusLabel, sr.HostSlug, sr.SessionID, sr.LeftOutText())
 			} else if sr.Title != "" {
 				fmt.Fprintf(w, "  %s %s/%s  %s\n", statusLabel, sr.HostSlug, sr.SessionID, sr.Title)
 			} else {
@@ -2406,6 +2531,12 @@ func printPushSummary(w io.Writer, result *push.PushResult, counts pushCounts, d
 	}
 	if unread > 0 && !dryRun {
 		fmt.Fprintf(w, "Left out: %s\n", push.UnreadPartsText(unread))
+	}
+	for _, line := range push.LeftOutSummary(result) {
+		fmt.Fprintln(w, line)
+	}
+	if line, _ := push.UnansweredSummary(result); dryRun && line != "" {
+		fmt.Fprintln(w, line) // a real run ends with it as its error
 	}
 }
 
@@ -2526,6 +2657,7 @@ func runPushWizard(
 	selection *push.SessionSelection,
 	turns push.PublishedTurnsFunc,
 	unread push.UnreadPartsFunc,
+	added push.AddedMessagesFunc,
 	audience push.AudienceFunc,
 ) ([]string, error) {
 	wizSessions, err := buildPushWizardSessions(ctx, db, q, selection)
@@ -2538,7 +2670,7 @@ func runPushWizard(
 	}
 
 	finalModel, err := runProgram(ctx, themedModel(cfg, terminalAnswers(), func(th theme.Theme) tea.Model {
-		return push.NewPushWizard(th, wizSessions, turns, audience).WithUnreadParts(unread)
+		return push.NewPushWizard(th, wizSessions, turns, audience).WithUnreadParts(unread).WithAddedMessages(added)
 	}))
 	if err != nil {
 		return nil, fmt.Errorf("push wizard: %w", err)

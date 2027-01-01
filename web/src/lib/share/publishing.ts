@@ -35,8 +35,6 @@ export const PublishingErrorCode = {
   VillageSignedOut: 'village_signed_out',
   /** Village could not be read. */
   VillageUnreachable: 'village_unreachable',
-  /** Village no longer holds the transcript this computer's receipt names. */
-  VillageTranscriptMissing: 'village_transcript_missing',
 } as const;
 
 export type PublishingErrorCode = (typeof PublishingErrorCode)[keyof typeof PublishingErrorCode];

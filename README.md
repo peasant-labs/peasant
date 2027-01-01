@@ -188,6 +188,7 @@ are replayed once through the ordinary push candidate path.
 | `--force` | Force re-process sessions that match current filters |
 | `--all` | Process ALL sessions (clears filters, implies `--force`) |
 | `--session <ids>` | Filter to specific session IDs (repeatable, comma-separated). Overrides the selection index. |
+| `--project <folder>` | Harvest only this project's sessions, from every enabled harness, with their subagents. Use `.` for the folder you're in. A subfolder, a git worktree and another clone of the same remote are the same project. Overrides the selection index. Not with `--session` or `--all`. |
 | `--no-related` | Process only the named sessions. By default a session-scoped run also processes each named session's child sessions and its ancestors that are not recorded yet. |
 | `--since <time>` | Only sessions newer than this: positive Go durations such as `30m`, `1h30m`, or integer calendar units `7d`, `2w`, `3mo` (months), `1y`, or `YYYY-MM-DD`/RFC3339. `sessions list --since/--until` and `prune --before/--after` accept the same values. Relative spans must be positive and unsigned. Harvest formerly treated `m` as months; use `mo` for months now. |
 | `--source-harness <h>` | Discover only this harness using its configured or default path (`peasant harvest --help` lists the values) |
@@ -206,7 +207,7 @@ are replayed once through the ordinary push candidate path.
 For `sessions list --until`, a date includes the whole UTC day; an RFC3339 timestamp is the exact exclusive cutoff. Previously, timestamp cutoffs incorrectly included another 24 hours.
 
 When a selection index is configured (via `peasant kickstart`), harvest automatically filters to only
-the selected projects, branches, and sessions. The `--session` flag overrides this filter.
+the selected projects, branches, and sessions. The `--session` and `--project` flags override this filter.
 
 ### Scheduled harvest (`peasant service`)
 
@@ -300,13 +301,13 @@ running, checks that the dashboard serves the session, opens the transcript in t
 prints two lines on stdout:
 
 ```
-peasant: opened "<title>" · not published
+peasant: opened "<title>"
 http://localhost:8690/projects/<project-hash>/<session-id>
 ```
 
-The state reads `published` when the local store holds a Village publication receipt for the
-session. A session with no generated title prints `peasant: opened an untitled session`. The
-command opens the browser itself, so a caller must not open the address again.
+The page shows whether the session is published. A session with no generated title prints
+`peasant: opened an untitled session`. The command opens the browser itself, so a caller must not
+open the address again.
 
 When a step fails, the command prints one line on stderr and exits 1:
 

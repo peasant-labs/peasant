@@ -56,9 +56,6 @@ import {
   type PublishOutcome,
 } from './publishModel';
 
-/** The recovery when village no longer holds the transcript a receipt names. */
-const TRANSCRIPT_MISSING = 'peasant online no longer holds this transcript: run peasant village push --force for this session';
-
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -66,7 +63,7 @@ function messageOf(error: unknown): string {
 type PublicationRead =
   | { status: 'loading' }
   | { status: 'ready'; publication: LocalPublication | null; audienceKnown: boolean }
-  | { status: 'error'; message: string; transcriptMissing: boolean };
+  | { status: 'error'; message: string };
 
 /** Whether this computer is signed in to village, as far as the popup knows. */
 type SignIn = 'unknown' | 'signed-in' | 'signed-out' | 'waiting';
@@ -178,13 +175,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
         if (live) setRead({ status: 'ready', publication, audienceKnown });
       })
       .catch((error: unknown) => {
-        if (live) {
-          setRead({
-            status: 'error',
-            message: messageOf(error),
-            transcriptMissing: isPublishingError(error, PublishingErrorCode.VillageTranscriptMissing),
-          });
-        }
+        if (live) setRead({ status: 'error', message: messageOf(error) });
       });
     return () => {
       live = false;
@@ -524,9 +515,9 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
     }
     : read.status === 'error'
       ? {
-        stoppedAt: read.transcriptMissing ? `reading whether this is published: ${TRANSCRIPT_MISSING}` : stepWithReason('reading whether this is published', read.message),
+        stoppedAt: stepWithReason('reading whether this is published', read.message),
         detail: read.message,
-        retry: read.transcriptMissing ? undefined : reread,
+        retry: reread,
       }
       : read.status === 'ready' && publication === null
         ? { stoppedAt: 'reading this session: it is not indexed on this computer yet; run peasant ingest, then retry', retry: reread }
@@ -723,7 +714,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
   useEffect(() => { if (endedHere) dismiss(sessionId); }, [dismiss, endedHere, sessionId]);
 
   const stopped = dialogState === 'stopped'
-    ? (blocked ?? (stoppedPush ? { ...stoppedPush, retry: /push --force/.test(stoppedPush.stoppedAt) ? undefined : () => { void runPublish(); } } : null))
+    ? (blocked ?? (stoppedPush ? { ...stoppedPush, retry: () => { void runPublish(); } } : null))
     : null;
 
   const menuItems = publication?.autoPublish || automaticFailure
@@ -741,11 +732,11 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
         {read.status === 'error' && (
           <>
             <span role="alert" className="font-mono text-[14px] text-ink-2" title={read.message}>
-              {read.transcriptMissing ? TRANSCRIPT_MISSING : 'the publish state could not be read'}
+              the publish state could not be read
             </span>
-            {!read.transcriptMissing && <button type="button" className="btn btn-ghost btn-sm" onClick={reread}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={reread}>
               <RotateCw size={14} aria-hidden="true" /> retry
-            </button>}
+            </button>
           </>
         )}
       </span>

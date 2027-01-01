@@ -31,6 +31,7 @@ import (
 type Transport interface {
 	Publisher
 	village.SchemaVersionQuerier
+	HeldTranscriptReader
 }
 
 // negotiate preflights the village schema-version endpoint and returns the

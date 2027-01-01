@@ -21,6 +21,11 @@ func (t *unknownJSONLTraversal) record(line int) *UnknownPublicPosition {
 	return &UnknownPublicPosition{SourceRef: "source-0", RecordIndex: int64(line - 1), Position: t.nextPosition - 1}
 }
 
+// current is the coordinate of the record that was visited last.
+func (t *unknownJSONLTraversal) current() *UnknownPublicPosition {
+	return &UnknownPublicPosition{SourceRef: "source-0", RecordIndex: int64(t.lastLine - 1)}
+}
+
 func (t *unknownJSONLTraversal) block(record *UnknownPublicPosition) *UnknownPublicPosition {
 	if t == nil {
 		return nil

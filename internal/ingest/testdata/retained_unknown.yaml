@@ -56,8 +56,8 @@ cases:
     harness: claude-code
     source: |
       {"type":"user","message":{"role":"user","content":"before"}}
-      {"type":"future_record","message":42,"payload":"PAYLOAD"}
-      {"type":"future_record","payload":"PAYLOAD"}
+      {"type":"future_record","message":42,"content":"PAYLOAD"}
+      {"type":"future_record","message":{"role":"user","content":"PAYLOAD"}}
       {"type":"assistant","message":{"role":"assistant","content":"after"}}
     positions: [2, 3]
     pointers: ["", ""]
@@ -67,7 +67,7 @@ cases:
   - name: claude-blocks
     harness: claude-code
     source: |
-      {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"before"},{"type":"future_block","text":42,"payload":"PAYLOAD"},{"type":"text","text":"after"}]}}
+      {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"before"},{"type":"future_block","text":42,"content":"PAYLOAD"},{"type":"text","text":"after"}]}}
     positions: [1]
     pointers: [/message/content/1]
     kinds: [future_block]
@@ -76,7 +76,7 @@ cases:
   - name: claude-recursive-blocks
     harness: claude-code
     source: |
-      {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_synthetic","content":[{"type":"text","text":"before"},{"type":"future_nested","payload":"PAYLOAD"},{"type":"text","text":"after"}]}]}}
+      {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_synthetic","content":[{"type":"text","text":"before"},{"type":"future_nested","text":"PAYLOAD"},{"type":"text","text":"after"}]}]}}
     positions: [1]
     pointers: [/message/content/0/content/1]
     kinds: [future_nested]

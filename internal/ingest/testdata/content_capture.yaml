@@ -72,6 +72,18 @@ required_names:
   - claude-control-artifact
   - claude-control-compact-boundary
   - claude-control-last-prompt
+  - claude-control-data-flow-records
+  - claude-data-flow-records-with-conversation-content
+  - claude-control-api-request
+  - claude-control-api-request-blob
+  - claude-control-api-request-route
+  - claude-control-api-request-shape
+  - claude-api-request-with-a-message
+  - claude-control-tools-used
+  - claude-control-session-owner
+  - claude-control-derived-from
+  - claude-control-artifact-ledger
+  - claude-session-owner-with-conversation-content
   - claude-control-tool-reference
   - claude-unknown-record-kind
   - codex-reasoning-full-text
@@ -595,7 +607,7 @@ cases:
   - name: claude-control-bridge-session
     harness: claude-code
     control: true
-    source: '{"type":"bridge-session","bridgeSessionId":"bridge-1","uuid":"bs-1"}'
+    source: '{"type":"bridge-session","bridgeSessionId":"bridge-1","ownerAccountUuid":"synthetic-account","ownerOrganizationUuid":"synthetic-organization","uuid":"bs-1"}'
     want_part_type: bridge-session
     want_role: system
     want_preview: "bridge-session: bridge-1"
@@ -701,10 +713,10 @@ cases:
   - name: claude-control-artifact
     harness: claude-code
     control: true
-    source: '{"type":"artifact-autoreact-ledger","artifactId":"ledger-1","uuid":"ar-1"}'
-    want_part_type: artifact-autoreact-ledger
+    source: '{"type":"artifact-transcript","artifactId":"ledger-1","uuid":"ar-1"}'
+    want_part_type: artifact-transcript
     want_role: system
-    want_preview: "artifact-autoreact-ledger: ledger-1"
+    want_preview: "artifact-transcript: ledger-1"
     want_extra_keys: [artifactId]
     want_extra_members:
       artifactId: ledger-1
@@ -723,6 +735,63 @@ cases:
     control: true
     source: '{"type":"last-prompt","prompt":"synthetic prompt","uuid":"lp-1"}'
     want_preview_absent: true
+  - name: claude-control-data-flow-records
+    harness: claude-code
+    control: true
+    source: '{"type":"data-flow-records","v":1,"agentId":"abc123","records":[{"synthetic":1}]}'
+    want_preview_absent: true
+  - name: claude-data-flow-records-with-conversation-content
+    harness: claude-code
+    source: '{"type":"data-flow-records","v":1,"content":"text this build does not read"}'
+    unknown: true
+  - name: claude-control-api-request
+    harness: claude-code
+    control: true
+    source: '{"type":"api-request","version":1,"id":"request-1","account":"synthetic-account","params":{"synthetic":1}}'
+    want_preview_absent: true
+  - name: claude-control-api-request-blob
+    harness: claude-code
+    control: true
+    source: '{"type":"api-request-blob","hash":"synthetic","message":{"role":"assistant","content":[{"type":"text","text":"a repeated message"}]}}'
+    want_preview_absent: true
+  - name: claude-control-api-request-route
+    harness: claude-code
+    control: true
+    source: '{"type":"api-request-route","credential":"synthetic-credential","provider":"synthetic"}'
+    want_preview_absent: true
+  - name: claude-control-api-request-shape
+    harness: claude-code
+    control: true
+    source: '{"type":"api-request-shape","version":1,"shape":{"synthetic":1},"shapeHash":"synthetic"}'
+    want_preview_absent: true
+  - name: claude-control-tools-used
+    harness: claude-code
+    control: true
+    source: '{"type":"tools-used","tools":["Read"]}'
+    want_preview_absent: true
+  - name: claude-control-session-owner
+    harness: claude-code
+    control: true
+    source: '{"type":"session-owner","accountUuid":"synthetic-account","organizationUuid":"synthetic-organization","via":"synthetic"}'
+    want_preview_absent: true
+  - name: claude-control-derived-from
+    harness: claude-code
+    control: true
+    source: '{"type":"derived-from","v":1,"sessions":["synthetic-session"]}'
+    want_preview_absent: true
+  - name: claude-control-artifact-ledger
+    harness: claude-code
+    control: true
+    source: '{"type":"artifact-autoreact-ledger","v":1,"accountUuid":"synthetic-account","artifacts":{"synthetic":{}}}'
+    want_preview_absent: true
+  - name: claude-session-owner-with-conversation-content
+    harness: claude-code
+    source: '{"type":"session-owner","accountUuid":"synthetic-account","content":"text this build does not read"}'
+    unknown: true
+  - name: claude-api-request-with-a-message
+    harness: claude-code
+    source: '{"type":"api-request","message":{"role":"user","content":"text this build does not read"}}'
+    unknown: true
   - name: claude-control-tool-reference
     harness: claude-code
     control: true

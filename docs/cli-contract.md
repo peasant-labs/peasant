@@ -324,7 +324,8 @@ Verdicts: `will_publish`, `will_update`, `unchanged`, `held`, `excluded`,
 `outside_repository`, `harness_mismatch`, `branch_selection_excluded`,
 `needs_ingest`, `cohort_not_ready`, `latest_attempt_kept`,
 `unchanged_content`, `transcript_is_public`, `no_metrics`, `no_model_reply`,
-`too_large_to_publish`.
+`too_large_to_publish`, `transcript_deleted`, `parent_transcript_deleted`,
+`no_transcripts_online`.
 Both sets are closed. `needs_ingest` names the forced harvest that re-indexes
 the session; `no_model_reply` is a session that has not reached a model (it
 holds no assistant reply yet, only setup or local commands), so its source
@@ -333,6 +334,15 @@ can add one, which the next harvest records; a harvest alone cannot.
 `too_large_to_publish` is a session whose transcript entries or content
 document is larger than the 64 MiB publication redaction input cap; its detail
 names the document's size and the cap, and no harvest can clear it.
+`transcript_deleted` is a `held` session whose transcript you deleted from
+village, and `parent_transcript_deleted` is a `held` subagent session of
+one. `no_transcripts_online` is a `held` session when village has none of the
+transcripts you published from this computer, so it is not said that you deleted
+them. A `--sessions-from` list publishes none of the three; `--session` publishes the
+session again as a new, private transcript, with the subagent sessions whose
+transcripts were deleted with it. A push that names no session carries the same
+codes in the `not_published` key of the session's entry in `sessions`, whose
+`status` is `held`.
 
 With a plan, the counts are the tally of the plan and nothing else. Every
 entry, each subagent session included, adds one to exactly one count, so the
@@ -368,12 +378,13 @@ resolves the names), or a `--collective` confirmation it cannot ask for. Under
 |---|---|
 | `export sessions` | `--sessions-from` (the earlier `--session-from-file` still works, unlisted), `--json` with `warnings`, `refused` and `refusal_reasons` counts in the document, and one stderr summary line for a run over more than one session, such as `2 of 3 sessions exported, 1 refused: 1 strict_capture_refused; peasant harvest index re-indexes 1 of them`. It exits 1 when it refuses any session, and the sessions it did export stay written. `--stdout` with `--session` writes that one transcript document to stdout and nothing else, creating no file; a refusal writes nothing to stdout and exits 1, and only a failed stdout write can leave partial bytes, also with exit 1. It refuses `--sessions-from`, `--output-dir` and `--json` as usage errors |
 | `redact` | `--sessions-from` |
+| `annotate list` | `--json` with `warnings`, `empty_code` and `empty_reason`. `message` is null for an annotation on the whole session; `gone` is true when its message is no longer in the transcript, and `text` is then empty if the words were not kept |
 | `sessions prompts` | `--json` with `warnings`, `empty_code` and `empty_reason`; a refused call exits 2 before the store opens |
 | `sessions grep` | `--json` with `warnings`, `empty_code` and `empty_reason`; `--sessions-from`, which intersects with `--project`, `--since`, `--until` and `--harness`; a refused call exits 2 before the store opens |
 | `sessions search` | `--json` preserves the ranked search payload alongside `warnings`, `empty_code` and `empty_reason`; `--sessions-from`; invocation refusals exit 2 before the store opens |
 | `redact` | `--sessions-from`, with `warnings` in its `--json` document only when a review document left sessions out |
 | `sessions review` | `--sessions-from`, `--json` with `warnings` |
-| `village push` | `--json` with `warnings`, `empty_code` and `empty_reason`, and `unread_parts` on a session whose upload leaves out parts Peasant can't read; `-y`; `--sessions-from`, with a per-session `plan` (below) |
+| `village push` | `--json` with `warnings`, `empty_code` and `empty_reason`, `unread_parts` on a session whose upload leaves out parts Peasant can't read, and `added_messages` on an update that adds messages typed before the published version was read; `-y`; `--sessions-from`, with a per-session `plan` (below) |
 | `village share` | `--json` with `warnings`, `empty_code` and `empty_reason`; `-y`; `--sessions-from`; `--dry-run` |
 | `village unshare` | `--json` with `warnings`, `empty_code` and `empty_reason`; `--sessions-from` |
 | `village delete` | `--json` with `warnings`, `empty_code` and `empty_reason`; `--confirm <code>` instead of `--yes` |

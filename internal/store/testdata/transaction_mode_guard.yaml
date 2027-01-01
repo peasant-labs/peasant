@@ -42,6 +42,11 @@ deferredBegins:
     begin: sqlitex.Save
     mode: read-only
     reason: validates the index format and reads a session's entry annotations in one snapshot
+  - file: annotation_store.go
+    function: Store.ListMessageAnnotations
+    begin: sqlitex.Save
+    mode: read-only
+    reason: validates the index format and reads a session's annotations on messages in one snapshot
   - file: collective_attempts.go
     function: Store.withObservationTransaction
     begin: sqlitex.Transaction

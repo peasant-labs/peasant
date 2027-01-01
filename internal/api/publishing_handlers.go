@@ -48,7 +48,6 @@ const (
 	publicationsIncludeCode      = "publications_include_unknown"
 	villageSignedOutCode         = "village_signed_out"
 	villageUnreachableCode       = "village_unreachable"
-	villageTranscriptMissingCode = "village_transcript_missing"
 	publishingUnavailableCode    = "publishing_unavailable"
 	publishingContractBreachCode = "publishing_contract_breach"
 )
@@ -125,10 +124,13 @@ func (h *publishingHandler) handlePublications(w http.ResponseWriter, r *http.Re
 			client = village.NewVillageClient(creds.VillageURL, creds.APIKey, nil)
 		}
 		audience, public, err := publicationReaders(r.Context(), client, *row.TranscriptID)
-		var refusal *village.StatusError
-		if errors.As(err, &refusal) && refusal.StatusCode == http.StatusNotFound {
-			writeAPIError(w, http.StatusBadGateway, "Village no longer holds transcript "+row.TranscriptID.String()+" for session "+row.SessionID+". Nothing was returned. Run 'peasant village push --force' choosing only this session, or omit include=audience, then retry.", villageTranscriptMissingCode)
-			return
+		if err != nil && transcriptDeleted(r.Context(), client, *row.TranscriptID, err) {
+			// Its owner deleted the transcript, so the session is published
+			// nowhere: the person can publish it again as a new one, and no
+			// hook does it for them.
+			row.State, row.AutoPublish = schema.LocalPublicationUnpublished, false
+			row.TranscriptID, row.TranscriptURL, row.PublishedAt = nil, "", nil
+			continue
 		}
 		if err != nil {
 			writeAPIError(w, http.StatusBadGateway, "Publication audience could not be read from Village: "+err.Error()+". Nothing was returned. Check the connection or omit include=audience, then retry.", villageUnreachableCode)
@@ -280,6 +282,22 @@ func publicationReaders(ctx context.Context, client *village.VillageClient, tran
 		audience = append(audience, schema.LocalPublicationAudienceMember{CollectiveID: share.CollectiveID, Name: share.Name, Status: share.Status})
 	}
 	return audience, access.Visibility == schema.VillageTranscriptVisibilityPublic, nil
+}
+
+// transcriptDeleted reports whether a transcript of this account that could not
+// be read is gone from Village. Village answers such a read with 404 or 410,
+// and both can mean something else too, so the read that covers every owned
+// transcript decides; when that one fails, the transcript is not called gone.
+func transcriptDeleted(ctx context.Context, client *village.VillageClient, id schema.TranscriptID, readErr error) bool {
+	var refusal *village.StatusError
+	if !errors.As(readErr, &refusal) {
+		return false
+	}
+	if refusal.StatusCode != http.StatusNotFound && refusal.StatusCode != http.StatusGone {
+		return false
+	}
+	held, err := client.HeldTranscripts(ctx, []schema.TranscriptID{id})
+	return err == nil && !held[id]
 }
 
 // splitSessionIDs reads a comma-separated identifier list, dropping blanks and

@@ -13,7 +13,9 @@ import (
 // PipelineConfig holds runtime flags for a single push run.
 // Flags from the CLI layer populate this struct before passing to NewPipeline.
 type PipelineConfig struct {
-	// DryRun queries the store but makes no HTTP calls, writes no push_log, sets no pushed_at.
+	// DryRun queries the store, sends nothing, writes no push_log and sets no
+	// pushed_at. It reads from Village only what decides whether a session would
+	// be sent: which published transcripts are still there, and UpdateHold.
 	DryRun bool
 	// Force passes --force: calls AllPushableSessions regardless of pushed_at.
 	Force bool
@@ -60,6 +62,13 @@ type PipelineConfig struct {
 	// FilterSessionIDs, when non-nil, restricts the push to only these session IDs.
 	// Set by the push wizard after user confirmation.
 	FilterSessionIDs []string
+	// NamedSessionIDs are the sessions the person named for this run one by one:
+	// with --session, or on the session's own page in the local web. Only these,
+	// and the subagent sessions whose transcripts went together with theirs, are
+	// published again after a deletion on Village; the run leaves out every
+	// other session whose transcript is gone. A list, a wizard, a hook, and a rule
+	// name nothing.
+	NamedSessionIDs []string
 	// PinnedSessionIDs, when non-nil, are the only sessions this run may send,
 	// even when it is empty. The auto-publish rules decide the audience of the
 	// sessions they matched before the run, so a session the run would
@@ -234,6 +243,15 @@ type SessionPushResult struct {
 	Error error
 	// HeldReason says why a session with Status PushStatusHeld was held back.
 	HeldReason string
+	// LeftOut says why a session with Status PushStatusHeld was left out: its
+	// transcript is no longer on Village. "" otherwise.
+	LeftOut LeftOutReason
+	// ReopenSessionID is set with LeftOut: the session whose transcript the
+	// person can publish again, this one or one that started it.
+	ReopenSessionID string
+	// Republished is that the session's transcript had been deleted and this
+	// run published the session as a new one, because the person named it.
+	Republished bool
 	// MayBeOnline is that Village may hold the content, or holds it, although
 	// Status is PushStatusError.
 	MayBeOnline bool
@@ -247,6 +265,9 @@ type SessionPushResult struct {
 	// UnreadParts is how many parts of the session peasant could not read and
 	// left out of the upload. A dry run states it before anything is sent.
 	UnreadParts int
+	// AddedMessages is how many messages an update adds that the published
+	// version lacked although they were typed before it was published.
+	AddedMessages int
 }
 
 // PushResult is the aggregate outcome of a complete push run.

@@ -193,6 +193,9 @@ func TestOrdinaryAttributionRepairPreservesStoredSession(t *testing.T) {
 	var calls atomic.Int32
 	captured := &syncCapturedPublish{parts: map[string]string{}}
 	village := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if testutil.AnswerHeldTranscripts(w, r) {
+			return
+		}
 		if r.URL.Path == "/api/v1/auth/me" {
 			_ = json.NewEncoder(w).Encode(schema.VillageUser{ID: testutil.VillageFixtureAccountID})
 			return

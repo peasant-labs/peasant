@@ -144,7 +144,7 @@ func (a *ClaudeAdapter) claudeStartFolder(path ResolvedPath) string {
 			var line struct {
 				CWD string `json:"cwd"`
 			}
-			if json.Unmarshal(scanner.Bytes(), &line) == nil {
+			if !isClaudeBookkeepingLine(scanner.Bytes()) && json.Unmarshal(scanner.Bytes(), &line) == nil {
 				folder = line.CWD
 			}
 		}

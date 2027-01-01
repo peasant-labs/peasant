@@ -121,6 +121,11 @@ func newPublishingWorld(t *testing.T) *publishingWorld {
 
 func seedPublishingSession(t *testing.T, db *store.Store, sessionID string, project schema.ProjectHash, remote string) {
 	t.Helper()
+	seedPublishingSessionSaying(t, db, sessionID, project, remote, "a synthetic turn")
+}
+
+func seedPublishingSessionSaying(t *testing.T, db *store.Store, sessionID string, project schema.ProjectHash, remote, text string) {
+	t.Helper()
 	const startMs int64 = 1700000000000
 	ingested := startMs + 120000
 	branch := "main"
@@ -134,7 +139,6 @@ func seedPublishingSession(t *testing.T, db *store.Store, sessionID string, proj
 	meta.Project = ingest.ProjectInfo{Hash: project, Name: "synthetic"}
 	meta.Stats = ingest.StatsInfo{TurnCount: 1, DurationMs: 60000}
 	meta.Git = ingest.GitContext{Remote: &remote, Branch: &branch}
-	text := "a synthetic turn"
 	testutil.SeedReadyPublication(t, db, &meta, []schema.SessionEntry{{SessionID: meta.SessionID, EntryIndex: 1, Role: schema.RoleUser, Harness: schema.Harness(defaults.HarnessClaudeCode), EntryType: schema.EntryTypeText, ContentPreview: &text}})
 }
 
@@ -248,6 +252,7 @@ type publicationsCase struct {
 	SignedOut      bool                                 `yaml:"signedOut"`
 	VillageDown    bool                                 `yaml:"villageDown"`
 	TranscriptGone bool                                 `yaml:"transcriptGone"`
+	GoneCheckFails bool                                 `yaml:"goneCheckFails"`
 	VillagePublic  bool                                 `yaml:"villagePublic"`
 	Query          struct {
 		SessionIDs string `yaml:"sessionIds"`
@@ -317,6 +322,9 @@ func runPublicationsCase(t *testing.T, c publicationsCase) {
 	if c.TranscriptGone {
 		world.village.DeleteTranscript(schema.TranscriptID(insideSessionID))
 	}
+	if c.GoneCheckFails {
+		world.village.AnswerSkipGate(http.StatusInternalServerError)
+	}
 	if c.VillageDown {
 		world.village.Close()
 	}
@@ -364,5 +372,83 @@ func runPublicationsCase(t *testing.T, c publicationsCase) {
 				t.Errorf("rows[%d] audience member %+v, want %v", i, member, want.Audience)
 			}
 		}
+	}
+}
+
+// TestSyncPushOfADeletedTranscript publishes two sessions, deletes one
+// transcript on the site, and publishes them again: a list leaves the deleted
+// one out and says why, and its own page publishes it as a new one.
+func TestSyncPushOfADeletedTranscript(t *testing.T) {
+	t.Parallel()
+	world := newPublishingWorld(t)
+	for _, id := range []string{insideSessionID, outsideSessionID} {
+		world.publish(t, id, "platform")
+	}
+	world.village.DeleteTranscript(schema.TranscriptID(insideSessionID))
+	before := len(world.village.Publishes())
+
+	status, body := world.request(t, http.MethodPost, defaults.RouteSyncPush.String(), schema.SyncPushRequest{SessionIDs: []string{insideSessionID, outsideSessionID}})
+	var list schema.SyncPushResponse
+	decodeContract(t, status, body, &list)
+	if len(world.village.Publishes()) != before || list.Sessions[0].Status != schema.SyncPushSessionHeld || list.Sessions[1].Status != schema.SyncPushSessionSkipped {
+		t.Fatalf("a list published a deleted transcript or left out more: %s", body)
+	}
+	want := "nothing was sent: this transcript was previously deleted from village. run `peasant open --session " + insideSessionID + "` to open and publish it again."
+	if got := list.Sessions[0].Steps[0].Reason; got != want {
+		t.Fatalf("reason = %q, want %q", got, want)
+	}
+
+	page := world.publish(t, insideSessionID)
+	if page.New != 1 || page.Sessions[0].Status != schema.SyncPushSessionNew {
+		t.Fatalf("publishing from the session's own page = %+v, want a new transcript", page)
+	}
+	if readers := world.village.Audience(schema.TranscriptID(insideSessionID)); len(readers) != 0 {
+		t.Fatalf("the new transcript has the old readers: %v", readers)
+	}
+}
+
+// TestSyncPushWithoutAnAnswerSendsNoAnnotations publishes a changed session and
+// an unchanged one that carries a person's annotation. While the site does not say what
+// it still holds, nothing is published and the annotation waits too.
+func TestSyncPushWithoutAnAnswerSendsNoAnnotations(t *testing.T) {
+	t.Parallel()
+	world := newPublishingWorld(t)
+	for _, id := range []string{insideSessionID, outsideSessionID} {
+		world.publish(t, id)
+	}
+	annotator, err := world.db.GetAnnotatorIDByName(t.Context(), "human-web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	annotationType, err := world.db.GetAnnotationTypeID(t.Context(), testutil.TestTypeIDSessionApproval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	annotated := outsideSessionID
+	if _, err := world.db.CreateAnnotation(t.Context(), store.CreateAnnotationParams{SessionID: &annotated, AnnotatorID: annotator, AnnotationTypeID: annotationType, Value: "approve"}); err != nil {
+		t.Fatal(err)
+	}
+	seedPublishingSessionSaying(t, world.db, insideSessionID, insideProject, "https://github.com/acme/tools.git", "what was said later")
+	push := func() schema.SyncPushResponse {
+		status, body := world.request(t, http.MethodPost, defaults.RouteSyncPush.String(), schema.SyncPushRequest{SessionIDs: []string{insideSessionID, outsideSessionID}})
+		var response schema.SyncPushResponse
+		decodeContract(t, status, body, &response)
+		return response
+	}
+
+	world.village.AnswerSkipGate(http.StatusInternalServerError)
+	refused := push()
+	if want := "couldn't check with village, so nothing was published. try again."; refused.Errors != 1 || refused.Sessions[0].Error != want {
+		t.Fatalf("publish without an answer = %+v, want %q", refused, want)
+	}
+	if got := world.village.AnnotationUploads(); got != 0 {
+		t.Fatalf("annotation uploads without an answer = %d, want 0", got)
+	}
+	world.village.AnswerSkipGate(0)
+	if answered := push(); answered.Updated != 1 {
+		t.Fatalf("publish with an answer = %+v, want one update", answered)
+	}
+	if got := world.village.AnnotationUploads(); got != 1 {
+		t.Fatalf("annotation uploads with an answer = %d, want 1", got)
 	}
 }

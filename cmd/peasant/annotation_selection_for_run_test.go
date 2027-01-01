@@ -27,4 +27,13 @@ func TestAnnotationSelectionForRun_ChooserScopesToPublishedSessions(t *testing.T
 	if unchanged := annotationSelectionForRun(labels, false, result); !reflect.DeepEqual(unchanged, labels) {
 		t.Fatalf("a run the chooser did not narrow must keep its selection; got %+v", unchanged)
 	}
+
+	// The note on a session left out after its transcript was deleted stays
+	// here, and the other notes still go.
+	left := "left-out"
+	result.Sessions = append(result.Sessions, push.SessionPushResult{SessionID: left, Status: push.PushStatusHeld, LeftOut: push.LeftOutDeleted})
+	scoped := annotationSelectionForRun(push.AnnotationSelection{}, false, result)
+	if !scoped.LeftOutSessionIDs[left] || scoped.LeftOutSessionIDs["published"] {
+		t.Fatalf("only the deleted session's annotations stay here; got %+v", scoped)
+	}
 }

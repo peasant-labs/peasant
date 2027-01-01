@@ -1319,8 +1319,13 @@ type entryAnnotationTarget struct {
 	anchors       []entryTargetAnchor
 }
 
+// attachmentPartType is the part type of an attachment entry, whose preview
+// never holds what was attached.
+const attachmentPartType = "attachment"
+
 type entryTargetAnchor struct {
 	entryIndex     int
+	sourceEntryRef string
 	entryID        string
 	toolCallID     string
 	entryType      string
@@ -1392,7 +1397,7 @@ func readSessionEntryAnchors(conn *sqlite.Conn, sessionID string) (map[int]entry
 	}
 	query := sqlSelectSessionEntryAnchors
 	if shimmed {
-		query = `SELECT m.entry_index, b.entry_id, b.tool_call_id, b.entry_type, b.role, b.part_type, b.content_preview
+		query = `SELECT m.entry_index, b.entry_id, b.tool_call_id, b.entry_type, b.role, b.part_type, b.content_preview, m.source_entry_ref
 FROM session_generation_entries m
 JOIN session_entry_bodies b
   ON b.session_id = m.session_id AND b.body_digest = m.body_digest
@@ -1412,6 +1417,9 @@ ORDER BY m.entry_index`
 				role:           stmt.ColumnText(4),
 				partType:       stmt.ColumnText(5),
 				contentPreview: stmt.ColumnText(6),
+			}
+			if shimmed {
+				anchor.sourceEntryRef = stmt.ColumnText(7)
 			}
 			anchors[anchor.entryIndex] = anchor
 			return nil
@@ -1639,6 +1647,11 @@ func remapEntryAnnotationTarget(target entryAnnotationTarget, newAnchors []entry
 }
 
 func uniqueAnchorMatch(anchor entryTargetAnchor, indexByKey map[string][]int) (int, bool) {
+	if anchor.partType == attachmentPartType {
+		// The preview of an attachment names its kind or a count, so another
+		// attachment can have the same one.
+		anchor.contentPreview = ""
+	}
 	for _, key := range anchor.matchKeys() {
 		matches := indexByKey[key]
 		if len(matches) == 1 {
@@ -1650,9 +1663,10 @@ func uniqueAnchorMatch(anchor entryTargetAnchor, indexByKey map[string][]int) (i
 
 func entryTargetAnchorFromEntry(entry *schema.SessionEntry) entryTargetAnchor {
 	anchor := entryTargetAnchor{
-		entryIndex: entry.EntryIndex,
-		entryType:  entry.EntryType.String(),
-		role:       entry.Role.String(),
+		entryIndex:     entry.EntryIndex,
+		sourceEntryRef: string(entry.SourceEntryRef),
+		entryType:      entry.EntryType.String(),
+		role:           entry.Role.String(),
 	}
 	if entry.EntryID != nil {
 		anchor.entryID = *entry.EntryID
@@ -1670,7 +1684,12 @@ func entryTargetAnchorFromEntry(entry *schema.SessionEntry) entryTargetAnchor {
 }
 
 func (anchor entryTargetAnchor) matchKeys() []string {
-	keys := make([]string, 0, 3)
+	keys := make([]string, 0, 4)
+	if anchor.sourceEntryRef != "" {
+		// A managed generation keeps no native entry id. This ref stays with the
+		// source record when a later build reads its role or its text differently.
+		keys = append(keys, "source_entry_ref\x00"+anchor.sourceEntryRef)
+	}
 	if anchor.entryID != "" {
 		keys = append(keys, "entry_id\x00"+anchor.entryID)
 	}

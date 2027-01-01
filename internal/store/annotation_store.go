@@ -455,6 +455,22 @@ WHERE v.target_entry_session_id = ?
   AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
 ORDER BY v.created_at DESC`
 
+	// sqlListMessageAnnotations returns what sqlGetEntryAnnotationsForSession does
+	// and the annotations of people whose message is gone. Those have no target
+	// row left, only the anchor with the last one.
+	sqlListMessageAnnotations = `SELECT ` + sqlAnnotationViewCols + `,
+    COALESCE(v.target_entry_index, ata.entry_index, 0),
+    COALESCE(v.target_entry_end_index, ata.end_index, 0),
+    COALESCE(ata.content_fingerprint, ''),
+    v.target_entry_session_id IS NULL
+FROM annotations_with_target v
+LEFT JOIN annotations owner_a ON owner_a.id = v.id
+LEFT JOIN annotation_target_anchors ata ON ata.annotation_id = v.id
+WHERE (v.target_entry_session_id = ?1 OR (ata.session_id = ?1 AND ata.state = 'unresolved'))
+  AND v.superseded_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM annotations a WHERE a.id = v.id AND a.retired_at IS NOT NULL)
+ORDER BY v.created_at DESC`
+
 	// sqlGetUserAnnotationsByType returns every non-superseded annotation of one
 	// type the user writes, across all sessions. Types with system origin are left
 	// out here, so a caller cannot read every derived label in the store at once.
@@ -968,6 +984,53 @@ func (s *Store) GetEntryAnnotationsForSession(ctx context.Context, sessionID str
 		return nil, fmt.Errorf("store: GetEntryAnnotationsForSession %s: %w", sessionID, err)
 	}
 	return rows, nil
+}
+
+// MessageAnnotation is an annotation on messages of a session.
+type MessageAnnotation struct {
+	AnnotationRow
+	// Index and EndIndex are the entries it is on, or was on: [Index, EndIndex).
+	Index, EndIndex int
+	// Words is the stored text of the first one. It is empty for a message that
+	// an older version found gone.
+	Words string
+	// Gone is set when the message is no longer in the transcript.
+	Gone bool
+}
+
+// ListMessageAnnotations returns the non-superseded annotations on messages of
+// a session, newest first. Those of people stay in it when their message is
+// gone, because nothing else shows them.
+func (s *Store) ListMessageAnnotations(ctx context.Context, sessionID string) (_ []MessageAnnotation, retErr error) {
+	conn, err := s.pool.Take(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("store: take connection: %w", err)
+	}
+	defer s.pool.Put(conn)
+	endSnapshot := sqlitex.Save(conn)
+	defer endSnapshot(&retErr)
+	if err := s.validateIndexFormatIDsOnConn(conn, []string{sessionID}); err != nil {
+		return nil, err
+	}
+	var annotations []MessageAnnotation
+	if err := sqlitex.ExecuteTransient(conn, sqlListMessageAnnotations, &sqlitex.ExecOptions{
+		Args: []any{sessionID},
+		ResultFunc: func(stmt *sqlite.Stmt) error {
+			row, err := scanAnnotationRow(stmt)
+			if err != nil {
+				return err
+			}
+			first := stmt.ColumnCount() - 4
+			annotations = append(annotations, MessageAnnotation{
+				AnnotationRow: row, Index: stmt.ColumnInt(first), EndIndex: stmt.ColumnInt(first + 1),
+				Words: stmt.ColumnText(first + 2), Gone: stmt.ColumnInt(first+3) != 0,
+			})
+			return nil
+		},
+	}); err != nil {
+		return nil, fmt.Errorf("store: list message annotations of session %s: %w", sessionID, err)
+	}
+	return annotations, nil
 }
 
 // GetAnnotationsForProject returns all non-superseded annotations targeting the

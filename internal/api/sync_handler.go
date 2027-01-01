@@ -76,6 +76,9 @@ type syncHandler struct {
 	// too-large refusal without a session of that size.
 	reviewInputCapBytes int
 
+	// added finds the published sessions that lack messages this build reads.
+	added push.AddedMessages
+
 	// signIn is how the last login started here ended.
 	signIn signInFailure
 	// login runs one browser login. Nil runs auth.LoginWith. A test replaces it,
@@ -140,6 +143,25 @@ func (h *syncHandler) currentConfig() *config.Config {
 // credentials loads the stored village credentials from configDir.
 func (h *syncHandler) credentials() (*auth.Credentials, error) {
 	return auth.LoadCredentialsFrom(h.configHome)
+}
+
+// lackingMessages returns the sessions whose published version lacks messages
+// this build reads, for the account that is signed in.
+func (h *syncHandler) lackingMessages(ctx context.Context, reader any, sessionIDs []string) map[string]int {
+	stored, ok := reader.(push.AddedMessagesReader)
+	cfg := h.currentConfig()
+	if !ok || cfg == nil {
+		return nil
+	}
+	account, err := h.credentials()
+	if err != nil {
+		return nil
+	}
+	output, err := ingest.NewResolvedPath(cfg.Output.BasePath)
+	if err != nil {
+		return nil
+	}
+	return h.added.CountWithSubagents(ctx, stored, account, output.String(), sessionIDs)
 }
 
 func syncUserPatterns(cfg *config.Config) ([]redact.UserPattern, error) {
@@ -220,8 +242,10 @@ var _ syncSessionReader = (*store.Store)(nil)
 // computeSyncStatus determines the sync status for a session row, and why a held
 // row waits. A session whose metrics are not computed yet is held for its
 // metrics; one without a coherent database capture is held for its publication
-// metadata. Both wait for normal ingest.
-func computeSyncStatus(s ingest.PushSessionRow, metricsMissing, metadataReady bool) (schema.SyncStatus, schema.SyncHoldReason) {
+// metadata. Both wait for normal ingest. An update is also due when the
+// published version lacks messages this build reads: reading a session again
+// doesn't make it a newer one.
+func computeSyncStatus(s ingest.PushSessionRow, metricsMissing, metadataReady, lacksMessages bool) (schema.SyncStatus, schema.SyncHoldReason) {
 	if metricsMissing {
 		return schema.SyncStatusHeld, schema.SyncHoldReasonMetricsMissing
 	}
@@ -231,7 +255,7 @@ func computeSyncStatus(s ingest.PushSessionRow, metricsMissing, metadataReady bo
 	if s.PushedAt == nil {
 		return schema.SyncStatusNew, ""
 	}
-	if s.IngestedMs > *s.PushedAt {
+	if s.IngestedMs > *s.PushedAt || lacksMessages {
 		return schema.SyncStatusUpdated, ""
 	}
 	return schema.SyncStatusSynced, ""
@@ -1005,7 +1029,11 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	}
 	published, err := push.SharePublish{Pipeline: pipeline, Store: h.store, Village: client, Creds: creds}.Run(ctx, req.SessionIDs, changes)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "push failed: "+err.Error())
+		message := "push failed: " + err.Error()
+		if errors.Is(err, push.ErrVillageUnanswered) {
+			message = village.ForPeople(err)
+		}
+		writeJSONError(w, http.StatusInternalServerError, message)
 		return
 	}
 
@@ -1013,10 +1041,12 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	// session this request published and nobody stopped. The user chose those
 	// sessions; an annotation on any other session, or on no session at all, is
 	// outside what they chose to share.
-	// They are redacted with the engine the transcripts of this request used.
-	redaction := push.AnnotationRedaction{Redactor: redactor, Sent: push.NewSentAnnotations(h.stateDir(), creds), ConfigFile: h.configPath, LostUnseen: true}
-	annotations, err := push.PushAnnotationsSelected(ctx, client, h.store, redaction, published.Annotations(), false, push.DefaultConcurrency)
-	reportUnpublishedAnnotations(&published, annotations, err)
+	if !published.Unanswered() {
+		// They are redacted with the engine the transcripts of this request used.
+		redaction := push.AnnotationRedaction{Redactor: redactor, Sent: push.NewSentAnnotations(h.stateDir(), creds), ConfigFile: h.configPath, LostUnseen: true}
+		annotations, err := push.PushAnnotationsSelected(ctx, client, h.store, redaction, published.Annotations(), false, push.DefaultConcurrency)
+		reportUnpublishedAnnotations(&published, annotations, err)
+	}
 
 	_ = json.NewEncoder(w).Encode(published.Response)
 }

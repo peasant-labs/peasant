@@ -16,10 +16,10 @@ It searches every configured harness and includes sessions that are not indexed 
 
 open harvests the session with commit detection, starts the web dashboard when it is not running, checks that the dashboard serves the session, opens the transcript in the browser, and prints two lines on stdout:
 
-  peasant: opened "<title>" · not published
+  peasant: opened "<title>"
   http://localhost:8690/projects/<project-hash>/<session-id>
 
-The state reads "published" when the store holds a publication receipt for the session. open opens the browser itself, so a caller must not open the address again.
+The page shows whether the session is published. open opens the browser itself, so a caller must not open the address again.
 
 A failed step prints one line on stderr and exits 1:
 

@@ -22,6 +22,7 @@ requiredNames:
   - retry-refused-keeps-the-first-answer
   - failure-names-its-reason
   - held-session-was-not-sent
+  - deleted-session-says-how-to-publish-it-again
   - nothing-new
   - an-update-of-a-public-session
   - public-and-in-a-collective
@@ -190,10 +191,22 @@ cases:
     button: publish
     expectedAdd: []
     response: {sessions: [{status: held}]}
-    headline: 1 still indexing
+    headline: 1 not sent
     noAutomatic: true
-    rows: ['not sent, still indexing']
+    rows: ['not sent']
     online: [null]
+  - name: deleted-session-says-how-to-publish-it-again
+    statuses: [updated, new]
+    tick: []
+    audience: with none ticked, only you can read the new ones. an update keeps its readers.
+    button: publish
+    expectedAdd: []
+    response: {new: 1, sessions: [{status: held, content: "nothing was sent: this transcript was previously deleted from village. run `peasant open --session 00000000-0000-4000-8000-000000000001` to open and publish it again."}, {status: new}]}
+    headline: 1 published, 1 not sent
+    rows: ['not sent', published]
+    notes: ["nothing was sent: this transcript was previously deleted from village. run `peasant open --session 00000000-0000-4000-8000-000000000001` to open and publish it again."]
+    online: [null, {}]
+    afterwards: 1 of 2 is online. only you can read it until you add a collective.
   - name: nothing-new
     statuses: [updated]
     tick: []

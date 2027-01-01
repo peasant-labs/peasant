@@ -288,6 +288,12 @@ type PipelineConfig struct {
 	// sets it, because its allowlist is the user's selection; a --session or
 	// single-session reindex scope is not, and keeps reporting unchanged.
 	AllowedSessionIDsIsSelection bool
+	// CoverSessions, when set, names the sessions this run covers. It receives
+	// the complete discovered cohort once, right after DISCOVER, so it can read
+	// which session started which. A session it leaves out is not this run's
+	// work: it is not processed, not maintained in the store and not reported.
+	// It cannot be combined with Scope, AllowedSessionIDs or Reindex.
+	CoverSessions func(context.Context, []DiscoveredSession) (map[SessionID]bool, error)
 	// Since filters sessions by age: only sessions with ModTime (or CreatedAt)
 	// at or after this time are processed.
 	// nil means no time-based filter (backward compatible).
@@ -937,8 +943,12 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 	// Harvest-start recovery precedes discovery: every session the crash
 	// marker flags is swept before this harvest selects or commits
 	// anything, so crash leftovers recover even when the input is
-	// unchanged and nothing re-selects the session.
-	if err := p.sweepFlaggedSessionsAtStart(ctx); err != nil {
+	// unchanged and nothing re-selects the session. A run that learns what it
+	// covers from discovery sweeps right after that, still before its first
+	// write. Until then it covers no session.
+	if p.config.CoverSessions != nil {
+		p.config.AllowedSessionIDs = map[SessionID]bool{}
+	} else if err := p.sweepFlaggedSessionsAtStart(ctx); err != nil {
 		return nil, err
 	}
 
@@ -998,11 +1008,30 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 			return nil, fmt.Errorf("pipeline prepare session filter after discovery: %w", err)
 		}
 	}
+	if p.config.CoverSessions != nil {
+		covered, err := p.config.CoverSessions(ctx, allSessions)
+		if err != nil {
+			return nil, fmt.Errorf("pipeline choose the sessions this run covers: %w", err)
+		}
+		if covered == nil {
+			// A nil allowlist means every session, so no answer must stay empty.
+			covered = map[SessionID]bool{}
+		}
+		p.config.AllowedSessionIDs = covered
+		if err := p.sweepFlaggedSessionsAtStart(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if located == nil {
 		// After the selection is prepared, so a duplicate this run does not cover
 		// is skipped by the FILTER stage like any other session instead of failing
 		// a run that was scoped to something else.
 		allSessions, duplicateResults = refuseDuplicateSessionIDs(p.fs, allSessions, p.inRunScope)
+	}
+	if p.config.CoverSessions != nil {
+		// After the duplicate refusal, which has to see a second copy of a covered
+		// id wherever it is.
+		allSessions = slices.DeleteFunc(allSessions, func(s DiscoveredSession) bool { return !p.includesSession(s.SessionID) })
 	}
 	for _, refused := range duplicateResults {
 		p.reportSessionDiagnostic(refused.SessionID, DiagnosticEntry{ErrorType: "duplicate_session_id", Location: string(refused.Harness) + " " + string(refused.SessionID), Message: refused.Error.Error(), Remediation: "Move one of the files out of the harness directory (keep a copy; it may be the only one) and retry harvest."})
@@ -3774,6 +3803,7 @@ func (p *Pipeline) classifyCapturedSession(ctx context.Context, session Discover
 				if err != nil {
 					return DiffUnchanged, err
 				}
+				p.keepStoredProject(ctx, session, meta)
 				if !identityMatchesLocation(meta, loc) {
 					return DiffUpdated, nil
 				}
@@ -4043,8 +4073,23 @@ const fileCaptureEvidenceSuffix = "--source-capture"
 func fileCaptureEvidenceName(sid SessionID) string { return string(sid) + fileCaptureEvidenceSuffix }
 
 // captureSession detaches source bytes and metadata before any managed writes.
-// Legacy mutable multi-file formats retain their existing reader limitations.
+// Every lane that reads a native source captures it here, so this is where a
+// session whose folder is gone keeps its stored project.
 func (p *Pipeline) captureSession(ctx context.Context, session DiscoveredSession) (*MaterializedTranscript, error) {
+	captured, err := p.captureNativeSession(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	if captured.Session != nil {
+		session = *captured.Session
+	}
+	p.keepStoredProject(ctx, session, captured.Metadata)
+	return captured, nil
+}
+
+// captureNativeSession reads the source. Legacy mutable multi-file formats
+// retain their existing reader limitations.
+func (p *Pipeline) captureNativeSession(ctx context.Context, session DiscoveredSession) (*MaterializedTranscript, error) {
 	factory, ok := p.adapters[session.Harness]
 	if !ok {
 		return nil, fmt.Errorf("no adapter for provider %s", session.Harness)

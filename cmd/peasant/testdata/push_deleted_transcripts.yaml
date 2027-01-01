@@ -1,0 +1,613 @@
+# village push after a transcript was deleted on the site. Each case builds one
+# computer (see push_selected_sessions.yaml) signed in to a stand-in site, and
+# publishes the seeds marked published. later are sessions recorded afterwards.
+#
+# sharedWith shares every published transcript with that collective; rule binds
+#   the repository to the collective "research" on pre-push.
+# checkStatus is what the site answers when it is asked which transcripts it
+#   still holds; accountStatus is what it answers when it is asked who is logged
+#   in; offline takes the site away; otherAccount logs another account
+#   in before the runs.
+#
+# annotated sessions carry an annotation that no push has sent; wantAnnotations is
+#   how many annotation uploads a run made, none when absent.
+# refusePublish has the site refuse the upload of these sessions.
+#
+# Each run first deletes the transcripts in delete from the site and records new
+# content for the sessions in change. wantPublished is every session the run
+# published, none when absent. wantLeftOut and wantVerdicts are the complete
+# not_published reasons and plan verdicts ("verdict reason") of a --json run.
+# deleteDuring removes a transcript when the upload of another session arrives.
+# wantQuestions is how often the run asked the site about transcripts: once for
+# all of them, and once more right before each update it sends.
+cases:
+  # A changed and B did not; both transcripts were deleted. C is still online.
+  - name: unnamed_push_leaves_out_changed_and_unchanged
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+      - { id: 0c0c0c0c-0000-4000-8000-00000000000c, kind: ready, published: true }
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a", "0c0c0c0c-0000-4000-8000-00000000000c"]
+        wantPublished: ["0c0c0c0c-0000-4000-8000-00000000000c"]
+        wantOutputContains: ["2 sessions were not published, because you deleted them from village. to publish one again, name it with `--session`."]
+        wantQuestions: 2
+
+  - name: one_deleted_is_said_in_the_singular
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0f0f0f0f-0000-4000-8000-00000000000f, kind: ready, published: true }
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantOutputContains: ["Summary: 0 new, 0 updated, 0 error(s), 1 skipped, 1 held", "1 session was not published, because you deleted it from village. to publish it again, name it with `--session`."]
+        wantOutputOmits: ["auto-publish"]
+        wantQuestions: 1
+
+  - name: force_leaves_out
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0f0f0f0f-0000-4000-8000-00000000000f, kind: ready, published: true }
+    runs:
+      - args: ["--non-interactive", "--force"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantOutputContains: ["1 session was not published, because you deleted it from village. to publish it again, name it with `--session`."]
+        wantPublished: ["0f0f0f0f-0000-4000-8000-00000000000f"]
+        wantQuestions: 2
+
+  - name: json_names_the_reason
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    runs:
+      - args: ["--non-interactive", "--json"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantLeftOut: { 0a0a0a0a-0000-4000-8000-00000000000a: "transcript_deleted" }
+        wantQuestions: 1
+      - args: ["--non-interactive", "--json", "--dry-run"]
+        wantLeftOut: { 0a0a0a0a-0000-4000-8000-00000000000a: "transcript_deleted" }
+        wantQuestions: 1
+
+  - name: dry_run_says_what_the_push_does
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    runs:
+      - args: ["--dry-run"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantOutputContains: ["Dry run summary: 1 would push, 0 unchanged, 1 held, 0 error(s)", "1 session was not published, because you deleted it from village. to publish it again, name it with `--session`."]
+        wantQuestions: 1
+
+  - name: rule_and_hook_leave_out
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    rule: true
+    runs:
+      - args: ["--non-interactive", "--quiet", "--repository", "{repo}", "--require-auto-publish-rule", "--auto-publish-event", "pre-push"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantPublished: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantAudience: { 0a0a0a0a-0000-4000-8000-00000000000a: "" }
+        wantOutputOmits: ["was not published"]
+        wantQuestions: 2
+
+  - name: never_published_asks_nothing
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready }
+    runs:
+      - args: ["--non-interactive"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantQuestions: 0
+
+  # Once it is online again, an ordinary push keeps it up to date.
+  - name: named_unchanged_is_published_new_and_private
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true, public: true }
+    sharedWith: review
+    runs:
+      - args: ["--non-interactive", "--json", "--session", "0a0a0a0a-0000-4000-8000-00000000000a"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantAudience: { 0a0a0a0a-0000-4000-8000-00000000000a: "" }
+        wantVerdicts: { 0a0a0a0a-0000-4000-8000-00000000000a: "will_publish" }
+        wantQuestions: 1
+      - args: ["--non-interactive", "--json"]
+        wantQuestions: 1
+      - args: ["--non-interactive", "--json"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantQuestions: 2
+
+  - name: named_changed_is_published_new_and_private
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    sharedWith: review
+    runs:
+      - args: ["--non-interactive", "--json", "--session", "0a0a0a0a-0000-4000-8000-00000000000a"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantAudience: { 0a0a0a0a-0000-4000-8000-00000000000a: "" }
+        wantVerdicts: { 0a0a0a0a-0000-4000-8000-00000000000a: "will_publish" }
+        wantQuestions: 1
+
+  # The rule shares B, whose transcript is online. A gets no readers from it.
+  - name: named_under_a_rule_is_not_shared
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    rule: true
+    runs:
+      - args: ["--non-interactive", "--json", "--session", "0a0a0a0a-0000-4000-8000-00000000000a", "--session", "0b0b0b0b-0000-4000-8000-00000000000b"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantAudience: { 0a0a0a0a-0000-4000-8000-00000000000a: "", 0b0b0b0b-0000-4000-8000-00000000000b: "research" }
+        wantVerdicts: { 0a0a0a0a-0000-4000-8000-00000000000a: "will_publish", 0b0b0b0b-0000-4000-8000-00000000000b: "will_update" }
+        wantOutputContains: ["auto-publish: rule bound binds 1 session(s) of this push", "auto-publish: 1 transcript is published again as a private transcript. share it to let others read it."]
+        wantQuestions: 3
+
+  - name: two_named_under_a_rule_are_said_in_the_plural
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    rule: true
+    runs:
+      - args: ["--non-interactive", "--session", "0a0a0a0a-0000-4000-8000-00000000000a", "--session", "0b0b0b0b-0000-4000-8000-00000000000b"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantAudience: { 0a0a0a0a-0000-4000-8000-00000000000a: "", 0b0b0b0b-0000-4000-8000-00000000000b: "" }
+        wantOutputContains: ["auto-publish: 2 transcripts are published again as private transcripts. share them to let others read them."]
+        wantQuestions: 2
+
+  - name: named_public_under_a_rule_is_not_called_private
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    rule: true
+    runs:
+      - args: ["--non-interactive", "--session", "0a0a0a0a-0000-4000-8000-00000000000a", "--visibility", "public", "--dry-run"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantOutputContains: ["auto-publish: 1 transcript is published again as a public transcript."]
+        wantOutputOmits: ["private transcript"]
+        wantQuestions: 2
+
+  - name: named_with_a_collective_is_shared_there
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    sharedWith: review
+    runs:
+      - args: ["--non-interactive", "--json", "--session", "0a0a0a0a-0000-4000-8000-00000000000a", "--collective", "research"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantAudience: { 0a0a0a0a-0000-4000-8000-00000000000a: "research" }
+        wantVerdicts: { 0a0a0a0a-0000-4000-8000-00000000000a: "will_publish" }
+        wantQuestions: 1
+
+  - name: named_dry_run_forecasts_new
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    runs:
+      - args: ["--non-interactive", "--json", "--dry-run", "--session", "0a0a0a0a-0000-4000-8000-00000000000a"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantVerdicts: { 0a0a0a0a-0000-4000-8000-00000000000a: "will_publish" }
+        wantQuestions: 1
+
+  - name: a_list_names_nothing
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    runs:
+      - args: ["--non-interactive", "--json", "--sessions-from", "-"]
+        stdin: "0a0a0a0a-0000-4000-8000-00000000000a\n0b0b0b0b-0000-4000-8000-00000000000b\n"
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantPublished: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantLeftOut: { 0a0a0a0a-0000-4000-8000-00000000000a: "transcript_deleted" }
+        wantVerdicts: { 0a0a0a0a-0000-4000-8000-00000000000a: "held transcript_deleted", 0b0b0b0b-0000-4000-8000-00000000000b: "will_update" }
+        wantOutputContains: ["nothing was sent: this transcript was previously deleted from village. run `peasant open --session 0a0a0a0a-0000-4000-8000-00000000000a` to open and publish it again."]
+        wantQuestions: 2
+
+  # The site still holds S1, and S2 was never published. Neither goes online
+  # without the session that started it.
+  - name: subagents_follow_a_deleted_parent
+    seeds:
+      - { id: 0d0d0d0d-0000-4000-8000-00000000000d, kind: ready, published: true }
+      - { id: 5a5a5a5a-0000-4000-8000-0000000000a1, kind: ready, parent: 0d0d0d0d-0000-4000-8000-00000000000d, published: true }
+    later:
+      - { id: 5a5a5a5a-0000-4000-8000-0000000000a2, kind: ready, parent: 0d0d0d0d-0000-4000-8000-00000000000d }
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0d0d0d0d-0000-4000-8000-00000000000d"]
+        change: ["5a5a5a5a-0000-4000-8000-0000000000a1"]
+        wantOutputContains: ["1 session was not published, because you deleted it from village. to publish it again, name it with `--session`.", "2 subagent sessions were not published, because you deleted the parent transcripts they belong to."]
+        wantQuestions: 1
+      - args: ["--non-interactive", "--json"]
+        wantLeftOut: { 0d0d0d0d-0000-4000-8000-00000000000d: "transcript_deleted", 5a5a5a5a-0000-4000-8000-0000000000a1: "parent_transcript_deleted", 5a5a5a5a-0000-4000-8000-0000000000a2: "parent_transcript_deleted" }
+        wantQuestions: 1
+
+  - name: subagents_deleted_with_their_parent
+    seeds:
+      - { id: 0d0d0d0d-0000-4000-8000-00000000000d, kind: ready, published: true }
+      - { id: 5a5a5a5a-0000-4000-8000-0000000000a1, kind: ready, parent: 0d0d0d0d-0000-4000-8000-00000000000d, published: true }
+      - { id: 0f0f0f0f-0000-4000-8000-00000000000f, kind: ready, published: true }
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0d0d0d0d-0000-4000-8000-00000000000d", "5a5a5a5a-0000-4000-8000-0000000000a1"]
+        change: ["0d0d0d0d-0000-4000-8000-00000000000d", "5a5a5a5a-0000-4000-8000-0000000000a1"]
+        wantOutputContains: ["2 sessions were not published, because you deleted them from village. to publish one again, name it with `--session`."]
+        wantOutputOmits: ["subagent session"]
+        wantQuestions: 1
+
+  - name: named_parent_brings_its_subagents
+    seeds:
+      - { id: 0d0d0d0d-0000-4000-8000-00000000000d, kind: ready, published: true }
+      - { id: 5a5a5a5a-0000-4000-8000-0000000000a1, kind: ready, parent: 0d0d0d0d-0000-4000-8000-00000000000d, published: true }
+    runs:
+      - args: ["--non-interactive", "--json", "--session", "0d0d0d0d-0000-4000-8000-00000000000d"]
+        delete: ["0d0d0d0d-0000-4000-8000-00000000000d", "5a5a5a5a-0000-4000-8000-0000000000a1"]
+        wantPublished: ["0d0d0d0d-0000-4000-8000-00000000000d", "5a5a5a5a-0000-4000-8000-0000000000a1"]
+        wantVerdicts: { 0d0d0d0d-0000-4000-8000-00000000000d: "will_publish", 5a5a5a5a-0000-4000-8000-0000000000a1: "will_publish" }
+        wantQuestions: 1
+
+  - name: deleted_subagent_leaves_its_parent_alone
+    seeds:
+      - { id: 0d0d0d0d-0000-4000-8000-00000000000d, kind: ready, published: true }
+      - { id: 5a5a5a5a-0000-4000-8000-0000000000a1, kind: ready, parent: 0d0d0d0d-0000-4000-8000-00000000000d, published: true }
+    runs:
+      - args: ["--non-interactive", "--json"]
+        delete: ["5a5a5a5a-0000-4000-8000-0000000000a1"]
+        change: ["0d0d0d0d-0000-4000-8000-00000000000d", "5a5a5a5a-0000-4000-8000-0000000000a1"]
+        wantPublished: ["0d0d0d0d-0000-4000-8000-00000000000d"]
+        wantLeftOut: { 5a5a5a5a-0000-4000-8000-0000000000a1: "transcript_deleted" }
+        wantQuestions: 2
+
+  - name: cannot_tell_site_error
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    later:
+      - { id: 0e0e0e0e-0000-4000-8000-00000000000e, kind: ready }
+    checkStatus: 500
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantExit: 1
+        wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
+        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "couldn't check with village, so 1 session was not published. try again."]
+        wantOutputOmits: ["you deleted"]
+        wantQuestions: 1
+
+  # B did not change, and its transcript is online. Its annotation goes out with
+  # an ordinary push, and waits when the site gives no answer about A.
+  - name: annotations_follow_an_answer
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    annotated: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+    runs:
+      - args: ["--non-interactive"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantQuestions: 2
+        wantAnnotations: 1
+
+  - name: annotations_wait_without_an_answer
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    annotated: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+    checkStatus: 500
+    runs:
+      - args: ["--non-interactive"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantExit: 1
+        wantOutputContains: ["couldn't check with village, so nothing was published. try again."]
+        wantOutputOmits: ["the others in this run were sent", "may be published"]
+        wantQuestions: 1
+
+  # The annotation of a deleted transcript stays here until it is published again.
+  - name: annotations_stay_with_a_deleted_transcript
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    annotated: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantPublished: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantQuestions: 2
+      - args: ["--non-interactive", "--session", "0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantQuestions: 2
+        wantAnnotations: 1
+
+  # One went out, one was refused, and one was deleted: the others were not all
+  # sent.
+  - name: sent_refused_and_deleted_does_not_say_the_others_were_sent
+    seeds:
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+      - { id: 0c0c0c0c-0000-4000-8000-00000000000c, kind: ready, published: true }
+    later:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready }
+      - { id: 0e0e0e0e-0000-4000-8000-00000000000e, kind: ready }
+    refusePublish: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantExit: 1
+        wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
+        wantOutputContains: ["village push: 1 session(s) could not be published; part of the work may be published; the per-session errors are"]
+        wantOutputOmits: ["the others in this run were sent"]
+        wantQuestions: 1
+
+  - name: sent_and_refused_says_the_others_were_sent
+    seeds:
+      - { id: 0c0c0c0c-0000-4000-8000-00000000000c, kind: ready, published: true }
+    later:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready }
+      - { id: 0e0e0e0e-0000-4000-8000-00000000000e, kind: ready }
+    refusePublish: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+    runs:
+      - args: ["--non-interactive"]
+        wantExit: 1
+        wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
+        wantOutputContains: ["village push: 1 session(s) could not be published; the others in this run were sent, so part of the work may be published; the per-session errors are"]
+        wantQuestions: 1
+
+  # A was refused and B could not be checked: two failures, and nothing went out.
+  - name: a_refusal_beside_no_answer_says_nothing_was_sent
+    seeds:
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    later:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready }
+    refusePublish: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+    checkStatus: 500
+    runs:
+      - args: ["--non-interactive"]
+        change: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantExit: 1
+        wantOutputContains: ["couldn't check with village, so nothing was published. try again.", "village push: 1 session(s) could not be published; the per-session errors are"]
+        wantOutputOmits: ["the others in this run were sent", "may be published"]
+        wantQuestions: 1
+
+  - name: cannot_tell_older_site
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    later:
+      - { id: 0e0e0e0e-0000-4000-8000-00000000000e, kind: ready }
+    checkStatus: 404
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantExit: 1
+        wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
+        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "couldn't check with village, so 1 session was not published. try again."]
+        wantOutputOmits: ["you deleted"]
+        wantQuestions: 1
+
+  - name: cannot_tell_login_refused
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    later:
+      - { id: 0e0e0e0e-0000-4000-8000-00000000000e, kind: ready }
+    checkStatus: 401
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantExit: 1
+        wantPublished: ["0e0e0e0e-0000-4000-8000-00000000000e"]
+        wantOutputContains: ["1 new, 0 updated, 1 error(s), 1 skipped, 0 held", "your village login has expired, so 1 session was not published. run `peasant village login`, then try again."]
+        wantOutputOmits: ["you deleted"]
+        wantQuestions: 1
+
+  - name: cannot_tell_named
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    checkStatus: 500
+    runs:
+      - args: ["--non-interactive", "--json", "--session", "0a0a0a0a-0000-4000-8000-00000000000a"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantExit: 1
+        wantVerdicts: { 0a0a0a0a-0000-4000-8000-00000000000a: "failed" }
+        wantOutputContains: ["couldn't check with village, so nothing was published. try again.", "(village answered 500)"]
+        wantOutputOmits: ["you deleted"]
+        wantQuestions: 1
+
+  - name: offline
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    offline: true
+    runs:
+      - args: ["--non-interactive"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantExit: 1
+        wantOutputContains: ["couldn't reach village, so nothing was published. try again."]
+        wantOutputOmits: ["you deleted", "dial tcp", "auth/me"]
+        wantQuestions: 0
+      - args: ["--non-interactive", "--session", "0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantExit: 1
+        wantOutputContains: ["couldn't reach village, so nothing was published. try again."]
+        wantOutputOmits: ["could not be published", "Annotations"]
+        wantQuestions: 0
+      - args: ["--dry-run"]
+        wantOutputContains: ["1 error(s) (nothing uploaded)", "couldn't reach village, so nothing was published. try again."]
+        wantQuestions: 0
+
+  # The site refuses the login before the push asks about any transcript.
+  - name: login_expired
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    accountStatus: 401
+    runs:
+      - args: ["--non-interactive"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantExit: 1
+        wantOutputContains: ["your village login has expired, so nothing was published. run `peasant village login`, then try again."]
+        wantOutputOmits: ["you deleted", "auth/me", "Authentication required"]
+        wantQuestions: 0
+
+  # A receipt belongs to one account on one site. For another account this is a
+  # first publication, and nothing is said about the old transcript.
+  - name: another_account_publishes_its_own
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    otherAccount: true
+    runs:
+      - args: ["--non-interactive"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantOutputOmits: ["you deleted"]
+        wantQuestions: 0
+
+  # P is online and was named; only the transcript of S1 was deleted, on its own.
+  # G belongs to S1 and stays behind with it, until S1 is named itself.
+  - name: named_parent_does_not_bring_back_a_subagent_deleted_alone
+    seeds:
+      - { id: 0d0d0d0d-0000-4000-8000-00000000000d, kind: ready, published: true }
+      - { id: 5a5a5a5a-0000-4000-8000-0000000000a1, kind: ready, parent: 0d0d0d0d-0000-4000-8000-00000000000d, published: true }
+      - { id: 5b5b5b5b-0000-4000-8000-0000000000b1, kind: ready, parent: 5a5a5a5a-0000-4000-8000-0000000000a1, published: true }
+    runs:
+      - args: ["--non-interactive", "--json", "--session", "0d0d0d0d-0000-4000-8000-00000000000d"]
+        delete: ["5a5a5a5a-0000-4000-8000-0000000000a1"]
+        change: ["0d0d0d0d-0000-4000-8000-00000000000d", "5a5a5a5a-0000-4000-8000-0000000000a1", "5b5b5b5b-0000-4000-8000-0000000000b1"]
+        wantPublished: ["0d0d0d0d-0000-4000-8000-00000000000d"]
+        wantLeftOut: { 5a5a5a5a-0000-4000-8000-0000000000a1: "transcript_deleted", 5b5b5b5b-0000-4000-8000-0000000000b1: "parent_transcript_deleted" }
+        wantVerdicts: { 0d0d0d0d-0000-4000-8000-00000000000d: "will_update", 5a5a5a5a-0000-4000-8000-0000000000a1: "held transcript_deleted", 5b5b5b5b-0000-4000-8000-0000000000b1: "held parent_transcript_deleted" }
+        wantOutputContains: ["nothing was sent: the parent transcript this one belongs to was previously deleted from village. run `peasant open --session 5a5a5a5a-0000-4000-8000-0000000000a1` to open and publish it again."]
+        wantQuestions: 2
+      - args: ["--non-interactive", "--json", "--session", "5a5a5a5a-0000-4000-8000-0000000000a1"]
+        wantPublished: ["5a5a5a5a-0000-4000-8000-0000000000a1", "5b5b5b5b-0000-4000-8000-0000000000b1"]
+        wantVerdicts: { 5a5a5a5a-0000-4000-8000-0000000000a1: "will_publish", 5b5b5b5b-0000-4000-8000-0000000000b1: "will_update" }
+        wantQuestions: 2
+
+  # B is sent first. A's transcript is deleted while B is on its way.
+  - name: deleted_during_a_long_push_stays_deleted
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, published: true }
+    runs:
+      - args: ["--non-interactive", "--concurrency", "1"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a", "0b0b0b0b-0000-4000-8000-00000000000b"]
+        deleteDuring: { 0b0b0b0b-0000-4000-8000-00000000000b: "0a0a0a0a-0000-4000-8000-00000000000a" }
+        wantPublished: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantOutputContains: ["Summary: 0 new, 1 updated, 0 error(s), 0 skipped, 1 held", "1 session was not published, because you deleted it from village. to publish it again, name it with `--session`."]
+        wantQuestions: 3
+
+  - name: parent_deleted_during_a_long_push
+    seeds:
+      - { id: 0d0d0d0d-0000-4000-8000-00000000000d, kind: ready, published: true }
+      - { id: 5a5a5a5a-0000-4000-8000-0000000000a1, kind: ready, parent: 0d0d0d0d-0000-4000-8000-00000000000d, published: true }
+    later:
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready }
+    runs:
+      - args: ["--non-interactive", "--json", "--concurrency", "1"]
+        change: ["0d0d0d0d-0000-4000-8000-00000000000d", "5a5a5a5a-0000-4000-8000-0000000000a1"]
+        deleteDuring: { 0b0b0b0b-0000-4000-8000-00000000000b: "0d0d0d0d-0000-4000-8000-00000000000d" }
+        wantPublished: ["0b0b0b0b-0000-4000-8000-00000000000b"]
+        wantLeftOut: { 0d0d0d0d-0000-4000-8000-00000000000d: "transcript_deleted", 5a5a5a5a-0000-4000-8000-0000000000a1: "parent_transcript_deleted" }
+        wantQuestions: 3
+
+  # The one gap left: the site takes the update as a new transcript. No rule
+  # shares it, and nobody else can read it.
+  - name: deleted_during_its_own_upload_stays_private
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    rule: true
+    runs:
+      - args: ["--non-interactive", "--json", "--session", "0a0a0a0a-0000-4000-8000-00000000000a"]
+        change: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        deleteDuring: { 0a0a0a0a-0000-4000-8000-00000000000a: "0a0a0a0a-0000-4000-8000-00000000000a" }
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantAudience: { 0a0a0a0a-0000-4000-8000-00000000000a: "" }
+        wantVerdicts: { 0a0a0a0a-0000-4000-8000-00000000000a: "will_publish" }
+        wantQuestions: 3
+
+  # S1 was never published. Its parent could not be checked, so S1 waits too.
+  - name: site_error_says_nothing_about_a_parent
+    seeds:
+      - { id: 0d0d0d0d-0000-4000-8000-00000000000d, kind: ready, published: true }
+    later:
+      - { id: 5a5a5a5a-0000-4000-8000-0000000000a1, kind: ready, parent: 0d0d0d0d-0000-4000-8000-00000000000d }
+    checkStatus: 500
+    runs:
+      - args: ["--non-interactive"]
+        change: ["0d0d0d0d-0000-4000-8000-00000000000d"]
+        wantExit: 1
+        wantOutputContains: ["0 new, 0 updated, 2 error(s), 0 skipped, 0 held", "couldn't check with village, so nothing was published. try again."]
+        wantOutputOmits: ["you deleted", "left out", "1 session"]
+        wantQuestions: 1
+
+  # The answer is complete and empty, as from a site that lost its data. A was
+  # never published and goes out. Naming a session settles it for that session.
+  - name: a_site_that_has_nothing_says_only_that
+    seeds:
+      - { id: 0c0c0c0c-0000-4000-8000-000000000001, kind: ready, published: true }
+      - { id: 0c0c0c0c-0000-4000-8000-000000000002, kind: ready, published: true }
+      - { id: 0c0c0c0c-0000-4000-8000-000000000003, kind: ready, published: true }
+      - { id: 0c0c0c0c-0000-4000-8000-000000000004, kind: ready, published: true }
+      - { id: 0c0c0c0c-0000-4000-8000-000000000005, kind: ready, published: true }
+    later:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready }
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0c0c0c0c-0000-4000-8000-000000000001", "0c0c0c0c-0000-4000-8000-000000000002", "0c0c0c0c-0000-4000-8000-000000000003", "0c0c0c0c-0000-4000-8000-000000000004", "0c0c0c0c-0000-4000-8000-000000000005"]
+        change: ["0c0c0c0c-0000-4000-8000-000000000001"]
+        wantPublished: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantOutputContains: ["1 new, 0 updated, 0 error(s), 0 skipped, 5 held", "5 sessions were not published, because village has none of your transcripts. if you deleted them, name one with `--session` to publish it again."]
+        wantOutputOmits: ["because you deleted", "error details"]
+        wantQuestions: 1
+      - args: ["--non-interactive", "--json", "--session", "0c0c0c0c-0000-4000-8000-000000000001"]
+        wantPublished: ["0c0c0c0c-0000-4000-8000-000000000001"]
+        wantVerdicts: { 0c0c0c0c-0000-4000-8000-000000000001: "will_publish" }
+        wantQuestions: 2
+
+  # The site still holds the transcript of another repository, so it is the
+  # person who deleted these.
+  - name: all_of_a_repository_deleted_is_believed
+    seeds:
+      - { id: 0c0c0c0c-0000-4000-8000-000000000001, kind: ready, published: true }
+      - { id: 0c0c0c0c-0000-4000-8000-000000000002, kind: ready, published: true }
+      - { id: 0c0c0c0c-0000-4000-8000-000000000003, kind: ready, published: true }
+      - { id: 0c0c0c0c-0000-4000-8000-000000000004, kind: ready, published: true }
+      - { id: 0c0c0c0c-0000-4000-8000-000000000005, kind: ready, published: true }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: ready, where: other, published: true }
+    runs:
+      - args: ["--non-interactive", "--json", "--repository", "{repo}"]
+        delete: ["0c0c0c0c-0000-4000-8000-000000000001", "0c0c0c0c-0000-4000-8000-000000000002", "0c0c0c0c-0000-4000-8000-000000000003", "0c0c0c0c-0000-4000-8000-000000000004", "0c0c0c0c-0000-4000-8000-000000000005"]
+        wantLeftOut: { 0c0c0c0c-0000-4000-8000-000000000001: "transcript_deleted", 0c0c0c0c-0000-4000-8000-000000000002: "transcript_deleted", 0c0c0c0c-0000-4000-8000-000000000003: "transcript_deleted", 0c0c0c0c-0000-4000-8000-000000000004: "transcript_deleted", 0c0c0c0c-0000-4000-8000-000000000005: "transcript_deleted" }
+        wantQuestions: 2
+
+  # The one transcript this person had is gone. Nothing says who deleted it.
+  - name: the_only_transcript_gone_is_said_in_the_singular
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    runs:
+      - args: ["--non-interactive"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantOutputContains: ["1 session was not published, because village has none of your transcripts. if you deleted it, name it with `--session` to publish it again."]
+        wantOutputOmits: ["because you deleted", "All selected sessions already pushed"]
+        wantQuestions: 1
+
+  # A subagent session that was never published waits with its parent.
+  - name: a_site_that_has_nothing_keeps_subagents_with_their_parent
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: ready, published: true }
+    later:
+      - { id: 5a5a5a5a-0000-4000-8000-0000000000a1, kind: ready, parent: 0a0a0a0a-0000-4000-8000-00000000000a }
+    runs:
+      - args: ["--non-interactive", "--json"]
+        delete: ["0a0a0a0a-0000-4000-8000-00000000000a"]
+        wantLeftOut: { 0a0a0a0a-0000-4000-8000-00000000000a: "no_transcripts_online", 5a5a5a5a-0000-4000-8000-0000000000a1: "no_transcripts_online" }
+        wantQuestions: 1
