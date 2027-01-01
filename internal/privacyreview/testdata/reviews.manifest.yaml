@@ -145,6 +145,7 @@ requiredNames:
   - a_place_behind_a_left_out_file_stays
   - a_password_in_the_data_beside_a_message_stays_a_question
   - a_place_is_not_the_name_of_a_tool
+  - a_redacted_message_behind_a_file_is_not_in_the_title
   - a_password_without_a_digit_is_asked_about
   - a_text_that_was_left_in_is_taken_back_with_its_message
   - a_short_password_is_redacted_where_it_stands_alone
