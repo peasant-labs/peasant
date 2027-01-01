@@ -37,6 +37,10 @@ type Answer struct {
 	// Done says that the person has gone through the review and has redacted again
 	// what was forgotten. It is about a KindForgotten item, and has no Decision.
 	Done bool
+	// LeaveInAt names the Spots of the item where the text is left in while it is
+	// redacted everywhere else, also where it comes later. It is about an item with
+	// the decision to redact, and replaces an earlier list.
+	LeaveInAt []string
 }
 
 // Decide saves answers and returns the review with them. Either every answer is
@@ -91,7 +95,7 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 				item := state.Items[slices.IndexFunc(state.Items, func(item Item) bool { return item.ID == answer.ItemID })]
 				texts = item.texts
 			}
-			if slices.ContainsFunc(texts, state.facts.holdsPassword) {
+			if slices.ContainsFunc(texts, state.holdsPassword) {
 				return Review{}, ErrPasswordAlways
 			}
 			if len(texts) == 0 || texts[0] == "" || s.opts.SaveAlways == nil {
@@ -102,15 +106,22 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 				always = append(always, cmp.Or(state.set.Key.First(state.set.Key.Text(text, false), state.facts.texts), text))
 			}
 		}
+		places, err := state.placesFor(answer)
+		if err != nil {
+			return Review{}, err
+		}
+		decided[session].Places = append(decided[session].Places, places...)
 		decided[session].Chosen = append(decided[session].Chosen, chosen...)
 		decided[session].Withdrawn = append(decided[session].Withdrawn, withdrawn...)
+		decided[session].Secrets = append(decided[session].Secrets, state.secretsOf(withdrawn)...)
 	}
 	redactInAll(review.Sessions, decided)
 	for _, state := range review.Sessions {
 		if state.facts == nil {
 			continue
 		}
-		set := state.facts.asShown(state.choices.With(ingest.SessionID(state.ID), decided).Set(s.db.RedactionKey()))
+		set := state.choices.With(ingest.SessionID(state.ID), decided).Set(s.db.RedactionKey())
+		set = state.facts.asShown(store.PlacesIn(set, state.facts.input))
 		if _, err := state.facts.findingsWith(state.ID, set, s.opts.OwnerEmails); err != nil {
 			return Review{}, err
 		}
@@ -232,12 +243,54 @@ func (s *Service) noteElsewhere(ctx context.Context, review Review) error {
 }
 
 // holdsPassword reports whether a text is or holds a possible password of the
-// session.
+// session, or one that a rule recognised somewhere in the transcript.
+func (s SessionState) holdsPassword(text string) bool {
+	for _, secret := range slices.Concat(s.set.Secrets, s.set.LeftSecrets) {
+		if s.set.Key.First(secret, []string{text}) != "" {
+			return true
+		}
+	}
+	return s.facts.holdsPassword(text)
+}
+
 func (f *copyFacts) holdsPassword(text string) bool {
 	return slices.ContainsFunc(f.items, func(item Item) bool {
 		password := item.Group == GroupPasswords || item.Kind == string(privacycheck.HiddenKeys)
 		return password && slices.ContainsFunc(item.texts, func(password string) bool { return redactchoice.Holds(text, password) })
 	})
+}
+
+// placesFor returns the single places that an answer leaves in, one entry for
+// each text it redacts. Without a place the text is redacted in all of them.
+func (s SessionState) placesFor(answer Answer) (places []redactchoice.LeftPlaces, err error) {
+	redact := answer.Decision != nil && *answer.Decision == store.DecisionRedact
+	if len(answer.LeaveInAt) > 0 && (!redact || answer.ItemID == "" || answer.Always) {
+		return nil, ErrNoPlaces
+	}
+	if !redact {
+		return nil, nil
+	}
+	at := slices.IndexFunc(s.Items, func(item Item) bool { return item.ID == answer.ItemID })
+	if at < 0 {
+		if answer.Text != "" {
+			places = append(places, redactchoice.LeftPlaces{Name: s.set.Key.Name(answer.Text)})
+		}
+		return places, nil
+	}
+	item := s.Items[at]
+	for _, text := range item.placeTexts() {
+		places = append(places, redactchoice.LeftPlaces{Name: s.set.Key.Name(text)})
+	}
+	for _, id := range answer.LeaveInAt {
+		spot := slices.IndexFunc(item.Spots, func(spot Spot) bool { return spot.ID == id })
+		if spot < 0 {
+			return nil, ErrNoItem
+		}
+		name := s.set.Key.Name(item.Spots[spot].Text)
+		n := slices.IndexFunc(places, func(one redactchoice.LeftPlaces) bool { return one.Name == name })
+		places[n].At = append(places[n].At, item.Spots[spot].anchor)
+	}
+	return places, nil
 }
 
 // choicesFor turns an answer into what is saved, and into the earlier choices to
@@ -385,6 +438,20 @@ func (s SessionState) choicesAbout(answer Answer) ([]store.RedactionChoice, erro
 		return choices, nil
 	}
 	return nil, ErrNoItem
+}
+
+// secretsOf returns the names under which the secrets that some choices are about
+// can have been left in.
+func (s SessionState) secretsOf(choices []store.RedactionChoice) (names []findings.Digest) {
+	for _, secret := range s.choices.Secrets {
+		about := func(choice store.RedactionChoice) bool {
+			return choice.Kind == store.ChoiceText && (choice.Text.Name == secret.Name || slices.Contains(secret.In, choice.Text.Name))
+		}
+		if slices.ContainsFunc(choices, about) {
+			names = append(append(names, secret.Name), secret.In...)
+		}
+	}
+	return names
 }
 
 // onlySigns reports whether a text has no letter and no digit.
@@ -586,21 +653,27 @@ func LookThrough(source push.PublicationSource, publication *push.Publication) (
 	plain := map[int]bool{}
 	for _, text := range facts.texts {
 		for _, match := range redactor.Matches(text) {
-			value := redactchoice.Matched(text[match.Offset : match.Offset+match.Length])
-			if known[value] {
-				continue
-			}
-			known[value] = true
 			kind, err := privacycheck.HiddenKindOf(match.Rule, match.Category)
 			if err != nil || kind != privacycheck.HiddenKeys {
 				continue
 			}
-			item := Item{Kind: string(kind), Text: value, texts: []string{value}, Places: states.seen([]string{value})}
-			if decision, _ := states.of(item); len(item.Places) == 0 || decision != nil {
-				continue
-			}
-			for _, place := range item.Places {
-				plain[place.EntryIndex] = true
+			for _, value := range redactchoice.SecretValues(match.Rule, text[match.Offset:match.Offset+match.Length]) {
+				if known[value] || source.Input.Choices.IsLeftSecret(value) {
+					continue
+				}
+				known[value] = true
+				item := Item{Kind: string(kind), Text: value, texts: []string{value}, Places: states.seen([]string{value})}
+				if source.Input.Choices.IsSecret(value) {
+					item.Places = states.seenInside(value)
+					if source.Input.Choices.Leaves(value, redactchoice.InsideWord, false) {
+						continue
+					}
+				} else if decision, _ := states.of(item); decision != nil {
+					continue
+				}
+				for _, place := range item.Places {
+					plain[place.EntryIndex] = true
+				}
 			}
 		}
 	}

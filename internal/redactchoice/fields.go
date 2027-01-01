@@ -116,6 +116,16 @@ func (f field) extraDocument(text string) (any, bool) {
 	return document, decoder.Decode(&document) == nil
 }
 
+// messageMembers are the members that hold what was said, or the input or the
+// output of a tool, as a whole. A single place that the person left in is in one
+// of them. A detail of the session, such as its branch, can read the same and is
+// another place.
+var messageMembers = map[string]bool{
+	"": true, "arguments": true, "content": true, "contentPreview": true, "result": true, "text": true, "toolInput": true, "toolOutput": true,
+}
+
+func (f field) isMessage() bool { return !f.open && messageMembers[f.key] }
+
 // extraField is the field of the document an entry holds as a string.
 var extraField = field{open: true}
 

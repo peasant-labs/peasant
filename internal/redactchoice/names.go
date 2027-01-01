@@ -139,6 +139,9 @@ type finder struct {
 	texts []Text
 	// starts holds the marks by the length and the value of their start.
 	starts map[int]map[uint32][]found
+	// secrets is set for texts that are redacted without asking. A short one only
+	// counts where it stands alone.
+	secrets bool
 }
 
 // found is a mark, or a place, of the text at an index of finder.texts.
@@ -200,6 +203,9 @@ func (f *finder) findIn(recorded string, view view, places []found) []found {
 				if end > len(text) || f.key.digest(text[start:end]) != candidate.mark.Digest {
 					continue
 				}
+				if f.secrets && f.texts[candidate.text].IsShort() && !standsAlone(text, start, end) {
+					continue
+				}
 				if at := view.at(start, end); f.texts[candidate.text].counts(recorded, at) && !inMark(recorded, at) {
 					places = append(places, found{text: candidate.text, mark: candidate.mark, at: at, said: text[start:end]})
 				}
@@ -243,19 +249,24 @@ func (k Key) Anchors(texts []Text, session []string) [][]Anchor {
 	previous := ""
 	for _, text := range session {
 		for _, place := range finder.find(text) {
-			before := previous + "\x00" + text[max(0, place.at.start-aroundAnchor):place.at.start]
-			after := text[place.at.end:min(len(text), place.at.end+aroundAnchor)]
-			before = before[max(0, len(before)-aroundAnchor):]
-			digest := k.digest("place", before, after)
-			anchor := Anchor(digest[:8])
-			if anchor[0] &^= 1; len(before)+len(after) < guessable {
-				anchor[0] |= 1
-			}
-			anchors[place.text] = append(anchors[place.text], anchor)
+			anchors[place.text] = append(anchors[place.text], k.anchor(previous, text, place.at))
 		}
 		previous = text[max(0, len(text)-aroundAnchor):]
 	}
 	return anchors
+}
+
+// anchor names a place in a text. previous is the end of the text before.
+func (k Key) anchor(previous, text string, at span) Anchor {
+	before := previous + "\x00" + text[max(0, at.start-aroundAnchor):at.start]
+	after := text[at.end:min(len(text), at.end+aroundAnchor)]
+	before = before[max(0, len(before)-aroundAnchor):]
+	digest := k.digest("place", before, after)
+	anchor := Anchor(digest[:8])
+	if anchor[0] &^= 1; len(before)+len(after) < guessable {
+		anchor[0] |= 1
+	}
+	return anchor
 }
 
 // AllThere reports whether every place in seen is still in now.

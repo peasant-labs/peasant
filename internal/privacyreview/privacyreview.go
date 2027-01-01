@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -99,6 +100,30 @@ type Place struct {
 	Position *push.TranscriptPosition
 }
 
+// Spot is one place of a text.
+type Spot struct {
+	// ID names the place by what is around it, and not by its number. So it stays
+	// the same when the session grows, and an answer from a page that shows an
+	// earlier copy never reaches another place. It is not stored.
+	ID string
+	Place
+	// Before and After are the words around it.
+	Before, After string
+	// ByRule says that a rule redacts the text there, for example because of the
+	// name before it. It is what a review starts with.
+	ByRule bool
+	// Likely says that it looks like a password there, or like something else that
+	// a rule or the check finds. A list of the places starts with these ticked.
+	Likely bool
+	// Redacted says that readers do not see it there now, and LeftIn that the
+	// person left in this place of a text that is redacted.
+	Redacted, LeftIn bool
+	// Text is the text of the item that stands there. Most items have one.
+	Text string
+
+	anchor redactchoice.Anchor
+}
+
 // Item is one thing a person can decide about.
 type Item struct {
 	// ID names the item in this review. It is not stored.
@@ -119,6 +144,9 @@ type Item struct {
 	Agent       string
 	Image       *Image
 	Places      []Place
+	// Spots are the single places of the text, for an item whose text can be left
+	// in at some of them. More than one can be in the same entry.
+	Spots []Spot
 	// Decision is nil while the person has not decided.
 	Decision *store.Decision
 	// Always is true when a text is redacted in every transcript.
@@ -129,9 +157,13 @@ type Item struct {
 
 	texts []string
 	turn  bool
+	// secret is true for a password or a key that is redacted wherever it stands.
+	secret bool
 	// checked is true for what the check found, and live while it finds it in
 	// what is sent with the choices applied.
 	checked, live bool
+	// foundIn are the entries where the check found it.
+	foundIn []int
 	// added is true for what it finds only with the choices applied.
 	added bool
 	// standing says of each missing redaction whether its text is still somewhere
@@ -160,8 +192,14 @@ func (i Item) holds() bool { return i.Kind == KindMissing || i.Kind == KindForgo
 // undecided.
 func (i Item) Blocks() bool { return i.Decision == nil && (i.Group.Blocks() || i.holds()) }
 
-// rule names what found the item, for a choice about it.
-func (i Item) rule() string { return cmp.Or(i.Rule, redactchoice.NoRule) }
+// rule names what found the item, for a choice about it. A secret that is left
+// in is left in for every rule, so no other one asks about it again.
+func (i Item) rule() string {
+	if i.secret {
+		return ""
+	}
+	return cmp.Or(i.Rule, redactchoice.NoRule)
+}
 
 // Image is an image a person can decide about.
 type Image struct {
@@ -233,13 +271,19 @@ func (r Review) countOtherSessions() {
 	for at, state := range r.Sessions {
 		for i := range state.Items {
 			item := &state.Items[i]
-			redacted := func(text string) bool { return state.set.Redacts(text, item.turn) }
+			redacted := func(text string) bool {
+				return state.set.Redacts(text, item.turn) || !item.turn && state.set.IsSecret(text)
+			}
 			if item.holds() || item.Image != nil || !slices.ContainsFunc(item.texts, redacted) {
 				continue
 			}
 			for other, session := range r.Sessions {
 				if other != at && session.facts != nil && slices.ContainsFunc(item.texts, func(text string) bool {
-					return redacted(text) && session.set.Key.First(session.set.Key.Text(text, item.turn), session.facts.texts) != ""
+					named := session.set.Key.Text(text, item.turn)
+					if !state.set.Redacts(text, item.turn) {
+						return redacted(text) && slices.ContainsFunc(session.facts.texts, func(in string) bool { return session.set.Key.HoldsSecret(in, named) })
+					}
+					return session.set.Key.First(named, session.facts.texts) != ""
 				}) {
 					item.OtherSessions++
 				}
@@ -272,6 +316,8 @@ var (
 	ErrTextNotFound = errors.New("this text is not in the session")
 	// ErrPasswordAlways refuses to save a possible password in the settings.
 	ErrPasswordAlways = errors.New("a possible password is not saved in the settings, because it would then be readable there; redact it in this session; nothing was changed")
+	// ErrNoPlaces refuses single places for an answer that does not redact an item.
+	ErrNoPlaces = errors.New("single places can only be left in of an item that you redact in this session; nothing was changed")
 	// ErrRedactionStays refuses to take a redaction back without a decision.
 	ErrRedactionStays = errors.New("this is redacted until you leave it in; nothing was changed")
 	// ErrCannotPublish refuses a choice after which the session could not be
@@ -484,7 +530,7 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	if err != nil {
 		return SessionState{}, err
 	}
-	set = facts.asShown(set)
+	set = facts.asShown(store.PlacesIn(set, facts.input))
 	missing, err := s.db.MissingRedactions(ctx, id, choices.Held(), facts.saved)
 	if err != nil {
 		return SessionState{}, err
@@ -566,6 +612,10 @@ type copyFacts struct {
 	saved []schema.SessionEntry
 	files loadedfiles.Found
 	texts []string
+	// textOf holds the entry of each of the texts, and before what stands before
+	// each in the saved entries.
+	textOf []int
+	before []string
 	// input is what the copy was read from, with the saved entries, and details what is sent beside the
 	// entries, before any choice.
 	input   ingest.PublicationInputBundle
@@ -575,7 +625,9 @@ type copyFacts struct {
 	recorded, ruled any
 	positions       map[int]push.TranscriptPosition
 	items           []Item
-	engine          ingest.TextRedactor
+	// extras holds the data beside each entry after the rules.
+	extras map[int]string
+	engine ingest.TextRedactor
 
 	// What the copy reads like with the choices applied, for the last set of
 	// choices that was asked about.
@@ -589,6 +641,8 @@ type copyFacts struct {
 	invalid error
 	// holding keeps placesOf.
 	holding map[string][]Place
+	// ruledAt keeps ruledPlaces.
+	ruledAt map[string]redactchoice.RuledPlaces
 }
 
 func (f *copyFacts) sentTitle() string {
@@ -600,9 +654,31 @@ func (f *copyFacts) sentTitle() string {
 func newCopyFacts(entries []schema.SessionEntry, positions map[int]push.TranscriptPosition, engine ingest.TextRedactor) *copyFacts {
 	facts := &copyFacts{entries: entries, saved: entries, positions: positions, engine: engine}
 	for _, entry := range entries {
-		facts.texts = append(facts.texts, redactchoice.TextsOf(entry)...)
+		for _, text := range redactchoice.TextsOf(entry) {
+			facts.texts, facts.textOf = append(facts.texts, text), append(facts.textOf, entry.EntryIndex)
+		}
 	}
+	facts.before = redactchoice.Before(facts.texts)
 	return facts
+}
+
+// setSaved sets the entries with the loaded files. What stands before a text is
+// read from them, because a publish looks for the single places there.
+func (f *copyFacts) setSaved(saved []schema.SessionEntry) {
+	f.saved = saved
+	var texts []string
+	first := make([]int, len(saved))
+	for i, entry := range saved {
+		first[i] = len(texts)
+		texts = append(texts, redactchoice.TextsOf(entry)...)
+	}
+	before := append(redactchoice.Before(texts), "")
+	f.before = nil
+	for i, entry := range f.entries {
+		for at := range redactchoice.TextsOf(entry) {
+			f.before = append(f.before, before[min(first[i]+at, len(texts))])
+		}
+	}
 }
 
 // asShown returns the set with each choice about a whole message also about the
@@ -796,6 +872,18 @@ func (f *copyFacts) changedBy(redactor *redactchoice.Redactor, set redactchoice.
 			changed[entry.EntryIndex] = true
 		}
 	}
+	// The check names one place of a text that the data beside another message says
+	// too. When that place reads differently now, the other one is still a question.
+	for _, item := range f.items {
+		if !item.checked || !slices.ContainsFunc(item.Places, func(place Place) bool { return changed[place.EntryIndex] }) {
+			continue
+		}
+		for index, extra := range f.extras {
+			if !changed[index] && slices.ContainsFunc(item.texts, func(text string) bool { return redactchoice.Holds(extra, text) }) {
+				changed[index] = true
+			}
+		}
+	}
 	return changed
 }
 
@@ -934,7 +1022,8 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 		return nil, err
 	}
 	facts := newCopyFacts(slices.Clone(reviewed.Input.Entries), reviewed.Positions, engine)
-	facts.saved, facts.files = slices.Clone(reviewed.Recorded), reviewed.Input.LoadedFiles
+	facts.setSaved(slices.Clone(reviewed.Recorded))
+	facts.files = reviewed.Input.LoadedFiles
 	findingsPolicy, err := rules.Policy.Digest()
 	if err != nil {
 		return nil, err
@@ -954,6 +1043,12 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 		return nil, err
 	}
 	facts.input, facts.details = reviewed.Input, publication.Request
+	facts.extras = map[int]string{}
+	for _, entry := range publication.Request.Entries {
+		if entry.Extra != nil {
+			facts.extras[entry.EntryIndex] = *entry.Extra
+		}
+	}
 	facts.input.Entries, facts.details.Entries = facts.saved, nil
 	if err := facts.addTranscript(reviewed, rules, publication.Transcript); err != nil {
 		return nil, err
@@ -1077,6 +1172,7 @@ func (f *copyFacts) findingsOf(session string, check privacycheck.Session) (item
 		item.ID = itemID(session, item.Group, finding.Rule, hex.EncodeToString(finding.Value[:]))
 		for _, place := range finding.Places {
 			if place.EntryIndex >= 0 {
+				item.foundIn = append(item.foundIn, place.EntryIndex)
 				item.Places = append(item.Places, f.place(place.EntryIndex))
 			}
 		}
@@ -1106,7 +1202,7 @@ func sameFinding(items []Item, item Item) int {
 
 // addFinding adds the places of a finding that asks about the same thing.
 func (i *Item) addFinding(other Item) {
-	i.live, i.Places = true, slices.Clone(i.Places)
+	i.live, i.Places, i.foundIn = true, slices.Clone(i.Places), slices.Concat(i.foundIn, other.foundIn)
 	for _, place := range other.Places {
 		if !slices.ContainsFunc(i.Places, func(p Place) bool { return p.EntryIndex == place.EntryIndex }) {
 			i.Places = append(i.Places, place)
@@ -1223,6 +1319,10 @@ func (f *copyFacts) itemsWith(session string, found []Item, set redactchoice.Set
 		if item.Decision, is = states.of(item); !is || item.added && states.insideLeftIn(item) {
 			continue // it is not there, or it is the same question again
 		}
+		if item.Group != GroupRedacted && item.Decision != nil && *item.Decision == store.DecisionRedact && len(item.texts) > 0 &&
+			!slices.ContainsFunc(item.texts, func(text string) bool { return !set.IsSecret(text) || set.Redacts(text, false) }) {
+			continue // it is redacted as a secret, and addSecrets shows that
+		}
 		item.Always = always(item.Text)
 		if item.Decision == nil && !item.live && item.Image == nil && item.Group != GroupRedacted {
 			// The message it was found in is redacted. What is left to ask about is
@@ -1239,24 +1339,57 @@ func (f *copyFacts) itemsWith(session string, found []Item, set redactchoice.Set
 		}
 		add(item)
 	}
+	items = f.addSecrets(session, items, states)
 	// Some rules know a value by its name, such as what stands after "password".
-	// The same value elsewhere is not redacted, and that is a question of its own.
+	// The same value elsewhere is a question of its own when it can be ordinary
+	// text.
 	for _, item := range slices.Clone(items) {
-		if item.Group != GroupRedacted || item.Decision != nil {
+		if item.Group != GroupRedacted || item.Decision != nil || item.secret {
 			continue
 		}
-		if slices.ContainsFunc(items, func(other Item) bool {
-			return other.Group != GroupRedacted && slices.ContainsFunc(item.texts, func(text string) bool { return slices.Contains(other.texts, text) })
-		}) {
-			continue
+		texts := [][]string{item.texts}
+		if item.Kind == string(privacycheck.HiddenKeys) {
+			texts = nil
+			for _, value := range redactchoice.SecretValues(item.Rule, item.Text) {
+				texts = append(texts, []string{value})
+			}
 		}
-		if places := states.seen(item.texts); len(places) > 0 {
+		for _, texts := range texts {
+			if slices.ContainsFunc(texts, func(text string) bool { return set.IsSecret(text) || set.IsLeftSecret(text) }) {
+				continue
+			}
+			if slices.ContainsFunc(items, func(other Item) bool {
+				return other.Group != GroupRedacted && slices.ContainsFunc(texts, func(text string) bool { return slices.Contains(other.texts, text) })
+			}) {
+				continue
+			}
+			places := states.seen(texts)
+			if len(places) == 0 {
+				continue
+			}
 			seen := Item{
-				ID: itemID(session, GroupOther, "seen", item.Rule, item.Text), SessionID: session, Group: groupOfHidden(item.Kind), Kind: item.Kind,
-				Text: item.Text, texts: item.texts, Places: places, Always: item.Always,
+				ID: itemID(session, GroupOther, "seen", item.Rule, texts[0]), SessionID: session, Group: groupOfHidden(item.Kind), Kind: item.Kind,
+				Text: texts[0], texts: texts, Places: places, Always: always(texts[0]),
 			}
 			seen.Decision, _ = states.of(seen)
 			add(seen)
+		}
+	}
+	// A short secret is redacted without asking only where it stands alone.
+	for _, secret := range set.Secrets {
+		text := set.Key.First(secret, f.texts)
+		if text == "" || !secret.IsShort() || set.Redacts(text, false) {
+			continue
+		}
+		if places := states.seenInside(text); len(places) > 0 {
+			inside := Item{
+				ID: itemID(session, GroupPasswords, "inside", text), SessionID: session, Group: GroupPasswords, Kind: string(privacycheck.HiddenKeys),
+				Rule: redactchoice.InsideWord, Text: text, texts: []string{text}, Places: places, Always: always(text),
+			}
+			if set.Leaves(text, redactchoice.InsideWord, false) {
+				inside.Decision = decision(store.DecisionLeaveIn)
+			}
+			add(inside)
 		}
 	}
 	for _, suggestion := range suggestions {
@@ -1309,7 +1442,135 @@ func (f *copyFacts) itemsWith(session string, found []Item, set redactchoice.Set
 	slices.SortStableFunc(items, func(a, b Item) int {
 		return cmp.Compare(slices.Index(AllGroups, a.Group), slices.Index(AllGroups, b.Group))
 	})
+	states.addSpots(items)
 	return items, nil
+}
+
+// placeTexts returns the texts of an item that have single places.
+func (i Item) placeTexts() []string {
+	if i.turn || i.Image != nil || i.holds() {
+		return nil
+	}
+	return i.texts
+}
+
+// addSpots sets the single places of the items, in the order of the transcript.
+func (s itemStates) addSpots(items []Item) {
+	var texts []string
+	for _, item := range items {
+		texts = append(texts, item.placeTexts()...)
+	}
+	all := s.facts.ruledPlaces(s.redactor, texts)
+	words := map[int]func(redactchoice.TextPlace) (before, after string){}
+	for i := range items {
+		item := &items[i]
+		for _, text := range item.placeTexts() {
+			found := all[text]
+			first, last := 0, 0 // the places in one string
+			same := map[redactchoice.Anchor]int{}
+			for n, place := range found.Places {
+				in := s.facts.texts[place.String]
+				if n == last {
+					for first = n; last < len(found.Places) && found.Places[last].String == place.String; {
+						last++
+					}
+				}
+				spot := Spot{
+					ID:    itemID(item.SessionID, "", "place", text, hex.EncodeToString(place.Anchor[:]), fmt.Sprint(same[place.Anchor])),
+					Place: s.facts.place(s.facts.textOf[place.String]), ByRule: found.ByRule[n], Text: text, anchor: place.Anchor,
+				}
+				same[place.Anchor]++
+				spot.Likely = spot.ByRule || slices.Contains(item.foundIn, spot.EntryIndex)
+				spot.Redacted, spot.LeftIn = s.read(in).At(s.set.Key, in, text, found.Places[first:last], n-first)
+				if words[place.String] == nil {
+					words[place.String] = redactchoice.Around(in)
+				}
+				spot.Before, spot.After = words[place.String](place)
+				item.Spots = append(item.Spots, spot)
+			}
+		}
+		slices.SortStableFunc(item.Spots, func(a, b Spot) int { return cmp.Compare(a.EntryIndex, b.EntryIndex) })
+	}
+}
+
+// ruledPlaces returns the places of texts in the copy. They do not depend on what
+// the person chose, so they are kept.
+func (f *copyFacts) ruledPlaces(redactor *redactchoice.Redactor, texts []string) map[string]redactchoice.RuledPlaces {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ruledAt == nil {
+		f.ruledAt = map[string]redactchoice.RuledPlaces{}
+	}
+	var unknown []string
+	for _, text := range texts {
+		if _, known := f.ruledAt[text]; !known && !slices.Contains(unknown, text) {
+			unknown = append(unknown, text)
+		}
+	}
+	if len(unknown) > 0 {
+		for i, places := range redactor.RuledPlaces(unknown, f.texts, f.before) {
+			f.ruledAt[unknown[i]] = places
+		}
+	}
+	return maps.Clone(f.ruledAt)
+}
+
+// addSecrets shows where the secrets of the transcript stand apart from where a
+// rule redacts them. The item of the rule gets those places too.
+func (f *copyFacts) addSecrets(session string, items []Item, states itemStates) []Item {
+	for _, secret := range slices.Concat(states.set.Secrets, states.set.LeftSecrets) {
+		text := states.set.Key.First(secret, f.texts)
+		if text == "" {
+			continue
+		}
+		places := f.placesBesideRules(states.set.Key, secret, text)
+		left := states.set.IsLeftSecret(text)
+		at := slices.IndexFunc(items, func(item Item) bool {
+			is := slices.ContainsFunc(item.texts, func(one string) bool { return states.set.Key.Name(one) == secret.Name })
+			return is && !item.turn && item.Group == GroupRedacted && (!left || item.Decision != nil)
+		})
+		switch {
+		case at >= 0:
+			item := &items[at]
+			item.secret, item.Places = true, slices.Clone(item.Places)
+			for _, place := range places {
+				if !slices.ContainsFunc(item.Places, func(known Place) bool { return known.EntryIndex == place.EntryIndex }) {
+					item.Places = append(item.Places, place)
+				}
+			}
+			slices.SortFunc(item.Places, func(a, b Place) int { return a.EntryIndex - b.EntryIndex })
+			if item.Decision == nil {
+				item.Decision, _ = states.of(*item)
+			}
+		case len(places) > 0:
+			item := Item{
+				ID: itemID(session, GroupRedacted, "secret", text), SessionID: session, Group: GroupRedacted, Kind: string(privacycheck.HiddenKeys),
+				Text: text, texts: []string{text}, Places: places, Replacement: redactchoice.TextPlaceholder, Always: states.always(text), secret: true,
+			}
+			if item.Decision, _ = states.of(item); item.Decision == nil && left && states.sees(item) {
+				item.Decision = decision(store.DecisionLeaveIn)
+			}
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+// placesBesideRules returns the places where a secret stands and the rules leave
+// it.
+func (f *copyFacts) placesBesideRules(key redactchoice.Key, secret redactchoice.Text, text string) (places []Place) {
+	rules, err := redactchoice.NewRedactor(f.engine, redactchoice.Set{})
+	if err != nil {
+		return nil
+	}
+	for _, place := range f.placesOf(text) {
+		if slices.ContainsFunc(redactchoice.TextsOf(f.entry(place.EntryIndex)), func(where string) bool {
+			return key.HoldsSecret(where, secret) && key.HoldsSecret(rules.ApplyRules(where), secret)
+		}) {
+			places = append(places, place)
+		}
+	}
+	return places
 }
 
 // itemStates says what became of an item. It is what readers see of it, and not
@@ -1320,6 +1581,10 @@ type itemStates struct {
 	set    redactchoice.Set
 	always func(text string) bool
 	read   func(text string) redactchoice.Reading
+	// messages are the entries without what belongs to those redacted whole.
+	messages []schema.SessionEntry
+	// redactor is the one of a publish.
+	redactor *redactchoice.Redactor
 }
 
 func (f *copyFacts) statesWith(set redactchoice.Set, always func(text string) bool) (itemStates, error) {
@@ -1330,7 +1595,11 @@ func (f *copyFacts) statesWith(set redactchoice.Set, always func(text string) bo
 	if err != nil {
 		return itemStates{}, err
 	}
-	return itemStates{facts: f, set: set, always: always, read: f.readWith(redactor, set)}, nil
+	messages, err := set.RedactMessages(f.entries)
+	if err != nil {
+		return itemStates{}, err
+	}
+	return itemStates{facts: f, set: set, always: always, read: f.readWith(redactor, set), messages: messages, redactor: redactor}, nil
 }
 
 // of returns the state of an item, which is nil while the person has not
@@ -1369,11 +1638,13 @@ func (s itemStates) of(item Item) (*store.Decision, bool) {
 	every := func(is func(text string) bool) bool {
 		return !slices.ContainsFunc(texts, func(text string) bool { return !is(text) })
 	}
-	visible := item.live || sight == redactchoice.Seen
+	// The check reads what is sent, and finds a text again in a single place where
+	// the person left it in.
+	visible := item.live && !s.insidePlace(item) || sight == redactchoice.Seen
 	leaves := func(text string) bool { return s.set.Leaves(text, item.rule(), item.turn) }
 	chosen := every(func(text string) bool { return s.always(text) || s.set.Redacts(text, item.turn) })
 	switch {
-	case visible && (s.insideLeftIn(item) || every(leaves)),
+	case visible && (s.insideLeftIn(item) || every(leaves)), visible && item.secret && s.insidePassage(item),
 		// A rule redacts a part of a suggestion that the person turned down.
 		sight == redactchoice.InPart && item.Rule == "" && every(leaves):
 		return leftIn, true
@@ -1412,8 +1683,51 @@ func (s itemStates) seen(texts []string) (places []Place) {
 	return places
 }
 
+// seenInside returns the places where readers see a short secret inside longer
+// words. What an agent program recorded beside a message counts too.
+func (s itemStates) seenInside(text string) []Place {
+	places := s.seen([]string{text})
+	for _, entry := range s.messages {
+		if entry.Extra == nil || !redactchoice.Holds(*entry.Extra, text) || slices.ContainsFunc(places, func(place Place) bool { return place.EntryIndex == entry.EntryIndex }) {
+			continue
+		}
+		if redactchoice.Holds(s.redactor.Extra(*entry.Extra), text) {
+			places = append(places, s.facts.place(entry.EntryIndex))
+		}
+	}
+	slices.SortFunc(places, func(a, b Place) int { return a.EntryIndex - b.EntryIndex })
+	return places
+}
+
+// sees reports whether readers see the text of an item at one of its places.
+func (s itemStates) sees(item Item) bool {
+	return slices.ContainsFunc(item.Places, func(place Place) bool {
+		return slices.ContainsFunc(redactchoice.TextsOf(s.facts.entry(place.EntryIndex)), func(where string) bool {
+			return s.read(where).Of(item.Text) == redactchoice.Seen
+		})
+	})
+}
+
 func (s itemStates) inTitle(texts []string) bool {
 	return slices.ContainsFunc(texts, func(text string) bool { return redactchoice.Holds(s.facts.sentTitle(), text) })
+}
+
+// insidePassage reports whether a secret stands in a passage that the person left
+// in.
+func (s itemStates) insidePassage(item Item) bool {
+	return slices.ContainsFunc(item.Places, func(place Place) bool {
+		return slices.ContainsFunc(redactchoice.TextsOf(s.facts.entry(place.EntryIndex)), func(where string) bool { return s.read(where).InsidePassage(item.Text) })
+	})
+}
+
+// insidePlace reports whether each text of an item is, or is inside, a single
+// place that the person left in.
+func (s itemStates) insidePlace(item Item) bool {
+	return len(s.set.Places) > 0 && len(item.texts) > 0 && !slices.ContainsFunc(item.texts, func(text string) bool {
+		return !slices.ContainsFunc(item.Places, func(place Place) bool {
+			return slices.ContainsFunc(redactchoice.TextsOf(s.facts.entry(place.EntryIndex)), func(where string) bool { return s.read(where).InsidePlace(text) })
+		})
+	})
 }
 
 // insideLeftIn reports whether each text of an item is, or is inside, something
