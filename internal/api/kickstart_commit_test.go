@@ -34,6 +34,16 @@ func TestKickstartCommit(t *testing.T) {
 	runKickstartScript(t, kickstartCommitYAML)
 }
 
+//go:embed testdata/kickstart_ticked_import.yaml
+var kickstartTickedImportYAML []byte
+
+// TestKickstartImportsOnlyWhatIsTicked runs the selection page's save over real
+// project folders: after it, the local store holds what was ticked and nothing
+// else, whichever way the ticks came to be.
+func TestKickstartImportsOnlyWhatIsTicked(t *testing.T) {
+	runKickstartScript(t, kickstartTickedImportYAML)
+}
+
 // kickstartIngestCheck is what a case requires of the imports the server ran.
 type kickstartIngestCheck struct {
 	// Runs waits until this many imports have started.
@@ -83,10 +93,12 @@ type kickstartCommitWorld struct {
 	output     string
 	homes      testXDGHomes
 	real       bool
-	gate       chan struct{}
-	started    []kickstartIngestRun
-	finished   int
-	retention  []kickstartRetentionCall
+	// computer is set when the case has recordings in real project folders.
+	computer  bool
+	gate      chan struct{}
+	started   []kickstartIngestRun
+	finished  int
+	retention []kickstartRetentionCall
 	// retentionFails is the text a retention write fails with; empty succeeds.
 	retentionFails string
 	wake           chan struct{}
@@ -131,6 +143,10 @@ func (c *kickstartCommitWorld) prepare(t *testing.T, dir string, homes testXDGHo
 			}
 		})
 	}
+	if spec.Computer != nil {
+		c.real, c.computer = true, true
+		c.record(t, spec.Computer)
+	}
 	if len(spec.Recordings) == 0 {
 		return
 	}
@@ -148,6 +164,66 @@ func (c *kickstartCommitWorld) prepare(t *testing.T, dir string, homes testXDGHo
 		// active and leaves it out of the new and updated counts the finish panel
 		// reports.
 		writeClaudeSession(t, filepath.Join(project, id+".jsonl"), id, cwd, "main")
+	}
+}
+
+// record writes a recording for each session id in its project folder, which it
+// makes a Git checkout the first time it is named.
+func (c *kickstartCommitWorld) record(t *testing.T, projects map[string][]string) {
+	t.Helper()
+	for folder, ids := range projects {
+		cwd := filepath.Join(c.dir, folder)
+		recordings := filepath.Join(c.recordings, "-"+strings.ReplaceAll(folder, "/", "-"))
+		for _, path := range []string{recordings, cwd} {
+			if err := os.MkdirAll(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(cwd, ".git")); errors.Is(err, os.ErrNotExist) {
+			initSelectionRepo(t, cwd, "https://example.test/acme/"+filepath.Base(folder)+".git", "main")
+		}
+		for _, id := range ids {
+			writeClaudeSession(t, filepath.Join(recordings, id+".jsonl"), id, cwd, "main")
+		}
+	}
+}
+
+// openStore opens the local store the import writes.
+func (c *kickstartCommitWorld) openStore(options ...store.OpenOption) (*store.Store, error) {
+	managed, err := store.ManagedGenerationOptions(c.output)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(c.homes.dbPath()), 0o700); err != nil {
+		return nil, err
+	}
+	return store.Open(c.homes.dbPath(), append(managed, options...)...)
+}
+
+// stored reads the sessions the local store holds, as the server's own store does.
+func (c *kickstartCommitWorld) stored(ctx context.Context) ([]store.IngestedSessionRow, error) {
+	db, err := c.openStore()
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	return db.AllIngestedSessions(ctx)
+}
+
+// harvest imports each session alone, with the pipeline and the scope of
+// `peasant harvest --session`. It changes no configuration.
+func (w *kickstartWorld) harvest(index int, ids []string) {
+	w.t.Helper()
+	for _, id := range ids {
+		built, err := w.saving.sync.newIngestPipeline(ingest.NewProgressState(), &ingestSessionScope{id: ingest.SessionID(id), harness: ingest.HarnessClaudeCode})
+		if err != nil {
+			w.fail(index, "build the harvest of session %s: %v", id, err)
+		}
+		_, err = built.pipeline.Run(w.t.Context())
+		built.release()
+		if err != nil {
+			w.fail(index, "harvest session %s: %v", id, err)
+		}
 	}
 }
 
@@ -177,8 +253,19 @@ func (c *kickstartCommitWorld) fill(text string) string {
 	return strings.NewReplacer("{sources}\n", sources, "{sources}", sources, "{recordings}", c.recordings, "{dir}", c.dir).Replace(text)
 }
 
-func (c *kickstartCommitWorld) serverConfig() *config.Config {
+// serverConfig is the configuration the server starts with. A computer's server
+// starts with the case's file, so that an import before any save reads only the
+// case's own recordings.
+func (c *kickstartCommitWorld) serverConfig(t *testing.T, file string) *config.Config {
+	t.Helper()
 	cfg := config.BaseConfig()
+	if c.computer {
+		parsed, err := config.Parse([]byte(file))
+		if err != nil {
+			t.Fatalf("parse the case's configuration: %v", err)
+		}
+		cfg = parsed
+	}
 	cfg.Output.BasePath = c.output
 	return cfg
 }
@@ -341,11 +428,7 @@ func (w *kickstartWorld) ingestCheck(index int, check kickstartIngestCheck) {
 func (w *kickstartWorld) storeCheck(index int, check kickstartIngestCheck) {
 	w.t.Helper()
 	cfg := w.server.live.load()
-	options, err := store.ManagedGenerationOptions(w.saving.output)
-	if err != nil {
-		w.fail(index, "open the managed generation options: %v", err)
-	}
-	db, err := store.Open(w.saving.homes.dbPath(), append(options, store.WithWriteConfig(cfg.Write))...)
+	db, err := w.saving.openStore(store.WithWriteConfig(cfg.Write))
 	if err != nil {
 		w.fail(index, "open the local store: %v", err)
 	}

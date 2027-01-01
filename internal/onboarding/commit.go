@@ -712,7 +712,12 @@ func (d *Draft) document(model Model, snap snapshot, base, working *config.Confi
 	}
 	keys := make([]FieldKey, 0, len(answers))
 	for key := range answers {
-		keys = append(keys, key)
+		// The ticks are written when they differ from the file's selection, and
+		// not because they were shown: a save that changes none leaves its block
+		// as the person wrote it.
+		if key != FieldSelection {
+			keys = append(keys, key)
+		}
 	}
 	if err := model.ProjectEdits(snap.doc, base, working, keys); err != nil {
 		return nil, err
