@@ -133,6 +133,8 @@ type PipelineStore interface {
 	RecordPublicationAttempt(context.Context, store.PublicationAttemptDiagnostic) error
 	PublishedToVillage(context.Context, string, string, string) (bool, error)
 	LatestSessionPublicationAttempt(context.Context, string, string, string) (*store.PublicationAttemptDiagnostic, error)
+	SessionPublications(context.Context, string, string, []string) (map[string]store.PublicationRecord, error)
+	SyncParentIdentities(context.Context, []ingest.PushSessionRow) ([]store.ParentIdentityRow, error)
 }
 
 // NewPipeline creates a push Pipeline with the given dependencies.
@@ -205,8 +207,11 @@ func NewPipeline(
 // Behavior:
 //   - "individual" push method without --source-harness returns an error.
 //   - Sessions without metrics are held back; a notice is printed to stderr.
-//   - With --dry-run: store queries run but no HTTP calls, publication receipts,
-//     push_log writes, or local publication-cursor updates occur.
+//   - With --dry-run: store queries and the reads that decide what would be sent
+//     run, but no uploads, publication receipts, push_log writes, or local
+//     publication-cursor updates occur.
+//   - A session whose transcript this account deleted from Village is left out,
+//     unless NamedSessionIDs names it (see onlineCheck).
 //   - With --force: AllPushableSessions is called (all sessions, regardless of pushed_at).
 //   - Uploads, and dry-run scans, are concurrent (bounded by PipelineConfig.Concurrency
 //     or DefaultConcurrency); dry-run results keep the candidate order.
@@ -280,6 +285,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 	}
 
 	result = &PushResult{BaseCandidateCount: baseCount}
+	defer func() { settleUnanswered(result) }()
 
 	concurrency := p.runCfg.Concurrency
 	if concurrency <= 0 {
@@ -295,6 +301,12 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 	// forecast keeps the candidate order whatever order the workers finish in.
 	// The upload high-water counter stays at zero: a scan uploads nothing.
 	if stopBeforeRemoteNegotiation(p.runCfg.DryRun) {
+		online, err := checkOnline(ctx, p.store, p.transport, p.creds, p.runCfg.NamedSessionIDs, sessions)
+		if err != nil {
+			return result, err
+		}
+		var leftOut []SessionPushResult
+		sessions, leftOut = online.leaveOut(sessions)
 		scanned := make([]SessionPushResult, len(sessions))
 		var g errgroup.Group
 		g.SetLimit(concurrency)
@@ -303,12 +315,12 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 				// The offline scan passes an explicitly UNKNOWN support value: it
 				// derives local requirements but performs no negotiation, so it can
 				// neither refuse for an unqueried receiver nor authorize an upload.
-				scanned[i] = p.pushSession(ctx, sess, visibility, license, defaults.PublishSchemaVersion, RemoteCapabilitySupport{}, perf.ParentSpanFromContext(ctx))
+				scanned[i] = p.pushSession(ctx, sess, visibility, license, defaults.PublishSchemaVersion, RemoteCapabilitySupport{}, online, perf.ParentSpanFromContext(ctx))
 				return nil // errors are collected in the session results
 			})
 		}
 		_ = g.Wait()
-		for _, sr := range scanned {
+		for _, sr := range append(scanned, leftOut...) {
 			result.Sessions = append(result.Sessions, sr)
 			result.countStatus(sr.Status)
 		}
@@ -339,8 +351,23 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 			scopeErr = p.observations.capture(ctx, p.creds)
 		}
 		if scopeErr != nil {
-			return result, scopeErr
+			return result, stoppedUnanswered(ctx, scopeErr)
 		}
+	}
+
+	// 6a. Leave out the sessions whose transcripts this account deleted. It comes
+	// after the account check, because the receipts it reads are this account's.
+	online, err := checkOnline(ctx, p.store, p.transport, p.creds, p.runCfg.NamedSessionIDs, sessions)
+	if err != nil {
+		return result, err
+	}
+	sessions, leftOut := online.leaveOut(sessions)
+	result.Sessions = append(result.Sessions, leftOut...)
+	for _, session := range leftOut {
+		result.countStatus(session.Status)
+	}
+	if len(sessions) == 0 {
+		return result, nil // nothing is left to send, so there is no contract to agree on
 	}
 
 	// 6b. Version-negotiation preflight: query the village's accepted
@@ -381,7 +408,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 			if rec.Enabled() {
 				tracker.Enter()
 			}
-			sr := p.pushFollowedSession(gctx, sess, visibility, license, emit, support, perf.ParentSpanFromContext(gctx))
+			sr := p.pushFollowedSession(gctx, sess, visibility, license, emit, support, online, perf.ParentSpanFromContext(gctx))
 			if rec.Enabled() {
 				tracker.Exit()
 			}
@@ -1023,11 +1050,12 @@ func (p *Pipeline) pushFollowedSession(
 	license schema.License,
 	emit schema.PushContractVersion,
 	support RemoteCapabilitySupport,
+	check *onlineCheck,
 	parentSpanID string,
 ) (result SessionPushResult) {
 	job := p.jobs.Session(sess.SessionID)
 	if job == nil {
-		return p.pushSession(ctx, sess, visibility, license, emit, support, parentSpanID)
+		return p.pushSession(ctx, sess, visibility, license, emit, support, check, parentSpanID)
 	}
 	defer func() {
 		switch result.Status {
@@ -1042,7 +1070,7 @@ func (p *Pipeline) pushFollowedSession(
 	if job.Prepare() != nil {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: errStoppedBeforePublished}
 	}
-	result = p.pushSession(village.ContextWithUploadProgress(ctx, job), sess, visibility, license, emit, support, parentSpanID)
+	result = p.pushSession(village.ContextWithUploadProgress(ctx, job), sess, visibility, license, emit, support, check, parentSpanID)
 	if result.Status == PushStatusError && stoppedBeforePublished(job) {
 		result.Error = errStoppedBeforePublished
 	}
@@ -1059,6 +1087,7 @@ func (p *Pipeline) pushSession(
 	license schema.License,
 	emit schema.PushContractVersion,
 	support RemoteCapabilitySupport,
+	check *onlineCheck,
 	parentSpanID string,
 ) (sr SessionPushResult) {
 	// Profile spans for this session. The session span is the parent for every
@@ -1081,6 +1110,7 @@ func (p *Pipeline) pushSession(
 		sessionSpan.End(outcomeForStatus(sr.Status), nil)
 	}()
 
+	online := check.state(sess.SessionID)
 	stage := startProfileStage(rec, sessionSpan.ID(), subjectAttrs, perf.StagePushSessionLoad)
 	defer func() { stage.finish(sr.Error) }()
 	// mayBeOnline is that Village may hold what this call sent.
@@ -1222,6 +1252,19 @@ func (p *Pipeline) pushSession(
 			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Status: PushStatusError, Error: fmt.Errorf("compare authoritative publication receipt before upload: %w", err)}
 		}
 	}
+	if online.republish {
+		// The transcript the receipt names was deleted, so this is a first
+		// publication again. It opens private and without a license: only what
+		// the person asked of this run widens it, never a default or a rule
+		// they set up for other sessions, and never what the old one had.
+		previous, publishedBefore = nil, false
+		if !p.changesVisibility() {
+			visibility = schema.VisibilityPrivate
+		}
+		if !p.changesLicense() {
+			license = ""
+		}
+	}
 	if publishedBefore && !p.changesLicense() {
 		license = ""
 	}
@@ -1312,7 +1355,7 @@ func (p *Pipeline) pushSession(
 	// run holds. The question is a read; nothing is written.
 	if p.runCfg.DryRun {
 		status := PushStatusNew
-		if sess.PushedAt != nil {
+		if sess.PushedAt != nil && !online.republish {
 			status = PushStatusUpdated
 		}
 		held := false
@@ -1325,6 +1368,9 @@ func (p *Pipeline) pushSession(
 		}
 		if held && !p.changesVisibility() {
 			status = PushStatusSkipped
+		}
+		if online.unknown != nil && status != PushStatusSkipped {
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: &unansweredError{cause: online.unknown}}
 		}
 		if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
 			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
@@ -1340,6 +1386,7 @@ func (p *Pipeline) pushSession(
 			Status:               status,
 			RequiredCapabilities: scan.Required,
 			UnreadParts:          input.UnreadParts,
+			Republished:          online.republish,
 			AddedMessages:        added,
 		}
 	}
@@ -1427,11 +1474,27 @@ func (p *Pipeline) pushSession(
 	if held && !p.changesVisibility() {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusSkipped}
 	}
+	if online.unknown != nil {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: &unansweredError{cause: online.unknown}}
+	}
 	// An update is asked about here, where the run knows it is one and has
 	// sent nothing yet, so a run asks once per session it updates and never
 	// for a session it skips as unchanged.
 	if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
+	}
+	// The first question covered the whole run and may be long past. This one is
+	// small and comes right before the upload, so what the person deleted since
+	// stays deleted. Village offers no way to refuse an update to a transcript
+	// that is gone, so a deletion during this one upload is found only by its
+	// answer, below.
+	if !held && !online.republish {
+		switch now := check.recheck(ctx, sess.SessionID); {
+		case now.leftOut != "":
+			return leftOutResult(sess, now)
+		case now.unknown != nil:
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: &unansweredError{cause: now.unknown}}
+		}
 	}
 	var (
 		receipt    schema.AuthoritativePublishResponse
@@ -1505,6 +1568,15 @@ func (p *Pipeline) pushSession(
 	// an upload it answered as an update can still be finishing a first
 	// publish an earlier attempt started (unfinishedFirstPublish).
 	firstPublish := receipt.Created
+	republished := online.republish
+	if receipt.Created && publishedBefore {
+		// An update made a new transcript: the old one was deleted during the
+		// upload. Nobody but the person gets to read it, and no rule shares it.
+		republished = true
+		if !p.changesVisibility() {
+			visibility = schema.VisibilityPrivate
+		}
+	}
 	if !firstPublish && !publishedBefore && !p.changesVisibility() && schema.Visibility(receipt.Visibility) == schema.VisibilityPrivate {
 		firstPublish, err = p.unfinishedFirstPublish(ctx, sess.SessionID)
 		if err != nil {
@@ -1518,11 +1590,11 @@ func (p *Pipeline) pushSession(
 				return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusError, Error: fmt.Errorf("content remains on peasant online but the selected account changed before visibility convergence; no further visibility change was sent; inspect peasant online and retry explicitly with the original account: %w", err)}
 			}
 			stage.next(perf.StagePushVisibilityUpdate)
-			updated, _, updateErr := client.UpdateOwner(uploadCtx, receipt.TranscriptID, schema.OwnerTranscriptUpdateRequest{Visibility: &desired})
+			updated, updateStatus, updateErr := client.UpdateOwner(uploadCtx, receipt.TranscriptID, schema.OwnerTranscriptUpdateRequest{Visibility: &desired})
 			if updateErr != nil {
 				primary := fmt.Errorf("publication content succeeded but visibility convergence failed; the remote resource remains at its authoritative access state and no local terminal receipt was advanced; retry this session to apply the requested visibility: %w", updateErr)
 				if held {
-					primary = fmt.Errorf("peasant online did not apply the requested visibility to a transcript this account already published; no content was sent and the local receipt is unchanged; if the transcript no longer exists on peasant online, rerun with --force choosing only this session, and with --license to license it again: %w", updateErr)
+					primary = newReadersError(receipt.TranscriptURL, updateStatus, updateErr)
 				}
 				diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)
 				defer cancelDiagnostic()
@@ -1533,7 +1605,7 @@ func (p *Pipeline) pushSession(
 			if schema.Visibility(updated.Visibility) != visibility || updated.TranscriptID != receipt.TranscriptID || updated.TranscriptURL != receipt.TranscriptURL {
 				primary := fmt.Errorf("owner update returned inconsistent authoritative identity or access state; local applied state was not changed; retry this session after verifying peasant online health")
 				if held {
-					primary = fmt.Errorf("owner update returned inconsistent authoritative identity or access state for a transcript this account already published; no content was sent and the local receipt is unchanged; after verifying peasant online health, rerun with --force choosing only this session to publish it again")
+					primary = newReadersError(receipt.TranscriptURL, updateStatus, nil)
 				}
 				diagnosticCtx, cancelDiagnostic := persistenceContext(ctx)
 				defer cancelDiagnostic()
@@ -1582,6 +1654,7 @@ func (p *Pipeline) pushSession(
 		Status:               status,
 		RequiredCapabilities: scan.Required,
 		UnreadParts:          input.UnreadParts,
+		Republished:          republished,
 		AddedMessages:        added,
 	}
 }

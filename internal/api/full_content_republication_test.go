@@ -78,6 +78,9 @@ func TestFullContentRepublicationPreservesIdentityAndExplicitMetadata(t *testing
 			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
 				defer mu.Unlock()
+				if testutil.AnswerHeldTranscripts(w, r) {
+					return
+				}
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case strings.Contains(r.URL.Path, "/transcripts/publish"):

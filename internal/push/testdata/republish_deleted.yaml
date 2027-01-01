@@ -1,0 +1,19 @@
+# A session was published publicly under CC-BY-4.0, as the configuration says,
+# and its transcript was then deleted on the site. The person names it again.
+#
+# setVisibility and setLicense are what they ask of this run. Only these widen
+# the new transcript; the configuration and the old transcript do not.
+requiredNames:
+  - nothing-asked-is-private-and-unlicensed
+  - asked-choices-apply
+cases:
+  - name: nothing-asked-is-private-and-unlicensed
+    wantStatus: new
+    wantLicense: ""
+    wantVisibility: private
+  - name: asked-choices-apply
+    setVisibility: public
+    setLicense: CC0-1.0
+    wantStatus: new
+    wantLicense: CC0-1.0
+    wantVisibility: public

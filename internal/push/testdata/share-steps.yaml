@@ -55,8 +55,8 @@ requiredNames:
   - removal-runs-after-a-failed-content-update
   - share-that-loses-a-race-fails
   - already-pending-is-skipped
-  - share-to-a-deleted-transcript-names-the-recovery
-  - removal-from-a-deleted-transcript-names-the-recovery
+  - share-to-a-deleted-transcript-publishes-it-again
+  - removal-from-a-deleted-transcript-publishes-nothing
   - stopped-while-waiting-sends-nothing
   - stopped-while-preparing-sends-nothing
   - stopped-while-confirming-is-published
@@ -350,44 +350,35 @@ cases:
       audience: {review: pending, platform: approved}
 
   # The transcript was deleted on Village; the receipt still names it and the
-  # content is unchanged, so publishing again alone would skip it.
-  - name: share-to-a-deleted-transcript-names-the-recovery
+  # content is unchanged. The person publishes the session from its page, so it
+  # goes online as a new one, with only the readers they chose now.
+  - name: share-to-a-deleted-transcript-publishes-it-again
     session: ready
     before: [platform]
     request: {add: [research]}
     village: {transcriptGone: true}
     expect:
-      status: error
-      counts: {new: 0, updated: 0, skipped: 0, errors: 1}
+      status: new
+      counts: {new: 1, updated: 0, skipped: 0, errors: 0}
       steps:
-        - {step: content, outcome: skipped, reason: true}
-        - {step: add_collective, collective: research, outcome: failed, reason: true}
-      errorContains:
-        - "Peasant online no longer holds the transcript"
-        - "push --force' choosing only this session"
-      errorOmits:
-        - "Peasant online kept the transcript"
-        - "Publish again to retry"
+        - {step: content, outcome: succeeded}
+        - {step: add_collective, collective: research, outcome: succeeded}
       transcriptUrl: true
-      publishes: 0
-      audience: {}
+      publishes: 1
+      audience: {research: approved}
 
-  - name: removal-from-a-deleted-transcript-names-the-recovery
+  # Taking a reader away does not publish anything.
+  - name: removal-from-a-deleted-transcript-publishes-nothing
     session: ready
     before: [platform]
     request: {remove: [platform]}
     village: {transcriptGone: true}
     expect:
-      status: error
-      counts: {new: 0, updated: 0, skipped: 0, errors: 1}
+      status: held
+      counts: {new: 0, updated: 0, skipped: 0, errors: 0}
       steps:
         - {step: content, outcome: skipped, reason: true}
-        - {step: remove_collective, collective: platform, outcome: failed, reason: true}
-      errorContains:
-        - "Peasant online no longer holds the transcript"
-      errorOmits:
-        - "Peasant online kept the transcript"
-      transcriptUrl: true
+        - {step: remove_collective, collective: platform, outcome: skipped, reason: true}
       publishes: 0
       audience: {}
 

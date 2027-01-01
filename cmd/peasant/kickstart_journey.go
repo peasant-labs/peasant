@@ -116,6 +116,9 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 		return effects, nil, nil
 	}
 
+	// leftOut are the sessions the publication left out because their
+	// transcripts were deleted.
+	leftOut := map[string]bool{}
 	operations[ftue.StagePublication] = func(ctx context.Context, request ftue.JourneyRequest) ([]ftue.PersistedEffect, []ftue.RetryTarget, error) {
 		ids := selectedJourneyIDs(request)
 		if request.Answers.Destination != ftue.DestinationVillage || len(ids) == 0 {
@@ -165,6 +168,13 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 			return nil, retrySessions(ftue.StagePublication, ids), fmt.Errorf("create kickstart publication pipeline: %w", pipelineErr)
 		}
 		result, runErr := pipeline.Run(ctx)
+		if result != nil {
+			for _, session := range result.Sessions {
+				if session.LeftOut != "" {
+					leftOut[session.SessionID] = true
+				}
+			}
+		}
 		return classifyKickstartPublication(ids, result, runErr)
 	}
 
@@ -198,6 +208,10 @@ func buildKickstartJourneyOperations(cmd *cobra.Command, configPath string, load
 		}
 		effects, missing := []ftue.PersistedEffect{}, []string{}
 		for _, id := range ids {
+			if leftOut[id] {
+				// Its receipt names a transcript that was deleted.
+				continue
+			}
 			row, ok := publications[id]
 			if !ok {
 				missing = append(missing, id)
@@ -278,6 +292,10 @@ func classifyKickstartPublication(ids []string, result *push.PushResult, runErr 
 			case push.PushStatusNew, push.PushStatusUpdated:
 				persisted[session.SessionID] = true
 				effects = append(effects, ftue.PersistedEffect{Stage: ftue.StagePublication, Status: ftue.StatusPersisted, SessionID: session.SessionID, Detail: session.Status.String()})
+			case push.PushStatusHeld:
+				if session.LeftOut != "" {
+					effects = append(effects, ftue.PersistedEffect{Stage: ftue.StagePublication, Status: ftue.StatusSkipped, SessionID: session.SessionID, Detail: session.LeftOutText()})
+				}
 			}
 		}
 	}
@@ -303,6 +321,12 @@ func classifyKickstartPublication(ids []string, result *push.PushResult, runErr 
 			}
 		}
 		failed = unresolved
+	}
+	if errors.Is(runErr, push.ErrVillageUnanswered) {
+		return effects, retrySessions(ftue.StagePublication, failed), errors.New(village.ForPeople(runErr))
+	}
+	if line, unanswered := push.UnansweredSummary(result); runErr == nil && unanswered == len(failed) {
+		return effects, retrySessions(ftue.StagePublication, failed), errors.New(line)
 	}
 	if len(causes) == 0 {
 		causes = append(causes, fmt.Errorf("publication failed for session IDs %v without an error detail", failed))

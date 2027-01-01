@@ -20,3 +20,5 @@ requiredNames:
   - cli-visibility-flag-updates-the-receipt-of-an-unchanged-transcript
   - cli-retry-finishes-a-first-publish-whose-visibility-update-failed
   - cli-visibility-flag-failure-on-an-unchanged-transcript-sends-no-content
+  - cli-visibility-flag-lost-answer-is-not-called-a-failure
+  - cli-visibility-flag-failure-without-a-log-names-none

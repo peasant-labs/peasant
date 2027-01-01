@@ -23,7 +23,7 @@ requiredNames:
   - only-curated-collective-waits
   - removes-final-collective
   - publication-read-failed
-  - transcript-missing
+  - transcript-deleted-publishes-new
   - connect-completes
   - published-while-signed-out
   - manage-opens
@@ -696,20 +696,20 @@ cases:
         primary: { label: retry, enabled: true }
       request: null
 
-  - name: transcript-missing
-    publication: { state: published, newTurns: 0, audience: [Acme Platform], audienceRead: missing }
+  - name: transcript-deleted-publishes-new
+    publication: { state: published, newTurns: 0, audience: [ML Reading Group], audienceRead: deleted }
     signIn: signed-in
     village: [Acme Platform, Acme Company, ML Reading Group]
     scan: matches
     push: published
-    steps: [arrive]
+    steps: [open, remove Acme Company, publish]
     expect:
-      bar: { alert: 'peasant online no longer holds this transcript: run peasant village push --force for this session', retry: false }
+      bar: { state: published, text: 'published to 1 collective', action: update }
       popup:
-        heading: publish “{title}”
-        texts: ['run peasant village push --force for this session']
-        primary: null
-      request: null
+        heading: published
+        texts: [village.peasantlabs.org/transcripts/, Acme Platform can read it.]
+        primary: { label: done, enabled: true }
+      request: { add: [Acme Platform], remove: [] }
 
   - name: removes-final-collective
     publication: { state: published, newTurns: 0, audience: [Acme Platform] }

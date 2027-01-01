@@ -16,6 +16,7 @@ const (
 	operationAnnotations        clientOperation = "annotations"
 	operationAnnotationManifest clientOperation = "annotation_manifest"
 	operationNegotiate          clientOperation = "negotiate"
+	operationHeldTranscripts    clientOperation = "held_transcripts"
 
 	// Pull surface operations. They share the transport with push but record
 	// into the pull stages and counters, so a pull profile names pull work and
@@ -47,7 +48,7 @@ func (o clientOperation) stage() perf.StageID {
 		return perf.StagePushPublish
 	case operationVisibility:
 		return perf.StagePushVisibilityUpdate
-	case operationNegotiate:
+	case operationNegotiate, operationHeldTranscripts:
 		return perf.StagePushNegotiate
 	case operationPullNegotiate:
 		return perf.StagePullNegotiate

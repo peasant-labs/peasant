@@ -40,7 +40,7 @@ export interface PublishStatesCase {
     autoPublish?: boolean;
     newTurns?: number;
     audience?: string[];
-    audienceRead?: 'ok' | 'unreachable' | 'missing' | 'failed';
+    audienceRead?: 'ok' | 'unreachable' | 'deleted' | 'failed';
   };
   signIn: 'signed-in' | 'signed-out' | 'waits' | 'login-failed' | 'already-authenticated';
   village: string[] | 'unreachable';
