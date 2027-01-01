@@ -27,3 +27,13 @@ requiredNames:
   - a_mark_that_was_recorded
   - many_logins
   - one_of_two_places_in_a_redacted_passage
+  - beside_a_path_whose_mark_reads_as_a_path
+  - the_start_of_a_named_password_before_a_host
+  - the_start_of_a_password_in_a_url_before_a_host
+  - the_start_of_a_cookie_before_a_host
+  - a_login_of_curl_before_a_host
+  - a_login_of_a_url_before_a_host
+  - the_start_of_a_token_before_a_host
+  - a_password_in_a_url_query_before_a_host
+  - a_named_address_that_is_no_password
+  - the_start_of_a_token_that_no_rule_hides

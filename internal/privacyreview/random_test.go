@@ -152,6 +152,8 @@ type randomWorld struct {
 	members  map[string]bool
 	// leftIn are the texts the person left in and did not redact since.
 	leftIn map[string]bool
+	// leftUnder are those of them that a pattern in the settings redacts otherwise.
+	leftUnder map[string]bool
 	// places are the single places where the person left in a redacted text.
 	places map[schema.SessionID][]leftPlace
 	// earlier holds the places of each item as a page showed them some time ago.
@@ -190,7 +192,7 @@ func TestRandomReviews(t *testing.T) {
 			w := &randomWorld{
 				rng:      rand.New(rand.NewPCG(uint64(seed), 0)),
 				sessions: map[schema.SessionID][]message{}, removed: map[schema.SessionID][]message{},
-				redacted: map[redaction]*remembered{}, members: textMembers(t), leftIn: map[string]bool{},
+				redacted: map[redaction]*remembered{}, members: textMembers(t), leftIn: map[string]bool{}, leftUnder: map[string]bool{},
 				places: map[schema.SessionID][]leftPlace{}, earlier: map[string][]privacyreview.Spot{},
 			}
 			defer func() {
@@ -638,7 +640,12 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	}
 	if answer.Decision == nil {
 		for _, one := range about {
-			delete(w.leftIn, one.text)
+			// Another answer can have left the same text in under a pattern of the
+			// settings. Taking back an answer about the message leaves that one.
+			if !one.whole || !w.leftUnder[one.text] {
+				delete(w.leftIn, one.text)
+				delete(w.leftUnder, one.text)
+			}
 		}
 		return true
 	}
@@ -659,6 +666,9 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 		if *answer.Decision == store.DecisionLeaveIn || len(stays) == 0 {
 			w.forgetPlaces(one)
 		}
+		if !one.whole || *answer.Decision == store.DecisionRedact {
+			w.leftUnder[one.text] = *answer.Decision == store.DecisionLeaveIn && w.byPattern(t, one.text)
+		}
 		w.leftIn[one.text] = *answer.Decision == store.DecisionLeaveIn && (item == nil || item.Rule != redactchoice.InsideWord)
 		if *answer.Decision == store.DecisionRedact {
 			w.redacted[one] = &remembered{faded: map[schema.SessionID]bool{}, stood: map[schema.SessionID]bool{}, gone: map[schema.SessionID]bool{}}
@@ -673,11 +683,12 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	}
 	for _, spot := range stays {
 		place := leftPlace{Spot: spot}
-		for _, turn := range w.reviewedTexts(t, id) {
-			for _, text := range turn {
-				if strings.Contains(text.text, plain(spot.Before)+plain(spot.Text)+plain(spot.After)) {
-					place.in = append(place.in, text.text)
-				}
+		forms := w.withAndWithoutFiles(t, id)
+		for _, texts := range forms {
+			if slices.ContainsFunc(texts, func(text string) bool {
+				return strings.Contains(text, plain(spot.Before)+plain(spot.Text)+plain(spot.After))
+			}) {
+				place.in = append(place.in, texts...)
 			}
 		}
 		w.places[id] = append(w.places[id], place)
@@ -712,8 +723,14 @@ func (w *randomWorld) withoutPlaces(id schema.SessionID, text, part string) stri
 			from = at + 1
 			end := at + len(said)
 			left, right := text[max(0, at-6):at], text[end:min(len(text), end+6)]
+			before := before[max(0, len(before)-len(left)):]
+			if below(text) != "" {
+				// What the person wrote starts on a line of its own, after the file or
+				// after the line in its place.
+				left, before = left[strings.LastIndex(left, "\n")+1:], before[strings.LastIndex(before, "\n")+1:]
+			}
 			same := func(sent, recorded string) bool { return sent == recorded || strings.ContainsAny(sent, "[]<>\x00") }
-			if same(left, before[max(0, len(before)-len(left)):]) && same(right, after[:min(len(after), len(right))]) {
+			if same(left, before) && same(right, after[:min(len(after), len(right))]) {
 				text = text[:at] + "\x00" + text[end:]
 			}
 		}
@@ -888,6 +905,30 @@ func (w *randomWorld) redactions(t *testing.T, id schema.SessionID, item privacy
 		return []redaction{{text: plain(item.Text)}} // it is in the title only
 	}
 	return messages
+}
+
+// withAndWithoutFiles returns each text of the reviewed copy as it reads with the
+// loaded files and without them, because it is one message.
+func (w *randomWorld) withAndWithoutFiles(t *testing.T, id schema.SessionID) (forms [][]string) {
+	t.Helper()
+	for _, choice := range []config.LoadedFileChoice{config.LoadedFileInclude, config.LoadedFileLeaveOut} {
+		files := push.LoadedFilePolicy{Now: push.FileChoices{Instructions: choice, Memory: choice}}
+		reviewed, err := push.LoadReviewedCopyWithFiles(t.Context(), w.db, string(id), false, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, entry := range reviewed.Input.Entries {
+			for _, text := range redactchoice.TextsOf(entry) {
+				if n == len(forms) {
+					forms = append(forms, nil)
+				}
+				forms[n] = append(forms[n], plain(text))
+				n++
+			}
+		}
+	}
+	return forms
 }
 
 // reviewedTexts returns the texts of each turn of the reviewed copy.
@@ -1128,7 +1169,7 @@ func (w *randomWorld) compare(t *testing.T, state privacyreview.SessionState, pu
 	rest.Request.Entries, rest.Transcript = nil, []byte("null")
 	outside := saidIn(t, w.members, &rest)
 	for _, item := range state.Items {
-		if len(item.Text) < 4 || len(item.Places) == 0 {
+		if len(plain(item.Text)) < 4 || len(item.Places) == 0 {
 			continue // one letter is in every text
 		}
 		var texts []string

@@ -28,8 +28,11 @@ type TextPlace struct {
 	// String is the index of the string, and Start and End are where the text is
 	// in it.
 	String, Start, End int
-	// Anchor names the place as LeftPlaces does.
+	// Anchor names the place as LeftPlaces does, by the string the store holds.
 	Anchor Anchor
+	// ForFile says that the place is in the line that stands for a loaded file. It
+	// has no anchor, because nobody said it.
+	ForFile bool
 }
 
 // place names a place in a string, whose digest is whole. previous is the end of
@@ -43,31 +46,27 @@ func (k Key) place(previous, text string, whole findings.Digest, at span) Anchor
 // Places returns every place of a text in the strings of a session, in their
 // order.
 func (k Key) Places(text Text, session []string) (places []TextPlace) {
-	return k.placesOf([]Text{text}, session, Before(session))[0]
+	return k.placesOf([]Text{text}, saidAs(session))[0]
 }
 
-// Before returns what stands before each of the strings of a session, which is a
-// part of the anchor of a place.
-func Before(session []string) []string {
-	before, previous := make([]string, len(session)), ""
-	for n, text := range session {
-		before[n], previous = previous, text[max(0, len(text)-aroundAnchor):]
-	}
-	return before
-}
-
-func (k Key) placesOf(texts []Text, session, before []string) [][]TextPlace {
+func (k Key) placesOf(texts []Text, session []Said) [][]TextPlace {
 	of := make([][]TextPlace, len(texts))
 	finder := newFinder(k, texts)
-	for n, text := range session {
-		hits := finder.find(text)
+	for n, said := range session {
+		hits := finder.find(said.Shown)
 		slices.SortFunc(hits, func(a, b found) int { return a.at.start - b.at.start })
 		var whole findings.Digest
+		var pieces []piece
 		if len(hits) > 0 {
-			whole = k.digest("string", text)
+			whole, pieces = k.digest("string", said.Saved), said.pieces()
 		}
 		for _, place := range hits {
-			one := TextPlace{String: n, Start: place.at.start, End: place.at.end, Anchor: k.place(before[n], text, whole, place.at)}
+			one := TextPlace{String: n, Start: place.at.start, End: place.at.end}
+			if at, ok := inSaved(pieces, place.at); ok {
+				one.Anchor = k.place(said.before, said.Saved, whole, at)
+			} else {
+				one.ForFile = true
+			}
 			// A text without an escape reads the same in more than one way.
 			if !slices.Contains(of[place.text], one) {
 				of[place.text] = append(of[place.text], one)
@@ -104,7 +103,7 @@ func (s Set) In(copies ...[]string) Set {
 	kept, all := map[string][]keptPlace{}, map[string]bool{}
 	for _, session := range copies {
 		in, holding := make([][]keptPlace, len(session)), map[int]bool{}
-		for n, places := range s.Key.placesOf(texts, session, Before(session)) {
+		for n, places := range s.Key.placesOf(texts, saidAs(session)) {
 			count := func(anchor Anchor) (here, seen int) {
 				for _, place := range places {
 					if place.Anchor == anchor {
@@ -227,11 +226,12 @@ func (r *Redactor) preparedText(recorded string, all []keptPlace) (out prepared,
 			out.hidden, out.kept = hidden, spansOf(places)
 			out.counted = r.countedOf(text, hidden)
 		}
-		if len(hidden) == 0 {
+		result, moved := r.write(text, hidden, applied, spansOf(places))
+		// The mark of a rule can match the rule again, as in /home/<USER>.
+		if result == text {
 			out.result, out.keptResult = text, spansOf(places)
 			return out, true
 		}
-		result, moved := r.write(text, hidden, applied, spansOf(places))
 		for i := range places {
 			places[i].span = moved[i]
 		}
@@ -267,15 +267,20 @@ func spansOf(places []keptPlace) (spans []span) {
 // returns the other matches, and the parts around the places.
 //
 // A place inside a password is no place to leave in, because readers would see a
-// part of it. Then the match stays as it is and hides the place.
-func withoutPlaces(text string, matches []redact.Match, kept []keptPlace) (others []redact.Match, parts []span) {
+// part of it. Then the match stays as it is, and the place is hidden too.
+func (r *Redactor) withoutPlaces(text string, matches []redact.Match, kept []keptPlace) (others []redact.Match, parts []span) {
+	passwords := slices.Concat(matches, r.passwordsLikeAddresses(text))
 	kept = slices.DeleteFunc(slices.Clone(kept), func(place keptPlace) bool {
-		return slices.ContainsFunc(matches, func(match redact.Match) bool {
+		refused := slices.ContainsFunc(passwords, func(match redact.Match) bool {
 			return spanOf(match).touches(place.span) && (OwnPattern(match.Rule) || inPassword(text, match, place.span))
 		})
+		if refused {
+			parts = append(parts, place.span)
+		}
+		return refused
 	})
 	if len(kept) == 0 {
-		return matches, nil
+		return matches, parts
 	}
 	var views []view
 	for _, match := range matches {
@@ -355,23 +360,46 @@ func marksIn(text string) (marks []span) {
 	return marks
 }
 
+// passwordsLikeAddresses returns the passwords in a text that read as an email
+// address too, as in DB_PASSWORD=hunter@example.org. The rules name only the
+// address there, so they read the text once more with another sign in it, which
+// every rule for passwords takes as a part of one.
+func (r *Redactor) passwordsLikeAddresses(text string) []redact.Match {
+	if !strings.Contains(text, "@") {
+		return nil
+	}
+	return slices.DeleteFunc(r.engine.Detect(strings.ReplaceAll(text, "@", "+")), func(match redact.Match) bool {
+		return match.Category != redact.CategorySecrets || OwnPattern(match.Rule)
+	})
+}
+
+// moreLogin finds a second sign after the login of a URL. The password goes on up
+// to the last one.
+var moreLogin = regexp.MustCompile(`^[^\s/?#"'\\]*@`)
+
 // hostAfter is the rest of an address after the name in it.
 var hostAfter = regexp.MustCompile(`^@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$`)
 
 // inPassword reports whether a place is only a part of a password that a rule
-// matched. A name before a host, as in clover@example.org, is no such part.
+// matched. In the login of a curl command a host can follow, as in
+// admin:clover@example.org, and what is before it is no such part. In a URL the
+// rule ends before the host, and anywhere else the host belongs to the password.
 func inPassword(text string, match redact.Match, place span) bool {
 	if match.Category != redact.CategorySecrets {
 		return false
 	}
+	if match.Rule == "basic_auth_uri" && moreLogin.MatchString(text[match.Offset+match.Length:]) {
+		return true
+	}
 	marks := marksIn(text)
+	login := match.Rule == "curl_user_password"
 	for _, value := range secretSpans(match.Rule, text[match.Offset:match.Offset+match.Length]) {
 		values := []span{{match.Offset + value.start, match.Offset + value.end}}
 		for _, mark := range marks {
 			values = without(values, mark)
 		}
 		for _, value := range values {
-			if !value.touches(place) || place.holds(value) || value.start == place.start && hostAfter.MatchString(text[place.end:value.end]) {
+			if !value.touches(place) || place.holds(value) || login && value.start == place.start && hostAfter.MatchString(text[place.end:value.end]) {
 				continue
 			}
 			return true
@@ -388,21 +416,20 @@ type RuledPlaces struct {
 }
 
 // RuledPlaces looks for texts in the strings of a session, for all of them at
-// once. before is what Before gives for the strings as the store holds them,
-// which can hold a loaded file that is left out here.
-func (r *Redactor) RuledPlaces(texts, session, before []string) []RuledPlaces {
+// once.
+func (r *Redactor) RuledPlaces(texts []string, session []Said) []RuledPlaces {
 	named := make([]Text, len(texts))
 	for i, text := range texts {
 		named[i] = r.set.Key.Text(text, false)
 	}
 	of := make([]RuledPlaces, len(texts))
 	matches := map[int][]redact.Match{}
-	for i, places := range r.set.Key.placesOf(named, session, before) {
+	for i, places := range r.set.Key.placesOf(named, session) {
 		of[i].Places = places
 		for _, place := range places {
 			found, known := matches[place.String]
 			if !known {
-				found = r.matches(session[place.String])
+				found = r.matches(session[place.String].Shown)
 				matches[place.String] = found
 			}
 			of[i].ByRule = append(of[i].ByRule, slices.ContainsFunc(found, func(match redact.Match) bool {

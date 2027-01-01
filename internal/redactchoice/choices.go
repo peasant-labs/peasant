@@ -798,7 +798,7 @@ func (r *Redactor) hiddenBeside(text string, matches []redact.Match, kept []kept
 	if len(kept) > 0 {
 		// What the person left in as a whole hides nothing, around a place neither.
 		var parts []span
-		matches, parts = withoutPlaces(text, slices.DeleteFunc(slices.Clone(matches), func(match redact.Match) bool {
+		matches, parts = r.withoutPlaces(text, slices.DeleteFunc(slices.Clone(matches), func(match redact.Match) bool {
 			return r.leavesMatch(text, match) || !OwnPattern(match.Rule) && slices.ContainsFunc(left, func(l span) bool { return l != spanOf(match) && l.holds(spanOf(match)) })
 		}), kept)
 		places = append(places, parts...)

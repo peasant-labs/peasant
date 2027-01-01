@@ -617,14 +617,33 @@ func everythingSaid(input ingest.PublicationInputBundle) (said []string, err err
 			add(earlier.Content.Entries)
 		}
 	}
-	details, err := json.Marshal(struct {
-		Metadata any
-		Quality  any
-	}{input.Metadata, input.Quality})
+	raw, err := json.Marshal([]any{input.Metadata, input.Quality})
+	var details any
+	if err == nil {
+		err = json.Unmarshal(raw, &details)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("store: read the details of session %s: %w", input.Metadata.SessionID, err)
 	}
-	return append(said, string(details)), nil
+	return appendValues(said, details), nil
+}
+
+// appendValues appends the strings in a document. Its names, and words such as
+// null, are the format and nothing that the session says.
+func appendValues(said []string, value any) []string {
+	switch v := value.(type) {
+	case string:
+		said = append(said, v)
+	case []any:
+		for _, one := range v {
+			said = appendValues(said, one)
+		}
+	case map[string]any:
+		for _, one := range v {
+			said = appendValues(said, one)
+		}
+	}
+	return said
 }
 
 // forgetPlacesOnConn replaces the places of a redaction of which so little is

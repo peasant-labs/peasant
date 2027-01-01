@@ -85,6 +85,8 @@ type fileLeaver struct {
 	keep  loadedfiles.Keep
 	marks map[int]entryMark
 	found loadedfiles.Found
+	// said are the strings of every part, with the files and without them.
+	said []redactchoice.Said
 }
 
 func newFileLeaver(files LoadedFilePolicy, captured ingest.PublicationInputBundle) *fileLeaver {
@@ -94,12 +96,13 @@ func newFileLeaver(files LoadedFilePolicy, captured ingest.PublicationInputBundl
 func (l *fileLeaver) leaveOut(entries []schema.SessionEntry) []schema.SessionEntry {
 	left, found := loadedfiles.LeaveOut(entries, l.keep)
 	l.found.Merge(found)
+	l.said = append(l.said, redactchoice.SaidIn(left, entries)...)
 	return left
 }
 
 func (l *fileLeaver) finish(input *ingest.PublicationInputBundle) {
 	left := leaveOutOfEntries(input.Entries, l.marks, l.leaveOut)
-	input.LoadedFiles = l.found
+	input.LoadedFiles, input.Choices = l.found, input.Choices.WithoutFiles(l.said)
 	if input.Quality != nil && input.Quality.TitleGenerated != nil {
 		quality, title := *input.Quality, TitleWithoutFiles(input.Choices, *input, left)
 		quality.TitleGenerated = &title

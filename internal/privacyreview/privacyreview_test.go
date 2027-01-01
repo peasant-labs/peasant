@@ -83,6 +83,7 @@ type reviewStep struct {
 	// ChangeSubagent replaces the messages of the subagent session.
 	ChangeSubagent []message `yaml:"changeSubagent"`
 	PruneSubagent  bool      `yaml:"pruneSubagent"`
+	PruneBoth      bool      `yaml:"pruneBoth"`
 	Publish        bool      `yaml:"publish"`
 	Alone          bool      `yaml:"alone"`
 	Look           bool      `yaml:"look"`
@@ -383,6 +384,11 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		if pruned, err := w.db.PruneSessions(t.Context(), []ingest.SessionID{subagentSession}); err != nil || pruned.Deleted != 1 {
 			t.Fatalf("pruned %+v: %v", pruned, err)
 		}
+	case step.PruneBoth:
+		if pruned, err := w.db.PruneSessions(t.Context(), []ingest.SessionID{reviewedSession, subagentSession}); err != nil || pruned.Deleted != 2 {
+			t.Fatalf("pruned %+v: %v", pruned, err)
+		}
+		w.save(t)
 	case step.Alone:
 		w.subagents = nil
 	case step.Show:
