@@ -533,7 +533,7 @@ cases:
       - changeSubagent: [{ role: user, text: "the code is 471147" }]
     want: { approve: ok, waits: [subagent] }
 
-  - name: the_end_where_the_text_stood_is_one_for_the_transcript
+  - name: the_end_where_the_text_stood_is_none_for_another_session
     messages: [{ role: user, text: "hello" }]
     subagent: [{ role: user, text: "the code is 471147" }]
     steps:
@@ -545,6 +545,7 @@ cases:
       - decide: { forgotten: true, done: true, subagent: true }
       - grow: [{ role: user, text: "about 471147" }]
       - look: true
+      - decide: { forgotten: true, done: true }
       - result: true
     want: { approve: ok, sent: ["about [redacted]", "the code is [redacted]"], notSent: ["471147"] }
 
@@ -1593,3 +1594,26 @@ cases:
       - decide: { item: added, part: clover, choose: redact, leaveInAt: [1] }
       - result: true
     want: { approve: ok, spots: { clover: [redacted, redacted] }, notSent: [clover] }
+
+  - name: the_end_in_a_session_is_none_for_one_that_came_later
+    messages: [{ role: user, text: "the code is 471147" }]
+    subagent: [{ role: user, text: "hello" }]
+    steps:
+      - pruneSubagent: true
+      - decide: { text: "471147", choose: redact }
+      - prune: true
+      - changeSubagent: [{ role: user, text: "about 471147" }]
+      - look: true
+      - decide: { forgotten: true, done: true }
+    want: { approve: missing, waits: [subagent] }
+
+  - name: what_is_missing_in_two_sessions_is_answered_in_each
+    messages: [{ role: user, text: "ask Rosa Example about the parser" }]
+    subagent: [{ role: user, text: "Rosa Example said yes" }]
+    steps:
+      - decide: { text: Rosa Example, choose: redact }
+      - change: [{ role: user, text: "fix the parser" }]
+      - changeSubagent: [{ role: user, text: "she said yes" }]
+      - look: true
+      - decide: { missing: true, choose: leave_in }
+    want: { approve: missing, waits: [subagent] }

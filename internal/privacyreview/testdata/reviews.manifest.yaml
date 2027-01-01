@@ -98,7 +98,7 @@ requiredNames:
   - a_session_that_says_more_after_its_subagent_was_pruned_waits
   - the_review_of_a_session_that_said_more_ends
   - the_end_for_the_session_is_none_for_its_subagent
-  - the_end_where_the_text_stood_is_one_for_the_transcript
+  - the_end_where_the_text_stood_is_none_for_another_session
   - a_new_subagent_after_a_prune_waits
   - a_recognised_password_is_redacted_everywhere
   - a_password_recognised_in_a_subagent_is_redacted_in_the_session
@@ -173,3 +173,5 @@ requiredNames:
   - the_line_for_a_left_out_file_is_no_place
   - words_that_are_also_in_a_file_are_no_place
   - messages_that_read_the_same_without_their_files_are_no_single_place
+  - the_end_in_a_session_is_none_for_one_that_came_later
+  - what_is_missing_in_two_sessions_is_answered_in_each
