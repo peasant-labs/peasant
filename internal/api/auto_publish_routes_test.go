@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -240,6 +241,9 @@ func TestAutoPublishInstallRoutes(t *testing.T) {
 					if repository.Path == world.unrecorded {
 						t.Errorf("rule %s lists %s; a rule lists only repositories Peasant recorded", rule.ID, repository.Path)
 					}
+					if repository.Since != nil {
+						t.Errorf("rule %s says that %s publishes since %v, and no hook runs there", rule.ID, repository.Path, repository.Since)
+					}
 				}
 			}
 			if hook := prePushHook(t, world.recorded); c.ForeignHook == "" && hook != nil {
@@ -272,6 +276,10 @@ func TestAutoPublishInstallRoutes(t *testing.T) {
 							t.Errorf("%s snippet does not hold %q:\n%s", hook.Event, want, hook.Remedy.Snippet)
 						}
 					}
+				}
+				runs := slices.Contains(slices.Collect(maps.Values(got)), schema.AutoPublishHookInstalled)
+				if (installed.Since != nil) != runs {
+					t.Errorf("the repository publishes since %v, and a hook runs there: %v", installed.Since, runs)
 				}
 				if len(got) != len(c.Expect.Hooks) {
 					t.Errorf("hooks = %v, want %v", got, c.Expect.Hooks)
