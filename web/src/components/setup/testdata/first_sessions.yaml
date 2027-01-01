@@ -264,7 +264,7 @@ cases:
       - expectText: [your sessions are in, 2 sessions imported]
       - expectControl: {role: button, name: finish, disabled: false}
       - click: finish
-      - expectText: [peasant is set up, 2 sessions imported., only you can read it until you add a collective.]
+      - expectText: [peasant is set up, 2 sessions imported., sessions are private until you publish them.]
       - expectLink: {name: choose a session, href: /share}
       - expectLink: {name: open home, href: /}
       - expectControl: {role: link, name: browse collectives}

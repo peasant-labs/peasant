@@ -20,7 +20,7 @@ interface Next {
   readonly external?: true;
 }
 
-const PUBLISH: Next = { title: 'publish a session', detail: 'only you can read it until you add a collective.', action: 'choose a session', href: '/share' };
+const PUBLISH: Next = { title: 'publish a session', detail: 'sessions are private until you publish them.', action: 'choose a session', href: '/share' };
 const CHOOSE: Next = { title: 'choose your sessions', detail: 'pick the ones to import, whenever you want.', action: 'choose sessions', href: SELECTION_ROUTE };
 const HOME: Next = { title: 'open your sessions', detail: 'everything you imported, on home.', action: 'open home', href: '/' };
 

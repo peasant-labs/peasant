@@ -93,7 +93,7 @@ export function SetupSteps({
   if (api.openError !== null || expired) {
     return (
       <SetupShell title={expired ? copy.expired.title : copy.openFailed} onExit={onExit}>
-        <FeedbackPanel variant={expired ? 'empty' : 'error'} title={expired ? copy.expired.title : copy.openFailed}>
+        <FeedbackPanel variant={expired ? 'empty' : 'error'} title={expired ? copy.expired.title : copy.openFailed} className={expired ? 'ks-expired' : undefined}>
           <span>{expired ? copy.expired.body : <ServerText>{api.openError?.message}</ServerText>}</span>
           <Button variant="primary" size="sm" onClick={() => void api.reopen()}>
             {expired ? copy.expired.reopen : 'try again'}

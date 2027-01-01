@@ -461,6 +461,8 @@ export async function playTabs(entry: FixtureCase, pages: Readonly<Record<string
  */
 export function teardown(): void {
   cleanup();
+  // What one case notes about its answers is not there for the next.
+  window.localStorage.clear();
   vi.unstubAllGlobals();
   vi.useRealTimers();
   const missed = [...installed].flatMap((server) => server.unscripted.map((call) => `${call.method} ${call.path}`));

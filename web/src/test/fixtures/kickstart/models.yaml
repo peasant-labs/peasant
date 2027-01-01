@@ -36,6 +36,7 @@ requiredNames:
   - setup-conflicted
   - selection-scope-none-selected
   - selection-scope-scanning
+  - village-skipped
 cases:
   - name: fresh
     session:
@@ -621,3 +622,10 @@ cases:
     extends: selection-scope
     set:
       scan: {state: running, phase: reading projects, done: 1, total: 4}
+
+  # The first question answered no, in the section list.
+  - name: village-skipped
+    extends: fresh
+    set:
+      revision: 2
+      stops[village].fields[village-connect].value: skip

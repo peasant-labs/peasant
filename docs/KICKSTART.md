@@ -126,6 +126,9 @@ nothing by itself.
 - **Many tabs.** Every tab of a page shares one live session. An answer in one tab appears in the
   others without a reload. If you change a field that another tab changed after you last looked, your
   answer is applied and the page says which field it replaced.
+- **Coming back later.** Unsaved answers are kept in memory for as long as a page shows them, and for 30
+  minutes after the last one is gone. If they are gone when a page comes back, for example because
+  Peasant was restarted, the page opens a new session at the same step and puts your answers into it.
 - **Scan and import.** The scan of your sessions starts when the page opens and its progress
   is shown as it runs. The import runs once, after you import your first sessions or save `/selection`,
   and keeps running if you close the page.

@@ -65,6 +65,8 @@ export function FirstSessions({
   const api = useKickstartSession(KickstartScope.Selection);
   const { session, tree, scan, ending, followImport } = api;
   const copy = kickstartCopy(KickstartScope.Selection);
+  // This list is the last step of setup, so what expired is setup.
+  const away = kickstartCopy(KickstartScope.Full).expired;
   const [skipped, setSkipped] = useState(false);
   const [finished, setFinished] = useState(false);
   const finishedScans = useFinishedScans(scan);
@@ -172,8 +174,8 @@ export function FirstSessions({
         </p>
       ))}
       {failure ? (
-        <FeedbackPanel variant={expired ? 'empty' : 'error'} title={expired ? copy.expired.title : copy.openFailed}>
-          <span>{expired ? copy.expired.body : <ServerText>{api.openError?.message}</ServerText>}</span>
+        <FeedbackPanel variant={expired ? 'empty' : 'error'} title={expired ? away.title : copy.openFailed} className={expired ? 'ks-expired' : undefined}>
+          <span>{expired ? away.body : <ServerText>{api.openError?.message}</ServerText>}</span>
           <Button variant="secondary" size="sm" onClick={() => void api.reopen()}>
             {expired ? copy.expired.reopen : 'try again'}
           </Button>
