@@ -139,7 +139,7 @@ func (st *kickstartSessions) runScan(ctx context.Context, sess *kickstartSession
 		st.failScan(ctx, sess, gen, fmt.Errorf("prepare the saved selection for this scan: %w", err))
 		return
 	}
-	restored, residual, err := onboarding.RestoreSelection(forest, baseline.Selection)
+	restored, err := onboarding.RestoreSaved(forest, cfg.Selection, baseline.Selection, rows, st.env.paths)
 	if err != nil {
 		st.failScan(ctx, sess, gen, fmt.Errorf("restore the saved selection onto the discovered sessions: %w", err))
 		return
@@ -148,9 +148,9 @@ func (st *kickstartSessions) runScan(ctx context.Context, sess *kickstartSession
 		return
 	}
 	st.finishScan(sess, gen, kickstartScanResult{
-		forest:    restored,
-		residual:  residual,
-		selection: baseline.Selection,
+		forest:    restored.Forest,
+		residual:  restored.Residual,
+		selection: restored.Selection,
 		listings:  listings,
 		claude:    inventory[defaults.HarnessClaudeCode].SessionCount > 0,
 		notice:    providerNote(inventory),

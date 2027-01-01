@@ -66,3 +66,107 @@ func hasPathlessProject(selection config.SelectionConfig) bool {
 	}
 	return false
 }
+
+// Restored is a saved selection drawn on a forest.
+type Restored struct {
+	// Forest carries the ticks.
+	Forest Forest
+	// Residual are the saved choices the forest cannot show.
+	Residual Residual
+	// Selection is what a save writes when no tick is changed.
+	Selection config.SelectionConfig
+}
+
+// RestoreSaved draws the saved selection on the forest and keeps every rule in it
+// that the forest does not show. baseline is the selection PrepareBaseline made of
+// saved: its ticks are exact, but it has no rule for a project that nothing is
+// stored of. Such a rule stays in the selection and in the residual. When the
+// forest lists sessions it would take in, they have no tick, so they are excluded:
+// the rule outlives the save and a session without a tick is not imported.
+func RestoreSaved(forest Forest, saved, baseline config.SelectionConfig, stored []store.IngestedSessionRow, resolver ingest.PathIdentityResolver) (Restored, error) {
+	ticked, residual, err := RestoreSelection(forest, baseline)
+	if err != nil {
+		return Restored{}, err
+	}
+	restored := Restored{Forest: ticked, Residual: residual, Selection: baseline}
+	kept := unconvertedRules(saved, stored, resolver)
+	if saved.Mode == config.SelectionModeAll {
+		// The rules under mode all take no part in the conversion.
+		dormant := saved
+		dormant.Mode = config.SelectionModeSelected
+		_, unshown, err := RestoreSelection(forest, dormant)
+		if err != nil {
+			return Restored{}, err
+		}
+		kept = unshown.Harnesses
+	}
+	if len(kept) == 0 {
+		return restored, nil
+	}
+	selection := cloneSelection(baseline)
+	if selection.Harnesses == nil {
+		selection.Harnesses = map[string]config.SelectionHarnessConfig{}
+	}
+	for harness, rules := range kept {
+		configured := selection.Harnesses[harness]
+		if before := saved.Harnesses[harness]; saved.Mode == config.SelectionModeSelected && len(rules.Projects) == pathlessProjects(before) {
+			// No rule of this harness was converted, so they stand as written.
+			added := configured.Sessions
+			configured = cloneHarnesses(saved.Harnesses)[harness]
+			for _, sessionID := range added {
+				configured.Sessions = appendUnique(configured.Sessions, sessionID)
+			}
+		} else {
+			configured.Projects = append(configured.Projects, cloneProjects(rules.Projects)...)
+			for _, sessionID := range rules.Sessions {
+				configured.Sessions = appendUnique(configured.Sessions, sessionID)
+			}
+		}
+		selection.Harnesses[harness] = configured
+	}
+	restored.Selection = ExcludeLeftOut(ticked, selection)
+	restored.Residual.Harnesses = MergeResidual(
+		config.SelectionConfig{Mode: config.SelectionModeSelected, Harnesses: residual.Harnesses},
+		Residual{Harnesses: kept}).Harnesses
+	return restored, nil
+}
+
+func pathlessProjects(configured config.SelectionHarnessConfig) int {
+	count := 0
+	for _, project := range configured.Projects {
+		if len(project.ClonePaths) == 0 {
+			count++
+		}
+	}
+	return count
+}
+
+// unconvertedRules are the rules ConvertLegacySelected drops: the ones without a
+// folder that no stored session in a resolvable folder matches, by harness, with
+// that harness's exclusions.
+func unconvertedRules(saved config.SelectionConfig, stored []store.IngestedSessionRow, resolver ingest.PathIdentityResolver) map[string]config.SelectionHarnessConfig {
+	pathless := legacyPathlessProjects(saved)
+	if saved.Mode != config.SelectionModeSelected || len(pathless) == 0 {
+		return nil
+	}
+	resolved := map[string][]store.IngestedSessionRow{}
+	evidence, _ := prepareLegacyStoredEvidence(stored, resolver)
+	for _, row := range evidence {
+		if row.identity.Available() {
+			resolved[row.row.Harness] = append(resolved[row.row.Harness], row.row)
+		}
+	}
+	kept := map[string]config.SelectionHarnessConfig{}
+	for harness, rules := range pathless {
+		left := config.SelectionHarnessConfig{Exclusions: cloneExclusions(saved.Harnesses[harness].Exclusions)}
+		for _, rule := range rules {
+			if !legacyPathlessProjectMatchesAnyStoredRow(rule, resolved[harness]) {
+				left.Projects = append(left.Projects, rule)
+			}
+		}
+		if len(left.Projects) > 0 {
+			kept[harness] = left
+		}
+	}
+	return kept
+}

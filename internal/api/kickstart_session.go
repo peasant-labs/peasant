@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -282,7 +283,8 @@ type kickstartSession struct {
 	// needs: was this field changed after the caller last looked?
 	fieldClock map[string]uint64
 
-	// loaded is the configuration file as read when the session opened.
+	// loaded is the configuration file as read when the session opened, with the
+	// selection a "theirs" choice took from the file since.
 	loaded *config.Config
 	// preparedSelection is the saved selection after the legacy conversion, which
 	// the working copy starts from and the tree is restored from.
@@ -304,6 +306,10 @@ type kickstartSession struct {
 	tree           onboarding.TreeAnswer
 	listings       []onboarding.SessionListing
 	claudeSessions bool
+	// shown is the selection the ticks are drawn from while nobody has answered
+	// the tree, as a selection answer. It is nil once the tree is answered, and
+	// before the first scan ends, when there are no ticks.
+	shown schema.LocalSettingValue
 
 	working *config.Config
 
@@ -613,10 +619,18 @@ func (st *kickstartSessions) activeFullSessionID() string {
 
 // configAnswers is the part of the answers a configuration write applies. An
 // action answer is a choice made in the session, and a notice has none.
+//
+// Ticks nobody touched are an answer too: the page shows them, so a save writes
+// them, and the import that follows reads what was ticked. They can differ from
+// the file, which may say "all" or name a repository without its folder, while
+// the page ticks the exact projects that stands for.
 func (s *kickstartSession) configAnswers() onboarding.Answers {
 	out := onboarding.Answers{}
 	for _, field := range s.model.Fields() {
 		value, ok := s.answers[field.Key()]
+		if !ok && field.Key() == onboarding.FieldSelection {
+			value, ok = s.shown, s.shown != nil
+		}
 		if !ok {
 			continue
 		}
@@ -671,10 +685,18 @@ func (s *kickstartSession) writeContext(cfg *config.Config, answers onboarding.A
 // answer, the answers that a later answer hid, and the working copy. A hidden
 // answer is dropped and its clock moves to the current revision.
 func (st *kickstartSessions) rebuildLocked(sess *kickstartSession, facts kickstartFacts) error {
+	sess.shown = nil
 	if ids, answered := onboarding.SelectionIDs(sess.answers[onboarding.FieldSelection]); answered {
 		sess.tree = onboarding.ApplyTreeAnswer(sess.forest, ids)
 	} else {
 		sess.tree = onboarding.TreeAnswer{Forest: sess.forest, SessionIDs: onboarding.SelectedSessionIDs(sess.forest)}
+		if sess.scan.state == onboarding.ScanDone {
+			shown, err := onboarding.SelectionMappingValue(sess.preparedSelection.Mode, sess.preparedSelection.Harnesses)
+			if err != nil {
+				return err
+			}
+			sess.shown = shown
+		}
 	}
 	start, _, err := sess.freshWorking(st.env.configPath)
 	if err != nil {
@@ -719,6 +741,8 @@ type kickstartMutableState struct {
 	claude      bool
 	scan        kickstartScanRecord
 	tree        onboarding.TreeAnswer
+	shown       schema.LocalSettingValue
+	loaded      *config.Config
 	working     *config.Config
 }
 
@@ -741,7 +765,8 @@ func (s *kickstartSession) snapshot() kickstartMutableState {
 		revision: s.revision, fieldClock: clocks, answers: answers, connect: s.connect,
 		resolutions: resolutions, conflicts: append([]schema.LocalKickstartConflict{}, s.conflicts...),
 		forest: s.forest, residual: s.residual, prepared: s.preparedSelection,
-		listings: s.listings, claude: s.claudeSessions, scan: scan, tree: s.tree, working: s.working,
+		listings: s.listings, claude: s.claudeSessions, scan: scan, tree: s.tree, shown: s.shown,
+		loaded: s.loaded, working: s.working,
 	}
 }
 
@@ -762,6 +787,7 @@ func (s *kickstartSession) restore(state kickstartMutableState) {
 	s.resolutions, s.conflicts = state.resolutions, state.conflicts
 	s.forest, s.residual, s.preparedSelection = state.forest, state.residual, state.prepared
 	s.listings, s.claudeSessions, s.scan, s.tree, s.working = state.listings, state.claude, state.scan, state.tree, state.working
+	s.shown, s.loaded = state.shown, state.loaded
 }
 
 // patch applies one answer request. A request at an older revision is applied
@@ -883,7 +909,18 @@ func (st *kickstartSessions) patchLocked(sess *kickstartSession, request schema.
 	if plan.connect != nil {
 		sess.connect = *plan.connect
 	}
+	tookFile := false
 	for key, choice := range plan.resolutions {
+		if key == onboarding.FieldSelection && choice == schema.LocalKickstartResolutionTheirs {
+			if theirs := st.servedConflictSide(sess, seen, key, facts); theirs != nil {
+				if err := st.takeFileSelectionLocked(sess, theirs); err != nil {
+					sess.restore(before)
+					return schema.LocalKickstartPatchResult{}, nil, nil, err
+				}
+				tookFile = true
+				continue
+			}
+		}
 		if st.coupledRowLocked(sess, key, seen, facts) {
 			// The draft never answered this field: another answer moves it. Both
 			// sides are recorded with the file value the user saw, and the save
@@ -921,6 +958,9 @@ func (st *kickstartSessions) patchLocked(sess *kickstartSession, request schema.
 		sess.restore(before)
 		return schema.LocalKickstartPatchResult{}, nil, nil, err
 	}
+	if tookFile {
+		st.startScanLocked(sess)
+	}
 	st.touchLocked(sess)
 	kind := schema.LocalKickstartEventAnswers
 	if len(sess.conflicts) != conflictsBefore {
@@ -932,6 +972,26 @@ func (st *kickstartSessions) patchLocked(sess *kickstartSession, request schema.
 		result.Overwritten = append([]schema.LocalKickstartOverwrite{}, overwritten...)
 	}
 	return result, []schema.LocalKickstartEvent{event}, []*kickstartViewDraft{draft}, nil
+}
+
+// takeFileSelectionLocked makes the session show the selection the file holds
+// now, which the user took over the ticks on the page. A scan draws the ticks, so
+// the session waits for one, which the caller starts once the change is accepted.
+// A save waits for it too: nothing is imported under ticks that are out of date.
+func (st *kickstartSessions) takeFileSelectionLocked(sess *kickstartSession, theirs schema.LocalSettingValue) error {
+	var saved onboarding.SelectionAnswer
+	if err := json.Unmarshal(theirs, &saved); err != nil {
+		return newKickstartError(schema.LocalKickstartErrorAnswerRefused,
+			"The saved selection could not be read back in internal/api.kickstartSessions.patch: %v. Nothing was changed. Report this defect.", err)
+	}
+	loaded := *sess.loaded
+	loaded.Selection.Mode, loaded.Selection.Harnesses = config.SelectionMode(saved.Mode), saved.Harnesses
+	sess.loaded = &loaded
+	delete(sess.answers, onboarding.FieldSelection)
+	delete(sess.resolutions, onboarding.FieldSelection)
+	sess.conflicts = withoutConflict(sess.conflicts, onboarding.FieldSelection)
+	sess.scan = kickstartScanRecord{state: onboarding.ScanRunning, lastPush: st.env.now()}
+	return nil
 }
 
 // refuseHiddenAnswerLocked refuses a request that answers a field the setup
