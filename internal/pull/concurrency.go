@@ -5,7 +5,7 @@ import "fmt"
 // Bounded parallelism for a bulk pull's content reads.
 //
 // A bulk pull reads one transcript blob at a time per worker. The reads are
-// latency-bound (one request per transcript to peasant online), so overlap
+// latency-bound (one request per transcript to village), so overlap
 // is what shortens the run; the local write that follows each read is a
 // single SQLite transaction per transcript (CommitPull), and SQLite's
 // single writer serializes those commits while each transaction holds the
@@ -29,7 +29,7 @@ const (
 	// pull accepts. Twice the default: enough to overlap the reads with the
 	// local stages, and small enough to bound the transient memory of
 	// in-flight blobs (one served blob per worker), the connections opened
-	// to peasant online, and the number of transcripts contending for the
+	// to village, and the number of transcripts contending for the
 	// store writer.
 	MaxPullConcurrency = 8
 )

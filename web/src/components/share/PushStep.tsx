@@ -28,7 +28,7 @@ import { MaskCategory } from '@/lib/feedback/types';
 import ErrorCard from '@/components/ErrorCard';
 import { ServerText } from '@/components/ServerText';
 
-/** Peasant online, where transcripts are published to. */
+/** Village, where transcripts are published to. */
 function onlineUrl(): string {
   return process.env.NEXT_PUBLIC_COMMONS_URL ?? 'https://village.peasantlabs.org';
 }
@@ -40,7 +40,7 @@ export const PushStepLabels = Object.freeze({
   ReadAgain: 'read again',
   LogIn: 'log in',
   StopWaiting: 'stop waiting',
-  OpenOnline: 'open peasant online',
+  OpenOnline: 'open village',
   Sessions: 'your sessions',
   SetUpAutomatic: 'set up automatic publishing',
   /** Who can read what is sent, before and after the push. */
@@ -129,7 +129,7 @@ function SentRow({ session, hidden, result }: { session: ShareSession; hidden: n
       {result && Icon
         ? <span className="share-send-state" data-state={result.state.wire}>
           <Icon aria-hidden="true" />{result.state.label}
-          {result.url && <a href={result.url} target="_blank" rel="noopener noreferrer" aria-label={`open ${sessionTitle(session)} on peasant online`}><ExternalLink aria-hidden="true" /></a>}
+          {result.url && <a href={result.url} target="_blank" rel="noopener noreferrer" aria-label={`open ${sessionTitle(session)} on village`}><ExternalLink aria-hidden="true" /></a>}
         </span>
         : hidden !== undefined && <span className="share-send-state tabular-nums">{hiddenDetails(hidden)}</span>}
     </li>
@@ -200,7 +200,7 @@ export function PushStep({
           label,
           onClick: () => void start(add),
           disabled: useMock || signedOut || reading,
-          title: useMock ? 'these are example sessions, so nothing can be published' : signedOut ? 'log in to peasant online first' : undefined,
+          title: useMock ? 'these are example sessions, so nothing can be published' : signedOut ? 'log in to village first' : undefined,
         } }
       : null);
     return () => onFooterActionsChange(null);
@@ -255,7 +255,7 @@ export function PushStep({
         {!results && <>
         {leftOut && <p className="share-send-fact"><Info aria-hidden="true" /><span>{leftOut}</span></p>}
         <p className="share-send-fact"><ShieldCheck aria-hidden="true" /><span>redacted here first, at the {redactionLevel} level, which hides what its patterns match. the originals stay on this computer.</span></p>
-        <p className="share-send-fact"><ExternalLink aria-hidden="true" /><span>annotations and commit links go with each session, to <a href={url} target="_blank" rel="noopener noreferrer">peasant online</a>.</span></p>
+        <p className="share-send-fact"><ExternalLink aria-hidden="true" /><span>annotations and commit links go with each session, to <a href={url} target="_blank" rel="noopener noreferrer">village</a>.</span></p>
         </>}
       </section>
 
@@ -272,7 +272,7 @@ export function PushStep({
         {reading && <p className="share-send-fact" role="status"><LoaderCircle className="animate-spin" aria-hidden="true" />reading your collectives…</p>}
         {signedOut && (
           <div className="share-send-login">
-            <p>log in to peasant online to share your sessions with others.</p>
+            <p>log in to village, the site where you share sessions with others.</p>
             <Button variant="primary" onClick={logIn} disabled={waiting}>{waiting ? 'waiting for your browser…' : PushStepLabels.LogIn}</Button>
             {waiting && <Button variant="ghost" onClick={cancel}>{PushStepLabels.StopWaiting}</Button>}
             {slow && <p className="share-send-note" role="status">{SETUP_COPY.logInSlow}</p>}
@@ -338,12 +338,12 @@ function ReadersNow({ read: { readers, error, retry }, total, members }: {
       <h2 id="share-send-who">who can read {them}</h2>
       {error !== null && (
         <div className="share-send-login" role="alert">
-          <p>couldn’t read who can read {them}. open peasant online to see.</p>
+          <p>couldn’t read who can read {them}. open village to see.</p>
           <p className="share-send-note"><ServerText>{error}</ServerText></p>
           <Button size="sm" variant="secondary" icon={RotateCcw} onClick={retry}>{PushStepLabels.ReadAgain}</Button>
         </div>
       )}
-      {readers === null && error === null && <p className="share-send-fact" role="status"><LoaderCircle className="animate-spin" aria-hidden="true" />asking peasant online…</p>}
+      {readers === null && error === null && <p className="share-send-fact" role="status"><LoaderCircle className="animate-spin" aria-hidden="true" />asking village…</p>}
       {readers !== null && readers.collectives.length > 0 && (
         <ul>
           {readers.collectives.map((reader) => {

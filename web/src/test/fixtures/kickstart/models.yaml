@@ -50,13 +50,13 @@ cases:
       stops:
         - key: village
           kind: connection
-          title: peasant online
+          title: village
           visible: true
           guide: {}
           fields:
             - key: village-connect
               kind: action
-              label: connect to peasant online now?
+              label: connect to village now?
               description: connect this machine without publishing a transcript
               value: null
               options:
@@ -506,7 +506,7 @@ cases:
               value: null
               options:
                 - {value: skip, label: local, description: everything stays on this computer.}
-                - {value: accept, label: online, description: log in to peasant online to share your sessions with others.}
+                - {value: accept, label: online, description: "log in to village, the site where you share sessions with others."}
         - key: import-privacy
           kind: config
           title: import & privacy

@@ -15,7 +15,7 @@ import (
 //
 // Every pull read (list, metadata, annotations, content) names the newest pull
 // contract this CLI reads in the schema.PullContractHeader request header.
-// Peasant online serves the highest envelope it supports at or below that and
+// Village serves the highest envelope it supports at or below that and
 // reports the version it served in the same response header, so each response
 // is decoded by what it says it is. A village that predates the header ignores
 // it, sends none back, and serves the envelope NegotiatePull settled from its
@@ -72,7 +72,7 @@ func (c *VillageClient) servedPullEnvelope(resp *http.Response, path string) (sc
 	envelope, ok := readablePullEnvelope(schema.PushContractVersion(raw))
 	if !ok {
 		return "", fmt.Errorf(
-			"peasant pull aborted: peasant online served pull contract %s, which this CLI does not read\n"+
+			"peasant pull aborted: village served pull contract %s, which this CLI does not read\n"+
 				"  what: the response from %s carries %s: %s\n"+
 				"  why:  this CLI reads pull contracts %s and %s (any patch of either), and asked for %s\n"+
 				"  where: pull response envelope\n"+
@@ -85,16 +85,16 @@ func (c *VillageClient) servedPullEnvelope(resp *http.Response, path string) (sc
 	return envelope, nil
 }
 
-// pullContractRefusedError is the actionable error for a 406: peasant online
+// pullContractRefusedError is the actionable error for a 406: village
 // no longer serves the pull contract this CLI asked for.
 func pullContractRefusedError(op, path string, body []byte) error {
 	reason := readRefusal(body).text
 	if reason == noRefusalWords {
-		reason = "peasant online sent no reason"
+		reason = "village sent no reason"
 	}
 	return fmt.Errorf(
-		"%s: peasant online returned 406 Not Acceptable\n"+
-			"  what: peasant online no longer serves pull contract %s, the newest this CLI reads (%s header on %s)\n"+
+		"%s: village returned 406 Not Acceptable\n"+
+			"  what: village no longer serves pull contract %s, the newest this CLI reads (%s header on %s)\n"+
 			"  why:  %s\n"+
 			"  where: pull request envelope\n"+
 			"  fix:  upgrade the peasant CLI to the latest release, then re-run the pull\n"+

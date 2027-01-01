@@ -439,7 +439,7 @@ step76Cases:
 # pushCases run the real `village push` command on a store with a long step.
 # Every caller is refused before any village request and exits with the
 # nothing-attempted status, so a generated hook (with or without an
-# auto-publish rule) prints its "nothing reached peasant online" meaning and
+# auto-publish rule) prints its "nothing reached village" meaning and
 # exits 0, and a script sees the nothing-attempted code. caller picks the
 # argument list: hook-with-rule and hook-without-rule are rendered by the
 # real hook generator, script is a hand-written non-interactive push.

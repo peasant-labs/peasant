@@ -33,7 +33,7 @@ const STAGES: Record<CheckingStep, { stage: (turns: number) => string; slow: str
   },
   reading: {
     stage: () => 'reading who can read it online',
-    slow: 'peasant online is slow to answer.',
+    slow: 'village is slow to answer.',
   },
 };
 

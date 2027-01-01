@@ -139,7 +139,7 @@ func (e *refusalError) Unwrap() error    { return e.cause }
 func refused(operation string, statusCode int, raw []byte) error {
 	words := readRefusal(raw)
 	return &refusalError{
-		message:  fmt.Sprintf("%speasant online returned %s: %s", operation, words.status(statusCode), words.text),
+		message:  fmt.Sprintf("%svillage returned %s: %s", operation, words.status(statusCode), words.text),
 		sentence: sentenceForPeople(words.text),
 		excerpt:  words.excerpt,
 	}
@@ -250,7 +250,7 @@ var refusalLeads = []string{
 	"nothing was shared: ",
 	"sharing with this collective failed: ",
 	"taking the transcript back failed: ",
-	"Peasant online refused the share, so this collective cannot read the transcript: ",
+	"Village refused the share, so this collective cannot read the transcript: ",
 }
 
 // ForPeople is text with every remembered refusal in it replaced by the

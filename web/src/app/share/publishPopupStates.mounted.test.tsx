@@ -1028,7 +1028,7 @@ describe('a running publish, in the popup', () => {
     await publishing(server);
     server.jobs = [job('confirming', { collectives: { add: [fixture.collectives[0].id] } })];
     server.answer({ status: 409, json: { error: 'a session of this push is already being published', code: SyncJobErrorCode.PushRunning } });
-    await waitFor(() => expect(dialog()).toHaveTextContent(/publishing to 1 collective.*sent, waiting for peasant online.*share with Acme Platform/), WAIT);
+    await waitFor(() => expect(dialog()).toHaveTextContent(/publishing to 1 collective.*sent, waiting for village.*share with Acme Platform/), WAIT);
     expect(within(dialog()).queryByRole('alert')).not.toBeInTheDocument();
   }, 15000);
 

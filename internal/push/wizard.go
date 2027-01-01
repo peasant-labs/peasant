@@ -161,7 +161,7 @@ func (p wizardPage) String() string {
 // Page chrome the frame title carries. The wizard keeps all chrome
 // lower-case, like every other kit surface.
 const (
-	wizardTitle         = "publish to peasant online"
+	wizardTitle         = "publish to village"
 	wizardCancelledText = "publishing cancelled."
 	unknownProjectLabel = "(unknown project)"
 	projectNodePrefix   = "project:"
@@ -832,7 +832,7 @@ func (m PushWizardModel) startBody(width, height int) string {
 	styles := m.th.Styles()
 	panel := kit.NewPanel(m.th)
 	panel.SetSize(width, height)
-	panel.Wrapped(styles.Base, "peasant online keeps what you publish. first you choose the sessions, then you see what leaves this computer, then you confirm.")
+	panel.Wrapped(styles.Base, "village keeps what you publish. first you choose the sessions, then you see what leaves this computer, then you confirm.")
 	panel.Blank()
 	panel.Rendered(m.confirm.View())
 	return panel.View()
@@ -955,7 +955,7 @@ func (m PushWizardModel) summaryPanel(width int) kit.Panel {
 		}
 	}
 	panel.Wrapped(styles.Base, "peasant sends a redacted copy of "+sessionCount(len(published))+
-		" to peasant online. nothing is sent before you confirm on the next page.")
+		" to village. nothing is sent before you confirm on the next page.")
 	panel.Blank()
 	fact(styles.Base, "redacted", "secrets, personal data and identifying paths, where they match a known pattern.")
 	fact(styles.Warning, "", "this is best effort, not a guarantee. read what you share.")
@@ -1017,7 +1017,7 @@ func (m PushWizardModel) noticePanel(width int) kit.Panel {
 	// it is the one action that answers the question the counts provoked: look at
 	// the transcript the push will send.
 	panel.Wrapped(styles.Base, "peasant redacts "+sessionCount(len(published))+
-		" before it publishes to peasant online.")
+		" before it publishes to village.")
 	panel.Blank()
 	for _, line := range []string{m.review.line(), m.review.audience.heldLine()} {
 		if line != "" {

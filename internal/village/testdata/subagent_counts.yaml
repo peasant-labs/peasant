@@ -1,4 +1,4 @@
-# Which of an owner's transcripts are subagents of "root", as peasant online
+# Which of an owner's transcripts are subagents of "root", as village
 # counts them. `agent` marks a session the plain list leaves out and counts
 # apart. `filler` adds unrelated transcripts, so the list takes several requests.
 # `drop` removes the transcript from the list after its first answer, so the list

@@ -60,7 +60,7 @@ const ROUTES: Record<LocalSectionId, SectionRoute | null> = {
   },
   settings: {
     href: '/settings',
-    title: 'Manage indexing, redaction, the peasant online login, and automatic publishing.',
+    title: 'Manage indexing, redaction, the village login, and automatic publishing.',
   },
   analytics: {
     href: '/analytics',

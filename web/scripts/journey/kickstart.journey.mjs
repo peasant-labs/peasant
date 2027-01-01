@@ -343,7 +343,7 @@ test('fresh-install-redirects-to-setup', async () => {
   const beforeSelection = requests.length;
   await pageA.goto('/selection/');
   await expect(pageA).toHaveURL(/\/kickstart\/?$/);
-  await expect(title(pageA)).toHaveText('peasant online');
+  await expect(title(pageA)).toHaveText('village');
   const opened = requests.slice(beforeSelection)
     .filter((entry) => entry.tab === Tab.A && entry.method === Method.Post && entry.path === `${API}/sessions`)
     .map((entry) => entry.scope);
@@ -362,7 +362,7 @@ test('fresh-install-redirects-to-setup', async () => {
   await expect(pageA.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(pageA.getByRole('heading', { level: 1, name: Labels.SetUp, exact: true })).toHaveCount(1);
   await expect(pageA.getByRole('navigation', { name: Labels.Breadcrumb })).toContainText(Labels.SetUp);
-  await expect(title(pageA)).toHaveText('peasant online');
+  await expect(title(pageA)).toHaveText('village');
   await seen(pageA);
   // The opening scan may still be running when the first stop is drawn; its
   // later stops arrive when the scan ends. Capture the surface the reader
@@ -447,7 +447,7 @@ test('answers-sit-where-continue-sits', async () => {
   // connection stop itself. The foot's backward control reads `prev`, as in
   // the Fairtrade demo; exact, so no `preview …` row button matches it.
   await pageA.getByRole('button', { name: Labels.Prev, exact: true }).click();
-  await expect(title(pageA)).toHaveText('peasant online');
+  await expect(title(pageA)).toHaveText('village');
 });
 
 test('scan-progress-and-tree-selection', async () => {
@@ -524,7 +524,7 @@ test('scan-progress-and-tree-selection', async () => {
 
 test('second-tab-converges-without-reload', async () => {
   pageB = await openPage(Tab.B, '/kickstart/');
-  await expect(title(pageB)).toHaveText('peasant online');
+  await expect(title(pageB)).toHaveText('village');
   const navigations = { count: 0 };
   pageB.on('framenavigated', () => { navigations.count += 1; });
   await pageB.evaluate(() => { window.__tab = 'tab-b'; });
@@ -802,7 +802,7 @@ test('selection-page-saves-only-selection', async () => {
   // A wizard is open with an answer that is not saved.
   const pageC = await openPage(Tab.C, '/kickstart/?from=settings');
   await expect(pageC.locator('.wizard-page').getByRole('link', { name: Labels.Settings, exact: true }), 'the trail says setup was opened from settings').toBeVisible();
-  await expect(title(pageC)).toHaveText('peasant online');
+  await expect(title(pageC)).toHaveText('village');
   await pageC.getByRole('button', { name: Labels.No, exact: true }).click();
   await expect(title(pageC)).toHaveText('choose sessions to import');
   await expect(pageC.locator('.ks-counts', { hasText: `${chosenSessions.length} chosen` }), 're-running setup starts from the saved selection').toBeVisible();

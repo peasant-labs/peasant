@@ -40,7 +40,7 @@
 # online service's name, the old "publish is off" wording, and the engine's
 # own size wording. The Go test holds this fixture's lines to it; the web tests
 # hold their lines and the mounted popup to it.
-neverInALine: ['redaction scan failed (', '{', '}', 'http://', 'https://', 'village', 'peasant online', 'publish is off', 'materializes']
+neverInALine: ['redaction scan failed (', '{', '}', 'http://', 'https://', 'village', 'village', 'publish is off', 'materializes']
 requiredNames:
   - unknown-session
   - entries-over-the-cap

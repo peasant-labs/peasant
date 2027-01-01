@@ -225,8 +225,8 @@ func (v *CollectiveVillage) RefuseShare(transcript schema.TranscriptID) {
 	v.refuseShare[transcript] = true
 }
 
-// RefusePublish makes the publish of one session answer 422, as peasant
-// online does when it refuses the content, for example on its own secret
+// RefusePublish makes the publish of one session answer 422, as village
+// does when it refuses the content, for example on its own secret
 // check. Other sessions publish normally.
 func (v *CollectiveVillage) RefusePublish(sessionID schema.SessionID) {
 	v.mu.Lock()

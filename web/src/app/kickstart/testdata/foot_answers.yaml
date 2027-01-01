@@ -23,16 +23,16 @@ cases:
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
     steps:
-      - expectText: [connect to peasant online now?]
+      - expectText: [connect to village now?]
       # `no` then `yes`; `yes` is the one primary action, at the bottom right.
       - expectFoot: {end: ["no", "yes"], primary: "yes"}
-      - expectInBody: {text: [connect to peasant online now?, connect this machine without publishing a transcript], noButtons: ["yes", "no"]}
+      - expectInBody: {text: [connect to village now?, connect this machine without publishing a transcript], noButtons: ["yes", "no"]}
 
   - name: connection-stop-draws-no-continue
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
     steps:
-      - expectText: [connect to peasant online now?]
+      - expectText: [connect to village now?]
       - expectControl: {role: button, name: continue, present: false}
       - expectFoot: {end: ["no", "yes"]}
 
@@ -112,7 +112,7 @@ cases:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
       "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: boundary-offer}}}
     steps:
-      - expectFoot: {group: connect to peasant online now?}
+      - expectFoot: {group: connect to village now?}
       - click: "no"
       - click: continue
       - click: continue

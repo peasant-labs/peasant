@@ -18,7 +18,7 @@ cases:
     # The hook sends the sessions started after it, so these stay unpublished.
     earlier_root_session_id: 3f0c6a52-8d1e-5b47-9a36-c1e27d80f4b9
     earlier_subagent_session_id: agent-c275382
-    # A copy recorded in the configured repository while peasant online is down.
+    # A copy recorded in the configured repository while village is down.
     # It is what the hook then tries to send.
     later_root_session_id: 9a1b7e34-2f60-5c8d-b1e5-740d6c93a2f8
     later_subagent_session_id: agent-d386493
@@ -43,7 +43,7 @@ cases:
       - "without asking again"
       - "set push.visibility to private"
     warning_contains:
-      - "peasant: peasant online upload did not complete"
+      - "peasant: village upload did not complete"
       - "retry by hand with this exact bound command"
     success_result: "pushed 2 session(s), 0 error(s)"
 
@@ -82,17 +82,17 @@ cases:
       - "set redaction.level to standard"
       # A correct exit code carrying a false message is the real hazard here. The
       # hook branches on the upload's status, and its generic-failure text claims
-      # whatever finished "is on peasant online and is recorded as published" - which
+      # whatever finished "is on village and is recorded as published" - which
       # is a lie for a refusal that contacted nothing. This pins the truthful
       # framing; the matching lie is forbidden below.
-      - "nothing reached peasant online"
+      - "nothing reached village"
     # A refusal reaches this surface once per commit, forever, until the setting
     # is fixed. Cobra prints the flag listing on error by default, and a usage
     # dump on every commit is a user-facing defect even when the exit status is
     # right.
     forbidden_contains:
       - "Usage:"
-      - "is on peasant online and is recorded as published"
+      - "is on village and is recorded as published"
 ---
 expectedCaseCount: 1
 cases: []

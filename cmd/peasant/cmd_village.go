@@ -9,8 +9,8 @@ import (
 func BuildVillageCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "village",
-		Short: "Interact with peasant online",
-		Long:  "Commands for pushing transcripts to, and authenticating with, peasant online.",
+		Short: "Publish to village, and work with the transcripts there",
+		Long:  "Village is the site where you publish transcripts. These commands log in, publish, share and pull.",
 	}
 
 	// push, login, and logout stay directly under `village` deliberately. They are not grouped under a

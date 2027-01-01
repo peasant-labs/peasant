@@ -127,7 +127,7 @@ func (a Audience) licenseSummary() string {
 // licenseLine is the license in the consent page's full text.
 func (a Audience) licenseLine() string {
 	if a.Rule {
-		return "an auto-publish rule applies to this push, so a session published for the first time will publish without a license; an update keeps the license it has on peasant online."
+		return "an auto-publish rule applies to this push, so a session published for the first time will publish without a license; an update keeps the license it has on village."
 	}
 	return a.License.ConsentLine()
 }

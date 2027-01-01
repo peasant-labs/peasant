@@ -11,4 +11,4 @@ cases:
       - "'the upload failed or was refused; the peasant output above names the cause'"
     mustNotContain:
       - "most often"
-      - "expired peasant online login, no network, or a rejected payload"
+      - "expired village login, no network, or a rejected payload"

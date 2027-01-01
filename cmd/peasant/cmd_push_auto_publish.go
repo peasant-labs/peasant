@@ -330,13 +330,13 @@ func (p autoPublishPlan) updateHold(db *store.Store, creds *auth.Credentials, cl
 		}
 		visibility, err := client.TranscriptVisibility(ctx, record.Receipt.TranscriptID)
 		if err != nil {
-			return fmt.Sprintf("who can read its transcript %s could not be read from peasant online (%v), and an auto-publish rule never publishes publicly, so it was not updated; retry when peasant online answers", record.Receipt.TranscriptURL, err)
+			return fmt.Sprintf("who can read its transcript %s could not be read from village (%v), and an auto-publish rule never publishes publicly, so it was not updated; retry when village answers", record.Receipt.TranscriptURL, err)
 		}
 		if visibility == schema.VillageTranscriptVisibilityPublic {
 			if p.publicHeld != nil {
 				p.publicHeld.Store(id, true)
 			}
-			return fmt.Sprintf("its transcript %s is public on peasant online, and an auto-publish rule publishes privately, never publicly; make the transcript private on peasant online, and the next push updates it as the rule says", record.Receipt.TranscriptURL)
+			return fmt.Sprintf("its transcript %s is public on village, and an auto-publish rule publishes privately, never publicly; make the transcript private on village, and the next push updates it as the rule says", record.Receipt.TranscriptURL)
 		}
 		return ""
 	}
@@ -428,7 +428,7 @@ func reportAutoPublishPlan(w io.Writer, quiet bool, plan autoPublishPlan, public
 // reportAutoPublishShares prints what sharing did, and every session that was
 // published but not shared as its rule asks, whatever else ended the run.
 // quiet keeps the summary line out, never a failure. refusals puts what
-// peasant online refused in its own words. It returns an error when any session
+// village refused in its own words. It returns an error when any session
 // was not shared.
 func reportAutoPublishShares(w io.Writer, refusals *village.Refusals, quiet bool, results []schema.SyncPushSessionResult, err error) error {
 	if err != nil {

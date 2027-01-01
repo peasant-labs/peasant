@@ -10,7 +10,7 @@ export interface ReadersRead {
   retry: () => void;
 }
 
-/** Who can read the sessions, asked of peasant online once per push answer. */
+/** Who can read the sessions, asked of village once per push answer. */
 export function useReaders(sessionIds: readonly string[], answer: SyncPushResponse | null): ReadersRead {
   const [readers, setReaders] = useState<Readers | null>(null);
   const [error, setError] = useState<string | null>(null);

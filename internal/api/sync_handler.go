@@ -1060,7 +1060,7 @@ func reportUnpublishedAnnotations(published *push.SharePublishResult, annotation
 	}
 	if err == nil {
 		if len(annotations.FailedSessions) > 0 {
-			err = fmt.Errorf("peasant online refused %d annotation(s)", annotations.Errors)
+			err = fmt.Errorf("village refused %d annotation(s)", annotations.Errors)
 			slog.Warn("publish: annotations were not published", "error", err)
 			published.AnnotationsFailed(annotations.FailedSessions, err)
 		}

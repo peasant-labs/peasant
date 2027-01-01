@@ -257,7 +257,7 @@ func runVillageShare(cmd *cobra.Command, deps pushCommandDependencies, opts vill
 	}
 
 	// sent says a change request went out. Without one the run changed nothing
-	// on peasant online, so a failure exits 3, not 1.
+	// on village, so a failure exits 3, not 1.
 	sent := false
 	if !opts.dryRun {
 		asked, askedNames := shareAsked(doc.Transcripts, doc.Collectives)

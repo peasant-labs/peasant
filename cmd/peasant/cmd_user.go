@@ -26,7 +26,7 @@ func BuildUserCommand() *cobra.Command {
 		Long: `Inspect this data directory's permanent local owner and its append-only
 claim log.
 
-A claim assigns local sessions and annotations to the logged-in peasant online
+A claim assigns local sessions and annotations to the logged-in village
 account. Claims append a new entry; they never rewrite earlier entries. Pulled
 transcripts and pulled annotations are foreign and are never claimed.
 
@@ -154,7 +154,7 @@ func buildUserShowCommand() *cobra.Command {
 		Long: `Show this data directory's permanent local owner, its newest-first claim
 log, and how many local sessions and annotations carry an owner.
 
-This reads local state only. It needs no peasant online login and makes no
+This reads local state only. It needs no village login and makes no
 network request, so a logged-out report is still a successful report. Pass
 --before with a previous nextBefore value to read an older page.`,
 		Args: cobra.NoArgs,
@@ -174,7 +174,7 @@ func buildUserClaimCommand() *cobra.Command {
 		Short:        "Claim local sessions and annotations for the logged-in account",
 		SilenceUsage: true,
 		Long: `Claim this data directory's local sessions and annotations for the logged-in
-peasant online account.
+village account.
 
 By default only unclaimed artifacts are claimed. --all is an explicit
 reassignment of every local session and annotation; it appends a new claim
@@ -343,7 +343,7 @@ func runUserClaim(cmd *cobra.Command, all, yes, jsonOutput bool) error {
 	}
 	snapshot, err := auth.CaptureCredentials(ctx, configDirOverride(cmd))
 	if errors.Is(err, auth.ErrSignedOut) {
-		return fmt.Errorf("claim local artifacts: no valid saved peasant online credential; log in with `peasant village login` and retry; nothing was claimed")
+		return fmt.Errorf("claim local artifacts: no valid saved village credential; log in with `peasant village login` and retry; nothing was claimed")
 	}
 	if err != nil {
 		return fmt.Errorf("claim local artifacts: read the saved credential: %w; nothing was claimed", err)

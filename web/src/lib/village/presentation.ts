@@ -46,13 +46,13 @@ function rows(data: LocalContributionHistoryResponse | undefined) {
   }
 }
 
-/** The online address by name: peasant online for the default one, else its host. */
+/** The online address by name: village for the default one, else its host. */
 function onlineLabel(villageUrl: string): string {
   try {
     const host = new URL(villageUrl).host;
-    return host === new URL(defaultOnlineUrl()).host ? 'peasant online' : host;
+    return host === new URL(defaultOnlineUrl()).host ? 'village' : host;
   } catch {
-    return 'peasant online';
+    return 'village';
   }
 }
 

@@ -363,7 +363,7 @@ export function publishOutcome(options: {
   const { response, sessionId, names, audienceBefore, audienceAfter, requestedAdds, fallbackUrl, cancelled } = options;
   const stopped = (at: { stoppedAt: string; detail?: string }): PublishOutcome => ({ kind: 'stopped', ...at, cancelled });
   const result = response.sessions.find((session) => session.sessionId === sessionId);
-  if (!result) return stopped({ stoppedAt: 'reading the answer from peasant online' });
+  if (!result) return stopped({ stoppedAt: 'reading the answer from village' });
   const steps = result.steps ?? [];
   if (result.status === SchemaSyncPushSessionStatus.Held) {
     const reason = steps.find((step) => step.step === SchemaSyncPushStep.Content)?.reason;

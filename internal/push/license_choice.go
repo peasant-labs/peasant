@@ -59,5 +59,5 @@ func (c LicenseChoice) ConsentLine() string {
 		return "this will " + phrase + ", including the published sessions it updates."
 	}
 	return "a session published for the first time will " + phrase +
-		", unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+		", unless an auto-publish rule shares it with collectives; an update keeps the license it has on village."
 }

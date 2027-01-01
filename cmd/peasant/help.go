@@ -109,13 +109,13 @@ var rootHelpCommands = []helpGroup{
 		{"redact", "hide secrets in saved sessions"},
 		{"metrics", "session metrics"},
 	}},
-	{"peasant online", []helpRow{
+	{"village", []helpRow{
 		{"village login", "log in"},
 		{"sessions review", "check sessions before you publish"},
 		{"village push", "publish sessions"},
 		{"village share", "share a published transcript"},
 		{"village unshare", "take a transcript out of a collective"},
-		{"village delete", "delete a transcript from peasant online"},
+		{"village delete", "delete a transcript from village"},
 	}},
 	{"this computer", []helpRow{
 		{"config", "change settings"},
@@ -160,8 +160,8 @@ func allHelp() helpScreen {
 func villagePushHelp() helpScreen {
 	return helpScreen{
 		intro: []string{
-			"publish sessions to peasant online. only you can read them until you add a",
-			"collective or make them public.",
+			"publish sessions to village, the site where you share them. only you can read",
+			"them until you add a collective or make them public.",
 			"it shows what will leave this computer and asks before it sends anything.",
 			"",
 			"usage",
