@@ -1,0 +1,37 @@
+# Texts without an image that has descriptive data. They come back unchanged.
+requiredNames:
+  - code_that_names_a_format
+  - a_long_path
+  - a_checksum_beside_an_image_type
+  - an_address_beside_an_image_type
+  - a_long_token
+  - a_note_left_before
+  - a_video_type
+  - a_checksum_beside_a_cut_image
+  - a_checksum_in_a_blob_field
+  - a_short_checksum_in_a_content_field
+  - a_long_number_in_a_content_field
+  - a_token_behind_a_cut_image
+  - an_icon
+  - a_bitmap
+  - a_small_image_in_two_lines
+  - a_text_in_an_image_address
+  - a_broken_placeholder_of_one_point
+cases:
+  - {name: code_that_names_a_format, text: 'if strings.HasPrefix(b64, "/9j/") || strings.HasPrefix(b64, "iVBORw0KGgo") {'}
+  - {name: a_long_path, text: '/made/up/folder/with/a/very/long/name/so_that/it/looks-like/one/long/run/of/letters/and/more/of/them'}
+  - {name: a_checksum_beside_an_image_type, text: '{"mimeType":"image/png","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}'}
+  - {name: an_address_beside_an_image_type, text: '{"mimeType":"image/png","data":"https://example.com/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t/u/v/w/x/y/z/a/b/c/d/e"}'}
+  - {name: a_long_token, text: 'c29tZSBsb25nIHRleHQgdGhhdCBpcyBub3QgYW4gaW1hZ2UgYXQgYWxsLCBvbmx5IHdvcmRzIGluIGJhc2U2NA=='}
+  - {name: a_note_left_before, text: '{"mimeType":"image/heic","data":"[image not published: its location, camera details, and other metadata couldn''t be removed]"}'}
+  - {name: a_video_type, text: '{"mimeType":"video/mp4","data":"AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAAAAhtZGF0AAAACG1kYXQ="}'}
+  - {name: a_checksum_beside_a_cut_image, text: '{"preview":"iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAACXBIWXMAABYlAAAWJQFJUiTw","hash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}'}
+  - {name: a_checksum_in_a_blob_field, text: "{\"mimeType\":\"image/png\",\"blob\":\"372bc14b4fe0ae50833181630615632ae0c2b3db8b2012a02b355b7637faad92c5c21ddecd0ea965f511151dfb5a2867fa03e229574f87ef6a4fc46f0ee68593\"}"}
+  - {name: a_short_checksum_in_a_content_field, text: "{\"type\":\"image/png\",\"content\":\"NyvBS0/grlCDMYFjBhVjKuDCs9uLIBKgKzVbdjf6rZLFwh3ezQ6pZfURFR37Wihn+gPiKVdPh+9qT8RvDuaFkw==\"}"}
+  - {name: a_long_number_in_a_content_field, text: "{\"type\":\"image/png\",\"content\":\"372bc14b4fe0ae50833181630615632ae0c2b3db8b2012a02b355b7637faad92c5c21ddecd0ea965f511151dfb5a2867fa03e229574f87ef6a4fc46f0ee68593372bc14b4fe0ae50833181630615632ae0c2b3db8b2012a02b355b7637faad92c5c21ddecd0ea965f511151dfb5a2867fa03e229574f87ef6a4fc46f0ee68593\"}"}
+  - {name: a_token_behind_a_cut_image, text: "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAACXBIWXMAABYlAAAWJQFJUiTw\ntoken: NyvBS0/grlCDMYFjBhVjKuDCs9uLIBKgKzVbdjf6rZLFwh3ezQ6pZfURFR37Wihn+gPiKVdPh+9qT8RvDuaFkw=="}
+  - {name: an_icon, text: 'background: url(data:image/x-icon;base64,AAABAAEAEBAAAAEAGABoAwAAFgAAAAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpbXF1eX2BhYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp+goaKjpKWmp6ipqqusra6vsLGys7S1tre4ubq7vL2+v8DBwsPExcbH);'}
+  - {name: a_bitmap, text: 'background: url(data:image/bmp;base64,Qk02AwAAAAAAADYAAAAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGxw==);'}
+  - {name: a_small_image_in_two_lines, text: "small.b64:\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAAIGNIUk0AAHomAACAhAAA+gAAAIDo\nAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAKSURBVHicY6gHAACBAIDTlFNKAAAAAElFTkSuQmCC\nend\n"}
+  - {name: a_text_in_an_image_address, text: '"data:image/png;base64,U29tZSBwbGFpbiB3b3JkcyB0aGF0IGEgdGVzdCB1c2VzIGluIHBsYWNlIG9mIGEgcGljdHVyZSwgYmVjYXVzZSBpdCBvbmx5IHJlYWRzIHRoZSBhZGRyZXNzIGluIGZyb250IG9mIHRoZW0u"'}
+  - {name: a_broken_placeholder_of_one_point, text: '"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="'}

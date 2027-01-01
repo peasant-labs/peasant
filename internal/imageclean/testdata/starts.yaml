@@ -1,0 +1,45 @@
+# The first bytes of a file with a photo further in.
+#   left_out: an image format this package does not clean, so a note replaces it
+#   same:     not an image, so it stays byte for byte the same
+requiredNames:
+  - canon_raw
+  - big_tiff
+  - big_tiff_other_order
+  - olympus_raw
+  - panasonic_raw
+  - fujifilm_raw
+  - sigma_raw
+  - minolta_raw
+  - heif
+  - heif_structure
+  - heif_maker
+  - avif_only_whole_frames
+  - pdf
+  - office_or_archive
+  - rich_text
+  - video
+  - sound
+  - database
+  - program
+  - unknown_file
+cases:
+  - {name: canon_raw, start: "II*\0\x10\0\0\0CR", want: left_out}
+  - {name: big_tiff, start: "II+\0\b\0\0\0", want: left_out}
+  - {name: big_tiff_other_order, start: "MM\0+\0\b\0\0", want: left_out}
+  - {name: olympus_raw, start: "IIRO\b\0\0\0", want: left_out}
+  - {name: panasonic_raw, start: "IIU\0\x18\0\0\0", want: left_out}
+  - {name: fujifilm_raw, start: "FUJIFILMCCD-RAW 0201", want: left_out}
+  - {name: sigma_raw, start: "FOVb\0\0\x02\0", want: left_out}
+  - {name: minolta_raw, start: "\0MRM\0\0\0\0", want: left_out}
+  - {name: heif, start: "\0\0\0\x18ftypheif\0\0\0\0", want: left_out}
+  - {name: heif_structure, start: "\0\0\0\x18ftypmif2\0\0\0\0", want: left_out}
+  - {name: heif_maker, start: "\0\0\0\x18ftypMiHE\0\0\0\0", want: left_out}
+  - {name: avif_only_whole_frames, start: "\0\0\0\x18ftypavio\0\0\0\0", want: left_out}
+  - {name: pdf, start: "%PDF-1.4\n", want: same}
+  - {name: office_or_archive, start: "PK\x03\x04\x14\0", want: same}
+  - {name: rich_text, start: "{\\rtf1\\ansi", want: same}
+  - {name: video, start: "\0\0\0\x18ftypisom\0\0\0\0", want: same}
+  - {name: sound, start: "RIFF\0\x01\0\0WAVEfmt ", want: same}
+  - {name: database, start: "SQLite format 3\0", want: same}
+  - {name: program, start: "\x7fELF\x02\x01\x01\0", want: same}
+  - {name: unknown_file, start: "made up format 1", want: same}

@@ -1,0 +1,29 @@
+# How each agent stores an image inside a tool result. IMAGE stands for the
+# base64 of the picture, MEDIA for its media type. Every case is published
+# with a photo that has a place, a camera and an author in it, and with the
+# same picture without them.
+# field: where the text is stored on the entry
+requiredNames:
+  - claude_code_tool_result
+  - claude_code_stored_file
+  - codex_function_output
+  - codex_data_url_text
+  - opencode_attachment
+  - cursor_result
+  - strike_output
+  - antigravity_inline_data
+  - tool_input
+  - message_text
+  - extra_document
+cases:
+  - {name: claude_code_tool_result, harness: claude-code, field: toolOutput, text: '[{"type":"text","text":"ok"},{"type":"image","source":{"type":"base64","data":"IMAGE","media_type":"MEDIA"}}]'}
+  - {name: claude_code_stored_file, harness: claude-code, field: toolOutput, text: '{"type":"image","file":{"base64":"IMAGE","type":"MEDIA","originalSize":1}}'}
+  - {name: codex_function_output, harness: codex, field: toolOutput, text: '[{"type":"input_image","image_url":"data:MEDIA;base64,IMAGE","detail":"high"}]'}
+  - {name: codex_data_url_text, harness: codex, field: toolOutput, text: 'the picture is data:MEDIA;base64,IMAGE and that is all'}
+  - {name: opencode_attachment, harness: opencode, field: toolOutput, text: '{"output":"ok","attachments":[{"type":"file","mime":"MEDIA","url":"data:MEDIA;base64,IMAGE"}]}'}
+  - {name: cursor_result, harness: cursor, field: toolOutput, text: '{"content":"{\"images\":[{\"data\":\"IMAGE\",\"mimeType\":\"MEDIA\"}]}"}'}
+  - {name: strike_output, harness: strike, field: toolOutput, text: '{"content":[{"type":"image","data":"IMAGE","mimeType":"MEDIA"}]}'}
+  - {name: antigravity_inline_data, harness: antigravity-cli, field: toolOutput, text: '{"inlineData":{"mimeType":"MEDIA","data":"IMAGE"}}'}
+  - {name: tool_input, harness: claude-code, field: toolInput, text: '{"file_path":"a.html","content":"<img src=\"data:MEDIA;base64,IMAGE\">"}'}
+  - {name: message_text, harness: claude-code, field: contentPreview, text: 'see data:MEDIA;base64,IMAGE here'}
+  - {name: extra_document, harness: claude-code, field: extra, text: '{"note":{"image":"data:MEDIA;base64,IMAGE"}}'}

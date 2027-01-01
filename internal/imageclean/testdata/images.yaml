@@ -1,0 +1,130 @@
+# Each case builds a made-up picture, writes it into a text, cleans the text,
+# and says what comes out.
+#   cleaned:   the picture is the same, its descriptive data is gone
+#   same:      the text is byte for byte the same
+#   left_out:  a note stands where the image was
+#   rest_left_out: the start is kept, a note stands where the rest was
+# damage: length (a wrong length inside), junk (bytes that fit no format)
+# cut: how many bytes of the image are in the text
+requiredNames:
+  - jpeg_with_everything
+  - jpeg_with_nothing
+  - jpeg_turned_only
+  - jpeg_turned_with_place
+  - jpeg_profile_text
+  - jpeg_cut_in_place
+  - jpeg_cut_in_picture
+  - jpeg_cut_without_details
+  - jpeg_damaged_length
+  - jpeg_damaged_junk
+  - png_with_everything
+  - png_with_nothing
+  - png_turned_with_place
+  - png_damaged_length
+  - png_damaged_junk
+  - png_cut_in_picture
+  - animated_png_with_everything
+  - gif_with_comment
+  - gif_with_nothing
+  - animated_gif_with_everything
+  - animated_gif_with_nothing
+  - webp_with_everything
+  - webp_with_nothing
+  - animated_webp_with_everything
+  - webp_cut
+  - webp_damaged_length
+  - heic_is_left_out
+  - tiff_is_left_out
+  - heic_declared_beside_the_data
+  - json_field
+  - json_escaped_slashes
+  - json_in_json
+  - wrapped_lines
+  - wrapped_lines_in_json
+  - numbered_lines
+  - address_alphabet
+  - percent_escapes
+  - two_in_one_text
+  - middle_left_out_by_the_tool
+  - behind_an_escaped_letter
+  - inside_a_pdf_is_untouched
+  - notebook_lines
+  - notebook_lines_in_json
+  - quoted_lines
+  - one_in_each_line
+  - svg_data_url_stays
+  - svg_declared_beside_the_data_stays
+  - heic_in_a_notebook
+  - photo_in_an_svg
+  - pdf_lines
+  - removed_pdf_lines
+  - added_pdf_lines
+  - pdf_strings
+  - added_lines
+  - removed_lines
+  - patch_strings
+  - found_lines
+  - folded_address
+  - full_last_line
+  - clipped
+cases:
+  - {name: jpeg_with_everything, format: jpeg, details: [place, camera, author, comment, profile, thumbnail, trailing, xmp], want: cleaned}
+  - {name: jpeg_with_nothing, format: jpeg, want: same}
+  - {name: jpeg_turned_only, format: jpeg, orientation: 6, want: same}
+  - {name: jpeg_turned_with_place, format: jpeg, orientation: 8, details: [place], want: cleaned}
+  - {name: jpeg_profile_text, format: jpeg, details: [profile], want: cleaned}
+  - {name: jpeg_cut_in_place, format: jpeg, details: [place], cut: 1200, want: cleaned}
+  - {name: jpeg_cut_in_picture, format: jpeg, details: [place, camera], cut: 2100, want: cleaned}
+  - {name: jpeg_cut_without_details, format: jpeg, cut: 200, want: same}
+  - {name: jpeg_damaged_length, format: jpeg, details: [place], damage: length, want: left_out}
+  - {name: jpeg_damaged_junk, format: jpeg, details: [place], damage: junk, want: left_out}
+  - {name: png_with_everything, format: png, details: [place, camera, author, comment, profile, trailing, xmp], want: cleaned}
+  - {name: png_with_nothing, format: png, want: same}
+  - {name: png_turned_with_place, format: png, orientation: 3, details: [place], want: cleaned}
+  - {name: png_damaged_length, format: png, details: [author], damage: length, want: left_out}
+  - {name: png_damaged_junk, format: png, details: [author], damage: junk, want: left_out}
+  - {name: png_cut_in_picture, format: png, details: [author], cut: 400, want: cleaned}
+  - {name: animated_png_with_everything, format: animated_png, details: [place, camera, author, comment, trailing, xmp], want: cleaned}
+  - {name: gif_with_comment, format: gif, details: [comment], want: cleaned}
+  - {name: gif_with_nothing, format: gif, want: same}
+  - {name: animated_gif_with_everything, format: animated_gif, details: [comment, xmp, trailing], want: cleaned}
+  - {name: animated_gif_with_nothing, format: animated_gif, want: same}
+  - {name: webp_with_everything, format: webp, orientation: 6, details: [place, camera, author, profile, xmp, trailing], want: cleaned}
+  - {name: webp_with_nothing, format: webp, width: 1, padding: 40, want: same}
+  - {name: animated_webp_with_everything, format: animated_webp, details: [place, camera, comment, xmp], want: cleaned}
+  - {name: webp_cut, format: webp, details: [place, camera], cut: 100, want: cleaned}
+  - {name: webp_damaged_length, format: webp, details: [place], damage: length, want: left_out}
+  - {name: heic_is_left_out, format: heic, want: left_out}
+  - {name: tiff_is_left_out, format: tiff, want: left_out}
+  - {name: heic_declared_beside_the_data, format: heic, written: json_field, want: left_out}
+  - {name: json_field, format: jpeg, details: [place], written: json_field, want: cleaned}
+  - {name: json_escaped_slashes, format: jpeg, details: [place], written: json_escaped_slashes, want: cleaned}
+  - {name: json_in_json, format: jpeg, details: [place], written: json_in_json, want: cleaned}
+  - {name: wrapped_lines, format: jpeg, details: [place, trailing], written: wrapped, want: cleaned}
+  - {name: wrapped_lines_in_json, format: png, details: [author], written: wrapped_in_json, want: cleaned}
+  - {name: numbered_lines, format: jpeg, details: [place], written: numbered, want: cleaned}
+  - {name: address_alphabet, format: jpeg, details: [place], written: url_alphabet, want: cleaned}
+  - {name: percent_escapes, format: jpeg, details: [place], written: percent, want: cleaned}
+  - {name: two_in_one_text, format: jpeg, details: [place], written: twice, want: cleaned}
+  - {name: middle_left_out_by_the_tool, format: png, details: [author], written: middle_missing, want: rest_left_out}
+  - {name: behind_an_escaped_letter, format: jpeg, details: [place], written: behind_an_escape, want: cleaned}
+  - {name: inside_a_pdf_is_untouched, format: jpeg, details: [place, author], written: in_pdf, want: same}
+  - {name: notebook_lines, format: png, details: [author], written: notebook, want: cleaned}
+  - {name: notebook_lines_in_json, format: jpeg, details: [place, author], written: notebook_in_json, want: cleaned}
+  - {name: quoted_lines, format: jpeg, details: [place, author], written: quoted_lines, want: cleaned}
+  - {name: one_in_each_line, format: png, details: [author], written: one_in_each_line, want: cleaned}
+  - {name: svg_data_url_stays, format: svg, written: data_url, want: same}
+  - {name: svg_declared_beside_the_data_stays, format: svg, written: json_field, want: same}
+  - {name: heic_in_a_notebook, format: heic, written: notebook_declared, want: left_out}
+  - {name: photo_in_an_svg, format: jpeg, details: [place, author], written: in_an_svg, want: cleaned}
+  - {name: pdf_lines, format: jpeg, details: [place, author], written: in_pdf_at_a_line_start, want: same}
+  - {name: removed_pdf_lines, format: jpeg, details: [place, author], written: in_removed_pdf_lines, want: same}
+  - {name: added_pdf_lines, format: png, details: [author], written: in_added_pdf_lines, want: same}
+  - {name: pdf_strings, format: jpeg, details: [place, author], written: in_pdf_strings, want: same}
+  - {name: added_lines, format: jpeg, details: [place, author], written: added_lines, want: cleaned}
+  - {name: removed_lines, format: png, details: [author], written: removed_lines, want: cleaned}
+  - {name: patch_strings, format: jpeg, details: [place, author], written: patch_strings, want: cleaned}
+  - {name: found_lines, format: jpeg, details: [place, author], written: found_lines, want: cleaned}
+  - {name: folded_address, format: jpeg, details: [place, author], written: folded, want: cleaned}
+  - {name: full_last_line, format: jpeg, details: [place, author], written: full_last_line, want: cleaned}
+  - {name: clipped, format: png, details: [author], written: clipped, want: rest_left_out}
