@@ -152,6 +152,8 @@ type randomWorld struct {
 	members  map[string]bool
 	// leftIn are the texts the person left in and did not redact since.
 	leftIn map[string]bool
+	// leftUnder are those of them that a pattern in the settings redacts otherwise.
+	leftUnder map[string]bool
 	// places are the single places where the person left in a redacted text.
 	places map[schema.SessionID][]leftPlace
 	// earlier holds the places of each item as a page showed them some time ago.
@@ -190,7 +192,7 @@ func TestRandomReviews(t *testing.T) {
 			w := &randomWorld{
 				rng:      rand.New(rand.NewPCG(uint64(seed), 0)),
 				sessions: map[schema.SessionID][]message{}, removed: map[schema.SessionID][]message{},
-				redacted: map[redaction]*remembered{}, members: textMembers(t), leftIn: map[string]bool{},
+				redacted: map[redaction]*remembered{}, members: textMembers(t), leftIn: map[string]bool{}, leftUnder: map[string]bool{},
 				places: map[schema.SessionID][]leftPlace{}, earlier: map[string][]privacyreview.Spot{},
 			}
 			defer func() {
@@ -638,7 +640,12 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	}
 	if answer.Decision == nil {
 		for _, one := range about {
-			delete(w.leftIn, one.text)
+			// Another answer can have left the same text in under a pattern of the
+			// settings. Taking back an answer about the message leaves that one.
+			if !one.whole || !w.leftUnder[one.text] {
+				delete(w.leftIn, one.text)
+				delete(w.leftUnder, one.text)
+			}
 		}
 		return true
 	}
@@ -658,6 +665,9 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 		}
 		if *answer.Decision == store.DecisionLeaveIn || len(stays) == 0 {
 			w.forgetPlaces(one)
+		}
+		if !one.whole || *answer.Decision == store.DecisionRedact {
+			w.leftUnder[one.text] = *answer.Decision == store.DecisionLeaveIn && w.byPattern(t, one.text)
 		}
 		w.leftIn[one.text] = *answer.Decision == store.DecisionLeaveIn && (item == nil || item.Rule != redactchoice.InsideWord)
 		if *answer.Decision == store.DecisionRedact {
@@ -1159,7 +1169,7 @@ func (w *randomWorld) compare(t *testing.T, state privacyreview.SessionState, pu
 	rest.Request.Entries, rest.Transcript = nil, []byte("null")
 	outside := saidIn(t, w.members, &rest)
 	for _, item := range state.Items {
-		if len(item.Text) < 4 || len(item.Places) == 0 {
+		if len(plain(item.Text)) < 4 || len(item.Places) == 0 {
 			continue // one letter is in every text
 		}
 		var texts []string

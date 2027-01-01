@@ -20,7 +20,8 @@
 #   setting  a setting that changes the rules, and dropSettings removes all
 #   files    the setting about instruction files: include or leave-out
 #   prune    the session is pruned, and the next harvest reads it again.
-#            pruneSubagent does so for the subagent session, and it stays gone
+#            pruneSubagent does so for the subagent session, and it stays gone.
+#            pruneBoth does both at once
 #   publish  automatic publishing sends the session as it is
 #   alone    the subagent session is not part of the review from now on
 #   show     a page shows the review, and is not loaded again

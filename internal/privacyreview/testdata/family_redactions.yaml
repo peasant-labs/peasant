@@ -189,8 +189,7 @@ cases:
     gone: [nested]
     before:
       - decide: { text: "null", choose: redact, subagent: true }
-      - pruneSubagent: true
-      - prune: true
+      - pruneBoth: true
       - changeSubagent: [{ role: user, text: "the value is null" }]
       - look: true
       - decide: { forgotten: true, done: true }
