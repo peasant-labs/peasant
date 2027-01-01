@@ -22,7 +22,7 @@ stops:
           - {value: accept, label: online, description: log in to peasant online to share your sessions with others.}
   - key: import-privacy
     kind: config
-    title: import & privacy
+    title: preferences
     fields:
       - key: auto-ingest-new-branches
         kind: toggle

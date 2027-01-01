@@ -148,7 +148,7 @@ cases:
     press: [down, enter]
     wantShown:
       - "1. usage"
-      - "2. import & privacy"
+      - "2. preferences"
       - "3. review & save"
       - "› local"
       - everything stays on this computer.
@@ -380,7 +380,7 @@ cases:
   - name: finished-steps-are-ticked-on-one-side
     sizes: [60x20]
     press: [down, enter, enter, down, down, enter, enter]
-    wantShown: ["✓ usage  ✓ import & privacy  ✓ review & save"]
+    wantShown: ["1. usage ✓", "2. preferences ✓", "3. review & save ✓"]
   - name: sessions-found
     press: [down, enter, enter, down, down, enter, enter]
     wantShown:
@@ -662,7 +662,7 @@ cases:
   - name: a-small-window-does-not-move-the-step
     shrinkAfter: 3
     press: [down, enter, enter, esc]
-    wantShown: ["your place is kept: step 2 of 3, import & privacy"]
+    wantShown: ["your place is kept: step 2 of 3, preferences"]
   - name: a-small-window-can-stop-an-import
     import: waits
     shrinkAfter: 8

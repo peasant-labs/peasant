@@ -681,7 +681,7 @@ const RENDERERS: Record<string, MountRenderer> = {
         stop={{
           key: 'import-privacy',
           kind: KickstartStopKind.Config,
-          title: 'import & privacy',
+          title: 'preferences',
           visible: true,
           intro: null,
           hints: [],

@@ -31,7 +31,7 @@ Then come three steps. A line at the top shows where you are, and a finished ste
    online with GitHub. The page shows the login address for a browser that did not open; it works
    only on this computer, and `c` copies it. If the login does not finish, the step says why, names
    the log file, and lets you choose again.
-2. **Import & privacy.** Whether sessions on a new Git branch come in without asking, how long Claude
+2. **Preferences.** Whether sessions on a new Git branch come in without asking, how long Claude
    Code keeps its sessions (when Claude Code is on this computer), and what redaction hides. Local
    imports stay original unless you run `peasant redact`; redaction applies to what you publish.
 3. **Review & save.** Every answer, and `save`. Until then nothing is written. Leaving earlier asks
@@ -94,7 +94,7 @@ the whole screen, without the sidebar.
 1. **Usage.** `local` keeps everything on this computer. `online` asks you to log in to
    peasant online with GitHub, on the same row. You can go on with `online` only once you are logged
    in. If the login does not finish, the choice goes back to `local` and the row says why.
-2. **Import & privacy.** Whether sessions on a new Git branch come in without asking, how long Claude
+2. **Preferences.** Whether sessions on a new Git branch come in without asking, how long Claude
    Code keeps its sessions (shown when Claude Code sessions were found, or while the scan still runs),
    and the redaction level with an example made by the real redactor.
 3. **Review & save.** Every answer with a way back to it, and the exact changes to `config.yaml`.

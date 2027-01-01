@@ -34,7 +34,7 @@ cases:
       - expectText: [welcome to peasant, set up peasant in three short steps., "this is entirely local, and nothing gets sent over the network unless you opt in to it."]
       - expectNoText: [review & save]
       - click: start setup
-      - expectText: [usage, import & privacy, review & save, import sessions (optional)]
+      - expectText: [usage, preferences, review & save, import sessions (optional)]
       - expectControl: {role: radio, name: local, checked: true}
       - expectText: [everything stays on this computer., log in to peasant online to share your sessions with others.]
       - expectNoText: [agent, recorded, village, collective]

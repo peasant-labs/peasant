@@ -31,6 +31,6 @@ export const FIRST_SESSIONS_RAIL_STEP = Object.freeze({
 /** The rail while the server's steps are not in hand: after the save, on a reload. */
 export const SAVED_STEPS = Object.freeze([
   { id: 'village', label: 'usage' },
-  { id: 'import-privacy', label: 'import & privacy' },
+  { id: 'import-privacy', label: 'preferences' },
   { id: 'review', label: 'review & save' },
 ] as const);

@@ -41,7 +41,7 @@ const (
 	SetupActionOnline = "accept"
 )
 
-// BuildSetupModel returns the three steps of setup: usage, import & privacy,
+// BuildSetupModel returns the three steps of setup: usage, preferences,
 // and review & save. Saving comes before choosing sessions, so
 // there is no selection stop and no ingest stop: the sessions are chosen after
 // the save, in a model of ScopeSelection, and that save starts the import.
@@ -72,7 +72,7 @@ func setupStops() []Stop {
 		},
 		{
 			Key:    FlowImportPrivacy,
-			Title:  "import & privacy",
+			Title:  "preferences",
 			Fields: []Field{setupBranchesField(), setupRetentionField(), setupRedactionField()},
 		},
 		{

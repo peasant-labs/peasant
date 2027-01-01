@@ -9,7 +9,7 @@ import (
 )
 
 // FlowKey is one stop in the setup flow. The eight configuration sections, the
-// three phases and the combined import & privacy step share this set so a stop
+// three phases and the combined preferences step share this set so a stop
 // has one identity.
 type FlowKey string
 
@@ -50,7 +50,7 @@ var AllFlowKeys = []FlowKey{
 }
 
 // NewFlowKey accepts exactly the eight sections, the three phases and the
-// import & privacy step.
+// preferences step.
 func NewFlowKey(s string) (FlowKey, error) {
 	key := FlowKey(s)
 	if !key.IsValid() {
@@ -296,7 +296,7 @@ type Section struct{}
 type Phase struct{}
 
 // Stop is one step. Key is its only identity. Section is set when Key is a
-// configuration section and Phase when it is a phase; import & privacy is
+// configuration section and Phase when it is a phase; preferences is
 // neither. Fields on a phase are action or notice fields. Visible is the stop's show/hide data.
 type Stop struct {
 	Key     FlowKey

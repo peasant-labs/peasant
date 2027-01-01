@@ -722,7 +722,7 @@ sequenceDiagram
     prog->>web: serve /kickstart until setup ends
   end
   prog->>cmd: scan, beside the steps
-  dev->>prog: three steps: use, import & privacy, review
+  dev->>prog: three steps: use, preferences, review
   prog->>draft: Commit: config.yaml, then Claude Code retention
   dev->>prog: import all, choose, or skip
   prog->>draft: Commit: config.SelectionConfig
