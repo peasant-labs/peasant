@@ -1,0 +1,29 @@
+# Required-name manifest for testdata/secrets.yaml.
+requiredNames:
+  - nothing_else_around_it
+  - a_password_after_a_name
+  - a_name_before_a_password
+  - a_password_that_also_reads_as_an_address
+  - a_login_in_a_url
+  - a_name_in_a_url
+  - one_cookie_of_several
+  - one_of_two_cookies_with_the_same_value
+  - two_cookies_left_in
+  - one_value_of_a_url
+  - a_name_in_a_path
+  - a_name_in_an_address
+  - a_whole_password
+  - the_start_of_a_password
+  - the_end_of_a_password_after_a_sign
+  - the_start_of_a_password_before_an_at
+  - a_part_of_a_cookie
+  - in_a_document
+  - in_a_document_in_a_document
+  - an_escape_before_the_place
+  - a_written_out_sign_before_the_place
+  - a_cookie_in_a_document
+  - another_redacted_text_beside_it
+  - another_redacted_text_around_it
+  - a_mark_that_was_recorded
+  - many_logins
+  - one_of_two_places_in_a_redacted_passage

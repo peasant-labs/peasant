@@ -1,0 +1,33 @@
+# A text in which one thing is redacted wherever it stands, apart from single
+# places. redact lists what is redacted, and the first of them is left in at the
+# places leave, counted from 0. want is what readers see. refused says that the
+# place is not left in, because something else hides it, and hidden names the
+# places for which that is so when there are more.
+cases:
+  - { name: nothing_else_around_it, text: "my dog is clover", redact: [clover], leave: [0], want: "my dog is clover" }
+  - { name: a_password_after_a_name, text: "curl -u admin:clover https://api.example.org", redact: [clover], leave: [0], want: "curl -u [redacted]:clover https://api.example.org" }
+  - { name: a_name_before_a_password, text: "curl -u clover:hunter2FAKE https://api.example.org", redact: [clover], leave: [0], want: "curl -u clover:[redacted] https://api.example.org" }
+  - { name: a_password_that_also_reads_as_an_address, text: "curl -u admin:clover@example.org now", redact: [clover], leave: [0], want: "curl -u [redacted]:clover[redacted] now" }
+  - { name: a_login_in_a_url, text: "see https://admin:clover@example.org/x", redact: [clover], leave: [0], want: "see https[redacted]:clover[redacted]/x" }
+  - { name: a_name_in_a_url, text: "see https://clover:hunter2FAKE@example.org/x", redact: [clover], leave: [0], want: "see https://clover:<EMAIL>/x" }
+  - { name: one_cookie_of_several, text: "Cookie: sid=8f3a9c1e77b24d05; theme=clover; lang=en", redact: [clover], leave: [0], want: "Cookie: [redacted]=clover[redacted]" }
+  - { name: one_of_two_cookies_with_the_same_value, text: "Cookie: a=clover; b=clover; lang=en", redact: [clover], leave: [1], want: "Cookie: [redacted]=clover[redacted]" }
+  - { name: two_cookies_left_in, text: "Cookie: a=clover; sid=8f3a9c1e77b24d05; b=clover", redact: [clover], leave: [0, 1], want: "Cookie: [redacted]=clover[redacted]=clover" }
+  - { name: one_value_of_a_url, text: "https://x.example.org/v1?access_token=clover1234&password=hunter2FAKE", redact: [clover1234], leave: [0], want: "https://x.example.org/v1?access_token=clover1234&password=<SECRET>" }
+  - { name: a_name_in_a_path, text: "see /home/clover/notes", redact: [clover], leave: [0], want: "see [redacted]clover/notes" }
+  - { name: a_name_in_an_address, text: "write to clover@example.org", redact: [clover], leave: [0], want: "write to clover[redacted]" }
+  - { name: a_whole_password, text: "DB_PASSWORD=clover1234 PORT=1", redact: [clover1234], leave: [0], want: "DB_PASSWORD=clover1234 PORT=1" }
+  - { name: the_start_of_a_password, text: "DB_PASSWORD=hunter2FAKE99 PORT=1", redact: [hunter], leave: [0], refused: true, want: "DB_PASSWORD=<SECRET> PORT=1" }
+  - { name: the_end_of_a_password_after_a_sign, text: "curl -u admin:p4ss-clover https://api.example.org", redact: [clover], leave: [0], refused: true, want: "curl -u <USER_PASSWORD> https://api.example.org" }
+  - { name: the_start_of_a_password_before_an_at, text: "curl -u admin:clover@99x https://api.example.org", redact: [clover], leave: [0], refused: true, want: "curl -u <USER_PASSWORD> https://api.example.org" }
+  - { name: a_part_of_a_cookie, text: "Cookie: sid=clover1e77b24d05", redact: [clover], leave: [0], refused: true, want: "Cookie: <COOKIE>" }
+  - { name: in_a_document, text: '{"command":"curl -u admin:clover https://api.example.org","n":1}', redact: [clover], leave: [0], want: '{"command":"curl -u [redacted]:clover https://api.example.org","n":1}' }
+  - { name: in_a_document_in_a_document, text: '{"body":"{\"command\":\"curl -u \\\"admin:clover\\\" https://api.example.org\"}"}', redact: [clover], leave: [0], want: '{"body":"{\"command\":\"curl -u \\\"[redacted]:clover\\\" https://api.example.org\"}"}' }
+  - { name: an_escape_before_the_place, text: '{"see":"https://a\u0064min:clover@example.org/x"}', redact: [clover], leave: [0], want: '{"see":"https[redacted]:clover[redacted]/x"}' }
+  - { name: a_written_out_sign_before_the_place, text: '{"see":"https://admin\u003aclover@example.org/x and clover@example.org"}', redact: [clover], leave: [0], want: '{"see":"https://admin\u003aclover[redacted]/x and <EMAIL>"}' }
+  - { name: a_cookie_in_a_document, text: '{"headers":["Cookie: sid=8f3a9c1e77b24d05; theme=clover; lang=en"]}', redact: [clover], leave: [0], want: '{"headers":["Cookie: [redacted]=clover[redacted]"]}' }
+  - { name: another_redacted_text_beside_it, text: "curl -u admin:clover https://api.example.org", redact: [clover, api.example.org], leave: [0], want: "curl -u [redacted]:clover https://[redacted]" }
+  - { name: another_redacted_text_around_it, text: "curl -u admin:clover https://api.example.org", redact: [clover, "admin:clover"], leave: [0], refused: true, want: "curl -u <USER_PASSWORD> https://api.example.org" }
+  - { name: a_mark_that_was_recorded, text: "curl -u [redacted]:clover https://api.example.org", redact: [clover], leave: [0], want: "curl -u [redacted]:clover https://api.example.org" }
+  - { name: many_logins, text: "-u a1:clover -u b2:clover curl -u c3:clover curl -u d4:clover curl -u e5:clover curl -u f6:clover", redact: [clover], leave: [2, 4], want: "-u a1:[redacted] -u b2:[redacted] curl -u [redacted]:clover curl -u <USER_PASSWORD> curl -u [redacted]:clover curl -u <USER_PASSWORD>" }
+  - { name: one_of_two_places_in_a_redacted_passage, text: "curl -u admin:clover https://api.example.org and clover", redact: [clover, "admin:clover"], leave: [0, 1], hidden: [0], want: "curl -u <USER_PASSWORD> https://api.example.org and clover" }

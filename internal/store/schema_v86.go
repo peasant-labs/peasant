@@ -44,7 +44,8 @@ const redactedProjectionSchemaVersion = 86
 // a secret that a rule recognised in another session, which was pruned. That row
 // is no choice of the person, makes no session wait, and goes with the session.
 // A row of the kind places holds the single places where the person left in a
-// text that is redacted everywhere else: name is the text, and seen the places.
+// text that is redacted everywhere else: name is the text, and seen the places,
+// each by a digest of the whole message it stands in, so none moves to another.
 //
 // session_redaction_suggestions holds what an agent proposed. Nothing that is
 // published depends on it.

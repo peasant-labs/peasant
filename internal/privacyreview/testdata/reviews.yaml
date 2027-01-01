@@ -1421,7 +1421,7 @@ cases:
       - result: true
     want: { approve: ok, spots: { clover: [redacted] }, notSent: [clover] }
 
-  - name: the_same_words_around_a_later_place_make_it_uncertain
+  - name: the_same_words_around_a_later_place_are_another_place
     messages: [{ role: user, text: "we walked along the whole shore of the lake and saw clover run after the ducks until it was dark, today" }]
     steps:
       - decide: { text: clover, choose: redact }
@@ -1429,7 +1429,7 @@ cases:
       - grow: [{ role: user, text: "we walked along the whole shore of the lake and saw clover run after the ducks until it was dark, again" }]
       - look: true
       - result: true
-    want: { approve: ok, spots: { clover: [redacted, redacted] }, notSent: [clover] }
+    want: { approve: ok, spots: { clover: [left_in, redacted] }, notSent: ["saw clover run after the ducks until it was dark, again"] }
 
   - name: a_password_beside_a_user_name_stays_where_a_rule_finds_it
     messages:
@@ -1438,4 +1438,64 @@ cases:
     steps:
       - decide: { item: redacted, part: canaryPw0rd, choose: redact, leaveInAt: [0] }
       - result: true
-    want: { approve: ok, transcript: ["admin:canaryPw0rd"], notSent: ["used canaryPw0rd"] }
+    want: { approve: ok, transcript: ["curl -u [redacted]:canaryPw0rd https"], notSent: ["used canaryPw0rd", "admin"] }
+
+  - name: a_place_does_not_move_to_a_message_that_replaces_its_own
+    messages: [{ role: user, text: "demo.json: we looked at the long list of every field that the court keeps: clover stands there, and after it comes the same long list of fields" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - change: [{ role: user, text: "court-case-1442.json: we looked at the long list of every field that the court keeps: clover stands there, and after it comes the same long list of fields" }]
+      - look: true
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted] }, sent: ["court-case-1442.json: we looked"], notSent: [clover] }
+
+  - name: a_place_does_not_move_when_its_own_message_goes
+    messages: [{ role: user, text: "demo.json: we looked at the long list of every field that the court keeps: clover stands there, and after it comes the same long list of fields" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - grow: [{ role: user, text: "court-case-1442.json: we looked at the long list of every field that the court keeps: clover stands there, and after it comes the same long list of fields" }]
+      - look: true
+      - change: [{ role: user, text: "court-case-1442.json: we looked at the long list of every field that the court keeps: clover stands there, and after it comes the same long list of fields" }]
+      - look: true
+      - decide: { missing: true, choose: redact }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted] }, notSent: [clover] }
+
+  - name: one_of_two_equal_messages_is_no_single_place
+    messages: [{ role: user, text: "ask clover" }, { role: assistant, text: "ok" }, { role: user, text: "ask clover" }, { role: assistant, text: "ok" }, { role: user, text: "ask clover" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [1] }
+      - change: [{ role: user, text: "fix the parser" }, { role: assistant, text: "ok" }, { role: user, text: "ask clover" }]
+      - look: true
+      - decide: { missing: true, choose: redact }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted] }, notSent: [clover] }
+
+  - name: the_name_beside_a_password_stays_redacted
+    messages: [{ role: user, text: "curl -u admin:clover https://api.example.org" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { clover: [left_in, redacted], "admin:clover": [rule] }, transcript: ["curl -u [redacted]:clover https"], notSent: [admin, "clover is"] }
+
+  - name: a_cookie_left_in_shows_no_other_cookie
+    messages:
+      - { role: user, text: ok }
+      - { role: assistant, text: ok, tool: Bash, call: c1, input: '{"command":"curl -H \"Cookie: sid=8f3a9c1e77b24d05; theme=clover; lang=en\" https://api.example.org"}', output: "clover is the theme" }
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, transcript: ["Cookie: [redacted]=clover[redacted]"], notSent: [8f3a9c1e77b24d05, "lang=en", "clover is"] }
+
+  - name: a_part_of_a_password_is_no_single_place
+    messages: [{ role: user, text: "DB_PASSWORD=hunter2FAKE99" }, { role: assistant, text: "the hunter is back" }]
+    steps:
+      - decide: { text: hunter, choose: redact }
+      - decide: { item: added, part: hunter, choose: redact, leaveInAt: [0, 1] }
+      - result: true
+    want: { approve: ok, spots: { hunter: [rule, left_in] }, transcript: ["the hunter is back"], notSent: [hunter2] }

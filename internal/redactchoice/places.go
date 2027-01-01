@@ -3,7 +3,10 @@ package redactchoice
 import (
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+
+	regexp "github.com/wasilibs/go-re2"
 
 	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/redact"
@@ -14,7 +17,9 @@ import (
 type LeftPlaces struct {
 	// Name is the text.
 	Name findings.Digest
-	// At holds the anchor of each place, twice when two places have the same one.
+	// At names each place by the whole string it stands in, where in it, and what
+	// comes before the string. So a place never moves to another message, however
+	// alike the two are. It is there twice when the same string stands twice.
 	At []Anchor
 }
 
@@ -23,7 +28,16 @@ type TextPlace struct {
 	// String is the index of the string, and Start and End are where the text is
 	// in it.
 	String, Start, End int
-	Anchor             Anchor
+	// Anchor names the place as LeftPlaces does.
+	Anchor Anchor
+}
+
+// place names a place in a string, whose digest is whole. previous is the end of
+// the string before.
+func (k Key) place(previous, text string, whole findings.Digest, at span) Anchor {
+	near := k.anchor(previous, text, at)
+	digest := k.digest("left place", string(near[:]), string(whole[:]), strconv.Itoa(at.start))
+	return Anchor(digest[:8])
 }
 
 // Places returns every place of a text in the strings of a session, in their
@@ -48,8 +62,12 @@ func (k Key) placesOf(texts []Text, session, before []string) [][]TextPlace {
 	for n, text := range session {
 		hits := finder.find(text)
 		slices.SortFunc(hits, func(a, b found) int { return a.at.start - b.at.start })
+		var whole findings.Digest
+		if len(hits) > 0 {
+			whole = k.digest("string", text)
+		}
 		for _, place := range hits {
-			one := TextPlace{String: n, Start: place.at.start, End: place.at.end, Anchor: k.anchor(before[n], text, place.at)}
+			one := TextPlace{String: n, Start: place.at.start, End: place.at.end, Anchor: k.place(before[n], text, whole, place.at)}
 			// A text without an escape reads the same in more than one way.
 			if !slices.Contains(of[place.text], one) {
 				of[place.text] = append(of[place.text], one)
@@ -67,10 +85,9 @@ type keptPlace struct {
 
 // In returns the set for the copies of a session with the given strings. It finds
 // the single places that the person left in. A place that cannot be told from
-// another one is not left in, so its text is redacted there: when a copy has more
-// or fewer places with the same words around them than the person saw, or when
-// the same string stands more than once and the person did not leave in the same
-// places of each.
+// another one is not left in, so its text is redacted there: when the same string
+// stands more often or less often than the person saw, or when they did not leave
+// in the same places of each.
 func (s Set) In(copies ...[]string) Set {
 	s.kept = nil
 	if len(s.Places) == 0 {
@@ -127,6 +144,9 @@ func (s Set) In(copies ...[]string) Set {
 // person left in.
 type prepared struct {
 	result string
+	// counted is the string without the matches that hide nothing of it. The rules
+	// read it once, so that what counts matches has each of the others as one.
+	counted string
 	// hidden is what readers do not see of the string. kept are the places that
 	// they see, in the string and in the result.
 	hidden, kept, keptResult []span
@@ -185,15 +205,27 @@ func (r *Redactor) moved(text, without string, places []keptPlace) (moved []kept
 	return moved
 }
 
-func (r *Redactor) preparedText(text string, places []keptPlace) (out prepared, ok bool) {
-	for pass := range passes {
+func (r *Redactor) preparedText(recorded string, all []keptPlace) (out prepared, ok bool) {
+	text, places := recorded, slices.Clone(all)
+	for range passes {
 		hidden, applied := r.hiddenBeside(text, r.matches(text), places)
-		places = slices.DeleteFunc(slices.Clone(places), func(place keptPlace) bool { return slices.ContainsFunc(hidden, place.touches) })
-		if len(places) == 0 {
-			return out, false
+		if slices.ContainsFunc(places, func(place keptPlace) bool { return slices.ContainsFunc(hidden, place.touches) }) {
+			// Something hides a place, perhaps only in what is left of the string.
+			// What the review shows is made without that place from the start.
+			var stay []keptPlace
+			for i, place := range places {
+				if !slices.ContainsFunc(hidden, place.touches) {
+					stay = append(stay, all[i])
+				}
+			}
+			if len(stay) == 0 {
+				return out, false
+			}
+			return r.preparedText(recorded, stay)
 		}
-		if pass == 0 {
+		if out.kept == nil {
 			out.hidden, out.kept = hidden, spansOf(places)
+			out.counted = r.countedOf(text, hidden)
 		}
 		if len(hidden) == 0 {
 			out.result, out.keptResult = text, spansOf(places)
@@ -208,6 +240,21 @@ func (r *Redactor) preparedText(text string, places []keptPlace) (out prepared, 
 	return out, false
 }
 
+// countedOf returns a text without the matches that are not hidden.
+func (r *Redactor) countedOf(text string, hidden []span) string {
+	rest := []span{{0, len(text)}}
+	for _, match := range r.matches(text) {
+		if !slices.ContainsFunc(hidden, spanOf(match).touches) {
+			rest = without(rest, spanOf(match))
+		}
+	}
+	parts := make([]string, len(rest))
+	for i, part := range rest {
+		parts[i] = text[part.start:part.end]
+	}
+	return strings.Join(parts, " ")
+}
+
 func spansOf(places []keptPlace) (spans []span) {
 	for _, place := range places {
 		spans = append(spans, place.span)
@@ -215,34 +262,122 @@ func spansOf(places []keptPlace) (spans []span) {
 	return spans
 }
 
-// leavesPlace reports whether a match of a rule is only about places that the
-// person left in. A pattern that they wrote wins.
-func leavesPlace(key Key, text string, match redact.Match, kept []keptPlace) bool {
-	if OwnPattern(match.Rule) {
+// withoutPlaces takes the single places that the person left in out of what the
+// rules match. Of a match around such a place everything else stays hidden: it
+// returns the other matches, and the parts around the places.
+//
+// A place inside a password is no place to leave in, because readers would see a
+// part of it. Then the match stays as it is and hides the place.
+func withoutPlaces(text string, matches []redact.Match, kept []keptPlace) (others []redact.Match, parts []span) {
+	kept = slices.DeleteFunc(slices.Clone(kept), func(place keptPlace) bool {
+		return slices.ContainsFunc(matches, func(match redact.Match) bool {
+			return spanOf(match).touches(place.span) && (OwnPattern(match.Rule) || inPassword(text, match, place.span))
+		})
+	})
+	if len(kept) == 0 {
+		return matches, nil
+	}
+	var views []view
+	for _, match := range matches {
+		rest := []span{spanOf(match)}
+		for _, place := range kept {
+			rest = without(rest, place.span)
+		}
+		if len(rest) == 1 && rest[0] == spanOf(match) {
+			others = append(others, match)
+			continue
+		}
+		if views == nil {
+			views = viewsOf(text)
+		}
+		for _, mark := range marksIn(text) {
+			rest = without(rest, mark)
+		}
+		for _, part := range rest {
+			// A rule can match from the middle of an escape on.
+			part = besidePlaces(text, widened(views, part), kept)
+			if strings.ContainsFunc(Plain(text[part.start:part.end]), isLetterOrDigit) {
+				parts = append(parts, part)
+			}
+		}
+	}
+	return others, parts
+}
+
+// besidePlaces returns a part of a match without the sign that separates it from
+// a place, such as the one between a name and a password.
+func besidePlaces(text string, part span, kept []keptPlace) span {
+	separates := func(at int) bool { return text[at] == ':' || text[at] == '=' }
+	for _, place := range kept {
+		shorter := part
+		switch {
+		case part.end == place.start && separates(part.end-1):
+			shorter.end--
+		case part.start == place.end && separates(part.start):
+			shorter.start++
+		}
+		if shorter.start < shorter.end {
+			part = shorter
+		}
+	}
+	return part
+}
+
+// without cuts a span out of others.
+func without(spans []span, cut span) (rest []span) {
+	for _, one := range spans {
+		if !one.touches(cut) {
+			rest = append(rest, one)
+			continue
+		}
+		if one.start < cut.start {
+			rest = append(rest, span{one.start, cut.start})
+		}
+		if cut.end < one.end {
+			rest = append(rest, span{cut.end, one.end})
+		}
+	}
+	return rest
+}
+
+// marksIn returns where a text has marks that stand for something redacted.
+func marksIn(text string) (marks []span) {
+	for _, mark := range []string{TextPlaceholder, ImagePlaceholder} {
+		for from := 0; ; {
+			at := strings.Index(text[from:], mark)
+			if at < 0 {
+				break
+			}
+			marks = append(marks, span{from + at, from + at + len(mark)})
+			from += at + len(mark)
+		}
+	}
+	return marks
+}
+
+// hostAfter is the rest of an address after the name in it.
+var hostAfter = regexp.MustCompile(`^@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$`)
+
+// inPassword reports whether a place is only a part of a password that a rule
+// matched. A name before a host, as in clover@example.org, is no such part.
+func inPassword(text string, match redact.Match, place span) bool {
+	if match.Category != redact.CategorySecrets {
 		return false
 	}
-	at := spanOf(match)
-	var inside []keptPlace
-	for _, place := range kept {
-		if place.holds(at) {
+	marks := marksIn(text)
+	for _, value := range secretSpans(match.Rule, text[match.Offset:match.Offset+match.Length]) {
+		values := []span{{match.Offset + value.start, match.Offset + value.end}}
+		for _, mark := range marks {
+			values = without(values, mark)
+		}
+		for _, value := range values {
+			if !value.touches(place) || place.holds(value) || value.start == place.start && hostAfter.MatchString(text[place.end:value.end]) {
+				continue
+			}
 			return true
 		}
-		if at.holds(place.span) {
-			inside = append(inside, place)
-		}
 	}
-	if len(inside) == 0 {
-		return false
-	}
-	matched := text[at.start:at.end]
-	values := []string{Plain(Matched(matched))}
-	if match.Category == redact.CategorySecrets {
-		values = SecretValues(match.Rule, matched)
-	}
-	return len(values) > 0 && !slices.ContainsFunc(values, func(value string) bool {
-		name := key.Name(value)
-		return !slices.ContainsFunc(inside, func(place keptPlace) bool { return place.name == name })
-	})
+	return false
 }
 
 // RuledPlaces are the places of a text, and for each whether a rule redacts it
