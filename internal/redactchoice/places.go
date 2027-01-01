@@ -267,15 +267,20 @@ func spansOf(places []keptPlace) (spans []span) {
 // returns the other matches, and the parts around the places.
 //
 // A place inside a password is no place to leave in, because readers would see a
-// part of it. Then the match stays as it is and hides the place.
-func withoutPlaces(text string, matches []redact.Match, kept []keptPlace) (others []redact.Match, parts []span) {
+// part of it. Then the match stays as it is, and the place is hidden too.
+func (r *Redactor) withoutPlaces(text string, matches []redact.Match, kept []keptPlace) (others []redact.Match, parts []span) {
+	passwords := slices.Concat(matches, r.passwordsLikeAddresses(text))
 	kept = slices.DeleteFunc(slices.Clone(kept), func(place keptPlace) bool {
-		return slices.ContainsFunc(matches, func(match redact.Match) bool {
+		refused := slices.ContainsFunc(passwords, func(match redact.Match) bool {
 			return spanOf(match).touches(place.span) && (OwnPattern(match.Rule) || inPassword(text, match, place.span))
 		})
+		if refused {
+			parts = append(parts, place.span)
+		}
+		return refused
 	})
 	if len(kept) == 0 {
-		return matches, nil
+		return matches, parts
 	}
 	var views []view
 	for _, match := range matches {
@@ -355,23 +360,46 @@ func marksIn(text string) (marks []span) {
 	return marks
 }
 
+// passwordsLikeAddresses returns the passwords in a text that read as an email
+// address too, as in DB_PASSWORD=hunter@example.org. The rules name only the
+// address there, so they read the text once more with another sign in it, which
+// every rule for passwords takes as a part of one.
+func (r *Redactor) passwordsLikeAddresses(text string) []redact.Match {
+	if !strings.Contains(text, "@") {
+		return nil
+	}
+	return slices.DeleteFunc(r.engine.Detect(strings.ReplaceAll(text, "@", "+")), func(match redact.Match) bool {
+		return match.Category != redact.CategorySecrets || OwnPattern(match.Rule)
+	})
+}
+
+// moreLogin finds a second sign after the login of a URL. The password goes on up
+// to the last one.
+var moreLogin = regexp.MustCompile(`^[^\s/?#"'\\]*@`)
+
 // hostAfter is the rest of an address after the name in it.
 var hostAfter = regexp.MustCompile(`^@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$`)
 
 // inPassword reports whether a place is only a part of a password that a rule
-// matched. A name before a host, as in clover@example.org, is no such part.
+// matched. In the login of a curl command a host can follow, as in
+// admin:clover@example.org, and what is before it is no such part. In a URL the
+// rule ends before the host, and anywhere else the host belongs to the password.
 func inPassword(text string, match redact.Match, place span) bool {
 	if match.Category != redact.CategorySecrets {
 		return false
 	}
+	if match.Rule == "basic_auth_uri" && moreLogin.MatchString(text[match.Offset+match.Length:]) {
+		return true
+	}
 	marks := marksIn(text)
+	login := match.Rule == "curl_user_password"
 	for _, value := range secretSpans(match.Rule, text[match.Offset:match.Offset+match.Length]) {
 		values := []span{{match.Offset + value.start, match.Offset + value.end}}
 		for _, mark := range marks {
 			values = without(values, mark)
 		}
 		for _, value := range values {
-			if !value.touches(place) || place.holds(value) || value.start == place.start && hostAfter.MatchString(text[place.end:value.end]) {
+			if !value.touches(place) || place.holds(value) || login && value.start == place.start && hostAfter.MatchString(text[place.end:value.end]) {
 				continue
 			}
 			return true
