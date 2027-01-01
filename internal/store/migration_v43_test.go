@@ -224,8 +224,7 @@ func TestSavePublicationRollsBackReceiptWhenCursorUpdateFails(t *testing.T) {
 	}
 }
 
-// TestHasPublicationReadsTheReceiptOfTheSession checks the receipt read
-// `peasant open` reports: the session's own receipt counts, and a receipt of
+// TestHasPublicationReadsTheReceiptOfTheSession checks which receipt counts: the session's own receipt counts, and a receipt of
 // another session in the same project does not.
 func TestHasPublicationReadsTheReceiptOfTheSession(t *testing.T) {
 	t.Parallel()

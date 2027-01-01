@@ -301,13 +301,13 @@ running, checks that the dashboard serves the session, opens the transcript in t
 prints two lines on stdout:
 
 ```
-peasant: opened "<title>" · not published
+peasant: opened "<title>"
 http://localhost:8690/projects/<project-hash>/<session-id>
 ```
 
-The state reads `published` when the local store holds a Village publication receipt for the
-session. A session with no generated title prints `peasant: opened an untitled session`. The
-command opens the browser itself, so a caller must not open the address again.
+The page shows whether the session is published. A session with no generated title prints
+`peasant: opened an untitled session`. The command opens the browser itself, so a caller must not
+open the address again.
 
 When a step fails, the command prints one line on stderr and exits 1:
 
