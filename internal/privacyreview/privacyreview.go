@@ -612,10 +612,10 @@ type copyFacts struct {
 	saved []schema.SessionEntry
 	files loadedfiles.Found
 	texts []string
-	// textOf holds the entry of each of the texts, and before what stands before
-	// each in the saved entries.
+	// textOf holds the entry of each of the texts, and said each of them with the
+	// text that the store holds.
 	textOf []int
-	before []string
+	said   []redactchoice.Said
 	// input is what the copy was read from, with the saved entries, and details what is sent beside the
 	// entries, before any choice.
 	input   ingest.PublicationInputBundle
@@ -658,32 +658,20 @@ func newCopyFacts(entries []schema.SessionEntry, positions map[int]push.Transcri
 			facts.texts, facts.textOf = append(facts.texts, text), append(facts.textOf, entry.EntryIndex)
 		}
 	}
-	facts.before = redactchoice.Before(facts.texts)
+	facts.said = redactchoice.SaidIn(entries, entries)
 	return facts
 }
 
-// setSaved sets the entries with the loaded files. What stands before a text is
-// read from them, because a publish looks for the single places there.
+// setSaved sets the entries with the loaded files.
 func (f *copyFacts) setSaved(saved []schema.SessionEntry) {
-	f.saved = saved
-	var texts []string
-	first := make([]int, len(saved))
-	for i, entry := range saved {
-		first[i] = len(texts)
-		texts = append(texts, redactchoice.TextsOf(entry)...)
-	}
-	before := append(redactchoice.Before(texts), "")
-	f.before = nil
-	for i, entry := range f.entries {
-		for at := range redactchoice.TextsOf(entry) {
-			f.before = append(f.before, before[min(first[i]+at, len(texts))])
-		}
-	}
+	f.saved, f.said = saved, redactchoice.SaidIn(f.entries, saved)
 }
 
 // asShown returns the set with each choice about a whole message also about the
-// message as it reads without the loaded files.
+// message as it reads without the loaded files, and with each single place where
+// it is there.
 func (f *copyFacts) asShown(set redactchoice.Set) redactchoice.Set {
+	set = set.WithoutFiles(f.said)
 	set.Redact, set.LeaveIn = slices.Clone(set.Redact), slices.Clone(set.LeaveIn)
 	redact, leaveIn := set.Redact, set.LeaveIn
 	f.eachWithoutFiles(func(shown, saved string) {
@@ -1486,6 +1474,9 @@ func (s itemStates) addSpots(items []Item) {
 						last++
 					}
 				}
+				if place.ForFile {
+					continue
+				}
 				spot := Spot{
 					ID:    itemID(item.SessionID, "", "place", text, hex.EncodeToString(place.Anchor[:]), fmt.Sprint(same[place.Anchor], all[place.Anchor])),
 					Place: s.facts.place(s.facts.textOf[place.String]), ByRule: found.ByRule[n], Text: text, anchor: place.Anchor,
@@ -1519,7 +1510,7 @@ func (f *copyFacts) ruledPlaces(redactor *redactchoice.Redactor, texts []string)
 		}
 	}
 	if len(unknown) > 0 {
-		for i, places := range redactor.RuledPlaces(unknown, f.texts, f.before) {
+		for i, places := range redactor.RuledPlaces(unknown, f.said) {
 			f.ruledAt[unknown[i]] = places
 		}
 	}

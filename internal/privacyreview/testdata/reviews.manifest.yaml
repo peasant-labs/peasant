@@ -164,3 +164,12 @@ requiredNames:
   - the_name_beside_a_password_stays_redacted
   - a_cookie_left_in_shows_no_other_cookie
   - a_part_of_a_password_is_no_single_place
+  - a_place_beside_a_left_out_file_stays
+  - a_place_between_two_left_out_files_stays
+  - places_in_an_included_file_are_single_places
+  - a_place_beside_an_included_file_stays
+  - a_place_beside_a_file_stays_when_the_file_is_included_later
+  - a_place_in_a_file_goes_with_the_file
+  - the_line_for_a_left_out_file_is_no_place
+  - words_that_are_also_in_a_file_are_no_place
+  - messages_that_read_the_same_without_their_files_are_no_single_place

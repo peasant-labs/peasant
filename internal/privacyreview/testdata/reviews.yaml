@@ -1499,3 +1499,96 @@ cases:
       - decide: { item: added, part: hunter, choose: redact, leaveInAt: [0, 1] }
       - result: true
     want: { approve: ok, spots: { hunter: [rule, left_in] }, transcript: ["the hunter is back"], notSent: [hunter2] }
+
+  - name: a_place_beside_a_left_out_file_stays
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nwe met clover in the park and then walked home along the river" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { clover: [left_in, redacted] }, transcript: ["we met clover in"], sent: ["we met clover in"], notSent: ["after clover", "clover is", "after [redacted]"] }
+
+  - name: a_place_between_two_left_out_files_stays
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nwe met clover in the park and then walked home along the river\n\nand clover ran home\n<system-reminder>\nContents of /home/someone/tools/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [1] }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, left_in, redacted] }, transcript: ["and clover ran home"], notSent: ["met clover", "after clover", "clover is"] }
+
+  - name: places_in_an_included_file_are_single_places
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nwe met clover in the park and then walked home along the river" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: include
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { clover: [left_in, redacted, redacted] }, transcript: ["tests after clover"], notSent: ["met clover", "clover is"] }
+
+  - name: a_place_beside_an_included_file_stays
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nwe met clover in the park and then walked home along the river" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: include
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [1] }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, left_in, redacted] }, transcript: ["we met clover in"], notSent: ["after clover", "clover is"] }
+
+  - name: a_place_beside_a_file_stays_when_the_file_is_included_later
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nwe met clover in the park and then walked home along the river" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - files: include
+      - look: true
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, left_in, redacted] }, transcript: ["we met clover in"], notSent: ["after clover", "clover is"] }
+
+  - name: a_place_in_a_file_goes_with_the_file
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nwe met clover in the park and then walked home along the river" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: include
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - files: leave-out
+      - look: true
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted] }, notSent: [clover] }
+
+  - name: the_line_for_a_left_out_file_is_no_place
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nread CLAUDE.md first, and then the rest" }, { role: assistant, text: done }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { text: CLAUDE, choose: redact }
+      - decide: { item: added, part: CLAUDE, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { CLAUDE: [left_in] }, transcript: ["read CLAUDE.md first"], notSent: ["(CLAUDE.md)"] }
+
+  - name: words_that_are_also_in_a_file_are_no_place
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests\n\nask clover\n\nrun them\n</system-reminder>\nask clover\n<system-reminder>\nContents of /home/someone/tools/CLAUDE.md (project instructions):\n\nname the tests\n\nask clover\n\nrun them\n</system-reminder>" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted] }, sent: ["ask [redacted]"], notSent: [clover] }
+
+  - name: messages_that_read_the_same_without_their_files_are_no_single_place
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nuse tabs\n</system-reminder>\nask clover" }, { role: assistant, text: ok }, { role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nuse spaces\n</system-reminder>\nask clover" }, { role: assistant, text: ok }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [1] }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted] }, notSent: [clover] }
