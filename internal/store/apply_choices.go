@@ -268,7 +268,8 @@ func (s *Store) MissingRedactions(ctx context.Context, id ingest.SessionID, choi
 }
 
 // StandingRedactions says of each choice whether its text or image is in one of
-// the sessions of the transcript of id, as they are stored now.
+// the sessions of the transcript of id, as they are stored now: in a message, in
+// the data beside one, or in the details of a session, such as its title.
 func (s *Store) StandingRedactions(ctx context.Context, id ingest.SessionID, choices []RedactionChoice) ([]bool, error) {
 	sessions, err := s.TranscriptSessions(ctx, id)
 	if err != nil {
@@ -287,8 +288,13 @@ func (s *Store) StandingRedactions(ctx context.Context, id ingest.SessionID, cho
 		}
 		there := slices.Clone(choices)
 		NoteSeen(s.RedactionKey(), there, input.Entries)
-		for i := range there {
-			standing[i] = standing[i] || len(there[i].Seen) > 0
+		said, err := everythingSaid(input)
+		if err != nil {
+			return nil, err
+		}
+		for i, choice := range there {
+			text := choice.Kind != ChoiceImage && !choice.Text.IsForgotten()
+			standing[i] = standing[i] || len(choice.Seen) > 0 || text && s.RedactionKey().First(choice.Text, said) != ""
 		}
 	}
 	return standing, nil
@@ -518,7 +524,7 @@ func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.C
 			}
 			var others []RedactionChoice
 			for _, choice := range own[from] {
-				if choice.Decision != DecisionRedact || len(choice.name()) == 0 || choice.Text.IsForgotten() && len(choice.Seen) == 0 ||
+				if choice.Decision != DecisionRedact || len(choice.name()) == 0 ||
 					slices.ContainsFunc(own[id], func(known RedactionChoice) bool { return known.Kind == choice.Kind && known.SameThing(choice) }) {
 					continue
 				}
@@ -563,7 +569,7 @@ func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.C
 		}
 		for _, choice := range choices.Own {
 			if choice.Text.IsForgotten() {
-				if len(choice.Seen) == 0 || slices.Contains(choice.Seen, stoodHere) {
+				if len(choice.Seen) == 0 {
 					continue
 				}
 				choice.Seen = []redactchoice.Anchor{notLookedAt}
@@ -582,7 +588,7 @@ func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.C
 				return err
 			}
 			if choice.Decision == DecisionRedact {
-				choice = forget(choice, stoodHere)
+				choice = forget(choice, notLookedAt)
 				if err := putRedactionOnConn(conn, ingest.SessionID(id), choice, choice.ChosenAtMs); err != nil {
 					return err
 				}
@@ -664,13 +670,9 @@ func forgetPlacesOnConn(conn *sqlite.Conn, id string, choice RedactionChoice) er
 	return putRedactionOnConn(conn, ingest.SessionID(id), choice, choice.ChosenAtMs)
 }
 
-// stoodHere and notLookedAt stand in place of the contents of a session with a
-// forgotten redaction. Nothing has them, so such a session waits for the person.
-// stoodHere says that the text was in it, notLookedAt that it can be in it now.
-var (
-	stoodHere   = redactchoice.Anchor{}
-	notLookedAt = redactchoice.Anchor{1}
-)
+// notLookedAt stands in place of the contents of a session with a forgotten
+// redaction. No session has it, so such a session waits for the person.
+var notLookedAt = redactchoice.Anchor{1}
 
 // randomText names a text of which nothing is kept.
 func randomText() redactchoice.Text {

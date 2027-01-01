@@ -111,6 +111,17 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 			return Review{}, err
 		}
 		decided[session].Places = append(decided[session].Places, places...)
+		if slices.ContainsFunc(state.Items, func(item Item) bool { return item.Kind == KindMissing && item.ID == answer.ItemID }) {
+			// The item does not say which texts are missing. One of them can come back
+			// in another session, so leaving them in ends this only here.
+			for _, choice := range chosen {
+				if choice.Decision == store.DecisionLeaveIn {
+					choice.Decision, choice.Rule = store.DecisionRedact, ""
+					decided[session].Ended = append(decided[session].Ended, choice)
+				}
+			}
+			chosen = slices.DeleteFunc(chosen, func(choice store.RedactionChoice) bool { return choice.Decision == store.DecisionLeaveIn })
+		}
 		decided[session].Chosen = append(decided[session].Chosen, chosen...)
 		decided[session].Withdrawn = append(decided[session].Withdrawn, withdrawn...)
 		decided[session].Secrets = append(decided[session].Secrets, state.secretsOf(withdrawn)...)

@@ -1,0 +1,29 @@
+# A short text is redacted in one session of a transcript of three: main starts
+# subagent, and subagent starts nested. says has the text in a message. holds is
+# another session that has it only in its details or in the data beside a message.
+# The sessions are pruned together and read again, and the person is done in the
+# session answered. Every other one then waits until it is answered itself.
+#
+# lost is another way: the text goes from its message, and the person leaves in
+# what is missing there. It stands in holds, so it stays redacted when it comes
+# back in a message of the session answered.
+cases:
+  - { name: in_the_folder_path_of_the_main_session, text: "srv", says: subagent, holds: main, details: { path: /srv/tools }, answered: main }
+  - { name: a_first_name_in_the_folder_path, text: "rosa", says: subagent, holds: main, details: { path: /Users/rosa/tools }, answered: main }
+  - { name: in_the_folder_path_of_a_subagent, text: "srv", says: main, holds: subagent, details: { path: /srv/tools }, answered: subagent }
+  - { name: in_the_folder_path_of_a_subagent_of_a_subagent, text: "srv", says: subagent, holds: nested, details: { path: /srv/tools }, answered: nested }
+  - { name: in_the_model, text: "opal", says: subagent, holds: main, details: { model: claude-opal-9 }, answered: main }
+  - { name: in_the_model_of_a_subagent, text: "opal", says: nested, holds: subagent, details: { model: claude-opal-9 }, answered: subagent }
+  - { name: in_the_id_of_every_session, text: "7b7b", says: subagent, answered: main }
+  - { name: in_the_id_answered_in_a_subagent, text: "7b7b", says: main, answered: nested }
+  - { name: in_the_title, text: "mill", says: subagent, holds: main, details: { title: the mill by the river }, answered: main }
+  - { name: in_the_title_of_a_subagent, text: "mill", says: main, holds: subagent, details: { title: the mill by the river }, answered: subagent }
+  - { name: in_the_project_name, text: "loom", says: subagent, holds: main, details: { project: loom }, answered: main }
+  - { name: in_the_project_name_of_a_subagent, text: "loom", says: main, holds: nested, details: { project: loom }, answered: nested }
+  - { name: in_the_data_beside_a_message, text: "mill", says: subagent, holds: main, extra: '{"note":"the mill"}', answered: main }
+  - { name: nowhere_else, text: "mill", says: subagent, answered: main }
+  - { name: answered_where_it_stood, text: "mill", says: subagent, answered: subagent }
+  - { name: answered_where_it_stood_in_the_main_session, text: "mill", says: main, answered: main }
+  - { name: missing_in_a_message_and_in_the_path_of_another_session, text: "srv", says: subagent, holds: main, details: { path: /srv/tools }, answered: main, lost: true }
+  - { name: missing_in_a_message_and_in_the_title_of_another_session, text: "mill", says: main, holds: nested, details: { title: the mill by the river }, answered: nested, lost: true }
+  - { name: missing_in_a_message_and_in_the_project_name, text: "loom", says: subagent, holds: main, details: { project: loom }, answered: main, lost: true }

@@ -54,6 +54,47 @@ const (
 	alikeAfter  = " stands between two long lists of fields that are always the same"
 )
 
+func (w *randomWorld) pruneBoth(t *testing.T) {
+	t.Helper()
+	w.note("both sessions are pruned and read again")
+	if _, err := w.db.PruneSessions(t.Context(), w.ids()); err != nil {
+		t.Fatal(err)
+	}
+	w.fade(w.ids()...)
+	w.harvest(t, reviewedSession)
+	w.harvest(t, subagentSession)
+	w.look(t)
+}
+
+// doneInOne redacts a short text, and prunes both sessions. The person then answers
+// what is open, and is done in one of them only.
+func (w *randomWorld) doneInOne(t *testing.T, id schema.SessionID) {
+	t.Helper()
+	w.look(t)
+	redacts := store.DecisionRedact
+	w.decide(t, privacyreview.Answer{SessionID: string(id), Text: []string{"clover", "rosa", "private", "7"}[w.rng.IntN(4)], Decision: &redacts}, id, nil)
+	w.pruneBoth(t)
+	for range 20 {
+		open := false
+		for i, one := range w.ids() {
+			items := w.open(t).Sessions[i].Items
+			if at := slices.IndexFunc(items, func(item privacyreview.Item) bool { return item.Blocks() && item.Kind != privacyreview.KindForgotten }); at >= 0 {
+				open = w.decide(t, privacyreview.Answer{SessionID: string(one), Decision: &redacts}, one, &items[at])
+				break
+			}
+		}
+		if !open {
+			break
+		}
+	}
+	in := w.rng.IntN(2)
+	for _, item := range w.open(t).Sessions[in].Items {
+		if item.Kind == privacyreview.KindForgotten {
+			w.decide(t, privacyreview.Answer{SessionID: string(w.ids()[in]), Done: true}, w.ids()[in], &item)
+		}
+	}
+}
+
 // leaveInAlike redacts a piece apart from where it stands in such a message.
 func (w *randomWorld) leaveInAlike(t *testing.T, id schema.SessionID, piece string) {
 	t.Helper()
@@ -100,11 +141,9 @@ const forgettable = 20
 // remembered is what the test knows about a redaction.
 type remembered struct {
 	// faded names the sessions in which a short text is not known any more after a
-	// prune. They wait until the person says that they are done. stood names those
-	// of them that held it.
-	faded, stood map[schema.SessionID]bool
-	// gone names the sessions that may send the text, as the person was done there,
-	// or where it stood.
+	// prune. They wait until the person says that they are done.
+	faded map[schema.SessionID]bool
+	// gone names the sessions that may send the text, as the person was done there.
 	gone map[schema.SessionID]bool
 }
 
@@ -132,6 +171,22 @@ func (p leftPlace) saidHere(sent string) bool {
 		}
 		return ok && (len(parts) > 1 || rest == "")
 	})
+}
+
+// isIn reports whether a text is at the place, or around it.
+func (p leftPlace) isIn(text string) bool {
+	before, said := plain(p.Before), plain(p.Text)
+	whole := before + said + plain(p.After)
+	for from := 0; ; {
+		at := strings.Index(whole[from:], text)
+		if text == "" || at < 0 {
+			return false
+		}
+		if at += from; at < len(before)+len(said) && len(before) < at+len(text) {
+			return true
+		}
+		from = at + 1
+	}
 }
 
 // withoutEscapes takes out what is left of an escape, or looks like one, as in a
@@ -207,6 +262,15 @@ func TestRandomReviews(t *testing.T) {
 			}
 			w.world = newWorld(t, w.sessions[reviewedSession])
 			w.addSubagent(t, w.sessions[subagentSession])
+			if w.rng.IntN(2) == 0 {
+				// What the sessions record beside their messages holds such texts too.
+				w.details = map[schema.SessionID]details{}
+				for _, id := range w.ids() {
+					w.details[id] = w.randomDetails()
+					w.harvest(t, id)
+				}
+				w.note("the sessions record %+v", w.details)
+			}
 			w.look(t)
 			for range 1 + w.rng.IntN(24) {
 				w.step(t)
@@ -237,6 +301,11 @@ func (w *randomWorld) word() string {
 		return randomWords[w.rng.IntN(len(randomWords))]
 	}
 	return w.piece()
+}
+
+func (w *randomWorld) randomDetails() details {
+	name := func() string { return []string{"clover", "rosa", "null", "private", "parser"}[w.rng.IntN(5)] }
+	return details{Path: "/srv/" + name(), Project: name(), Title: "ask " + name() + " about it"}
 }
 
 func (w *randomWorld) message() message {
@@ -353,7 +422,7 @@ func (w *randomWorld) step(t *testing.T) {
 	if len(messages) > 0 {
 		at = w.rng.IntN(len(messages))
 	}
-	switch kind := w.rng.IntN(29); {
+	switch kind := w.rng.IntN(30); {
 	case kind < 2:
 		w.note("%s: a message comes", id)
 		w.sessions[id] = append(messages, w.message())
@@ -402,14 +471,9 @@ func (w *randomWorld) step(t *testing.T) {
 		w.harvest(t, subagentSession)
 		w.look(t)
 	case kind == 8:
-		w.note("both sessions are pruned and read again")
-		if _, err := w.db.PruneSessions(t.Context(), w.ids()); err != nil {
-			t.Fatal(err)
-		}
-		w.fade(w.ids()...)
-		w.harvest(t, reviewedSession)
-		w.harvest(t, subagentSession)
-		w.look(t)
+		w.pruneBoth(t)
+	case kind == 29:
+		w.doneInOne(t, id)
 	case kind == 9:
 		pattern := w.word()
 		if !strings.ContainsFunc(pattern, unicode.IsLetter) {
@@ -432,7 +496,7 @@ func (w *randomWorld) step(t *testing.T) {
 		}
 	case kind == 12:
 		w.undoAll(t)
-	case kind >= 26:
+	case kind >= 26 && kind < 29:
 		// The message becomes one that is alike, as a place must not move there.
 		at := slices.IndexFunc(messages, func(m message) bool { return strings.Contains(m.Text, alikeBefore) })
 		if at < 0 {
@@ -509,7 +573,6 @@ func (w *randomWorld) fade(pruned ...schema.SessionID) {
 		for _, id := range w.ids() {
 			holds := w.holds(id, one)
 			known.faded[id] = known.faded[id] || !holds || slices.Contains(pruned, id)
-			known.stood[id] = known.stood[id] || holds && slices.Contains(pruned, id)
 		}
 	}
 	w.forgotten = w.forgotten || w.chose
@@ -633,9 +696,7 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	}
 	if forgotten {
 		for _, known := range w.redacted {
-			for _, one := range w.ids() {
-				known.gone[one] = known.gone[one] || known.faded[one] && (one == id || known.stood[id])
-			}
+			known.gone[id] = known.gone[id] || known.faded[id]
 		}
 	}
 	if answer.Decision == nil {
@@ -661,7 +722,7 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 	}
 	for _, one := range about {
 		if *answer.Decision == store.DecisionRedact && !one.whole {
-			w.places[id] = slices.DeleteFunc(slices.Clone(w.places[id]), func(spot leftPlace) bool { return says(one.text, spot.Text) })
+			w.places[id] = slices.DeleteFunc(slices.Clone(w.places[id]), func(spot leftPlace) bool { return spot.isIn(one.text) })
 		}
 		if *answer.Decision == store.DecisionLeaveIn || len(stays) == 0 {
 			w.forgetPlaces(one)
@@ -671,7 +732,7 @@ func (w *randomWorld) decide(t *testing.T, answer privacyreview.Answer, id schem
 		}
 		w.leftIn[one.text] = *answer.Decision == store.DecisionLeaveIn && (item == nil || item.Rule != redactchoice.InsideWord)
 		if *answer.Decision == store.DecisionRedact {
-			w.redacted[one] = &remembered{faded: map[schema.SessionID]bool{}, stood: map[schema.SessionID]bool{}, gone: map[schema.SessionID]bool{}}
+			w.redacted[one] = &remembered{faded: map[schema.SessionID]bool{}, gone: map[schema.SessionID]bool{}}
 			continue
 		}
 		delete(w.redacted, redaction{text: one.text})
@@ -851,6 +912,12 @@ func (w *randomWorld) undoAll(t *testing.T) {
 			}
 		}
 		for _, choice := range slices.Concat(choices.Own, choices.Elsewhere) {
+			if choice.Text.IsForgotten() {
+				// The session waits as soon as it says anything new, until the person
+				// answers in it.
+				w.forgotten = w.forgotten || len(choice.Seen) > 0
+				continue
+			}
 			// What the rules had left of a text can be gone with the choices.
 			if choice.Decision == store.DecisionRedact && (len(choice.Seen) > 0 || key.First(choice.Text, texts) != "") {
 				t.Errorf("%s still has a redaction after everything was left in: %+v", id, choice)

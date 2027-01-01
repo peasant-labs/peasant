@@ -100,12 +100,12 @@ func (c RedactionChoices) left() map[findings.Digest]bool {
 }
 
 // Held returns the choices to look for in the session: its own, and what a prune
-// made Peasant forget in another session of the transcript when this one came
-// later and nobody has gone through it.
+// made Peasant forget in another session of the transcript. The person goes
+// through each session by itself, so an answer there says nothing about this one.
 func (c RedactionChoices) Held() []RedactionChoice {
 	held := slices.Clone(c.Own)
 	for _, choice := range c.Elsewhere {
-		if choice.Text.IsForgotten() && len(choice.Seen) > 0 && !slices.ContainsFunc(held, choice.SameThing) {
+		if choice.Text.IsForgotten() && !slices.ContainsFunc(held, choice.SameThing) {
 			choice.Seen = []redactchoice.Anchor{notLookedAt}
 			held = append(held, choice)
 		}
@@ -164,6 +164,9 @@ type SessionChoices struct {
 	// that it is asked again, and forgotten redactions of which the person says
 	// that they have made them again.
 	Withdrawn []RedactionChoice
+	// Ended are redactions of something that is not in the transcript any more. The
+	// person does not know which ones they are, so they end in this session only.
+	Ended []RedactionChoice
 	// Secrets names what is no longer left in anywhere in the transcript, so that
 	// a password is redacted again.
 	Secrets []findings.Digest
@@ -178,7 +181,7 @@ type SessionChoices struct {
 // it in every session of the transcript.
 func (s *Store) SaveRedactionChoices(ctx context.Context, decided []SessionChoices, atMs int64) (txnErr error) {
 	for _, one := range decided {
-		for _, choice := range slices.Concat(one.Withdrawn, one.Chosen) {
+		for _, choice := range slices.Concat(one.Withdrawn, one.Ended, one.Chosen) {
 			if err := choice.validate(); err != nil {
 				return err
 			}
@@ -211,6 +214,11 @@ func (s *Store) SaveRedactionChoices(ctx context.Context, decided []SessionChoic
 				continue
 			}
 			if err := writeChoiceOnConn(conn, one.SessionID, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND `+choice.sameKinds()+` AND name = ?3 AND rule = ?4 AND decision = ?5`, string(choice.Kind), choice.name(), choice.Rule, string(choice.Decision)); err != nil {
+				return err
+			}
+		}
+		for _, choice := range one.Ended {
+			if err := writeChoiceOnConn(conn, one.SessionID, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND kind = ?2 AND name = ?3 AND decision = 'redact'`, string(choice.Kind), choice.name()); err != nil {
 				return err
 			}
 		}
@@ -308,12 +316,10 @@ func endRedactionOnConn(conn *sqlite.Conn, id ingest.SessionID, choice Redaction
 }
 
 // endForgottenOnConn notes that the person has gone through a session after a
-// prune. Where the text stood they have redacted it again, and that counts in
-// the whole transcript. Another session only no longer waits itself.
+// prune. It ends the wait of this session only, whatever it holds: Peasant does
+// not know the text, so it cannot say that the person saw it here. The note
+// stays, because a session without one waits.
 func endForgottenOnConn(conn *sqlite.Conn, id ingest.SessionID, choice RedactionChoice, atMs int64) error {
-	if slices.Contains(choice.Seen, stoodHere) {
-		return endRedactionOnConn(conn, id, choice)
-	}
 	choice.Seen = nil
 	return putChoiceOnConn(conn, id, choice, atMs)
 }
@@ -360,6 +366,13 @@ func (c RedactionChoices) With(id ingest.SessionID, decided []SessionChoices) Re
 		for _, choice := range one.Withdrawn {
 			if one.SessionID == id {
 				c.Own = without(c.Own, choice, choice.Decision, false)
+			}
+		}
+		for _, choice := range one.Ended {
+			if one.SessionID == id {
+				c.Own = slices.DeleteFunc(slices.Clone(c.Own), func(known RedactionChoice) bool {
+					return known.Decision == DecisionRedact && known.Kind == choice.Kind && known.SameThing(choice)
+				})
 			}
 		}
 		for _, choice := range one.Chosen {

@@ -1,6 +1,7 @@
 package privacyreview_test
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -180,6 +181,15 @@ const (
 	subagentSession = "7b7b7b7b-0000-4000-8000-000000000002"
 )
 
+// details are what a session records beside its messages. What is empty is as
+// usual.
+type details struct {
+	Path    string `yaml:"path"`
+	Project string `yaml:"project"`
+	Model   string `yaml:"model"`
+	Title   string `yaml:"title"`
+}
+
 // world is a store with one made-up session, and a settings file.
 type world struct {
 	db       *store.Store
@@ -190,6 +200,7 @@ type world struct {
 	// subagents are published with the session.
 	subagents []string
 	parents   map[schema.SessionID]schema.SessionID
+	details   map[schema.SessionID]details
 	// shown is the review as a page showed it some steps ago.
 	shown privacyreview.Review
 }
@@ -240,10 +251,11 @@ func (w *world) saveAs(t *testing.T, id schema.SessionID, messages []message) {
 	if parent := w.parents[id]; parent != "" {
 		meta.ParentUUID = &parent
 	}
-	meta.SessionID, meta.HostSlug, meta.ModelHarness, meta.Model = id, testutil.TestHostSlug, schema.HarnessClaudeCode, testutil.TestModel
+	is := w.details[id]
+	meta.SessionID, meta.HostSlug, meta.ModelHarness, meta.Model = id, testutil.TestHostSlug, schema.HarnessClaudeCode, cmp.Or(schema.ModelID(is.Model), testutil.TestModel)
 	ingested := int64(1740312400000 + w.copies)
 	meta.Timestamp = ingest.TimestampInfo{Start: 1740312000000, End: 1740312360000 + int64(w.copies), Ingested: &ingested}
-	meta.Project = ingest.ProjectInfo{Hash: testutil.TestProjectHash, Name: "tools", FilePath: "/srv/tools"}
+	meta.Project = ingest.ProjectInfo{Hash: testutil.TestProjectHash, Name: cmp.Or(is.Project, "tools"), FilePath: cmp.Or(is.Path, "/srv/tools")}
 	meta.Source = ingest.SourceInfo{FilePath: "session.jsonl", Format: ingest.SourceFormatJSONL}
 	var entries []schema.SessionEntry
 	text := func(value string) *string {
@@ -266,6 +278,11 @@ func (w *world) saveAs(t *testing.T, id schema.SessionID, messages []message) {
 	}
 	w.copies++
 	storetest.SaveSessionCopy(t, w.db, meta, fmt.Sprintf("copy-%d", w.copies), entries)
+	if is.Title != "" {
+		if err := w.db.SaveMetrics(t.Context(), &ingest.SessionMetrics{SessionID: id, QualityMetrics: schema.QualityMetrics{TitleGenerated: &is.Title}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // addSubagent saves a session that the reviewed one started, and has it reviewed
