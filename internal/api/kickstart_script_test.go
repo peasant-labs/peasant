@@ -97,6 +97,10 @@ type kickstartSpec struct {
 	// Recordings are Claude session ids whose recordings the import reads. They
 	// are written under {recordings}, which a configuration may name.
 	Recordings []string `yaml:"recordings"`
+	// Computer is a real folder for each project, a Git checkout on main with a
+	// Claude recording for each session id. A case with a computer scans it, reads
+	// the local store and imports as production does; nothing is replaced.
+	Computer map[string][]string `yaml:"computer"`
 	// HoldIngest holds each import until a releaseIngest step.
 	HoldIngest bool `yaml:"holdIngest"`
 	// RetentionDays is the cleanup period Claude Code already has, which the
@@ -186,6 +190,10 @@ type kickstartStep struct {
 	ConfigFile string `yaml:"configFile"`
 
 	// The steps below belong to the commit fixtures (kickstart_commit_test.go).
+	// Harvest imports these sessions alone, as `peasant harvest --session` does.
+	Harvest []string `yaml:"harvest"`
+	// Record adds recordings to the computer, by project folder.
+	Record map[string][]string `yaml:"record"`
 	// ReleaseIngest lets one held import run.
 	ReleaseIngest bool `yaml:"releaseIngest"`
 	// FailIngest ends the last import with this error.
@@ -441,7 +449,7 @@ func newKickstartWorld(t *testing.T, c kickstartCase, sets kickstartListingSets)
 	if c.World.Unconfigured {
 		servedPath = ""
 	}
-	server := NewServer(homes.config(ServerConfig{Hub: hub, ConfigPath: servedPath, Config: w.saving.serverConfig()}))
+	server := NewServer(homes.config(ServerConfig{Hub: hub, ConfigPath: servedPath, Config: w.saving.serverConfig(t, c.World.Config)}))
 	server.kickstartTune = w.tune
 	server.syncTune = w.saving.tuneSync
 	ctx, cancel := context.WithCancel(context.Background())
@@ -467,8 +475,10 @@ func newKickstartWorld(t *testing.T, c kickstartCase, sets kickstartListingSets)
 	return w
 }
 
-// tune replaces the three members a test cannot own and records every event.
+// tune replaces the three members a test cannot own and records every event. A
+// case with a computer of its own keeps the production scan over it.
 func (w *kickstartWorld) tune(env *kickstartEnv) {
+	production := *env
 	env.newID = func() string { return fmt.Sprintf("ses-%d", w.sequence.Add(1)) }
 	env.scanPush = time.Nanosecond
 	if w.scanPush > 0 {
@@ -500,6 +510,10 @@ func (w *kickstartWorld) tune(env *kickstartEnv) {
 			return nil, errors.New(message)
 		}
 		return nil, nil
+	}
+	if w.saving.computer {
+		env.scan, env.paths, env.repositories = production.scan, production.paths, production.repositories
+		env.stored = w.saving.stored
 	}
 	env.afterFunc = func(d time.Duration, _ func()) func() bool {
 		w.idleMu.Lock()
@@ -626,6 +640,10 @@ func (w *kickstartWorld) run(index int, step kickstartStep) {
 		w.holdConfigLock(index)
 	case step.BlockConfigDir:
 		w.blockConfigDir(index)
+	case step.Harvest != nil:
+		w.harvest(index, step.Harvest)
+	case step.Record != nil:
+		w.saving.record(w.t, step.Record)
 	case step.ReleaseIngest:
 		w.releaseIngest()
 	case step.FailIngest != "":

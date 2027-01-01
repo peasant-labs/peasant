@@ -1,0 +1,293 @@
+# What the page shows as ticked is what its save imports, always.
+#
+# Every case has real project folders with recordings, the real scan, the real
+# local store and the real import (see `computer` in kickstart_script_test.go),
+# and saves through the mounted commit route. `harvest` imports one session
+# alone, as a person does from a terminal before they open the page. `present`
+# and `absent` are what the local store holds after the import.
+requiredNames:
+  - untouched-ticks-import-only-the-ticked-project
+  - ticks-changed-and-changed-back
+  - nothing-ticked-imports-nothing
+  - everything-unticked-imports-nothing-more
+  - a-folder-tick-without-one-of-its-sessions
+  - a-project-that-appears-after-the-page-opened
+  - an-old-rule-without-a-folder-imports-only-the-ticked-clone
+  - untouched-saved-choice-leaves-the-file-as-it-is
+  - a-choice-saved-elsewhere-is-asked-about-and-keeping-mine-imports-the-ticks
+  - a-choice-saved-elsewhere-is-asked-about-and-taking-it-shows-its-ticks
+cases:
+  # Nothing has been chosen in this configuration: a harvest from a terminal
+  # saves no choice. The page ticks the project that is in the local store.
+  - name: untouched-ticks-import-only-the-ticked-project
+    world: &harvestedWorld
+      computer: &twoProjects
+        alpha: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+        beta: [44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555]
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: all
+          autoIngestNewBranches: true
+    steps:
+      - harvest: [11111111-1111-4111-8111-111111111111]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        json: {"stops[key=selection].fields[key=transcripts].value": [22222222-2222-4222-8222-222222222222, 11111111-1111-4111-8111-111111111111]}
+        # the review says what the save does
+        contains: {"stops[key=review].summary.values": "selection: 1 project you chose"}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          selectionMode: selected
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555]
+      - configHas: ["mode: selected"]
+
+  - name: ticks-changed-and-changed-back
+    world: *harvestedWorld
+    steps:
+      - harvest: [11111111-1111-4111-8111-111111111111]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", selectedIds: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444]}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", selectedIds: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          selectionMode: selected
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555]
+
+  # Somebody who never used a terminal: the store is empty and nothing is ticked.
+  - name: nothing-ticked-imports-nothing
+    world: *harvestedWorld
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        len: {"stops[key=selection].fields[key=transcripts].value": 0}
+        contains: {"stops[key=review].summary.values": "selection: nothing chosen"}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          selectionMode: selected
+          absent: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555]
+
+  - name: everything-unticked-imports-nothing-more
+    world: *harvestedWorld
+    steps:
+      - harvest: [11111111-1111-4111-8111-111111111111]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", selectedIds: []}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      # the one already stored stays: a save deletes nothing
+      - ingest:
+          runs: 1
+          finished: 1
+          selectionMode: selected
+          present: [11111111-1111-4111-8111-111111111111]
+          absent: [22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555]
+
+  # The project's folder row is ticked, then one session under it is not.
+  - name: a-folder-tick-without-one-of-its-sessions
+    world: *harvestedWorld
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: GET /api/v1/kickstart/sessions/{page}/tree
+        save: {beta: "nodes[label=acme/beta].id"}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", selectedIds: ["{beta}"]}
+        save: {rev: revision}
+        len: {"view.stops[key=selection].fields[key=transcripts].value": 2}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", selectedIds: [55555555-5555-4555-8555-555555555555]}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          selectionMode: selected
+          present: [55555555-5555-4555-8555-555555555555]
+          absent: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444]
+
+  - name: a-project-that-appears-after-the-page-opened
+    world: *harvestedWorld
+    steps:
+      - harvest: [11111111-1111-4111-8111-111111111111]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          selectionMode: selected
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666]
+
+  # A rule from before folders were saved names a repository, and two clones have
+  # it. The page ticks the clone whose sessions are stored and not the other.
+  - name: an-old-rule-without-a-folder-imports-only-the-ticked-clone
+    world:
+      computer:
+        one/tool: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+        two/tool: [44444444-4444-4444-8444-444444444444]
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/tool.git
+    steps:
+      - harvest: [11111111-1111-4111-8111-111111111111]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        json: {"stops[key=selection].fields[key=transcripts].value": [22222222-2222-4222-8222-222222222222, 11111111-1111-4111-8111-111111111111]}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+
+  # A choice that is already saved as rules is what the page ticks, so a save
+  # that changes no tick has nothing to write.
+  - name: untouched-saved-choice-leaves-the-file-as-it-is
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        # the one I work on
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              sessions: [44444444-4444-4444-8444-444444444444]
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        json:
+          "stops[key=selection].fields[key=transcripts].value": [44444444-4444-4444-8444-444444444444]
+          "stops[key=review].diff.hunks": []
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [44444444-4444-4444-8444-444444444444]
+          absent: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 55555555-5555-4555-8555-555555555555]
+      - configFile: unchanged
+
+  # Another window saves a different choice while this page is open and its ticks
+  # are untouched. The save asks, and never imports the choice nobody saw here.
+  - name: a-choice-saved-elsewhere-is-asked-about-and-keeping-mine-imports-the-ticks
+    world: *harvestedWorld
+    steps:
+      - harvest: [11111111-1111-4111-8111-111111111111]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - writeConfig: &savedElsewhere |
+          version: 1
+          {sources}
+          selection:
+            mode: selected
+            autoIngestNewBranches: true
+            harnesses:
+              claude-code:
+                sessions: [44444444-4444-4444-8444-444444444444]
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        status: 409
+        len: {conflicts: 1}
+        json: {conflicts.0.field: transcripts}
+      - ingest: {none: true}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", resolutions: {transcripts: mine}}
+        len: {view.conflicts: 0}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555]
+
+  # Taking the saved choice ticks what it names, before it can be imported.
+  - name: a-choice-saved-elsewhere-is-asked-about-and-taking-it-shows-its-ticks
+    world: *harvestedWorld
+    steps:
+      - harvest: [11111111-1111-4111-8111-111111111111]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - writeConfig: *savedElsewhere
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        len: {conflicts: 1}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", resolutions: {transcripts: theirs}}
+        len: {view.conflicts: 0}
+      - await: {kind: answers, session: "{page}"}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        json: {"stops[key=selection].fields[key=transcripts].value": [44444444-4444-4444-8444-444444444444]}
+        len: {conflicts: 0}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [44444444-4444-4444-8444-444444444444]
+          absent: [22222222-2222-4222-8222-222222222222, 55555555-5555-4555-8555-555555555555]
