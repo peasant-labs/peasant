@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.51.1] - 2027-01-01
+
+- import only the sessions that are ticked (#1657)
+
 ## [0.51.0] - 2027-01-01
 
 - list annotations on messages, also when the message is gone (#1645)
