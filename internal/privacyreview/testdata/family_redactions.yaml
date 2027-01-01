@@ -182,3 +182,18 @@ cases:
       - pruneSubagent: true
     want:
       main: { sent: ["hello"], notSent: [tools] }
+
+  - name: a_short_text_that_is_only_a_word_of_the_format_is_not_in_a_session
+    main: [{ role: user, text: "hello" }]
+    subagent: [{ role: user, text: "the value is null" }]
+    gone: [nested]
+    before:
+      - decide: { text: "null", choose: redact, subagent: true }
+      - pruneSubagent: true
+      - prune: true
+      - changeSubagent: [{ role: user, text: "the value is null" }]
+      - look: true
+      - decide: { forgotten: true, done: true }
+    held: [subagent]
+    want:
+      main: { sent: ["hello"] }
