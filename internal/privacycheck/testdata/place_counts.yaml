@@ -1,0 +1,7 @@
+# A text that is redacted apart from its first place, and how many values of each
+# kind readers do not see.
+cases:
+  - { name: a_part_of_a_match, text: "curl -u admin:clover@example.org now", leave: clover, want: { keys: 1 } }
+  - { name: a_whole_match, text: "DB_PASSWORD=clover1234 PORT=1", leave: clover1234, want: {} }
+  - { name: a_whole_match_beside_another, text: "DB_PASSWORD=clover1234 and API_PASSWORD=hunter2FAKE99", leave: clover1234, want: { keys: 1 } }
+  - { name: a_cookie_of_several, text: "Cookie: sid=8f3a9c1e77b24d05; theme=clover; lang=en", leave: clover, want: { keys: 1 } }

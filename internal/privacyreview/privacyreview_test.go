@@ -61,6 +61,11 @@ type reviewStep struct {
 		// says there that the person has gone through the review.
 		Forgotten bool `yaml:"forgotten"`
 		Done      bool `yaml:"done"`
+		// LeaveInAt are the places of the item, counted from 0, where the text is
+		// left in although it is redacted.
+		LeaveInAt []int `yaml:"leaveInAt"`
+		// Shown takes the item and its places from the last show step.
+		Shown bool `yaml:"shown"`
 		// Refused says that the answer is refused and changes nothing.
 		Refused bool `yaml:"refused"`
 	} `yaml:"decide"`
@@ -80,6 +85,7 @@ type reviewStep struct {
 	Publish        bool      `yaml:"publish"`
 	Alone          bool      `yaml:"alone"`
 	Look           bool      `yaml:"look"`
+	Show           bool      `yaml:"show"`
 	Result         bool      `yaml:"result"`
 }
 
@@ -122,6 +128,18 @@ type reviewCase struct {
 		// RedactedIn are the entries in which the review shows a text as redacted
 		// by a rule, or as left in although one finds it.
 		RedactedIn map[string][]int `yaml:"redactedIn"`
+		// Spots is what the review says about each place of a text: rule or redacted
+		// when readers do not see it there, left_in when the person left in that
+		// place, and seen.
+		Spots map[string][]string `yaml:"spots"`
+		// Likely are the places of a text, counted from 0, where it looks like a
+		// password.
+		Likely map[string][]int `yaml:"likely"`
+		// Around holds the end of the words before each place of a text, and the
+		// words after it.
+		Around map[string][]string `yaml:"around"`
+		// Transcript are texts that the published transcript itself shows.
+		Transcript []string `yaml:"transcript"`
 		// Everywhere lists the items that the review says are redacted in every
 		// transcript.
 		Everywhere []string `yaml:"everywhere"`
@@ -165,6 +183,8 @@ type world struct {
 	// subagents are published with the session.
 	subagents []string
 	parents   map[schema.SessionID]schema.SessionID
+	// shown is the review as a page showed it some steps ago.
+	shown privacyreview.Review
 }
 
 func newWorld(t *testing.T, messages []message) *world {
@@ -258,17 +278,20 @@ func (w *world) open(t *testing.T) privacyreview.Review {
 	return review
 }
 
-func (w *world) item(t *testing.T, subagent bool, group privacyreview.Group, part string) privacyreview.Item {
+func itemOf(t *testing.T, review privacyreview.Review, subagent bool, group privacyreview.Group, part string) privacyreview.Item {
 	t.Helper()
 	var found []privacyreview.Item
 	session := 0
 	if subagent {
 		session = 1
 	}
-	for _, item := range w.open(t).Sessions[session].Items {
+	for _, item := range review.Sessions[session].Items {
 		if item.Group == group && strings.Contains(item.Text, part) {
 			found = append(found, item)
 		}
+	}
+	if exact := slices.IndexFunc(found, func(item privacyreview.Item) bool { return item.Text == part }); exact >= 0 {
+		return found[exact]
 	}
 	if len(found) != 1 {
 		t.Fatalf("%d items of the group %s hold %q, want 1", len(found), group, part)
@@ -283,7 +306,15 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		d := step.Decide
 		answer := privacyreview.Answer{Text: d.Text, Turn: d.Turn, All: d.All, Always: d.Always}
 		if d.Item != "" {
-			answer.ItemID = w.item(t, d.Subagent, d.Item, d.Part).ID
+			review := w.open(t)
+			if d.Shown {
+				review = w.shown
+			}
+			item := itemOf(t, review, d.Subagent, d.Item, d.Part)
+			answer.ItemID = item.ID
+			for _, n := range d.LeaveInAt {
+				answer.LeaveInAt = append(answer.LeaveInAt, item.Spots[n].ID)
+			}
 		}
 		if d.Subagent {
 			answer.SessionID = subagentSession
@@ -344,6 +375,8 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		}
 	case step.Alone:
 		w.subagents = nil
+	case step.Show:
+		w.shown = w.open(t)
 	case step.Look:
 		if _, err := w.service.Start(t.Context(), reviewedSession); err != nil {
 			t.Fatal(err)
@@ -538,6 +571,51 @@ func TestReview(t *testing.T) {
 					t.Errorf("the review shows %q as redacted in the entries %v, want %v", text, got, want)
 				}
 			}
+			for text, want := range tc.Want.Around {
+				for _, item := range review.Sessions[0].Items {
+					for i, spot := range item.Spots {
+						if around := spot.Before + "|" + spot.After; item.Text == text && (i >= len(want) || !strings.HasSuffix(around, want[i])) {
+							t.Errorf("around place %d of %q is %q, want %q", i, text, around, want)
+						}
+					}
+				}
+			}
+			for text, want := range tc.Want.Spots {
+				var got []string
+				for _, item := range review.Sessions[0].Items {
+					if item.Text != text || got != nil {
+						continue
+					}
+					for _, spot := range item.Spots {
+						state := "seen"
+						switch {
+						case spot.LeftIn && !spot.Redacted:
+							state = "left_in"
+						case spot.Redacted && spot.ByRule:
+							state = "rule"
+						case spot.Redacted:
+							state = "redacted"
+						}
+						got = append(got, state)
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("the places of %q are %q, want %q", text, got, want)
+				}
+			}
+			for text, want := range tc.Want.Likely {
+				var got []int
+				for _, item := range review.Sessions[0].Items {
+					for i, spot := range item.Spots {
+						if item.Text == text && spot.Likely {
+							got = append(got, i)
+						}
+					}
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("%q looks like a password in the places %v, want %v", text, got, want)
+				}
+			}
 			for text, want := range tc.Want.Places {
 				var got []int
 				for _, item := range review.Sessions[0].Items {
@@ -574,6 +652,17 @@ func TestReview(t *testing.T) {
 			}
 			if !slices.Equal(always, tc.Want.Always) {
 				t.Errorf("the settings redact %q in every transcript, want %q", always, tc.Want.Always)
+			}
+			if len(tc.Want.Transcript) > 0 {
+				result, err := w.service.Result(t.Context(), reviewedSession)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, text := range tc.Want.Transcript {
+					if !says(string(result.Sessions[0].Transcript), text) {
+						t.Errorf("%q is not in the published transcript", text)
+					}
+				}
 			}
 			if len(tc.Want.Sent)+len(tc.Want.NotSent) == 0 {
 				return

@@ -98,11 +98,12 @@ const aloneLength = 8
 // standsAlone reports whether no letter and no digit is directly beside a place
 // in a text.
 func standsAlone(text string, start, end int) bool {
-	joins := func(char rune) bool { return unicode.IsLetter(char) || unicode.IsDigit(char) }
 	before, _ := utf8.DecodeLastRuneInString(text[:start])
 	after, _ := utf8.DecodeRuneInString(text[end:])
-	return !joins(before) && !joins(after)
+	return !isLetterOrDigit(before) && !isLetterOrDigit(after)
 }
+
+func isLetterOrDigit(char rune) bool { return unicode.IsLetter(char) || unicode.IsDigit(char) }
 
 // IsShort reports whether a secret is so short that it is only redacted without
 // asking where it stands alone.
@@ -156,15 +157,32 @@ var gitlabToken = regexp.MustCompile(`^([A-Za-z0-9_-]+)`)
 // was only a part of what a rule matched.
 const shortestInside = 4
 
-// SecretValues returns the values in what a rule matched as a secret.
-func SecretValues(rule, match string) (values []string) {
+// secretSpans returns where the values are in what a rule matched as a secret.
+func secretSpans(rule, match string) (values []span) {
 	match = Matched(match)
 	inside, ok := secretIn[rule]
 	if !ok {
-		return []string{Plain(match)}
+		return []span{{0, len(match)}}
 	}
-	for _, found := range inside.FindAllStringSubmatch(match, -1) {
-		if value := Plain(Matched(strings.Trim(found[1], `"'`))); utf8.RuneCountInString(value) >= shortestInside {
+	for _, found := range inside.FindAllStringSubmatchIndex(match, -1) {
+		value := span{found[2], found[3]}
+		for value.start < value.end && strings.IndexByte(`"'`, match[value.start]) >= 0 {
+			value.start++
+		}
+		for value.start < value.end && strings.IndexByte(`"'`, match[value.end-1]) >= 0 {
+			value.end--
+		}
+		value.end = value.start + len(Matched(match[value.start:value.end]))
+		values = append(values, value)
+	}
+	return values
+}
+
+// SecretValues returns the values in what a rule matched as a secret.
+func SecretValues(rule, match string) (values []string) {
+	_, inside := secretIn[rule]
+	for _, at := range secretSpans(rule, match) {
+		if value := Plain(match[at.start:at.end]); !inside || utf8.RuneCountInString(value) >= shortestInside {
 			values = append(values, value)
 		}
 	}

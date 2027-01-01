@@ -32,6 +32,9 @@ const (
 	// session by itself, such as CLAUDE.md, and its memory files.
 	ChoiceInstructions ChoiceKind = "instructions"
 	ChoiceMemory       ChoiceKind = "memory"
+	// kindPlaces is a row of RedactionChoices.Places, which is no choice about a
+	// text as a whole.
+	kindPlaces ChoiceKind = "places"
 )
 
 // AllChoiceKinds is the closed set of choice kinds.
@@ -80,6 +83,9 @@ type RedactionChoices struct {
 	Secrets []redactchoice.Secret
 	// LeftIn names what the person left in in any session of the transcript.
 	LeftIn []findings.Digest
+	// Places are the single places of this session where the person left in a text
+	// that is redacted.
+	Places []redactchoice.LeftPlaces
 }
 
 func (c RedactionChoices) left() map[findings.Digest]bool {
@@ -107,7 +113,7 @@ func (c RedactionChoices) Held() []RedactionChoice {
 // name is the key of a choice within its session and kind.
 func (c RedactionChoice) name() []byte {
 	switch c.Kind {
-	case ChoiceText, ChoiceMessage:
+	case ChoiceText, ChoiceMessage, kindPlaces:
 		return c.Text.Name[:]
 	case ChoiceImage:
 		return c.Image[:]
@@ -158,6 +164,10 @@ type SessionChoices struct {
 	// Secrets names what is no longer left in anywhere in the transcript, so that
 	// a password is redacted again.
 	Secrets []findings.Digest
+	// Places are the single places where a text stays although it is redacted. They
+	// replace the ones the person chose before for the same text in the session, and
+	// one without a place takes them back in the whole transcript.
+	Places []redactchoice.LeftPlaces
 }
 
 // SaveRedactionChoices writes what a person decided, all or none. A choice to
@@ -206,6 +216,11 @@ func (s *Store) SaveRedactionChoices(ctx context.Context, decided []SessionChoic
 				if err := endRedactionOnConn(conn, one.SessionID, choice); err != nil {
 					return err
 				}
+				if choice.Kind == ChoiceText {
+					if err := endPlacesOnConn(conn, one.SessionID, choice.Text.Name); err != nil {
+						return err
+					}
+				}
 				if err := putChoiceOnConn(conn, one.SessionID, choice, atMs); err != nil {
 					return err
 				}
@@ -219,6 +234,45 @@ func (s *Store) SaveRedactionChoices(ctx context.Context, decided []SessionChoic
 					return err
 				}
 			}
+		}
+	}
+	// A text that is redacted without a place to leave it in is redacted in every
+	// place of the transcript, apart from those that the same request names.
+	for _, one := range decided {
+		for _, places := range one.Places {
+			if len(places.At) == 0 {
+				if err := endPlacesOnConn(conn, one.SessionID, places.Name); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for _, one := range decided {
+		for _, places := range one.Places {
+			if len(places.At) > 0 {
+				if err := putPlacesOnConn(conn, one.SessionID, places, atMs); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func putPlacesOnConn(conn *sqlite.Conn, id ingest.SessionID, places redactchoice.LeftPlaces, atMs int64) error {
+	return putChoiceOnConn(conn, id, RedactionChoice{Kind: kindPlaces, Decision: DecisionLeaveIn, Text: redactchoice.Text{Name: places.Name}, Seen: places.At}, atMs)
+}
+
+// endPlacesOnConn forgets the single places of a text in the whole transcript,
+// because the person left it in as a whole, or redacted all of them.
+func endPlacesOnConn(conn *sqlite.Conn, id ingest.SessionID, name findings.Digest) error {
+	sessions, err := transcriptOnConn(conn, id)
+	if err != nil {
+		return err
+	}
+	for _, session := range sessions {
+		if err := writeChoiceOnConn(conn, session, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND kind = ?2 AND name = ?3`, string(kindPlaces), name[:]); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -262,10 +316,21 @@ func endForgottenOnConn(conn *sqlite.Conn, id ingest.SessionID, choice Redaction
 }
 
 // putRedactionOnConn writes a choice to redact, which ends every choice to leave
-// the same thing in.
+// the same thing in. A text or an image is redacted in the whole transcript, so
+// that ends in all of its sessions. Otherwise one of them would still say that a
+// password in the text was left in.
 func putRedactionOnConn(conn *sqlite.Conn, id ingest.SessionID, choice RedactionChoice, atMs int64) error {
-	if err := writeChoiceOnConn(conn, id, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND `+choice.sameKinds()+` AND name = ?3 AND decision = 'leave_in'`, string(choice.Kind), choice.name()); err != nil {
-		return err
+	sessions := []ingest.SessionID{id}
+	if len(choice.name()) > 0 {
+		var err error
+		if sessions, err = transcriptOnConn(conn, id); err != nil {
+			return err
+		}
+	}
+	for _, session := range sessions {
+		if err := writeChoiceOnConn(conn, session, `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND `+choice.sameKinds()+` AND name = ?3 AND decision = 'leave_in'`, string(choice.Kind), choice.name()); err != nil {
+			return err
+		}
 	}
 	return putChoiceOnConn(conn, id, choice, atMs)
 }
@@ -283,7 +348,11 @@ func (c RedactionChoices) With(id ingest.SessionID, decided []SessionChoices) Re
 			return known.Decision == decision && known.SameThing(choice) && (rules || known.Rule == choice.Rule)
 		})
 	}
+	noLongerLeftIn := func(names ...findings.Digest) {
+		c.LeftIn = slices.DeleteFunc(slices.Clone(c.LeftIn), func(name findings.Digest) bool { return slices.Contains(names, name) })
+	}
 	for _, one := range decided {
+		noLongerLeftIn(one.Secrets...)
 		for _, choice := range one.Withdrawn {
 			if one.SessionID == id {
 				c.Own = without(c.Own, choice, choice.Decision, false)
@@ -296,6 +365,9 @@ func (c RedactionChoices) With(id ingest.SessionID, decided []SessionChoices) Re
 			if choice.Kind == ChoiceText && choice.Rule != redactchoice.InsideWord {
 				c.LeftIn = append(slices.Clip(c.LeftIn), choice.Text.Name)
 			}
+			if choice.Kind == ChoiceText {
+				c.setPlaces(redactchoice.LeftPlaces{Name: choice.Text.Name})
+			}
 			c.Own, c.Elsewhere = without(c.Own, choice, DecisionRedact, true), without(c.Elsewhere, choice, DecisionRedact, true)
 			if one.SessionID == id {
 				c.Own = append(without(c.Own, choice, DecisionLeaveIn, false), choice)
@@ -304,16 +376,37 @@ func (c RedactionChoices) With(id ingest.SessionID, decided []SessionChoices) Re
 	}
 	for _, one := range decided {
 		for _, choice := range one.Chosen {
-			switch {
-			case choice.Decision != DecisionRedact:
-			case one.SessionID == id:
-				c.Own = append(without(without(c.Own, choice, DecisionLeaveIn, true), choice, DecisionRedact, true), choice)
-			case len(choice.name()) > 0:
+			if choice.Decision != DecisionRedact || one.SessionID != id && len(choice.name()) == 0 {
+				continue
+			}
+			c.Own = without(c.Own, choice, DecisionLeaveIn, true)
+			if noLongerLeftIn(choice.Text.Name); one.SessionID == id {
+				c.Own = append(without(c.Own, choice, DecisionRedact, true), choice)
+			} else {
 				c.Elsewhere = append(without(c.Elsewhere, choice, DecisionRedact, true), choice)
+			}
+		}
+		for _, places := range one.Places {
+			if len(places.At) == 0 {
+				c.setPlaces(places)
+			}
+		}
+	}
+	for _, one := range decided {
+		for _, places := range one.Places {
+			if one.SessionID == id && len(places.At) > 0 {
+				c.setPlaces(places)
 			}
 		}
 	}
 	return c
+}
+
+func (c *RedactionChoices) setPlaces(places redactchoice.LeftPlaces) {
+	c.Places = slices.DeleteFunc(slices.Clone(c.Places), func(known redactchoice.LeftPlaces) bool { return known.Name == places.Name })
+	if len(places.At) > 0 {
+		c.Places = append(c.Places, places)
+	}
 }
 
 // RedactionChoices returns the choices that count in a session. They stay when
@@ -367,6 +460,12 @@ func redactionChoicesOnConn(conn *sqlite.Conn, id ingest.SessionID) (choices Red
 					copy(choice.Image[:], blob(1))
 				}
 				choice.Seen, choice.ChosenAtMs = decodeAnchors(blob(5)), stmt.ColumnInt64(6)
+				if choice.Kind == kindPlaces {
+					places := redactchoice.LeftPlaces{At: choice.Seen}
+					copy(places.Name[:], blob(1))
+					choices.Places = append(choices.Places, places)
+					return nil
+				}
 				*into = append(*into, choice)
 				return nil
 			},

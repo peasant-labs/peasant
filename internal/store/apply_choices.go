@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -66,7 +67,7 @@ func (s *Store) applySavedChoicesOnConn(ctx context.Context, conn *sqlite.Conn, 
 		}
 		return fmt.Errorf("store: apply the redaction choices of session %s: %w", id, reason)
 	}
-	set := choices.Set(s.RedactionKey())
+	set := PlacesIn(choices.Set(s.RedactionKey()), *input)
 	if set.Empty() {
 		return nil
 	}
@@ -95,6 +96,29 @@ func (s *Store) applySavedChoicesOnConn(ctx context.Context, conn *sqlite.Conn, 
 	}
 	input.Generation = &snapshot
 	return nil
+}
+
+// PlacesIn returns a set of choices for what is published of a session: its
+// messages, and the earlier versions of them. It finds the single places that the
+// person left in, so it needs the messages as they were recorded.
+func PlacesIn(set redactchoice.Set, input ingest.PublicationInputBundle) redactchoice.Set {
+	if len(set.Places) == 0 {
+		return set
+	}
+	strings := func(entries []schema.SessionEntry) (texts []string) {
+		for _, entry := range entries {
+			texts = append(texts, redactchoice.TextsOf(entry)...)
+		}
+		return texts
+	}
+	copies := [][]string{strings(input.Entries)}
+	if input.Generation != nil {
+		copies = append(copies, strings(input.Generation.Main.Entries))
+		for _, earlier := range input.Generation.Earlier {
+			copies = append(copies, strings(earlier.Content.Entries))
+		}
+	}
+	return set.In(copies...)
 }
 
 // TitleWithout returns the title of a session without what the person redacted.
@@ -140,7 +164,7 @@ func TitleWithout(set redactchoice.Set, input ingest.PublicationInputBundle) str
 
 // Set is what the choices come to.
 func (c RedactionChoices) Set(key redactchoice.Key) redactchoice.Set {
-	set := redactchoice.Set{Key: key}
+	set := redactchoice.Set{Key: key, Places: c.Places}
 	left := c.left()
 	for _, secret := range c.Secrets {
 		if secret.EndedBy(left) {
@@ -499,11 +523,15 @@ func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.C
 			input, err := s.committedPublicationInputOnConn(ctx, conn, ingest.SessionID(id), ingest.SessionReadSelection{LastGood: true})
 			readable := err == nil
 			NoteSeen(s.RedactionKey(), others, input.Entries)
+			said, err := everythingSaid(input)
+			if err != nil {
+				return err
+			}
 			for _, choice := range others {
 				switch {
 				case choice.Text.IsForgotten():
 					choice.Seen = []redactchoice.Anchor{notLookedAt}
-				case !choice.Text.IsGuessable() || len(choice.Seen) > 0:
+				case !choice.Text.IsGuessable() || len(choice.Seen) > 0 || s.RedactionKey().First(choice.Text, said) != "":
 				case together(from, id), slices.Contains(pruned, id) && !slices.Contains(pruned, from):
 					continue // what is redacted there goes on to count here
 				case readable && !slices.Contains(pruned, id):
@@ -518,6 +546,9 @@ func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.C
 		}
 	}
 	for _, id := range pruned {
+		if err := writeChoiceOnConn(conn, ingest.SessionID(id), `DELETE FROM session_redaction_choices WHERE session_id = ?1 AND kind = ?2`, string(kindPlaces)); err != nil {
+			return err
+		}
 		choices, err := redactionChoicesOnConn(conn, ingest.SessionID(id))
 		if err != nil {
 			return err
@@ -551,6 +582,35 @@ func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.C
 		}
 	}
 	return nil
+}
+
+// everythingSaid returns every string that a publish of a session can send: its
+// messages, the data beside them, the earlier versions of both, and the details of
+// the session, such as its title and its branch.
+func everythingSaid(input ingest.PublicationInputBundle) (said []string, err error) {
+	add := func(entries []schema.SessionEntry) {
+		for _, entry := range entries {
+			said = append(said, redactchoice.TextsOf(entry)...)
+			if entry.Extra != nil {
+				said = append(said, *entry.Extra)
+			}
+		}
+	}
+	add(input.Entries)
+	if input.Generation != nil {
+		add(input.Generation.Main.Entries)
+		for _, earlier := range input.Generation.Earlier {
+			add(earlier.Content.Entries)
+		}
+	}
+	details, err := json.Marshal(struct {
+		Metadata any
+		Quality  any
+	}{input.Metadata, input.Quality})
+	if err != nil {
+		return nil, fmt.Errorf("store: read the details of session %s: %w", input.Metadata.SessionID, err)
+	}
+	return append(said, string(details)), nil
 }
 
 // forgetPlacesOnConn replaces the places of a redaction of which so little is

@@ -212,6 +212,8 @@ func TestSetDigest(t *testing.T) {
 		{}, {Redact: names("a")}, {LeaveIn: left("a", "")}, {LeaveIn: left("a", "email")}, {Redact: names("a", "b")}, {Redact: names("ab")}, {Secrets: names("a")}, {Secrets: names("b")},
 		{Redact: []redactchoice.Text{testKey.Text("a", true)}}, {LeaveIn: []redactchoice.LeftIn{{Text: testKey.Text("a", true)}}},
 		{Images: []redactchoice.ImageID{image}}, {KeepImages: []redactchoice.ImageID{image}}, {AllImages: true},
+		{Redact: names("a"), Places: []redactchoice.LeftPlaces{{Name: testKey.Name("a"), At: []redactchoice.Anchor{{1}}}}},
+		{Redact: names("a"), Places: []redactchoice.LeftPlaces{{Name: testKey.Name("a"), At: []redactchoice.Anchor{{2}}}}},
 		{Include: []string{"memory"}}, {LeaveOut: []string{"memory"}}, {LeaveOut: []string{"instructions"}},
 	}
 	var digests []string
