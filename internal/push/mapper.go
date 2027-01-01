@@ -84,6 +84,29 @@ type MapOptions struct {
 	TitlePipeline title.Pipeline
 }
 
+// publishedTitle is a generated title as a publication carries it, before the
+// rules for the whole document run over it. A nil pipeline is the default one.
+func publishedTitle(pipeline title.Pipeline, meta *ingest.UnifiedMetadata, generated string) (string, error) {
+	if pipeline == nil {
+		var err error
+		pipeline, err = title.Default()
+		if err != nil {
+			return "", fmt.Errorf("initialize canonical title sanitation while mapping publish metadata: %w; no request was created; retry after repairing the Redact installation", err)
+		}
+	}
+	projectPath := meta.Project.FilePath
+	if meta.Git.Worktree != nil && *meta.Git.Worktree != "" {
+		projectPath = *meta.Git.Worktree
+	}
+	result, err := pipeline.Sanitize(generated, redact.TitleContext{
+		Harness: schema.Harness(meta.ModelHarness), ProjectPath: projectPath,
+	})
+	if err != nil {
+		return "", fmt.Errorf("sanitize generated title while mapping publish metadata: %w; no request was created and the unchecked title was not used; recompute metrics and retry", err)
+	}
+	return result.Text, nil
+}
+
 // MapMetadata converts a local UnifiedMetadata into the village schema.PublishRequest JSON,
 // REDACTED as a whole document at the level the push applies.
 //
@@ -193,27 +216,13 @@ func mapMetadataWithPolicy(opts MapOptions, limitBytes int) (_ []byte, err error
 	if opts.Metrics != nil {
 		quality := *opts.Metrics
 		if quality.TitleGenerated != nil {
-			pipeline := opts.TitlePipeline
-			if pipeline == nil {
-				var err error
-				pipeline, err = title.Default()
-				if err != nil {
-					return nil, fmt.Errorf("initialize canonical title sanitation while mapping publish metadata: %w; no request was created; retry after repairing the Redact installation", err)
-				}
-			}
-			projectPath := meta.Project.FilePath
-			if meta.Git.Worktree != nil && *meta.Git.Worktree != "" {
-				projectPath = *meta.Git.Worktree
-			}
-			result, err := pipeline.Sanitize(*quality.TitleGenerated, redact.TitleContext{
-				Harness: schema.Harness(meta.ModelHarness), ProjectPath: projectPath,
-			})
+			text, err := publishedTitle(opts.TitlePipeline, meta, *quality.TitleGenerated)
 			if err != nil {
-				return nil, fmt.Errorf("sanitize generated title while mapping publish metadata: %w; no request was created and the unchecked title was not used; recompute metrics and retry", err)
+				return nil, err
 			}
 			quality.TitleGenerated = nil
-			if result.Text != "" {
-				quality.TitleGenerated = &result.Text
+			if text != "" {
+				quality.TitleGenerated = &text
 			}
 		}
 		req.Quality = &quality

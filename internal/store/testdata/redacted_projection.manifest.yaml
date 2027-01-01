@@ -1,0 +1,22 @@
+requiredNames:
+  - policy_digest_covers_every_input
+  - policy_digest_covers_the_code
+  - policy_digest_stable_across_runs
+  - policy_digest_canonical_encoding
+  - policy_digest_empty_is_explicit
+  - policy_validate_refuses_unnameable
+  - projection_write_and_read
+  - projection_write_refuses
+  - projection_immutable_per_digest
+  - projection_idempotent_same_payload
+  - projection_shares_unchanged_findings
+  - projection_corrupt_refused
+  - projection_replaces_old_policies
+  - projection_choices_change_only_the_output
+  - projection_ignores_live_values
+  - projection_late_write_does_not_stay
+  - projection_cascade_on_generation_delete
+  - projection_storage_overhead
+  - projection_holds_no_raw_text
+  - projection_migration_forward_only
+  - projection_level_check_is_closed

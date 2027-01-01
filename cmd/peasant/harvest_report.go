@@ -57,6 +57,9 @@ func printHarvestReport(w io.Writer, result *ingest.PipelineResult, facts harves
 	case facts.mode == harvestLogsOnly:
 	case s.New+s.Updated+s.Unchanged+s.Indexed+keptSessions(result) > 0:
 		next = "see them with `peasant web start`."
+		if s.New+s.Updated > 0 {
+			next += "\nbefore you publish one, check it with `peasant sessions review --session <id>`."
+		}
 	}
 	if next == "" {
 		return

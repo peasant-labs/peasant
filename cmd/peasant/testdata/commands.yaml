@@ -189,6 +189,7 @@ commands:
           - { name: sessions-from, type: string, default: "" }
           - { name: level, type: string, default: "" }
           - { name: owner-email, type: stringArray, default: "[]" }
+          - { name: details, type: bool, default: "false" }
           - { name: json, type: bool, default: "false" }
 
   - name: User

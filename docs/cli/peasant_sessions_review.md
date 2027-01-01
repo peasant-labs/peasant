@@ -1,28 +1,34 @@
 ## peasant sessions review
 
-Check sessions for what redaction leaves behind before you publish them
+Check what publishing a session would show, before you publish it
 
 ### Synopsis
 
-Read each named session, run the configured redactor on it in memory, and
-report what is left: credentials in formats no rule knows, passwords on a
-command line, tool calls that read or wrote a credential file, other people's
-email addresses, links that anyone
-holding them can open, and the redaction module's own residue hits.
+Check what publishing would send for each named session, and show three things:
+what Peasant hides for you, what needs your decision, and what nobody checked.
 
-Nothing is written. Findings hold a masked preview, never the matched text. A
-session's subagent sessions are reviewed with it, because they are published
-with it, and its status covers them.
+The check builds the same data a publish sends, tool results and details
+included, and reads that. Nothing is written and nothing is sent. A session's
+subagent sessions are checked with it, because they are published with it.
 
-Hits from these residue rules of the redaction module are advisory: they are
-listed, marked advisory, and leave a session clean, because they also hit
-ordinary git, go and build output: residue_base64_long, residue_hex_long,
-residue_go_import_path, residue_git_branch_output, residue_git_remote_ssh and
-residue_git_remote_https. Every other finding, every other residue rule
-included, makes a session's status findings.
+Your decision is needed for images that tools returned, possible passwords and
+keys, password or key files a tool showed, other people's email addresses, links
+that anyone holding them can open, and other possible leftovers. The check shows
+a masked preview, never the text itself. The same value in many turns is one
+item. Images you attached to a message are not published.
+
+Names, places, faces, private talk and text inside images are not checked. Read
+the session, or ask your agent to, before you publish it.
+
+Some matches are routine: they also hit ordinary git, go and build output, so
+they are advisory and need no decision. --details lists them with every other
+item and its turns. They come from these rules: residue_base64_long,
+residue_hex_long, residue_go_import_path, residue_git_branch_output,
+residue_git_remote_ssh and residue_git_remote_https. Every other finding makes a
+session's status findings. An image alone does not.
 
 Exit status: 0 every session is clean, 4 at least one has findings and none
-failed, 1 at least one could not be reviewed.
+failed, 1 at least one cannot be published or could not be checked.
 
 ```
 peasant sessions review [flags]
@@ -32,12 +38,14 @@ peasant sessions review [flags]
 
 ```
   peasant sessions review --session <id>
+  peasant sessions review --session <id> --details
   peasant sessions list --json | peasant sessions review --sessions-from - --json
 ```
 
 ### Options
 
 ```
+      --details                   List every item with its turns, routine matches included
   -h, --help                      help for review
       --json                      Output one JSON document
       --level string              Override redaction level (standard)

@@ -29,9 +29,9 @@ required_names:
   - adapter-without-harvester-versions
 cases:
   - name: store-migration-without-a-ledger-row
-    registry: {store_schema: 85}
-    ledger: {drop_rows: [store-schema-85]}
-    error_contains: "store-schema chain ends at 84 but the registry declares 85"
+    registry: {store_schema: 86}
+    ledger: {drop_rows: [store-schema-86]}
+    error_contains: "store-schema chain ends at 85 but the registry declares 86"
   - name: indexer-bump-without-a-ledger-row
     registry: {set_baseline: {harness: pi, adapter: 4, indexer: 19, format: 1}}
     error_contains: "transcript-indexer/pi chain ends at 18 but the registry declares 19"

@@ -3,7 +3,8 @@
 # is found proves the redactor removed it first. An entry's index is its
 # position. advisory lists how a kind and rule classify: only an allowlisted
 # residue rule is advisory, and an unknown one blocks. ownerEmails is the owner set. want lists the findings in order, and
-# an absent want means none. advisory marks a finding of an advisory kind.
+# an absent want means none. entries lists every entry a finding is in, when it
+# is more than one. advisory marks a finding of an advisory kind.
 # wantClean asserts that no finding blocks. kinds lists finding kinds for a case that asserts
 # only those.
 advisory:
@@ -205,6 +206,18 @@ cases:
     want:
       - { kind: redaction_residue, entry: 0, role: tool, rule: residue_bearer_token, preview: "residue_bearer_token: ****" }
 
+  # The same value in several entries is one finding that names each entry. Two
+  # different values under one rule stay two, although their previews are equal.
+  - name: one_value_in_several_entries_is_one_finding
+    entries:
+      - { role: user, text: "Bearer FAKEcanaryNOTaTOKEN" }
+      - { role: assistant, text: "nothing to see" }
+      - { role: tool, output: "sent Bearer FAKEcanaryNOTaTOKEN" }
+      - { role: tool, output: "sent Bearer FAKEcanaryOTHERone" }
+    want:
+      - { kind: redaction_residue, entries: [0, 2], role: user, rule: residue_bearer_token, preview: "residue_bearer_token: ****" }
+      - { kind: redaction_residue, entry: 3, role: tool, rule: residue_bearer_token, preview: "residue_bearer_token: ****" }
+
   - name: preview_max_length
     entries:
       - { role: user, text: "an_extremely_long_secret_key_name_that_keeps_going_for_a_while: FAKE-canary-value-not-real-0123456789-abcd" }
@@ -229,11 +242,9 @@ cases:
       - { role: assistant, text: "HEAD is now at 3514f651c0ffee1234567890abcdef1234567890, and the module graph resolved" }
     wantClean: true
     want:
-      - { kind: redaction_residue, entry: 1, role: tool, rule: residue_base64_long, preview: "residue_base64_long: ****", advisory: true }
-      - { kind: redaction_residue, entry: 1, role: tool, rule: residue_hex_long, preview: "residue_hex_long: ****", advisory: true }
+      - { kind: redaction_residue, entries: [1, 2], role: tool, rule: residue_base64_long, preview: "residue_base64_long: ****", advisory: true }
+      - { kind: redaction_residue, entries: [1, 2], role: tool, rule: residue_hex_long, preview: "residue_hex_long: ****", advisory: true }
       - { kind: redaction_residue, entry: 1, role: tool, rule: residue_go_import_path, preview: "residue_go_import_path: ****", advisory: true }
-      - { kind: redaction_residue, entry: 2, role: assistant, rule: residue_base64_long, preview: "residue_base64_long: ****", advisory: true }
-      - { kind: redaction_residue, entry: 2, role: assistant, rule: residue_hex_long, preview: "residue_hex_long: ****", advisory: true }
 
   # A Read tool prints its file with line-number prefixes, as cat -n does or as
   # "1→". The line patterns see the line after the prefix.

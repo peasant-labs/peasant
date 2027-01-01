@@ -744,6 +744,7 @@ candidate to remove. No command opens it.
 | `internal/transcript` | Stored entries to turns to `SessionDetailPayload`. | api, export, tui |
 | `internal/api` | HTTP server, WebSocket hub, data providers, sync handler, settings handler. | `web start`, `tui` |
 | `internal/push` | Publication pipeline and the push wizard. | `village push`, api sync handler |
+| `internal/findings` | What redaction found in one text, as positions and rules without the text, and how to make the redacted text from it. | push, store |
 | `internal/pull` | Pull pipeline for Village transcripts and annotations. | `village transcripts pull` |
 | `internal/village` | Village HTTP client. | push, pull, api |
 | `internal/auth` | Loopback OAuth login, `credentials.json`. | `village login`, api sync handler |

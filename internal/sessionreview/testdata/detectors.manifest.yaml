@@ -24,6 +24,7 @@ requiredNames:
   - assignment_is_not_also_residue
   - link_is_not_also_residue
   - repeated_finding_reported_once
+  - one_value_in_several_entries_is_one_finding
   - preview_max_length
   - git_and_go_output_is_advisory_only
   - read_output_line_numbers_cat_n

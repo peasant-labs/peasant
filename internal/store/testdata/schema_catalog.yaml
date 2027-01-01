@@ -97,6 +97,8 @@ tables:
   - session_projection_sections
   - session_publication_metadata
   - session_publications
+  - session_redacted_projections
+  - session_redaction_findings
   - session_search_fts
   - session_search_fts_config
   - session_search_fts_data

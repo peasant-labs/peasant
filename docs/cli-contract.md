@@ -28,7 +28,7 @@ commands do today.
 | 1 | The command failed after it had started its work. |
 | 2 | The command refused how it was called: flags that cannot be combined, a flag value outside its closed set, a `--sessions-from` input it cannot read, or a confirmation it cannot ask for. Nothing was attempted. Fix the call; retrying it unchanged fails again. |
 | 3 | `village push`, `village share`, `village unshare` or `village delete` stopped before it sent peasant online anything to change. Nothing was published, shared, unshared or deleted, and nothing was recorded as published. |
-| 4 | `sessions review` ran to the end and found residue. No session failed, and at least one has blocking findings. Advisory findings alone never make it exit 4. A session it could not review makes it exit 1 instead. |
+| 4 | `sessions review` ran to the end and found residue. No session failed, and at least one has blocking findings. Advisory findings alone never make it exit 4, and neither do images. A session it could not check, or that cannot be published, makes it exit 1 instead. |
 | 130 | ctrl+c stopped the command at a question. The line on the terminal says what was not done. |
 | 143 | A terminate signal stopped the command at a question, in the same way. |
 
@@ -98,7 +98,8 @@ peasant sessions list --json \
 document. In a shell pipe without `set -o pipefail`, that status is not seen and
 the next command runs anyway. This is why the clean-only rule lives in the
 reader: the session with findings stops at `--sessions-from`, whatever the shell
-did with the exit status. Use `set -o pipefail` when a script must also stop on
+did with the exit status. A session whose only open item is an image from a tool
+is `clean`, so read `decisions` too before you publish from a script. Use `set -o pipefail` when a script must also stop on
 findings. A review that writes nothing to the pipe, such as a usage error,
 leaves an empty input, which the next command refuses.
 

@@ -1,0 +1,23 @@
+requiredNames:
+  - text-without-a-match
+  - match-in-every-text-field
+  - match-in-an-identifier
+  - overlapping-matches
+  - replacement-that-keeps-a-part-of-the-match
+  - replacement-that-reorders-parts
+  - two-patterns-on-the-same-text
+  - text-that-holds-a-placeholder
+  - home-paths
+  - path-below-a-configured-folder
+  - characters-of-many-bytes-before-a-match
+  - bytes-that-are-not-utf-8
+  - extra-that-is-not-json
+  - extra-path-written-twice
+  - extra-two-words-path
+  - extra-value-under-a-secret-name
+  - extra-document-in-a-string
+  - extra-capture-behind-an-escape
+  - extra-model-is-put-back
+  - extra-of-antigravity-loses-its-private-part
+  - extra-spelled-with-other-escapes
+  - extra-that-a-rule-breaks

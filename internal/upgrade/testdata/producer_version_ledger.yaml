@@ -862,3 +862,15 @@
   fallback: run-migrations
   reason: none
   lane: none
+
+- id: store-schema-86
+  kind: store-schema
+  from: 85
+  to: 86
+  change_scope: store-shape
+  input: store-rows
+  output_proof: []
+  precheck: none
+  fallback: run-migrations
+  reason: none
+  lane: none
