@@ -44,6 +44,7 @@ requiredResidual:
   - store-migration-v83
   - store-migration-v84
   - store-offset-page-child-filter
+  - store-transcript-of-file-choices
   - store-offset-page-child-count
 requiredRouted:
   - store-parent-state-logical-parent

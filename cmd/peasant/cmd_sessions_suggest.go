@@ -17,6 +17,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/privacyreview"
+	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/schema"
 )
@@ -280,6 +281,7 @@ func openPrivacyReview(cmd *cobra.Command) (*privacyreview.Service, func(), erro
 	}
 	rules := privacyreview.Rules{
 		Policy: store.CurrentRedactionPolicy(built.Level, patterns, resolveXDGPaths(cmd)), Fields: built.Config.Push.Fields,
+		Files: push.NewLoadedFilePolicy(built.Config),
 	}
 	service, err := privacyreview.New(db, privacyreview.Options{
 		Rules:     func() (privacyreview.Rules, error) { return rules, nil },

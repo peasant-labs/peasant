@@ -1096,8 +1096,8 @@ CREATE TABLE session_redacted_projections (
 
 CREATE TABLE session_redaction_choices (
   session_id   TEXT NOT NULL,
-  kind         TEXT NOT NULL CHECK(kind IN ('text','message','image','all_images','instructions','memory')),
-  name         BLOB NOT NULL CHECK(length(name) = CASE WHEN kind IN ('text','message','image') THEN 32 ELSE 0 END),
+  kind         TEXT NOT NULL CHECK(kind IN ('text','message','image','places','all_images','instructions','memory')),
+  name         BLOB NOT NULL CHECK(length(name) = CASE WHEN kind IN ('text','message','image','places') THEN 32 ELSE 0 END),
   rule         TEXT NOT NULL,
   decision     TEXT NOT NULL CHECK(decision IN ('redact','leave_in')),
   forms        BLOB NOT NULL CHECK((length(forms) > 0) = (kind IN ('text','message'))),

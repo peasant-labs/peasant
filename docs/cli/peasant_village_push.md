@@ -77,9 +77,11 @@ peasant village push [flags]
       --dry-run                       Show what would be pushed without uploading
       --force                         Re-push all sessions (including already-pushed ones)
   -h, --help                          help for push
+      --instructions string           include or leave-out: the instruction files your agent loaded, such as CLAUDE.md and AGENTS.md
       --json                          Output as JSON instead of human-readable
       --last-good                     Publish the last-good full transcript when a newer incomplete attempt is kept beside it. A hand-run choice: it skips the push wizard (the wizard previews the newer attempt, while this flag publishes the last-good authority) and does not imply --non-interactive, so the public-consent prompt still applies. It is refused together with --auto-publish-event/--require-auto-publish-rule/--started-since and is never written into a hook file, so an automatic publication never sends stale last-good content. The store resolves the last-good authority server-side, so no session or generation identifier is accepted
       --license string                Override the content license for this run (CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0). Also relicenses every already-published session the run selects; a Creative Commons grant cannot be withdrawn. Without it an update keeps the license a transcript has on peasant online, except that a session with no publication receipt for this peasant online account on this machine is sent the configured license
+      --memory string                 include or leave-out: the memory files your agent loaded
       --non-interactive               Run without the interactive wizard or public-consent prompt (for CI/scripts)
       --profile-output string         Write a local JSON v1 push profile to this file (local diagnostic only, mode 0600). Parent directory must exist. Enables profiling; prints path and bottleneck hints to stderr unless --quiet. Works with --json and --timing.
       --profile-trace string          Write an optional JSONL trace of profile events to this file (mode 0600). Requires --profile-output and a distinct regular-file destination with an existing parent. JSON records an opaque trace reference, not the path; the actual path is printed to stderr unless --quiet.

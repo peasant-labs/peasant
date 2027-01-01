@@ -55,9 +55,9 @@ func stringValue(value *string) string {
 // loadInput reads the session as it is now, or the copy the person reviewed.
 func (p *Pipeline) loadInput(ctx context.Context, sessionID string, selection ingest.SessionReadSelection) (ingest.PublicationInputBundle, *schema.SessionDetailPayload, error) {
 	if p.reviewedOutputs == nil {
-		return LoadPublicationInputSelected(ctx, p.store, sessionID, selection)
+		return LoadPublicationInputWithFiles(ctx, p.store, sessionID, selection, p.files)
 	}
-	reviewed, err := LoadReviewedCopy(ctx, p.reviewedCopies, sessionID, true)
+	reviewed, err := LoadReviewedCopyWithFiles(ctx, p.reviewedCopies, sessionID, true, p.files)
 	if errors.Is(err, store.ErrNoReview) || errors.Is(err, store.ErrRedactionMissing) {
 		return ingest.PublicationInputBundle{}, nil, ErrNotAsReviewed
 	}

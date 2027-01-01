@@ -43,6 +43,8 @@ const redactedProjectionSchemaVersion = 86
 // of them is gone, nothing of the session is published. A fixed value in it marks
 // a secret that a rule recognised in another session, which was pruned. That row
 // is no choice of the person, makes no session wait, and goes with the session.
+// A row of the kind places holds the single places where the person left in a
+// text that is redacted everywhere else: name is the text, and seen the places.
 //
 // session_redaction_suggestions holds what an agent proposed. Nothing that is
 // published depends on it.
@@ -93,8 +95,8 @@ CREATE TABLE IF NOT EXISTS session_redacted_projections (
 
 CREATE TABLE IF NOT EXISTS session_redaction_choices (
   session_id   TEXT NOT NULL,
-  kind         TEXT NOT NULL CHECK(kind IN ('text','message','image','all_images','instructions','memory')),
-  name         BLOB NOT NULL CHECK(length(name) = CASE WHEN kind IN ('text','message','image') THEN 32 ELSE 0 END),
+  kind         TEXT NOT NULL CHECK(kind IN ('text','message','image','places','all_images','instructions','memory')),
+  name         BLOB NOT NULL CHECK(length(name) = CASE WHEN kind IN ('text','message','image','places') THEN 32 ELSE 0 END),
   rule         TEXT NOT NULL,
   decision     TEXT NOT NULL CHECK(decision IN ('redact','leave_in')),
   forms        BLOB NOT NULL CHECK((length(forms) > 0) = (kind IN ('text','message'))),
@@ -162,7 +164,7 @@ var ErrUnreleasedSchema = errors.New("this store was made by a build of Peasant 
 // be upgraded, and its tables are other ones.
 func refuseUnreleasedSchemaOnConn(conn *sqlite.Conn, dbPath string) error {
 	found := 0
-	err := sqlitex.Execute(conn, `SELECT (SELECT COUNT(*) FROM pragma_table_info('session_redaction_choices') WHERE name = 'seen')
+	err := sqlitex.Execute(conn, `SELECT (SELECT COUNT(*) FROM sqlite_schema WHERE name = 'session_redaction_choices' AND sql LIKE '%''places''%')
   + (SELECT COUNT(*) FROM pragma_table_info('published_transcripts') WHERE name = 'keep_private')`, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error { found = stmt.ColumnInt(0); return nil },
 	})

@@ -3,6 +3,7 @@
 package redactchoice
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -58,6 +59,12 @@ type Set struct {
 	// LeaveIn holds what a rule matches and what is published as it is. The
 	// patterns the person wrote in the settings win over it.
 	LeaveIn []LeftIn
+	// Places holds the single places where a text of Redact or Secrets is left in.
+	// They count after In has found them.
+	Places []LeftPlaces
+	// kept holds the strings of the session with a text of Places in them, and
+	// which places of it stay.
+	kept map[string][]keptPlace
 	// Images holds the images to redact, and AllImages redacts every image, one
 	// that comes later included.
 	Images    []ImageID
@@ -144,6 +151,15 @@ func (s Set) Digest(none string) string {
 		left[i] = fmt.Sprint(one.Whole, one.Name, one.Rule)
 	}
 	add("leave-in", left)
+	if len(s.Places) > 0 {
+		places := make([]string, len(s.Places))
+		for i, one := range s.Places {
+			at := slices.Clone(one.At)
+			slices.SortFunc(at, func(a, b Anchor) int { return bytes.Compare(a[:], b[:]) })
+			places[i] = fmt.Sprint(one.Name, at)
+		}
+		add("places", places)
+	}
 	names := func(images []ImageID) []string {
 		out := make([]string, len(images))
 		for i, image := range images {
@@ -202,6 +218,10 @@ type Redactor struct {
 	leaves  map[findings.Digest][]string
 	images  map[ImageID]bool
 	kept    map[ImageID]bool
+	// prepared holds the strings with a single place that the person left in, and
+	// results what is sent of them.
+	prepared map[string]prepared
+	results  map[string]bool
 }
 
 // ErrNotApplied says that a published part still holds something the person
@@ -213,11 +233,13 @@ var ErrNotApplied = errors.New("what is to be published still holds something yo
 func (s Set) finders() (redacted, secrets, left *finder) {
 	var passages []Text
 	for _, one := range s.LeaveIn {
-		if !one.Whole && one.Rule != NoRule && OwnPattern(one.Rule) {
+		if !one.Whole && one.Rule != NoRule && one.Rule != InsideWord && OwnPattern(one.Rule) {
 			passages = append(passages, one.Text)
 		}
 	}
-	return newFinder(s.Key, s.Redact), newFinder(s.Key, s.Secrets), newFinder(s.Key, passages)
+	secrets = newFinder(s.Key, s.Secrets)
+	secrets.secrets = true
+	return newFinder(s.Key, s.Redact), secrets, newFinder(s.Key, passages)
 }
 
 // NewRedactor puts set on top of base, which is, or wraps, the redaction engine.
@@ -239,6 +261,7 @@ func NewRedactor(base Rules, set Set) (*Redactor, error) {
 	for _, image := range set.KeepImages {
 		r.kept[image] = true
 	}
+	r.prepare()
 	return r, nil
 }
 
@@ -378,7 +401,13 @@ func eachText(at field, value any, change func(at field, text string) string) an
 }
 
 // HasChoices reports whether the person chose anything for the session.
-func (r *Redactor) HasChoices() bool { return !r.set.Empty() }
+func (r *Redactor) HasChoices() bool {
+	// Loaded files are left out before a text gets here, and a choice about them
+	// must not change how the rest is written.
+	texts := r.set
+	texts.Include, texts.LeaveOut = nil, nil
+	return !texts.Empty()
+}
 
 // Extra redacts what an entry holds in its extra member.
 func (r *Redactor) Extra(text string) string { return r.extra(r.TakeImages(text)) }
@@ -390,7 +419,7 @@ func (r *Redactor) Extra(text string) string { return r.extra(r.TakeImages(text)
 func (r *Redactor) extra(text string) string {
 	document, ok := field{key: extraKey}.extraDocument(text)
 	if !ok {
-		return r.text(nil, "", text)
+		return r.text(nil, field{key: extraKey}, text)
 	}
 	changed := false
 	document = eachText(extraField, document, func(_ field, text string) string {
@@ -482,7 +511,7 @@ func (r *Redactor) takeOut(value any, at field, object map[string]any, own *[]fu
 		if _, ok := at.extraDocument(v); ok {
 			text = r.Extra(v)
 		} else {
-			text = r.text(object, at.key, v)
+			text = r.text(object, at, v)
 		}
 		*own = append(*own, func(any) any { return text })
 		return ""
@@ -565,12 +594,14 @@ func (r *Redactor) redactsImage(image sessionreview.EncodedImage) bool {
 }
 
 // Text redacts one text as a publish does.
-func (r *Redactor) Text(text string) string { return r.text(nil, "", text) }
+func (r *Redactor) Text(text string) string { return r.text(nil, field{}, text) }
 
 // Reading is a text with what readers do not see of it.
 type Reading struct {
 	text, result string
 	hidden       []span
+	// kept are the single places that the person left in, in text and in result.
+	kept, keptResult []span
 	// leftIn are the matches of the rules that the person left in.
 	leftIn []string
 	// passages are what they left in that no single rule names.
@@ -589,6 +620,9 @@ func (r *Redactor) Read(text string) Reading {
 	matches := r.matches(text)
 	hidden, _ := r.hidden(text, matches)
 	reading := Reading{text: text, result: r.apply(text, matches), hidden: hidden}
+	if one, ok := r.prepared[text]; ok {
+		reading.result, reading.hidden, reading.kept, reading.keptResult = one.result, one.hidden, one.kept, one.keptResult
+	}
 	// A publish redacts a text more than once, and what is left can match again.
 	for range 3 {
 		again := r.Text(reading.result)
@@ -638,9 +672,12 @@ const (
 )
 
 // Of returns what readers see of a value at the place where they see most of
-// it.
+// it. A single place that the person left in is no part of the answer.
 func (r Reading) Of(value string) (sight Sight) {
 	for _, place := range where(r.text, value) {
+		if slices.ContainsFunc(r.kept, func(kept span) bool { return kept.holds(place) }) {
+			continue
+		}
 		here := Seen
 		for _, hidden := range r.hidden {
 			if hidden.holds(place) {
@@ -652,16 +689,35 @@ func (r Reading) Of(value string) (sight Sight) {
 		}
 		sight = max(sight, here)
 	}
-	if Holds(r.result, value) {
+	if slices.ContainsFunc(where(r.result, value), func(place span) bool {
+		return !slices.ContainsFunc(r.keptResult, func(kept span) bool { return kept.holds(place) })
+	}) {
 		return Seen
 	}
 	return min(sight, InPart)
 }
 
-// text redacts one string with the choices applied. object holds the string
-// under key, when it is a member of one.
-func (r *Redactor) text(object map[string]any, key, text string) string {
+// InsidePlace reports whether a value is, or is inside, a single place that the
+// person left in.
+func (r Reading) InsidePlace(value string) bool {
+	return len(r.kept) > 0 && slices.ContainsFunc(where(r.text, value), func(place span) bool {
+		return slices.ContainsFunc(r.kept, func(kept span) bool { return kept.holds(place) })
+	})
+}
+
+// text redacts one string with the choices applied. object holds the string at
+// at, when it is a member of one.
+func (r *Redactor) text(object map[string]any, at field, text string) string {
+	key := at.key
 	text = r.TakeImages(text)
+	if at.isMessage() {
+		if r.results[text] {
+			return text
+		}
+		if one, ok := r.prepared[text]; ok {
+			return one.result
+		}
+	}
 	matches := r.matches(text)
 	if object != nil && !r.leavesText(text) {
 		// Some rules read a value together with the name it is under. Such a
@@ -724,6 +780,14 @@ func spanOf(match redact.Match) span { return span{match.Offset, match.Offset + 
 // was left in and overlaps a hidden place is hidden too, so nobody is left with
 // a part of it: redacting always wins.
 func (r *Redactor) hidden(text string, matches []redact.Match) (places []span, applied []redact.Match) {
+	return r.hiddenBeside(text, matches, nil)
+}
+
+// hiddenBeside is hidden with single places that the person left in.
+func (r *Redactor) hiddenBeside(text string, matches []redact.Match, kept []keptPlace) (places []span, applied []redact.Match) {
+	if len(kept) > 0 {
+		matches = slices.DeleteFunc(slices.Clone(matches), func(match redact.Match) bool { return leavesPlace(r.set.Key, text, match, kept) })
+	}
 	var left []span
 	for _, match := range matches {
 		if r.leavesMatch(text, match) {
@@ -743,7 +807,7 @@ func (r *Redactor) hidden(text string, matches []redact.Match) (places []span, a
 		end = at.end
 		applied = append(applied, match)
 	}
-	places = r.redactedIn(text)
+	places = r.redactedBeside(text, kept)
 	for _, match := range applied {
 		places = append(places, spanOf(match))
 	}
@@ -769,11 +833,28 @@ func (r *Redactor) hidden(text string, matches []redact.Match) (places []span, a
 // apply redacts text with the matches of the rules and the choices.
 func (r *Redactor) apply(text string, matches []redact.Match) string {
 	places, applied := r.hidden(text, matches)
+	out, _ := r.write(text, places, applied, nil)
+	// See withoutRedactedIn.
+	return r.withoutRedacted(out)
+}
+
+// write puts marks in the hidden places of a text. It returns where the kept
+// places, which are apart from those, are in the result.
+func (r *Redactor) write(text string, places []span, applied []redact.Match, kept []span) (string, []span) {
 	mark := marker(text, TextPlaceholder)
 	var out strings.Builder
+	moved := slices.Clone(kept)
 	cursor := 0
+	pass := func(end int) {
+		for i, at := range kept {
+			if at.start >= cursor && at.end <= end {
+				moved[i] = span{at.start - cursor + out.Len(), at.end - cursor + out.Len()}
+			}
+		}
+		out.WriteString(text[cursor:end])
+	}
 	for _, at := range places {
-		out.WriteString(text[cursor:at.start])
+		pass(at.start)
 		if n := slices.IndexFunc(applied, func(match redact.Match) bool { return spanOf(match) == at }); n >= 0 {
 			match := applied[n]
 			match.Offset = 0
@@ -783,9 +864,8 @@ func (r *Redactor) apply(text string, matches []redact.Match) string {
 		}
 		cursor = at.end
 	}
-	out.WriteString(text[cursor:])
-	// See withoutRedactedIn.
-	return r.withoutRedacted(out.String())
+	pass(len(text))
+	return out.String(), moved
 }
 
 // replace puts mark in place of the texts the person redacted. It runs no rule.
@@ -808,16 +888,24 @@ func (r *Redactor) replace(text, mark string) string {
 func (r *Redactor) withoutRedacted(text string) string { return r.replace(text, TextPlaceholder) }
 
 // redactedIn returns where text holds something the person redacted.
-func (r *Redactor) redactedIn(text string) []span {
+func (r *Redactor) redactedIn(text string) []span { return r.redactedBeside(text, nil) }
+
+// redactedBeside is redactedIn without the single places that the person left in.
+func (r *Redactor) redactedBeside(text string, kept []keptPlace) []span {
 	var places []span
+	stays := func(finder *finder, place found) bool {
+		return !finder.texts[place.text].Whole && slices.Contains(kept, keptPlace{place.at, finder.texts[place.text].Name})
+	}
 	for _, place := range r.redacted.find(text) {
-		places = append(places, place.at)
+		if !stays(r.redacted, place) {
+			places = append(places, place.at)
+		}
 	}
 	if secrets := r.secrets.find(text); len(secrets) > 0 {
 		// Inside a passage that the person left in, it stands because they said so.
 		left := r.left.find(text)
 		for _, secret := range secrets {
-			if !slices.ContainsFunc(left, func(passage found) bool { return passage.at.holds(secret.at) }) {
+			if !stays(r.secrets, secret) && !slices.ContainsFunc(left, func(passage found) bool { return passage.at.holds(secret.at) }) {
 				places = append(places, secret.at)
 			}
 		}
@@ -898,7 +986,7 @@ func (r *Redactor) verify(at field, value any) (err error) {
 			err = r.verify(extraField, document)
 			return text
 		}
-		if len(r.redactedIn(text)) > 0 {
+		if !(at.isMessage() && r.results[text]) && len(r.redactedIn(text)) > 0 {
 			err = ErrNotApplied
 			return text
 		}

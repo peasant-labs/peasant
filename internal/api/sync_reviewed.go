@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/peasant-labs/peasant/internal/config"
+	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/redact"
 )
 
@@ -21,7 +22,8 @@ func reviewSettingsOf(level redact.RedactionLevel, cfg *config.Config) (reviewSe
 		Level    redact.RedactionLevel
 		Patterns []config.CustomPattern
 		Fields   config.PushFields
-	}{level, append([]config.CustomPattern{}, cfg.Redaction.CustomPatterns...), cfg.Push.Fields.Resolve()})
+		Files    push.LoadedFilePolicy
+	}{level, append([]config.CustomPattern{}, cfg.Redaction.CustomPatterns...), cfg.Push.Fields.Resolve(), push.NewLoadedFilePolicy(cfg)})
 	if err != nil {
 		return reviewSettings{}, fmt.Errorf("compare the settings of the scan and the publish: %w", err)
 	}

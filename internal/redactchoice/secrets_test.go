@@ -41,20 +41,6 @@ func TestSecrets(t *testing.T) {
 		names = append(names, tc.Name)
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			var asked []string
-			for _, match := range newEngine(t).Detect(tc.Text) {
-				if match.Category != redact.CategorySecrets {
-					continue
-				}
-				for _, value := range redactchoice.SecretValues(match.Rule, match.MatchedText) {
-					if !redactchoice.IsNoWord(value) {
-						asked = append(asked, value)
-					}
-				}
-			}
-			if !slices.Equal(asked, tc.Asked) {
-				t.Errorf("asked about are %q, want %q", asked, tc.Asked)
-			}
 			secrets, err := testKey.SecretsIn([]string{tc.Text})
 			if err != nil {
 				t.Fatal(err)
@@ -62,6 +48,20 @@ func TestSecrets(t *testing.T) {
 			var everywhere []string
 			for _, secret := range secrets {
 				everywhere = append(everywhere, testKey.First(secret.Text, []string{tc.Text}))
+			}
+			var asked []string
+			for _, match := range newEngine(t).Detect(tc.Text) {
+				if match.Category != redact.CategorySecrets {
+					continue
+				}
+				for _, value := range redactchoice.SecretValues(match.Rule, match.MatchedText) {
+					if !slices.Contains(everywhere, value) {
+						asked = append(asked, value)
+					}
+				}
+			}
+			if !slices.Equal(asked, tc.Asked) {
+				t.Errorf("asked about are %q, want %q", asked, tc.Asked)
 			}
 			if !slices.Equal(everywhere, tc.Everywhere) {
 				t.Errorf("redacted everywhere are %q, want %q", everywhere, tc.Everywhere)

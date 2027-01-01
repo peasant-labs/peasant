@@ -1,0 +1,70 @@
+# The one row for the instruction and memory files an agent loads. `before` is
+# what config.yaml holds for each key, "" for a key that is left out. `choose` is
+# picked in the menu, and `refuses` names the key whose write the server refuses.
+# `saves` lists the writes, `shown` the value of the menu after them, and `help`
+# the text under the row.
+requiredNames:
+  - both are asked about
+  - one choice sets both
+  - both can be asked about again
+  - separate values are shown
+  - a choice sets separate values together again
+  - a refused first write changes nothing
+  - a refused second write shows what was saved
+cases:
+  - name: both are asked about
+    before: {instructions: "", memory: ""}
+    choose: null
+    refuses: null
+    saves: []
+    status: idle
+    shown: ask me each time
+    help: files your agent loads by itself, such as CLAUDE.md. with ask me each time, the terminal asks when you publish, and everything else leaves them out.
+  - name: one choice sets both
+    before: {instructions: "", memory: ""}
+    choose: always include
+    refuses: null
+    saves: [{key: push.instructionFiles, value: include}, {key: push.memoryFiles, value: include}]
+    status: settled
+    shown: always include
+    help: files your agent loads by itself
+  - name: both can be asked about again
+    before: {instructions: leave-out, memory: leave-out}
+    choose: ask me each time
+    refuses: null
+    saves: [{key: push.instructionFiles, value: ""}, {key: push.memoryFiles, value: ""}]
+    status: settled
+    shown: ask me each time
+    help: files your agent loads by itself
+  - name: separate values are shown
+    before: {instructions: include, memory: leave-out}
+    choose: null
+    refuses: null
+    saves: []
+    status: idle
+    shown: set separately
+    help: "instruction files: always include. memory files: always leave out. choose here to set both."
+  - name: a choice sets separate values together again
+    before: {instructions: include, memory: ""}
+    choose: always leave out
+    refuses: null
+    saves: [{key: push.instructionFiles, value: leave-out}, {key: push.memoryFiles, value: leave-out}]
+    status: settled
+    shown: always leave out
+    help: files your agent loads by itself
+  - name: a refused first write changes nothing
+    before: {instructions: "", memory: ""}
+    choose: always include
+    refuses: push.instructionFiles
+    saves: [{key: push.instructionFiles, value: include}]
+    status: failed
+    shown: ask me each time
+    help: files your agent loads by itself
+  - name: a refused second write shows what was saved
+    before: {instructions: "", memory: ""}
+    choose: always include
+    refuses: push.memoryFiles
+    saves: [{key: push.instructionFiles, value: include}, {key: push.memoryFiles, value: include}]
+    status: failed
+    shown: set separately
+    help: "instruction files: always include. memory files: ask me each time. choose here to set both."

@@ -181,6 +181,11 @@ func villagePushHelp() helpScreen {
 				{"--collective <name>", "share with this collective (repeat for more)"},
 				{"--visibility <who>", "private or public"},
 			}},
+			{"choose what goes along", []helpRow{
+				{"--instructions <what>", "include or leave-out: CLAUDE.md, AGENTS.md"},
+				{"--memory <what>", "include or leave-out: your agent's memory files"},
+				{"", "for every transcript: see peasant config --help"},
+			}},
 			{"check first", []helpRow{
 				{"peasant sessions review --session <id>", ""},
 				{"", "see what is hidden, and what you should look at"},
@@ -216,6 +221,23 @@ Add them in the web dashboard (settings, redaction) or in config.yaml:
 
 They apply to what you publish from then on, not to what is already published.
 They match text only, never what an image shows.`
+
+// loadedFilesExample is the example the help and the docs give for the choice
+// about the files an agent loads.
+const loadedFilesExample = `push:
+  instructionFiles: include   # files such as CLAUDE.md and AGENTS.md
+  memoryFiles: leave-out      # what your agent remembers between sessions
+`
+
+// loadedFilesHelp says how a person, or their agent, sets that choice for every
+// transcript.
+var loadedFilesHelp = `Your agent loads instruction files, such as CLAUDE.md and AGENTS.md, and memory
+files by itself. Set in config.yaml whether they are published:
+
+  ` + strings.TrimSuffix(strings.ReplaceAll(loadedFilesExample, "\n", "\n  "), "  ") + `
+Each of the two takes include or leave-out. Leave one out of config.yaml to be
+asked when you publish in the terminal. Everything else then leaves its files out.
+In the web dashboard (settings, redaction), one choice sets both.`
 
 // setHelpScreen gives cmd a grouped help screen. Its subcommands keep Cobra's
 // own help. When full reports true, cmd prints Cobra's complete reference too:

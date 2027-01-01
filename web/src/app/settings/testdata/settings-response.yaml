@@ -322,6 +322,20 @@ settings:
       - CC-BY-SA-4.0
     editable: true
     inPeasantConfig: true
+  - key: push.instructionFiles
+    kind: choice
+    value: null
+    effective: ""
+    options: ["", include, leave-out]
+    editable: true
+    inPeasantConfig: false
+  - key: push.memoryFiles
+    kind: choice
+    value: leave-out
+    effective: leave-out
+    options: ["", include, leave-out]
+    editable: true
+    inPeasantConfig: false
   - key: push.fields.gitRemote
     kind: boolean
     value: null

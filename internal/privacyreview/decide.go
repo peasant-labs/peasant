@@ -37,6 +37,10 @@ type Answer struct {
 	// Done says that the person has gone through the review and has redacted again
 	// what was forgotten. It is about a KindForgotten item, and has no Decision.
 	Done bool
+	// LeaveInAt names the Spots of the item where the text is left in while it is
+	// redacted everywhere else, also where it comes later. It is about an item with
+	// the decision to redact, and replaces an earlier list.
+	LeaveInAt []string
 }
 
 // Decide saves answers and returns the review with them. Either every answer is
@@ -102,6 +106,11 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 				always = append(always, cmp.Or(state.set.Key.First(state.set.Key.Text(text, false), state.facts.texts), text))
 			}
 		}
+		places, err := state.placesFor(answer)
+		if err != nil {
+			return Review{}, err
+		}
+		decided[session].Places = append(decided[session].Places, places...)
 		decided[session].Chosen = append(decided[session].Chosen, chosen...)
 		decided[session].Withdrawn = append(decided[session].Withdrawn, withdrawn...)
 		decided[session].Secrets = append(decided[session].Secrets, state.secretsOf(withdrawn)...)
@@ -112,6 +121,7 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 			continue
 		}
 		set := state.choices.With(ingest.SessionID(state.ID), decided).Set(s.db.RedactionKey())
+		set = state.facts.asShown(store.PlacesIn(set, state.facts.input))
 		if _, err := state.facts.findingsWith(state.ID, set, s.opts.OwnerEmails); err != nil {
 			return Review{}, err
 		}
@@ -178,7 +188,7 @@ func (s *Service) markStanding(ctx context.Context, state *SessionState, itemID 
 		return err
 	}
 	here := slices.Clone(state.Items[at].missing)
-	store.NoteSeen(state.set.Key, here, state.facts.entries)
+	store.NoteSeen(state.set.Key, here, state.facts.saved)
 	for i := range here {
 		standing[i] = standing[i] || len(here[i].Seen) > 0
 	}
@@ -206,7 +216,7 @@ func redactInAll(sessions []SessionState, decided []store.SessionChoices) {
 					continue // it is noted there, and what is missing stays missing
 				}
 				there := []store.RedactionChoice{choice}
-				if store.NoteSeen(state.set.Key, there, state.facts.entries); len(there[0].Seen) > 0 {
+				if store.NoteSeen(state.set.Key, there, state.facts.saved); len(there[0].Seen) > 0 {
 					decided[other].Chosen = append(decided[other].Chosen, there[0])
 				}
 			}
@@ -250,6 +260,39 @@ func (f *copyFacts) holdsPassword(text string) bool {
 	})
 }
 
+// placesFor returns the single places that an answer leaves in, one entry for
+// each text it redacts. Without a place the text is redacted in all of them.
+func (s SessionState) placesFor(answer Answer) (places []redactchoice.LeftPlaces, err error) {
+	redact := answer.Decision != nil && *answer.Decision == store.DecisionRedact
+	if len(answer.LeaveInAt) > 0 && (!redact || answer.ItemID == "" || answer.Always) {
+		return nil, ErrNoPlaces
+	}
+	if !redact {
+		return nil, nil
+	}
+	at := slices.IndexFunc(s.Items, func(item Item) bool { return item.ID == answer.ItemID })
+	if at < 0 {
+		if answer.Text != "" {
+			places = append(places, redactchoice.LeftPlaces{Name: s.set.Key.Name(answer.Text)})
+		}
+		return places, nil
+	}
+	item := s.Items[at]
+	for _, text := range item.placeTexts() {
+		places = append(places, redactchoice.LeftPlaces{Name: s.set.Key.Name(text)})
+	}
+	for _, id := range answer.LeaveInAt {
+		spot := slices.IndexFunc(item.Spots, func(spot Spot) bool { return spot.ID == id })
+		if spot < 0 {
+			return nil, ErrNoItem
+		}
+		name := s.set.Key.Name(item.Spots[spot].Text)
+		n := slices.IndexFunc(places, func(one redactchoice.LeftPlaces) bool { return one.Name == name })
+		places[n].At = append(places[n].At, item.Spots[spot].anchor)
+	}
+	return places, nil
+}
+
 // choicesFor turns an answer into what is saved, and into the earlier choices to
 // leave something in that it withdraws.
 func (s SessionState) choicesFor(answer Answer) (chosen, withdrawn []store.RedactionChoice, err error) {
@@ -287,7 +330,7 @@ func (s SessionState) choicesFor(answer Answer) (chosen, withdrawn []store.Redac
 	if answer.Decision == nil {
 		return nil, choices, nil
 	}
-	store.NoteSeen(s.set.Key, choices, s.facts.entries)
+	store.NoteSeen(s.set.Key, choices, s.facts.saved)
 	item := slices.IndexFunc(s.Items, func(item Item) bool { return item.Kind == KindMissing })
 	if item < 0 || s.Items[item].ID == answer.ItemID {
 		return choices, withdrawn, nil
@@ -338,8 +381,13 @@ func (s SessionState) choicesAbout(answer Answer) ([]store.RedactionChoice, erro
 			return nil, ErrNoLetter
 		}
 		var choices []store.RedactionChoice
-		if len(s.facts.placesOf(answer.Text)) > 0 {
+		if places := s.facts.placesOf(answer.Text); len(places) > 0 {
 			choices = append(choices, s.text(answer.Text, ""))
+			if s.facts.onlyShown(answer.Text) {
+				// It is gone when the person includes the files, so the answer is
+				// about the messages too.
+				choices = append(choices, s.choicesForItem(s.facts.wholeMessage(Item{}, places))...)
+			}
 		}
 		// The same text can be an item, and then the answer is about that too.
 		for _, item := range s.Items {
@@ -416,13 +464,16 @@ func (s SessionState) text(text, rule string) store.RedactionChoice {
 }
 
 func (s SessionState) choicesForItem(item Item) (choices []store.RedactionChoice) {
+	if kind, ok := fileChoiceOf(item.Group); ok {
+		return []store.RedactionChoice{{Kind: kind}}
+	}
 	if item.Image != nil {
 		return []store.RedactionChoice{{Kind: store.ChoiceImage, Image: item.Image.ID}}
 	}
 	whole := item.turn
 	if !whole {
 		for _, text := range item.texts {
-			if len(item.Places) > 0 && len(s.facts.placesOf(text)) == 0 {
+			if len(item.Places) > 0 && (len(s.facts.placesOf(text)) == 0 || s.facts.onlyShown(text)) {
 				// It does not read like this in any message, for example because the
 				// rules took a part of it out, so the answer is about the messages too.
 				whole = true
@@ -434,7 +485,7 @@ func (s SessionState) choicesForItem(item Item) (choices []store.RedactionChoice
 		}
 	}
 	if whole {
-		for _, text := range item.texts {
+		for _, text := range s.facts.asSaved(item.texts) {
 			choices = append(choices, store.RedactionChoice{Kind: store.ChoiceMessage, Text: s.set.Key.Text(text, true)})
 		}
 	}
@@ -489,7 +540,7 @@ func (s *Service) Result(ctx context.Context, id string) (Result, error) {
 }
 
 func (s *Service) build(ctx context.Context, id string, rules Rules) (*push.Publication, string, error) {
-	reviewed, err := push.LoadReviewedCopy(ctx, s.db, id, true)
+	reviewed, err := push.LoadReviewedCopyWithFiles(ctx, s.db, id, true, rules.Files)
 	if err != nil {
 		return nil, "", err
 	}
@@ -612,7 +663,12 @@ func LookThrough(source push.PublicationSource, publication *push.Publication) (
 				}
 				known[value] = true
 				item := Item{Kind: string(kind), Text: value, texts: []string{value}, Places: states.seen([]string{value})}
-				if decision, _ := states.of(item); len(item.Places) == 0 || decision != nil {
+				if source.Input.Choices.IsSecret(value) {
+					item.Places = states.seenInside(value)
+					if source.Input.Choices.Leaves(value, redactchoice.InsideWord, false) {
+						continue
+					}
+				} else if decision, _ := states.of(item); decision != nil {
 					continue
 				}
 				for _, place := range item.Places {
