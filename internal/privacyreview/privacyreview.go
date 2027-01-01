@@ -1038,7 +1038,15 @@ func (f *copyFacts) detailsWith(redactor *redactchoice.Redactor, set redactchoic
 		input, quality := f.input, *f.input.Quality
 		title := store.TitleWithout(set, input)
 		quality.TitleGenerated, input.Quality, input.Choices = &title, &quality, set
-		title = push.TitleWithoutFiles(set, input, f.entries)
+		// A publish takes the redacted messages out before the files, so a title is
+		// not made from one of them again.
+		left := f.entries
+		for _, entries := range []*[]schema.SessionEntry{&input.Entries, &left} {
+			if *entries, err = set.RedactMessages(*entries); err != nil {
+				return details, err
+			}
+		}
+		title = push.TitleWithoutFiles(set, input, left)
 		title = push.PublicationTitle(push.PublicationSource{Input: input, Redactor: f.engine})
 		details.Quality.TitleGenerated = &title
 	}

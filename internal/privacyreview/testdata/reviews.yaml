@@ -1334,6 +1334,13 @@ cases:
       - result: true
     want: { approve: ok, spots: { clover: [left_in] }, transcript: ['"content":"clover"'], notSent: ['"name":"clover"', '"toolNamesCsv":"clover"'] }
 
+  - name: a_redacted_message_behind_a_file_is_not_in_the_title
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants\n</system-reminder>\nBearer help@example.orgXYZ123abcDEF" }, { role: assistant, text: "done" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - result: true
+    want: { approve: ok, open: { instructions: 1 }, sent: [done], notSent: [123abcDEF, "water the plants"] }
+
   - name: a_password_without_a_digit_is_asked_about
     messages:
       - { role: user, text: "curl -u admin:correct-horse-battery https://api.example.org" }
