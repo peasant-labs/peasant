@@ -240,6 +240,43 @@ func TestFilesTheHarnessLoadedAreLeftOut(t *testing.T) {
 	}
 }
 
+// TestFileContentsAreShown holds the texts a person sees of the files to what
+// LeaveOut finds: each kind that is found has a text, and nothing of the session
+// beside the files is among them.
+func TestFileContentsAreShown(t *testing.T) {
+	t.Parallel()
+	for _, c := range loadLoadedFilesCases(t) {
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			db := harvestLoadedFiles(t, c)
+			entries, _, err := transcript.LoadEntriesForDetail(t.Context(), db, ingest.SessionID(c.Session), transcript.DetailLoadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, found := loadedfiles.LeaveOut(entries, loadedfiles.Keep{})
+			texts := map[loadedfiles.Kind]string{}
+			for _, content := range loadedfiles.Contents(entries) {
+				texts[content.Kind] += content.Text + "\n"
+				if strings.Contains(content.Name, "secret-name") || content.Kind == loadedfiles.Memory && content.Name != "" {
+					t.Errorf("the name %q is shown", content.Name)
+				}
+			}
+			for _, want := range []struct {
+				kind    loadedfiles.Kind
+				private string
+				count   int
+			}{{loadedfiles.Instructions, "secret-instruction", c.Instructions}, {loadedfiles.Memory, "secret-memory", c.Memory}} {
+				if count := found.Count(want.kind); count > 0 != (texts[want.kind] != "") || want.count > 0 && !strings.Contains(texts[want.kind], want.private) {
+					t.Errorf("%d files of the kind %s are found, and their text is %q", count, want.kind, texts[want.kind])
+				}
+			}
+			if names := found.Names(); len(names) > found.Count(loadedfiles.Instructions) || slices.Contains(names, "") {
+				t.Errorf("the names %q are more than the %d files", names, found.Count(loadedfiles.Instructions))
+			}
+		})
+	}
+}
+
 // requireSameNumbers fails when a turn has another number or source, which links
 // to a turn and notes use.
 func requireSameNumbers(t *testing.T, before, after []schema.TurnDetail) {

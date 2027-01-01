@@ -260,6 +260,15 @@ cases:
       - result: true
     want: { approve: ok, sent: ["read the settings"], notSent: ["FAKE-canary"] }
 
+  - name: redacting_images_brings_a_session_under_the_limit
+    messages:
+      - { role: user, text: "look at the mill" }
+      - { role: assistant, text: "here it is", tool: browser, call: c1, input: "{}", output: "data:image/png;base64,{{png 51000000}}" }
+    steps:
+      - decide: { all: all_images, choose: redact }
+      - result: true
+    want: { approve: ok, sent: ["look at the mill", "[image redacted]"] }
+
   - name: a_redacted_message_that_changes_is_missing
     messages: [{ role: user, text: "my neighbour has a secret" }]
     steps:

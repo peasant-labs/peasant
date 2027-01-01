@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -240,6 +241,9 @@ func TestAutoPublishInstallRoutes(t *testing.T) {
 					if repository.Path == world.unrecorded {
 						t.Errorf("rule %s lists %s; a rule lists only repositories Peasant recorded", rule.ID, repository.Path)
 					}
+					if repository.Since != nil {
+						t.Errorf("rule %s says that %s publishes since %v, and no hook runs there", rule.ID, repository.Path, repository.Since)
+					}
 				}
 			}
 			if hook := prePushHook(t, world.recorded); c.ForeignHook == "" && hook != nil {
@@ -272,6 +276,10 @@ func TestAutoPublishInstallRoutes(t *testing.T) {
 							t.Errorf("%s snippet does not hold %q:\n%s", hook.Event, want, hook.Remedy.Snippet)
 						}
 					}
+				}
+				runs := slices.Contains(slices.Collect(maps.Values(got)), schema.AutoPublishHookInstalled)
+				if (installed.Since != nil) != runs {
+					t.Errorf("the repository publishes since %v, and a hook runs there: %v", installed.Since, runs)
 				}
 				if len(got) != len(c.Expect.Hooks) {
 					t.Errorf("hooks = %v, want %v", got, c.Expect.Hooks)
@@ -524,6 +532,7 @@ func TestPublicationHookBindingFixtures(t *testing.T) {
 			NoStart        bool                      `yaml:"noStart"`
 			Expect         bool                      `yaml:"expect"`
 			ExpectUpdate   *bool                     `yaml:"expectUpdate"`
+			ExpectSince    bool                      `yaml:"expectSince"`
 		} `yaml:"cases"`
 	}
 	if err := testutil.DecodeNamedFixtureYAML(publicationHookBindingsYAML, &fixture); err != nil {
@@ -605,12 +614,15 @@ func TestPublicationHookBindingFixtures(t *testing.T) {
 			if len(got.Publications) != 1 || got.Publications[0].AutoPublish != c.Expect {
 				t.Fatalf("publications: %+v; expected autoPublish=%v", got.Publications, c.Expect)
 			}
+			if since := got.Publications[0].AutoPublishSince; (since != nil) != c.ExpectSince || since != nil && since.UnixMilli() <= recordedSessionStartMs {
+				t.Fatalf("automatic publishing started at %v; want a start after the session: %v", since, c.ExpectSince)
+			}
 			wantUpdate := c.Expect
 			if c.ExpectUpdate != nil {
 				wantUpdate = *c.ExpectUpdate
 			}
 			handler := &publishingHandler{store: world.db, configHome: world.hs.Config}
-			if got := handler.autoPublicationChecker(t.Context())(world.recorded, recordedSessionStartMs, true); got != wantUpdate {
+			if got := handler.autoPublicationChecker(t.Context())(world.recorded, recordedSessionStartMs, true).sends; got != wantUpdate {
 				t.Fatalf("a published session is kept up to date = %v, want %v", got, wantUpdate)
 			}
 			var home schema.LocalSyncSessionPage

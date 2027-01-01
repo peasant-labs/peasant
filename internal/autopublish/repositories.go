@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/githooks"
 	"github.com/peasant-labs/peasant/internal/ingest"
@@ -216,6 +218,9 @@ func (h Hooks) View(ctx context.Context, rule Rule, recorded []Repository) (sche
 	if err != nil {
 		return schema.AutoPublishRule{}, err
 	}
+	for i := range repositories {
+		repositories[i].Since = startOf(rule, repositories[i].Hooks)
+	}
 	request := rule.Request()
 	return schema.AutoPublishRule{ID: rule.ID, Kind: request.Kind, Match: request.Match, Events: request.Events, Collectives: request.Collectives, Repositories: repositories}, nil
 }
@@ -277,7 +282,20 @@ func (h Hooks) Install(ctx context.Context, rule Rule, path string, recorded []R
 	for _, result := range report.Results {
 		hooks = append(hooks, resultHook(result))
 	}
-	return repositoryView(target, hooks), report, nil
+	installed := repositoryView(target, hooks)
+	installed.Since = startOf(rule, hooks)
+	return installed, report, nil
+}
+
+// startOf returns when a rule began to publish the sessions of a repository. It is
+// nil while no hook of it runs there, and for a rule without a known start.
+func startOf(rule Rule, hooks []schema.AutoPublishHook) *time.Time {
+	runs := slices.ContainsFunc(hooks, func(hook schema.AutoPublishHook) bool { return hook.Status == schema.AutoPublishHookInstalled })
+	if !runs || rule.Since.IsZero() {
+		return nil
+	}
+	since := rule.Since.UTC()
+	return &since
 }
 
 // planHook is one event's hook as it is now. A Peasant hook git would not run,

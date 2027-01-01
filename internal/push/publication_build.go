@@ -138,7 +138,8 @@ func buildPublication(ctx context.Context, source PublicationSource, observer pu
 	// TestPipeline_RedactionFailureStopsTheSessionInsteadOfPublishing, which
 	// re-runs on every change instead of aging in a comment.
 	observer.next(perf.StagePushSessionRedact)
-	entries, err := RedactEntries(redactor, input.Entries)
+	source.Input.Entries, source.Detail = takeRedactedImages(redactor, input.Entries, source.Detail)
+	entries, err := RedactEntries(redactor, source.Input.Entries)
 	if err != nil {
 		return nil, err
 	}

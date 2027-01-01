@@ -62,6 +62,9 @@ func TestAutoPublishLeavesOutASessionWithNoKnownFolder(t *testing.T) {
 			if len(publications.Publications) != 1 || publications.Publications[0].AutoPublish != c.Automatic {
 				t.Errorf("publication = %+v, want automatic %t", publications.Publications, c.Automatic)
 			}
+			if row := publications.Publications[0]; row.FolderUnknown == c.CWD || row.AutoPublishSince != nil {
+				t.Errorf("publication = %+v, want an unknown folder: %t, and no start", row, !c.CWD)
+			}
 			var home schema.LocalSyncSessionPage
 			world.decode(t, http.MethodGet, defaults.RouteSyncSessions.String()+"?view=home&publication=auto", &home)
 			listed := slices.ContainsFunc(home.Items, func(row schema.LocalSyncSessionRow) bool { return row.Sync.ID == c.ID })

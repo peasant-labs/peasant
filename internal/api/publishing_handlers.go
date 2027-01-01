@@ -187,7 +187,15 @@ func (h *publishingHandler) localPublications(ctx context.Context, ids []string,
 		}
 		row := schema.LocalPublication{SessionID: id, State: schema.LocalPublicationUnpublished, OutsideSelection: !inSelection}
 		_, published := receipts[id]
-		row.AutoPublish = inSelection && autoPublishes(dirs[id], starts[id], published)
+		row.FolderUnknown = dirs[id] == ""
+		if inSelection {
+			automatic := autoPublishes(dirs[id], starts[id], published)
+			row.AutoPublish = automatic.sends
+			if !automatic.leftOutSince.IsZero() {
+				since := automatic.leftOutSince.UTC()
+				row.AutoPublishSince = &since
+			}
+		}
 		if attempt, ok := attempts[id]; ok {
 			row.LastAttempt = &schema.LocalPublicationAttemptFailure{AttemptedAt: time.UnixMilli(attempt.AttemptedAt).UTC(), Message: attempt.Message}
 		}
@@ -204,12 +212,21 @@ func (h *publishingHandler) localPublications(ctx context.Context, ids []string,
 	return publications, nil
 }
 
+// autoPublication is what the hooks of a repository do with one session.
+type autoPublication struct {
+	// sends says whether the next run of an installed hook sends it.
+	sends bool
+	// leftOutSince is when automatic publishing started there, when it leaves the
+	// session out only because it began earlier.
+	leftOutSince time.Time
+}
+
 // autoPublicationChecker answers, for a session recorded in dir that started
 // at startMs, whether the next run of an installed hook sends it: the same
 // decision the hook makes, for each hook git runs there. A session this
 // account published is one a hook keeps up to date. An empty dir is a folder that
 // is not known, and a hook never sends such a session.
-func (h *publishingHandler) autoPublicationChecker(ctx context.Context) func(dir string, startMs int64, published bool) bool {
+func (h *publishingHandler) autoPublicationChecker(ctx context.Context) func(dir string, startMs int64, published bool) autoPublication {
 	rules, rulesErr := autopublish.Load(autopublish.Path(defaults.ResolveConfigDirPathWith(h.configHome)))
 	remotes := slices.ContainsFunc(rules, func(rule autopublish.Rule) bool { return rule.Kind == schema.AutoPublishRuleRemote })
 	lifecycle := githooks.New(githooks.NewExecGit())
@@ -240,9 +257,9 @@ func (h *publishingHandler) autoPublicationChecker(ctx context.Context) func(dir
 		hooksByRoot[root] = hooks
 		return hooks
 	}
-	return func(dir string, startMs int64, published bool) bool {
+	return func(dir string, startMs int64, published bool) (automatic autoPublication) {
 		if rulesErr != nil || dir == "" {
-			return false
+			return automatic
 		}
 		at, ok := places[dir]
 		if !ok {
@@ -256,10 +273,17 @@ func (h *publishingHandler) autoPublicationChecker(ctx context.Context) func(dir
 			}
 			places[dir] = at
 		}
-		return slices.ContainsFunc(at.hooks, func(hook autopublish.Hook) bool {
-			_, sends := hook.Decide(at.rules, autopublish.Session{Repository: at.repo, StartMs: startMs, Published: published})
-			return sends
-		})
+		session := autopublish.Session{Repository: at.repo, StartMs: startMs, Published: published}
+		for _, hook := range at.hooks {
+			if _, sends := hook.Decide(at.rules, session); sends {
+				return autoPublication{sends: true}
+			}
+			since := hook.LeftOutSince(at.rules, session)
+			if !since.IsZero() && (automatic.leftOutSince.IsZero() || since.Before(automatic.leftOutSince)) {
+				automatic.leftOutSince = since
+			}
+		}
+		return automatic
 	}
 }
 

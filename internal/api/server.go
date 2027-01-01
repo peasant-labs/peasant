@@ -294,6 +294,14 @@ func (s *Server) Listen(ctx context.Context) error {
 		},
 	}
 	(&syncJobsHandler{jobs: s.syncJobs}).register(mux)
+	if s.cfg.Store != nil {
+		reviews, err := sh.newPrivacyReview()
+		if err != nil {
+			return err
+		}
+		sh.reviews = reviews
+		(&reviewHandler{service: reviews}).register(mux)
+	}
 	// The import reports its state to every saved setup session that is kept.
 	kickstartFeed := newKickstartImportFeed()
 	sh.kickstartFeed = kickstartFeed

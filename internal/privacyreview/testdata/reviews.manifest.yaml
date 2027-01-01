@@ -28,6 +28,7 @@ requiredNames:
   - a_later_pattern_wins_over_a_text_left_in
   - a_text_left_in_says_so
   - a_printed_file_is_redacted
+  - redacting_images_brings_a_session_under_the_limit
   - a_redacted_message_that_changes_is_missing
   - a_missing_redaction_ends_when_it_is_left_in
   - a_redaction_stays_after_the_person_looked

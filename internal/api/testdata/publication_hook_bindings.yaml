@@ -1,7 +1,9 @@
 # Every session of the world starts at 2023-11-14T22:13:20Z. The rules and the
 # hook start before it, or after it with startsLater. expect is what the lists
 # say of the session, not published yet; expectUpdate is what they would say of
-# it once this account published it, and is expect when absent.
+# it once this account published it, and is expect when absent. expectSince says
+# that they give the start of automatic publishing, because it alone leaves the
+# session out.
 requiredNames:
   - a-session-that-began-before-the-rule-is-not-automatic
   - a-session-that-began-before-a-terminal-hook-is-not-automatic
@@ -24,10 +26,12 @@ cases:
     events: [pre-push]
     startsLater: true
     expect: false
+    expectSince: true
     expectUpdate: true
   - name: a-session-that-began-before-a-terminal-hook-is-not-automatic
     startsLater: true
     expect: false
+    expectSince: true
     expectUpdate: true
   - name: a-terminal-hook-with-no-start-is-not-automatic
     manual: true

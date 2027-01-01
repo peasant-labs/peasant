@@ -210,15 +210,19 @@ func generationMarks(generation *indexformat.ReadSnapshot) map[int]entryMark {
 // metadata part. They lack the marks of the generation, and the rule must see
 // what it saw for the transcript part, or the two parts could disagree.
 func leaveOutOfEntries(entries []schema.SessionEntry, marks map[int]entryMark, leaveOut transcript.EntryRewrite) []schema.SessionEntry {
+	marked := leaveOut(withMarks(entries, marks))
+	for i := range marked {
+		marked[i].Provenance, marked[i].SourceEntryRef = entries[i].Provenance, entries[i].SourceEntryRef
+	}
+	return marked
+}
+
+func withMarks(entries []schema.SessionEntry, marks map[int]entryMark) []schema.SessionEntry {
 	marked := slices.Clone(entries)
 	for i := range marked {
 		if mark := marks[marked[i].EntryIndex]; marked[i].Provenance == nil && marked[i].SourceEntryRef == "" {
 			marked[i].Provenance, marked[i].SourceEntryRef = mark.author, mark.ref
 		}
-	}
-	marked = leaveOut(marked)
-	for i := range marked {
-		marked[i].Provenance, marked[i].SourceEntryRef = entries[i].Provenance, entries[i].SourceEntryRef
 	}
 	return marked
 }
@@ -237,6 +241,9 @@ type ReviewedCopy struct {
 	// Recorded are the entries of Input before the loaded files were left out. A
 	// stored finding names a place in them.
 	Recorded []schema.SessionEntry
+	// LoadedFiles are the texts of the files the agent loaded, whether they stay
+	// or not. They are for the page of this computer.
+	LoadedFiles []loadedfiles.Content
 	// Positions says where an entry is in the transcript, by its index. An
 	// entry the transcript does not show has none.
 	Positions map[int]TranscriptPosition
@@ -289,6 +296,7 @@ func LoadReviewedCopyWithFiles(ctx context.Context, reader ReviewedInputReader, 
 		return nil, err
 	}
 	copied.Recorded = copied.Input.Entries
+	copied.LoadedFiles = loadedfiles.Contents(withMarks(copied.Recorded, leaver.marks))
 	leaver.finish(&copied.Input)
 	return copied, nil
 }

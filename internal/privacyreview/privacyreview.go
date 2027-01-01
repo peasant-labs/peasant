@@ -26,6 +26,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/privacycheck"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/redactchoice"
+	"github.com/peasant-labs/peasant/internal/sessionreview"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/redact"
 	"github.com/peasant-labs/schema"
@@ -218,6 +219,9 @@ type SessionState struct {
 	AllImages      *store.Decision
 	AttachedImages int
 	NewMessages    int
+	// Files are the kinds of files that the agent loaded. Items has one for each
+	// of them too, with the answer that counts.
+	Files []LoadedFiles
 	// Changed says that the reviewed part of the session, or the redaction
 	// rules, are not what the person looked at.
 	Changed bool
@@ -228,9 +232,34 @@ type SessionState struct {
 	facts   *copyFacts
 }
 
+// LoadedFiles is one kind of file that the agent loaded by itself.
+type LoadedFiles struct {
+	// Group is GroupInstructions or GroupMemory.
+	Group Group
+	// Names are the file names without folders that say nothing about a person, and
+	// Count is the number of all files.
+	Names []string
+	Count int
+	// Choice is what the person said about this session, and Setting what the
+	// settings always do. Each is nil when it says nothing.
+	Choice, Setting *store.Decision
+}
+
+// FileText is a loaded file as the page of this computer shows it.
+type FileText struct {
+	Group Group
+	// Name is "" for a file whose name could say something about a person.
+	Name string
+	Text string
+	// Turn is the turn in which the agent loaded it, and nil when the transcript
+	// does not show where.
+	Turn *int
+}
+
 // Review is what a person looks at.
 type Review struct {
 	SessionID string
+	StartedAt time.Time
 	Sessions  []SessionState
 	Agent     store.AgentState
 	AgentName string
@@ -388,6 +417,38 @@ type Options struct {
 	Now         func() time.Time
 }
 
+// ChildReader reads the direct subagent sessions of a session.
+type ChildReader interface {
+	ChildSessionsForParent(ctx context.Context, parentID string) ([]store.ChildSessionRow, error)
+}
+
+// SubagentsOf lists every subagent session under a session, for
+// Options.Subagents.
+func SubagentsOf(db ChildReader) func(ctx context.Context, id string) ([]string, error) {
+	return func(ctx context.Context, id string) ([]string, error) {
+		seen, found := map[string]bool{id: true}, []string{id}
+		for at := 0; at < len(found); at++ {
+			children, err := db.ChildSessionsForParent(ctx, found[at])
+			if err != nil {
+				return nil, err
+			}
+			for _, child := range children {
+				if !seen[child.SessionID] {
+					seen[child.SessionID] = true
+					found = append(found, child.SessionID)
+				}
+			}
+		}
+		return found[1:], nil
+	}
+}
+
+// AgentPrompt is what a person gives any agent, so that it reads the session and
+// hands in suggestions.
+func AgentPrompt(id string) string {
+	return "Run `peasant sessions suggest --session " + id + "` and do what it prints."
+}
+
 // Service runs reviews.
 type Service struct {
 	db   Store
@@ -480,6 +541,7 @@ func (s *Service) Open(ctx context.Context, id string) (Review, error) {
 		}
 		if i == 0 {
 			review.Agent, review.AgentName = state.review.AgentState, state.review.Agent
+			review.StartedAt = time.UnixMilli(state.review.ReviewedAtMs).UTC()
 		}
 		review.Sessions = append(review.Sessions, state)
 	}
@@ -551,6 +613,7 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	if state.Items, err = facts.itemsWith(string(id), found, set, suggestions, alwaysTexts(rules.Policy)); err != nil {
 		return SessionState{}, err
 	}
+	state.Files = facts.loadedFiles(files, rules.Files.Setting)
 	published := rules.Files.Result(files, facts.files)
 	for i, item := range state.Items {
 		if kind, ok := loadedKindOf(item.Group); ok {
@@ -611,7 +674,9 @@ type copyFacts struct {
 	// the files, so a choice names a message as it reads there.
 	saved []schema.SessionEntry
 	files loadedfiles.Found
-	texts []string
+	// contents are the texts of those files.
+	contents []loadedfiles.Content
+	texts    []string
 	// textOf holds the entry of each of the texts, and said each of them with the
 	// text that the store holds.
 	textOf []int
@@ -1019,7 +1084,7 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 	}
 	facts := newCopyFacts(slices.Clone(reviewed.Input.Entries), reviewed.Positions, engine)
 	facts.setSaved(slices.Clone(reviewed.Recorded))
-	facts.files = reviewed.Input.LoadedFiles
+	facts.files, facts.contents = reviewed.Input.LoadedFiles, reviewed.LoadedFiles
 	findingsPolicy, err := rules.Policy.Digest()
 	if err != nil {
 		return nil, err
@@ -1028,15 +1093,27 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 	if err != nil {
 		return nil, err
 	}
-	publication, err := push.BuildPublication(ctx, push.PublicationSource{
+	source := push.PublicationSource{
 		Input: reviewed.Input, Detail: reviewed.Detail, Emit: defaults.PublishSchemaVersion, Fields: rules.Fields, Redactor: engine,
-	})
+	}
+	publication, err := push.BuildPublication(ctx, source)
+	var tooLarge *push.TooLargeToPublishError
+	withoutImages := errors.As(err, &tooLarge)
+	if withoutImages {
+		// It is read without its images, so the person can redact some of them
+		// and publish the rest.
+		source.Input.Choices = redactchoice.Set{AllImages: true}
+		publication, err = push.BuildPublication(ctx, source)
+	}
 	if err != nil {
 		return nil, err
 	}
 	session, err := privacycheck.Read(string(id), publication, s.opts.OwnerEmails)
 	if err != nil {
 		return nil, err
+	}
+	if withoutImages {
+		session.Images = facts.imagesIn()
 	}
 	facts.input, facts.details = reviewed.Input, publication.Request
 	facts.extras = map[int]string{}
@@ -1078,6 +1155,107 @@ func itemID(session string, group Group, parts ...string) string {
 	return hex.EncodeToString(sum.Sum(nil)[:16])
 }
 
+// imagesIn lists the images of the stored entries, for a session whose
+// publication is too large to be read with them.
+func (f *copyFacts) imagesIn() []sessionreview.Image {
+	var images []sessionreview.Image
+	at := map[redactchoice.ImageID]int{}
+	for _, entry := range f.entries {
+		for _, field := range store.AllEntryFields {
+			_, found := sessionreview.TakeImages(field.Of(entry))
+			for _, one := range found {
+				id := redactchoice.ImageID(one.Digest)
+				n, known := at[id]
+				if !known {
+					n, at[id] = len(images), len(images)
+					image := sessionreview.Image{EncodedImage: one}
+					if entry.ToolCallID != nil {
+						image.ToolCallID = *entry.ToolCallID
+					}
+					if entry.ToolNamesCSV != nil {
+						image.Tool = *entry.ToolNamesCSV
+					}
+					images = append(images, image)
+				}
+				images[n].Places = append(images[n].Places, sessionreview.Place{Part: sessionreview.PartTranscript, EntryIndex: entry.EntryIndex})
+			}
+		}
+	}
+	return images
+}
+
+// reviewedCopy reads the copy of a session that is under review.
+func (s *Service) reviewedCopy(ctx context.Context, id ingest.SessionID) (*copyFacts, error) {
+	review, err := s.db.SessionReview(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	rules, policyDigest, err := s.rules()
+	if err != nil {
+		return nil, err
+	}
+	changes, err := s.db.ReviewChanges(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	choices, err := s.db.RedactionChoices(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	keep := rules.Files.Keep(push.SavedFileChoices(choices.Set(s.db.RedactionKey())))
+	return s.copyFacts(ctx, id, review, changes.Active, rules, policyDigest, keep)
+}
+
+// FileTexts returns the instruction and memory files that the agent loaded in the
+// reviewed copy, whatever was chosen about them. sessionID is the session or the
+// subagent session that loaded them.
+func (s *Service) FileTexts(ctx context.Context, sessionID string) ([]FileText, error) {
+	member, err := ingest.NewSessionID(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	facts, err := s.reviewedCopy(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	texts := []FileText{}
+	for _, content := range facts.contents {
+		one := FileText{Group: GroupInstructions, Name: content.Name, Text: content.Text}
+		if content.Kind == loadedfiles.Memory {
+			one.Group = GroupMemory
+		}
+		if at := facts.place(content.Entry).Position; at != nil {
+			one.Turn = &at.Turn
+		}
+		texts = append(texts, one)
+	}
+	return texts, nil
+}
+
+// ErrNoImage says that the reviewed copy has no such image.
+var ErrNoImage = errors.New("this image is not in the session")
+
+// ImageData returns an image of the copy under review, for the person's own
+// page. sessionID is the session or the subagent session that holds it.
+func (s *Service) ImageData(ctx context.Context, sessionID string, id redactchoice.ImageID) (data []byte, mediaType string, err error) {
+	member, err := ingest.NewSessionID(sessionID)
+	if err != nil {
+		return nil, "", err
+	}
+	facts, err := s.reviewedCopy(ctx, member)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, entry := range facts.entries {
+		for _, field := range store.AllEntryFields {
+			if data, mediaType, ok := sessionreview.ImageData(field.Of(entry), id); ok {
+				return data, mediaType, nil
+			}
+		}
+	}
+	return nil, "", ErrNoImage
+}
+
 // addFiles adds an item for each kind of file the agent loaded, whether it is
 // published or not. It names the files and holds none of their text.
 func (f *copyFacts) addFiles(session string) {
@@ -1089,6 +1267,31 @@ func (f *copyFacts) addFiles(session string) {
 			f.items = append(f.items, Item{ID: itemID(session, kind.group, "files"), SessionID: session, Group: kind.group, Kind: string(kind.group), Preview: names})
 		}
 	}
+}
+
+// loadedFiles lists the kinds of files the agent loaded, with what was chosen
+// about each.
+func (f *copyFacts) loadedFiles(saved, setting push.FileChoices) (kinds []LoadedFiles) {
+	decided := func(choice config.LoadedFileChoice) *store.Decision {
+		switch choice {
+		case config.LoadedFileInclude:
+			return decision(store.DecisionLeaveIn)
+		case config.LoadedFileLeaveOut:
+			return decision(store.DecisionRedact)
+		}
+		return nil
+	}
+	for _, kind := range []LoadedFiles{
+		{Group: GroupInstructions, Choice: decided(saved.Instructions), Setting: decided(setting.Instructions)},
+		{Group: GroupMemory, Choice: decided(saved.Memory), Setting: decided(setting.Memory)},
+	} {
+		is, _ := loadedKindOf(kind.Group)
+		of := f.files.Only(is)
+		if kind.Names, kind.Count = of.Names(), of.Count(is); kind.Count > 0 {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
 }
 
 // loadedKindOf is the kind of loaded file a group is about.
@@ -1218,11 +1421,21 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 	if err != nil {
 		return nil, err
 	}
-	redacted, err := recorder.RedactEntries(facts.saved, stored)
+	entries := facts.saved
+	redacted, err := recorder.RedactEntries(entries, stored)
+	var tooLarge *push.TooLargeToPublishError
+	withoutImages := errors.As(err, &tooLarge)
+	if withoutImages {
+		// The rules read it without its images. These results have other offsets
+		// than the stored text, so they are not stored.
+		if entries, err = push.WithoutImages(engine, entries); err == nil {
+			redacted, err = recorder.RedactEntries(entries, nil)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	if redacted.Scanned > 0 {
+	if redacted.Scanned > 0 && !withoutImages {
 		err := s.db.StoreRedactedProjection(ctx, store.RedactedProjection{
 			SessionID: id, GenerationID: generationID, RedactionPolicyDigest: policyDigest, ChoicesDigest: store.NoRedactionChoices,
 			RedactionLevel: rules.Policy.Level, RuleSetVersion: rules.Policy.RuleSetVersion, EngineIdentity: rules.Policy.EngineIdentity,
@@ -1234,8 +1447,8 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 			return nil, err
 		}
 	}
-	byIndex := make(map[int]schema.SessionEntry, len(facts.saved))
-	for _, entry := range facts.saved {
+	byIndex := make(map[int]schema.SessionEntry, len(entries))
+	for _, entry := range entries {
 		byIndex[entry.EntryIndex] = entry
 	}
 	type value struct{ rule, text string }

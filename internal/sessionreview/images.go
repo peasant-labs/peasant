@@ -2,6 +2,7 @@ package sessionreview
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"slices"
 	"strings"
 )
@@ -256,4 +257,34 @@ func dataContinues(text string, end int) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// ImageData returns the bytes of the image with this digest in text, and its
+// media type. An image that redaction rewrote in part has no bytes any more.
+func ImageData(text string, digest [sha256.Size]byte) (data []byte, mediaType string, ok bool) {
+	ReplaceImages(text, func(image EncodedImage) (string, bool) {
+		if ok || image.Digest != digest {
+			return "", false
+		}
+		mediaType, ok = image.MediaType, true
+		return "", false
+	})
+	if !ok {
+		return nil, "", false
+	}
+	for at := 0; at < len(text); {
+		if !base64Byte[text[at]] {
+			at++
+			continue
+		}
+		end := runEnd(text, at)
+		image, dataEnd := readImage(text, at, end)
+		if image.Digest == digest {
+			encoded := strings.NewReplacer(`\/`, "/", `\r`, "", `\n`, "", "\r", "", "\n", "", "=", "", "-", "+", "_", "/").Replace(text[at:dataEnd])
+			data, err := base64.RawStdEncoding.DecodeString(encoded)
+			return data, mediaType, err == nil
+		}
+		at = end
+	}
+	return nil, "", false
 }

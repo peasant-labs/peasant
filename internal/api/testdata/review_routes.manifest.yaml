@@ -1,0 +1,16 @@
+requiredNames:
+  - a_password_is_redacted_and_the_reviewed_copy_is_sent
+  - new_messages_wait
+  - subagents_are_reviewed_and_sent_with_the_session
+  - an_image_is_shown_and_redacted
+  - a_text_is_redacted_in_every_transcript
+  - an_agent_suggests_and_the_person_decides
+  - what_is_not_there_is_refused
+  - a_missing_redaction_is_answered
+  - a_possible_password_is_not_saved_for_every_transcript
+  - a_text_redacted_in_a_subagent_is_redacted_in_the_session
+  - leaving_a_text_in_ends_its_redaction_in_a_subagent
+  - a_missing_redaction_is_ended
+  - a_short_redaction_is_made_again_after_a_prune
+  - a_text_stays_at_a_single_place
+  - the_files_an_agent_loaded_are_shown

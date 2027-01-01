@@ -39,13 +39,8 @@ func leaveOutOfCodex(entries []schema.SessionEntry, keep Keep, found *Found) {
 	states := map[int]any{}
 	var recorded []agentsState
 	for i, entry := range entries {
-		if entry.Harness != schema.HarnessCodex || entry.PartType == nil || *entry.PartType != worldStatePart || entry.Extra == nil {
-			continue
-		}
-		decoder := json.NewDecoder(strings.NewReader(*entry.Extra))
-		decoder.UseNumber()
-		var state any
-		if decoder.Decode(&state) != nil {
+		state, ok := worldState(entry)
+		if !ok {
 			continue
 		}
 		states[i] = state
@@ -80,6 +75,26 @@ func leaveOutOfCodex(entries []schema.SessionEntry, keep Keep, found *Found) {
 			entries[i].Extra = document(withoutAgents(state))
 		}
 	}
+}
+
+// worldState reads a line about the state of a Codex session.
+func worldState(entry schema.SessionEntry) (state any, ok bool) {
+	if entry.Harness != schema.HarnessCodex || entry.PartType == nil || *entry.PartType != worldStatePart || entry.Extra == nil {
+		return nil, false
+	}
+	decoder := json.NewDecoder(strings.NewReader(*entry.Extra))
+	decoder.UseNumber()
+	ok = decoder.Decode(&state) == nil
+	return state, ok
+}
+
+// recordedAgents returns what an entry records of AGENTS.md.
+func recordedAgents(entry schema.SessionEntry) []agentsState {
+	state, ok := worldState(entry)
+	if !ok {
+		return nil
+	}
+	return agentsStates(state)
 }
 
 // codexFrame is one loaded file with the text Codex wrote for it.
