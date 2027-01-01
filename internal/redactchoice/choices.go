@@ -413,7 +413,7 @@ func (r *Redactor) Extra(text string) string { return r.extra(r.TakeImages(text)
 func (r *Redactor) extra(text string) string {
 	document, ok := field{key: extraKey}.extraDocument(text)
 	if !ok {
-		return r.text(nil, "", text)
+		return r.text(nil, field{key: extraKey}, text)
 	}
 	changed := false
 	document = eachText(extraField, document, func(_ field, text string) string {
@@ -505,7 +505,7 @@ func (r *Redactor) takeOut(value any, at field, object map[string]any, own *[]fu
 		if _, ok := at.extraDocument(v); ok {
 			text = r.Extra(v)
 		} else {
-			text = r.text(object, at.key, v)
+			text = r.text(object, at, v)
 		}
 		*own = append(*own, func(any) any { return text })
 		return ""
@@ -588,7 +588,7 @@ func (r *Redactor) redactsImage(image sessionreview.EncodedImage) bool {
 }
 
 // Text redacts one text as a publish does.
-func (r *Redactor) Text(text string) string { return r.text(nil, "", text) }
+func (r *Redactor) Text(text string) string { return r.text(nil, field{}, text) }
 
 // Reading is a text with what readers do not see of it.
 type Reading struct {
@@ -699,15 +699,18 @@ func (r Reading) InsidePlace(value string) bool {
 	})
 }
 
-// text redacts one string with the choices applied. object holds the string
-// under key, when it is a member of one.
-func (r *Redactor) text(object map[string]any, key, text string) string {
+// text redacts one string with the choices applied. object holds the string at
+// at, when it is a member of one.
+func (r *Redactor) text(object map[string]any, at field, text string) string {
+	key := at.key
 	text = r.TakeImages(text)
-	if r.results[text] {
-		return text
-	}
-	if one, ok := r.prepared[text]; ok {
-		return one.result
+	if at.isMessage() {
+		if r.results[text] {
+			return text
+		}
+		if one, ok := r.prepared[text]; ok {
+			return one.result
+		}
 	}
 	matches := r.matches(text)
 	if object != nil && !r.leavesText(text) {
@@ -977,7 +980,7 @@ func (r *Redactor) verify(at field, value any) (err error) {
 			err = r.verify(extraField, document)
 			return text
 		}
-		if !r.results[text] && len(r.redactedIn(text)) > 0 {
+		if !(at.isMessage() && r.results[text]) && len(r.redactedIn(text)) > 0 {
 			err = ErrNotApplied
 			return text
 		}
