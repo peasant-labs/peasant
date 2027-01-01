@@ -135,6 +135,11 @@ func (e *Engine) computeCapturedSession(ctx context.Context, backing ingest.Metr
 		return false, err
 	}
 	merged.OutputHash = &outputHash
+	// The same result keeps the time it was first computed at. A publish compares
+	// that time, so a new one would upload an unchanged session again.
+	if existing != nil && existing.ComputedAt != nil && existing.OutputHash != nil && *existing.OutputHash == outputHash {
+		merged.ComputedAt = existing.ComputedAt
+	}
 	if err := backing.SaveMetricsForInput(ctx, input, merged); err != nil {
 		return false, err
 	}

@@ -815,6 +815,18 @@
   reason: none
   lane: none
 
+- id: redaction-rules-3-2-2
+  kind: redaction-rules
+  from: 3.2.1
+  to: 3.2.2
+  change_scope: publication-only
+  input: stored-transcript
+  output_proof: []
+  precheck: none
+  fallback: none
+  reason: none
+  lane: none
+
 - id: store-schema-81
   kind: store-schema
   from: 80

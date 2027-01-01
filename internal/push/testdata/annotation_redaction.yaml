@@ -1,0 +1,179 @@
+# What a push sends of an annotation. Every name, key, address and path is made
+# up. `patterns` are the person's own. `hidden` lists the texts that may not be
+# anywhere in the request. `want` is what arrives.
+requiredNames:
+  - a_path_loses_the_username
+  - built_in_rules_cover_every_field
+  - own_pattern_covers_every_field
+  - closed_values_survive_an_own_pattern
+  - a_value_outside_its_closed_set_is_text
+  - targets_and_type_survive_an_own_pattern
+  - detail_names_that_become_equal_are_both_kept
+  - ordinary_automatic_annotation_is_unchanged
+cases:
+  - name: a_path_loses_the_username
+    row:
+      type: quality.session_outcome
+      permissible: [resolved, partial, failed, abandoned]
+      value: /Users/dana/code/demo/src
+      reason: common directory prefix "/Users/dana/code/demo/src" across 3 file paths
+      annotator: outcome-classifier
+      provenance: {method: heuristic, version: "1", details: {signal: file_path_prefix, file_count: "3"}}
+    hidden: [dana]
+    want:
+      type: quality.session_outcome
+      value: /Users/<USER>/code/demo/src
+      reason: common directory prefix "/Users/<USER>/code/demo/src" across 3 file paths
+      annotator: outcome-classifier
+      provenance: {method: heuristic, version: "1", details: {signal: file_path_prefix, file_count: "3"}}
+  - name: built_in_rules_cover_every_field
+    row:
+      type: quality.free_text
+      value: ask dana@example.com
+      reason: the key is ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789
+      annotator: dana@example.com
+      provenance:
+        method: ask dana@example.com
+        function: /home/dana/tools/judge
+        version: built by dana@example.com
+        details: {folder: /Users/dana/notes, dana@example.com: reviewer}
+    hidden: [dana, ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789]
+    want:
+      type: quality.free_text
+      value: ask <EMAIL>
+      reason: the key is <GITHUB_PAT>
+      annotator: <EMAIL>
+      provenance:
+        method: ask <EMAIL>
+        function: /home/<USER>/tools/judge
+        version: built by <EMAIL>
+        details: {folder: /Users/<USER>/notes, <EMAIL>: reviewer}
+  - name: own_pattern_covers_every_field
+    patterns: ["(?i)bluefinch"]
+    row:
+      type: quality.free_text
+      value: Bluefinch launch
+      reason: slipped because of bluefinch
+      annotator: bluefinch-reviewer
+      provenance:
+        method: bluefinch judge
+        function: score_bluefinch
+        version: bluefinch-2
+        details: {bluefinch_area: the bluefinch folder}
+    hidden: [bluefinch, Bluefinch]
+    want:
+      type: quality.free_text
+      value: <OWN> launch
+      reason: slipped because of <OWN>
+      annotator: <OWN>-reviewer
+      provenance:
+        method: <OWN> judge
+        function: score_<OWN>
+        version: <OWN>-2
+        details: {<OWN>_area: the <OWN> folder}
+  - name: closed_values_survive_an_own_pattern
+    patterns: [resolved, heuristic]
+    row:
+      type: quality.session_outcome
+      permissible: [resolved, partial, failed, abandoned]
+      value: resolved
+      reason: it was resolved
+      annotator: outcome-classifier
+      provenance: {method: heuristic}
+    want:
+      type: quality.session_outcome
+      value: resolved
+      reason: it was <OWN>
+      annotator: outcome-classifier
+      provenance: {method: heuristic}
+  - name: a_value_outside_its_closed_set_is_text
+    patterns: [resolved]
+    row:
+      type: quality.session_outcome
+      permissible: [resolved, partial, failed, abandoned]
+      value: resolved by dana@example.com
+      annotator: outcome-classifier
+    hidden: [dana]
+    want:
+      type: quality.session_outcome
+      value: <OWN> by <EMAIL>
+      annotator: outcome-classifier
+  - name: targets_and_type_survive_an_own_pattern
+    patterns: [session, quality, "[0-9a-f]{8}"]
+    row:
+      type: quality.free_text
+      value: a session of quality
+      annotator: reviewer
+    want:
+      type: quality.free_text
+      value: a <OWN> of <OWN>
+      annotator: reviewer
+  - name: detail_names_that_become_equal_are_both_kept
+    row:
+      type: quality.free_text
+      value: checked
+      annotator: reviewer
+      provenance: {method: manual, details: {dana@example.com: first, robin@example.com: second}}
+    hidden: [dana, robin]
+    want:
+      type: quality.free_text
+      value: checked
+      annotator: reviewer
+      provenance: {method: manual, details: {<EMAIL>: first, <EMAIL>-2: second}}
+  - name: ordinary_automatic_annotation_is_unchanged
+    row:
+      type: quality.user_frustration
+      permissible: [detected, not_detected]
+      value: not_detected
+      reason: no frustration signals found in user messages
+      annotator: frustration-classifier
+      provenance: {method: heuristic, version: "1", details: {signal: none}}
+    want:
+      type: quality.user_frustration
+      value: not_detected
+      reason: no frustration signals found in user messages
+      annotator: frustration-classifier
+      provenance: {method: heuristic, version: "1", details: {signal: none}}
+# Each way redaction can be unable to run. Nothing may be sent, and a dry run
+# fails where the push would.
+requiredRefusals:
+  - no_redactor
+  - no_redactor_dry_run
+  - broken_redactor
+  - broken_redactor_dry_run
+  - no_record
+refusals:
+  # The first three are mistakes in the program, so no person's words for them.
+  - {name: no_redactor, noRedactor: true, says: the caller gave no redactor or no record}
+  - {name: no_redactor_dry_run, noRedactor: true, dryRun: true, says: the caller gave no redactor or no record}
+  - {name: no_record, noRecord: true, says: the caller gave no redactor or no record}
+  - {name: broken_redactor, brokenRedactor: true, says: annotations were not published, names: true}
+  - {name: broken_redactor_dry_run, brokenRedactor: true, dryRun: true, says: annotations were not published, names: true}
+# Annotations whose message is gone, by the session of each.
+requiredLostNotices: [none, one, two_in_one_session, two_sessions, four_sessions, five_sessions]
+lostNotices:
+  - {name: none, sessions: [], says: ""}
+  - {name: one, sessions: [session-1], says: "1 annotation was not published, because the message it belongs to is no longer in the transcript. for example, the message might have been deleted.\nto see it, run `peasant annotate list session-1`."}
+  - {name: two_in_one_session, sessions: [session-1, session-1], says: "2 annotations were not published, because the messages they belong to are no longer in the transcript. for example, the messages might have been deleted.\nto see them, run `peasant annotate list session-1`."}
+  - {name: two_sessions, sessions: [session-1, session-2], says: "2 annotations were not published, because the messages they belong to are no longer in the transcript. for example, the messages might have been deleted.\nto see them, run `peasant annotate list <session-id>`.\nsession-1\nsession-2"}
+  - {name: four_sessions, sessions: [session-1, session-2, session-2, session-3, session-4], says: "5 annotations were not published, because the messages they belong to are no longer in the transcript. for example, the messages might have been deleted.\nto see them, run `peasant annotate list <session-id>`.\nsession-1\nsession-2\nsession-3\nand 1 more session"}
+  - {name: five_sessions, sessions: [session-1, session-2, session-3, session-4, session-5], says: "5 annotations were not published, because the messages they belong to are no longer in the transcript. for example, the messages might have been deleted.\nto see them, run `peasant annotate list <session-id>`.\nsession-1\nsession-2\nsession-3\nand 2 more sessions"}
+# What a person reads. `reason` is why the annotations stayed: a pattern, a file
+# that may not be opened, or anything else. `published` is how many of their
+# transcripts this publish sent, and `log` whether it wrote a log.
+requiredFailures: [pattern, pattern_nothing_published, permission, permission_several, other, other_with_a_log, other_several, other_nothing_published]
+failures:
+  - {name: pattern, reason: pattern, published: 1, says: "the transcript was published, but not its annotations. one of your redaction patterns doesn't work on them. fix it in `~/.config/peasant/config.yaml`, then publish again."}
+  - {name: pattern_nothing_published, reason: pattern, published: 0, says: "the annotations weren't published. one of your redaction patterns doesn't work on them. fix it in `~/.config/peasant/config.yaml`, then publish again."}
+  - {name: permission, reason: permission, published: 1, says: "the transcript was published, but not its annotations. peasant isn't allowed to open `RECORD`. check that file's permissions, then publish again."}
+  - {name: permission_several, reason: permission, published: 3, says: "the transcripts were published, but not their annotations. peasant isn't allowed to open `RECORD`. check that file's permissions, then publish again."}
+  - {name: other, reason: other, published: 1, says: "the transcript was published, but not its annotations. publish again to retry.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues"}
+  - {name: other_with_a_log, reason: other, published: 1, log: true, says: "the transcript was published, but not its annotations. publish again to retry.\nif this keeps happening, see `~/.local/state/peasant/logs/made-up.log`, or report it at github.com/peasant-labs/peasant/issues"}
+  - {name: other_several, reason: other, published: 2, says: "the transcripts were published, but not their annotations. publish again to retry.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues"}
+  - {name: other_nothing_published, reason: other, published: 0, says: "the annotations weren't published. publish again to retry.\nif this keeps happening, report it at github.com/peasant-labs/peasant/issues"}
+# An annotation that says "ask dana@example.com", selected by the hash it has
+# with this text.
+selections:
+  - {text: ask dana@example.com, selected: 1}
+  - {text: ask <EMAIL>, selected: 1}
+  - {text: something else, selected: 0}

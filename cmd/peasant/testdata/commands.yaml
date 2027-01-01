@@ -28,6 +28,7 @@ commands:
       - { name: json, type: bool, default: "false" }
       - { name: detect-commits, type: bool, default: "true" }
       - { name: profile-index, type: bool, default: "false" }
+      - { name: project, type: "<folder>", default: "" }
       - { name: refresh-commits, type: bool, default: "false" }
       - { name: session, type: stringSlice, default: "[]" }
       - { name: no-related, type: bool, default: "false" }
@@ -257,6 +258,8 @@ commands:
     aliases: ["react"]
     subcommands:
       - use: list
+        flags:
+          - { name: json, type: bool, default: "false" }
       - use: create
       - use: list-project
       - use: create-project
@@ -346,7 +349,7 @@ commands:
           - { name: randomized-delay, type: duration, default: "5m0s" }
           - { name: source-harness, type: string, default: "" }
           - { name: source-path, type: string, default: "" }
-          - { name: no-redact, type: bool, default: "false" }
+          - { name: no-redact, type: bool, default: "false", hidden: true }
           - { name: dry-run, type: bool, default: "false" }
       - use: status
       - use: uninstall

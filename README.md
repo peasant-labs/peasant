@@ -188,6 +188,7 @@ are replayed once through the ordinary push candidate path.
 | `--force` | Force re-process sessions that match current filters |
 | `--all` | Process ALL sessions (clears filters, implies `--force`) |
 | `--session <ids>` | Filter to specific session IDs (repeatable, comma-separated). Overrides the selection index. |
+| `--project <folder>` | Harvest only this project's sessions, from every enabled harness, with their subagents. Use `.` for the folder you're in. A subfolder, a git worktree and another clone of the same remote are the same project. Overrides the selection index. Not with `--session` or `--all`. |
 | `--no-related` | Process only the named sessions. By default a session-scoped run also processes each named session's child sessions and its ancestors that are not recorded yet. |
 | `--since <time>` | Only sessions newer than this: positive Go durations such as `30m`, `1h30m`, or integer calendar units `7d`, `2w`, `3mo` (months), `1y`, or `YYYY-MM-DD`/RFC3339. `sessions list --since/--until` and `prune --before/--after` accept the same values. Relative spans must be positive and unsigned. Harvest formerly treated `m` as months; use `mo` for months now. |
 | `--source-harness <h>` | Discover only this harness using its configured or default path (`peasant harvest --help` lists the values) |
@@ -206,27 +207,15 @@ are replayed once through the ordinary push candidate path.
 For `sessions list --until`, a date includes the whole UTC day; an RFC3339 timestamp is the exact exclusive cutoff. Previously, timestamp cutoffs incorrectly included another 24 hours.
 
 When a selection index is configured (via `peasant kickstart`), harvest automatically filters to only
-the selected projects, branches, and sessions. The `--session` flag overrides this filter.
+the selected projects, branches, and sessions. The `--session` and `--project` flags override this filter.
 
 ### Scheduled harvest (`peasant service`)
 
 On Linux with systemd, `peasant service install` writes a user timer. Each run is
-`peasant harvest` followed by `peasant redact --all`, the same commands you would run by hand.
+`peasant harvest`, the same command you would run by hand.
 
 - Harvest imports new and changed sessions with your kickstart selection.
-- Redact then redacts the transcript copies at your configured redaction level. These are in
-  `peasant-sync`, or in `output.basePath` when your config sets one. Redact skips sessions
-  that are already current. It runs even when harvest fails, for example because one session
-  could not be read.
-- The run is reported as failed when harvest fails, when redact fails, or both. When both
-  fail, `systemctl --user status` shows only harvest's failure (systemd keeps the first one);
-  redact's error and exit status are only in `journalctl --user -u peasant-harvest`.
-- The unit sets `TimeoutStopSec=30min`, which caps the redact step only (harvest has no time
-  limit). A redact stopped at the limit leaves whole files, the run is reported as failed
-  (`Result=timeout`, unless harvest already failed), and the next run continues where it
-  stopped.
-- As after a manual harvest, the local database index keeps transcript content as recorded.
-- `--no-redact` runs harvest only.
+- Your sessions are redacted with your redaction settings when you publish or export them.
 - The timer never publishes to the Village.
 
 ```bash
@@ -240,8 +229,8 @@ peasant service uninstall
 
 - The units are `peasant-harvest.service` (`Type=oneshot`) and `peasant-harvest.timer`. They
   are written to `$XDG_CONFIG_HOME/systemd/user` (default `~/.config/systemd/user`).
-- `install` resolves the data, config, and state directories and writes them into both
-  commands. It also writes `--config` when you pass it, and sets the same directories as
+- `install` resolves the data, config, and state directories and writes them into the
+  command. It also writes `--config` when you pass it, and sets the same directories as
   `XDG_*` in the unit's environment. The timer then uses the database and config that the
   `install` command resolved, whatever environment the user manager has. The copies go to
   `output.basePath` if your config sets it, and otherwise to `peasant-sync` under that data
@@ -256,10 +245,8 @@ peasant service uninstall
 - Re-running `install` replaces the units. `install` and `uninstall` touch only files that
   start with peasant's marker comment. A unit you wrote by hand under the same name is never
   overwritten or removed.
-- systemd starts at most one run of the service at a time. A manual `peasant harvest` or
-  `peasant redact` can still run at the same time as the timer. Redact writes each file by
-  rename, so no file is left half-written. However, a copy that a concurrent harvest writes
-  after redact has passed it stays unredacted until the next run.
+- systemd starts at most one run of the service at a time. You can run `peasant harvest` by hand
+  at the same time as the timer.
 - Interval timers (`--interval`) count from the last run and do not catch up on runs missed
   while the machine was off or asleep. `--on-calendar` timers do.
 - The timer runs only while your user manager runs. For it to run while you are logged out,
@@ -464,7 +451,7 @@ All paths respect their corresponding `XDG_*` environment variable if set.
 |---|---|---|
 | `XDG_CONFIG_HOME` | `~/.config/peasant/` | `config.yaml` |
 | `XDG_DATA_HOME` | `~/.local/share/peasant/` | `peasant.db` (analytics SQLite), `peasant-sync/` (ingested transcripts + metadata) |
-| `XDG_STATE_HOME` | `~/.local/state/peasant/` | `web:{port}.pid` (server PID file) |
+| `XDG_STATE_HOME` | `~/.local/state/peasant/` | `web:{port}.pid` (server PID file), `sent-annotations.jsonl` and `sent-annotations-copy.jsonl` (ids and hashes of redacted annotations you published) |
 
 ### Ingested output
 

@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -511,13 +512,16 @@ type SessionIndexState struct {
 	// ActiveGenerationID is empty when no generation is active. The shared
 	// index-state snapshot carries it so validation names the same authority.
 	ActiveGenerationID string
-	Harness            Harness
-	ArtifactHash       *string
-	IndexerVersion     int
-	IndexVersion       *int
-	IndexedAt          *int64
-	IndexedInputHash   *string
-	SessionEntriesHash *string
+	// ActiveGenerationRedacted reports that the active generation was read from
+	// a saved copy that `peasant redact` had rewritten.
+	ActiveGenerationRedacted bool
+	Harness                  Harness
+	ArtifactHash             *string
+	IndexerVersion           int
+	IndexVersion             *int
+	IndexedAt                *int64
+	IndexedInputHash         *string
+	SessionEntriesHash       *string
 	// PublicationBound reports that the stored index write is bound to the
 	// current publication metadata capture. It is read in the same snapshot as
 	// the fields above, and it is the revision half of publication readiness:
@@ -578,6 +582,42 @@ type SessionIndexState struct {
 // bytes, and the store's own V54 fixture exercises what that SQL decided.
 func (s *SessionIndexState) Completed() bool {
 	return s != nil && s.IndexerVersion > 0 && s.IndexedAt != nil
+}
+
+// errOnlyOriginal says that a saved copy was not read, because it is a redacted
+// one and the database holds the text it was made from.
+var errOnlyOriginal = errors.New("the saved copy is a redacted one; the text in the database is kept")
+
+// holdsOriginalOf reports whether the database holds the recorded text of a
+// saved copy that `peasant redact` rewrote. Earlier versions of that command,
+// and the timer that ran it, overwrote the copy and left the database as it
+// was. When the harness has deleted its own file too, the database is the only
+// place with that text, so the copy must never be indexed over it.
+//
+// A session without a generation does not say what its text was read from.
+// Then a cleared input proof does: the rewrite cleared it, and indexing the
+// rewritten copy would have set it again.
+func (s *SessionIndexState) holdsOriginalOf(saved *UnifiedMetadata) bool {
+	if !saved.Redaction.Applied || !s.Completed() {
+		return false
+	}
+	if s.ActiveGenerationID != "" {
+		return !s.ActiveGenerationRedacted
+	}
+	return s.IndexedInputHash == nil
+}
+
+// RecordedText says how much of a session's text the database holds.
+type RecordedText struct {
+	// Cut reports a message that is stored without its end.
+	Cut bool
+	// EndMs is the time of the last thing that was read, in Unix milliseconds.
+	EndMs int64
+}
+
+// RecordedTextReader reads RecordedText from the store.
+type RecordedTextReader interface {
+	ReadRecordedText(ctx context.Context, sessionID SessionID) (RecordedText, error)
 }
 
 // PublicationIndexBind is one bind-only index write: the stored index of
@@ -1374,14 +1414,16 @@ type AnnotationQueryStore interface {
 // I/O, and must not attempt a second Store read while the snapshot is held.
 type AnnotationReadSelection interface {
 	IncludesAnnotation(AnnotationPushRow) bool
-	IncludesUnresolvedAnchor(AnnotationTargetAnchorRow) bool
+	IncludesLost(AnnotationPushRow) bool
 	IncludesRetraction(AnnotationPushRow) bool
 }
 
 // AnnotationPushSnapshot is local read state, not a public wire payload.
 type AnnotationPushSnapshot struct {
 	Annotations []AnnotationPushRow
-	Unresolved  []AnnotationTargetAnchorRow
+	// Lost are the annotations of people whose message is no longer in the
+	// transcript. Each has the last entries it was on.
+	Lost        []AnnotationPushRow
 	Retractions []AnnotationPushRow
 }
 
@@ -1407,11 +1449,13 @@ type AnnotationPushRow struct {
 	AnnotationID         *string
 	ProjectHash          *string
 	TypeID               string
+	PermissibleValues    []string // closed set of the type; nil when the type takes any text; never on the wire
 	Value                string
 	IsPrimary            bool
 	Confidence           *float64
 	Reason               *string
 	AnnotatorName        string
+	AnnotatorKind        schema.AnnotatorKind // decides publication; never on the wire
 	Provenance           *schema.Provenance
 	ContentHash          *string // Pre-computed if available, nil otherwise.
 }

@@ -107,7 +107,9 @@ holds counts only, never session identifiers, and it is not stored:
   annotation sessions: candidates=5 annotated=1 skipped=1 preparation-failed=1 persistence-failed=0 unfinished=2
 ```
 
-- `candidates` is every session handed to the classifier.
+- `candidates` is every session handed to the classifier. The rule-based ones are
+  switched off, so the line is absent now; see
+  [ANNOTATE fast paths](pipeline.md#annotate-fast-paths).
 - Each candidate that finishes has exactly one outcome, however many annotation
   rows it produced. The `annotation detail` lines below count rows and results
   separately.

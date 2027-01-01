@@ -1,0 +1,8 @@
+# CoverSessions is the only narrowing of its run. Another one beside it is
+# refused before any source or store row is read.
+requiredNames: [alone, beside-a-scope, beside-an-allowlist, beside-a-reindex]
+cases:
+  - {name: alone}
+  - {name: beside-a-scope, scope: true, refused: true}
+  - {name: beside-an-allowlist, allowlist: true, refused: true}
+  - {name: beside-a-reindex, reindex: true, refused: true}

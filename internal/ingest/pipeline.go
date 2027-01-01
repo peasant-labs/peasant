@@ -288,6 +288,12 @@ type PipelineConfig struct {
 	// sets it, because its allowlist is the user's selection; a --session or
 	// single-session reindex scope is not, and keeps reporting unchanged.
 	AllowedSessionIDsIsSelection bool
+	// CoverSessions, when set, names the sessions this run covers. It receives
+	// the complete discovered cohort once, right after DISCOVER, so it can read
+	// which session started which. A session it leaves out is not this run's
+	// work: it is not processed, not maintained in the store and not reported.
+	// It cannot be combined with Scope, AllowedSessionIDs or Reindex.
+	CoverSessions func(context.Context, []DiscoveredSession) (map[SessionID]bool, error)
 	// Since filters sessions by age: only sessions with ModTime (or CreatedAt)
 	// at or after this time are processed.
 	// nil means no time-based filter (backward compatible).
@@ -937,8 +943,12 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 	// Harvest-start recovery precedes discovery: every session the crash
 	// marker flags is swept before this harvest selects or commits
 	// anything, so crash leftovers recover even when the input is
-	// unchanged and nothing re-selects the session.
-	if err := p.sweepFlaggedSessionsAtStart(ctx); err != nil {
+	// unchanged and nothing re-selects the session. A run that learns what it
+	// covers from discovery sweeps right after that, still before its first
+	// write. Until then it covers no session.
+	if p.config.CoverSessions != nil {
+		p.config.AllowedSessionIDs = map[SessionID]bool{}
+	} else if err := p.sweepFlaggedSessionsAtStart(ctx); err != nil {
 		return nil, err
 	}
 
@@ -998,11 +1008,30 @@ func (p *Pipeline) Run(ctx context.Context) (result *PipelineResult, err error) 
 			return nil, fmt.Errorf("pipeline prepare session filter after discovery: %w", err)
 		}
 	}
+	if p.config.CoverSessions != nil {
+		covered, err := p.config.CoverSessions(ctx, allSessions)
+		if err != nil {
+			return nil, fmt.Errorf("pipeline choose the sessions this run covers: %w", err)
+		}
+		if covered == nil {
+			// A nil allowlist means every session, so no answer must stay empty.
+			covered = map[SessionID]bool{}
+		}
+		p.config.AllowedSessionIDs = covered
+		if err := p.sweepFlaggedSessionsAtStart(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if located == nil {
 		// After the selection is prepared, so a duplicate this run does not cover
 		// is skipped by the FILTER stage like any other session instead of failing
 		// a run that was scoped to something else.
 		allSessions, duplicateResults = refuseDuplicateSessionIDs(p.fs, allSessions, p.inRunScope)
+	}
+	if p.config.CoverSessions != nil {
+		// After the duplicate refusal, which has to see a second copy of a covered
+		// id wherever it is.
+		allSessions = slices.DeleteFunc(allSessions, func(s DiscoveredSession) bool { return !p.includesSession(s.SessionID) })
 	}
 	for _, refused := range duplicateResults {
 		p.reportSessionDiagnostic(refused.SessionID, DiagnosticEntry{ErrorType: "duplicate_session_id", Location: string(refused.Harness) + " " + string(refused.SessionID), Message: refused.Error.Error(), Remediation: "Move one of the files out of the harness directory (keep a copy; it may be the only one) and retry harvest."})
@@ -2375,6 +2404,13 @@ func (p *Pipeline) parseIndexMeta(ctx context.Context, im indexedMeta, activePar
 	recordIndexProfileMax(maxActiveParses, active)
 	parseStart := time.Now()
 	input, err := p.captureIndexInput(ctx, im, indexer)
+	if errors.Is(err, errOnlyOriginal) {
+		activeParses.Add(-1)
+		reason := err.Error()
+		result.bytes = 0
+		result.logEntry = p.makeIndexLogEntry(im, IndexOutcomeSkipped, 0, result.startedAt, &reason, nil)
+		return result
+	}
 	defer func() {
 		if input != nil {
 			input.openCodeSnapshot = nil
@@ -3423,6 +3459,28 @@ func pipelineCancellation(ctx context.Context, err error) error {
 		return err
 	}
 	return nil
+}
+
+// readAgainWithoutChange reports whether a session that a forced harvest read
+// again, and whose saved transcript stays, differs from its stored metadata in
+// nothing but when it was read. Its stored ingest time then stays too: a publish
+// compares it, so a new one would upload an unchanged session again. A file
+// written after that time keeps the new one, because the time also says which
+// writes were already looked at.
+func readAgainWithoutChange(session DiscoveredSession, stored, read *UnifiedMetadata) bool {
+	if stored == nil || stored.Timestamp.Ingested == nil || *stored.Timestamp.Ingested <= 0 || session.ModTime.After(time.UnixMilli(*stored.Timestamp.Ingested)) {
+		return false
+	}
+	withoutTimes := func(meta *UnifiedMetadata) string {
+		compared := *meta
+		compared.Timestamp.Ingested, compared.AdapterVersion = nil, nil
+		return schema.ComputeMetadataHash(&compared)
+	}
+	return stored.ContentHash == read.ContentHash &&
+		stored.Redaction.Applied == read.Redaction.Applied &&
+		stored.Redaction.Level == read.Redaction.Level &&
+		stored.Redaction.RuleSetVersion == read.Redaction.RuleSetVersion &&
+		withoutTimes(stored) == withoutTimes(read)
 }
 
 // identityMatchesLocation compares the complete adapter-derived project
@@ -4549,6 +4607,15 @@ func (p *Pipeline) processNativeSessionWithMeta(ctx context.Context, entry DiffE
 			existingMeta.Redaction.RedactedAtMs != nil {
 			v := *existingMeta.Redaction.RedactedAtMs
 			meta.Redaction.RedactedAtMs = &v
+		}
+	} else if kept.transcript && p.config.Force {
+		stored := existingMeta
+		if stored == nil {
+			stored = p.storedMetadataForDecision(ctx, session)
+		}
+		if readAgainWithoutChange(session, stored, meta) {
+			meta.Timestamp.Ingested = stored.Timestamp.Ingested
+			meta.Redaction.RedactedAtMs = stored.Redaction.RedactedAtMs
 		}
 	}
 

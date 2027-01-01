@@ -1268,10 +1268,7 @@ func remapHarmonizedAnnotations(conn *sqlite.Conn, sessionID schema.SessionID, e
 	if err != nil {
 		return fmt.Errorf("store: read annotation targets for session %s before the harmonized remap: %w; the prior targets are preserved", sessionID, err)
 	}
-	if len(carried) == 0 {
-		return nil
-	}
-	if previousHarmonized != nil {
+	if previousHarmonized != nil && len(carried) > 0 {
 		anchors, err := readHarmonizedBodyAnchors(conn, sessionID, *previousHarmonized)
 		if err != nil {
 			return err
@@ -1378,6 +1375,15 @@ func stampHarmonizedBookkeeping(conn *sqlite.Conn, sessionID schema.SessionID, s
 	if stamps.indexerVersion > 0 {
 		if err := updateIndexStateWithSessionEntriesHashOnConn(conn, sessionID, stamps.indexerVersion, stamps.indexedAtMs, sessionEntriesHash, stamps.indexedInputHash); err != nil {
 			return fmt.Errorf("store: update index state for session %s: %w", sessionID, err)
+		}
+	}
+	// The stored content is what these bytes produce, so it belongs to this
+	// capture revision as well. Publication needs the two to agree.
+	if stamps.captureRevision > 0 {
+		if err := sqlitex.Execute(conn, `UPDATE session_content_captures SET publication_capture_revision = ? WHERE session_id = ?`, &sqlitex.ExecOptions{
+			Args: []any{stamps.captureRevision, string(sessionID)},
+		}); err != nil {
+			return fmt.Errorf("store: move the content capture of session %s to metadata capture revision %d: %w", sessionID, stamps.captureRevision, err)
 		}
 	}
 	if err := stampPublicationIndex(conn, sessionID, stamps.captureRevision); err != nil {
