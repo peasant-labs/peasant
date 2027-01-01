@@ -103,7 +103,7 @@ func TestPushPlanCounts(t *testing.T) {
 			}
 
 			var buf bytes.Buffer
-			if err := printPushJSONWithPlan(&buf, result, nil, nil, plan); err != nil {
+			if err := printPushJSONWithPlan(&buf, result, nil, nil, plan, ""); err != nil {
 				t.Fatal(err)
 			}
 			var doc map[string]any

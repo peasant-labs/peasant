@@ -22,6 +22,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/findings"
 	"github.com/peasant-labs/peasant/internal/ingest"
+	"github.com/peasant-labs/peasant/internal/loadedfiles"
 	"github.com/peasant-labs/peasant/internal/privacycheck"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/redactchoice"
@@ -352,6 +353,21 @@ type Store interface {
 type Rules struct {
 	Policy store.RedactionPolicy
 	Fields config.PushFieldVisibility
+	// Files holds the settings about the instruction and memory files an agent
+	// loaded. The choices of a person about them are saved with the others.
+	Files push.LoadedFilePolicy
+}
+
+// digest names the settings a review was made with. The settings about loaded
+// files are beside the redaction policy and not in it: they decide what is
+// published, and not what the rules find, so the stored findings stay.
+func (r Rules) digest() (string, error) {
+	policy, err := r.Policy.Digest()
+	if err != nil {
+		return "", err
+	}
+	files := r.Files.Setting
+	return findings.DigestOf("peasant/review-policy/v1", policy, files.Instructions.String(), files.Memory.String()).String(), nil
 }
 
 func (r Rules) redactor() (redact.Redactor, error) {
@@ -491,7 +507,7 @@ func (s *Service) rules() (Rules, string, error) {
 	if err != nil {
 		return Rules{}, "", err
 	}
-	digest, err := rules.Policy.Digest()
+	digest, err := rules.digest()
 	return rules, digest, err
 }
 
@@ -504,16 +520,18 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	if err != nil {
 		return SessionState{}, err
 	}
-	facts, err := s.copyFacts(ctx, id, review, changes.Active, rules, policyDigest)
-	if err != nil {
-		return SessionState{}, err
-	}
 	choices, err := s.db.RedactionChoices(ctx, id)
 	if err != nil {
 		return SessionState{}, err
 	}
-	set := store.PlacesIn(choices.Set(s.db.RedactionKey()), facts.input)
-	missing, err := s.db.MissingRedactions(ctx, id, choices.Held(), facts.entries)
+	set := choices.Set(s.db.RedactionKey())
+	files := push.SavedFileChoices(set)
+	facts, err := s.copyFacts(ctx, id, review, changes.Active, rules, policyDigest, rules.Files.Keep(files))
+	if err != nil {
+		return SessionState{}, err
+	}
+	set = facts.asShown(store.PlacesIn(set, facts.input))
+	missing, err := s.db.MissingRedactions(ctx, id, choices.Held(), facts.saved)
 	if err != nil {
 		return SessionState{}, err
 	}
@@ -532,6 +550,12 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	}
 	if state.Items, err = facts.itemsWith(string(id), found, set, suggestions, alwaysTexts(rules.Policy)); err != nil {
 		return SessionState{}, err
+	}
+	published := rules.Files.Result(files, facts.files)
+	for i, item := range state.Items {
+		if kind, ok := loadedKindOf(item.Group); ok {
+			state.Items[i].Decision, state.Items[i].Reason = fileDecision(published, kind)
+		}
 	}
 	var forgotten []store.RedactionChoice
 	missing = slices.DeleteFunc(missing, func(choice store.RedactionChoice) bool {
@@ -573,18 +597,26 @@ type factsKey struct {
 	fields     string
 	// active is the copy the session has now. Its title is shown.
 	active string
+	keep   loadedfiles.Keep
 }
 
 // copyFacts is what one saved copy holds under one redaction policy, before any
-// choice.
+// choice but the one about loaded files: what is left out is not in the review.
 type copyFacts struct {
 	title    string
 	attached int
 	entries  []schema.SessionEntry
-	texts    []string
-	// textOf holds the entry of each of the texts.
+	// saved are the entries with the loaded files, as the store holds them. The
+	// store looks in them for what the person redacted, whatever they chose about
+	// the files, so a choice names a message as it reads there.
+	saved []schema.SessionEntry
+	files loadedfiles.Found
+	texts []string
+	// textOf holds the entry of each of the texts, and said each of them with the
+	// text that the store holds.
 	textOf []int
-	// input is what the copy was read from, and details what is sent beside the
+	said   []redactchoice.Said
+	// input is what the copy was read from, with the saved entries, and details what is sent beside the
 	// entries, before any choice.
 	input   ingest.PublicationInputBundle
 	details schema.AuthoritativePublishRequest
@@ -620,13 +652,76 @@ func (f *copyFacts) sentTitle() string {
 }
 
 func newCopyFacts(entries []schema.SessionEntry, positions map[int]push.TranscriptPosition, engine ingest.TextRedactor) *copyFacts {
-	facts := &copyFacts{entries: entries, positions: positions, engine: engine}
+	facts := &copyFacts{entries: entries, saved: entries, positions: positions, engine: engine}
 	for _, entry := range entries {
 		for _, text := range redactchoice.TextsOf(entry) {
 			facts.texts, facts.textOf = append(facts.texts, text), append(facts.textOf, entry.EntryIndex)
 		}
 	}
+	facts.said = redactchoice.SaidIn(entries, entries)
 	return facts
+}
+
+// setSaved sets the entries with the loaded files.
+func (f *copyFacts) setSaved(saved []schema.SessionEntry) {
+	f.saved, f.said = saved, redactchoice.SaidIn(f.entries, saved)
+}
+
+// asShown returns the set with each choice about a whole message also about the
+// message as it reads without the loaded files, and with each single place where
+// it is there.
+func (f *copyFacts) asShown(set redactchoice.Set) redactchoice.Set {
+	set = set.WithoutFiles(f.said)
+	set.Redact, set.LeaveIn = slices.Clone(set.Redact), slices.Clone(set.LeaveIn)
+	redact, leaveIn := set.Redact, set.LeaveIn
+	f.eachWithoutFiles(func(shown, saved string) {
+		name, text := set.Key.Name(saved), set.Key.Text(shown, true)
+		for _, one := range redact {
+			if one.Whole && one.Name == name {
+				set.Redact = append(set.Redact, text)
+			}
+		}
+		for _, one := range leaveIn {
+			if one.Whole && one.Name == name {
+				set.LeaveIn = append(set.LeaveIn, redactchoice.LeftIn{Text: text, Rule: one.Rule})
+			}
+		}
+	})
+	return set
+}
+
+// asSaved returns the texts of whole messages as the store holds them.
+func (f *copyFacts) asSaved(texts []string) []string {
+	texts = slices.Clone(texts)
+	f.eachWithoutFiles(func(shown, saved string) {
+		for i := range texts {
+			if texts[i] == shown {
+				texts[i] = saved
+			}
+		}
+	})
+	return texts
+}
+
+// eachWithoutFiles calls is with every text that reads differently because a
+// loaded file is left out, and with the text the store holds.
+func (f *copyFacts) eachWithoutFiles(is func(shown, saved string)) {
+	for i, entry := range f.entries {
+		saved := redactchoice.TextsOf(f.saved[i])
+		for at, shown := range redactchoice.TextsOf(entry) {
+			if at < len(saved) && shown != saved[at] {
+				is(shown, saved[at])
+			}
+		}
+	}
+}
+
+// onlyShown reports whether a text is in the session only because a loaded file
+// is left out. A passage over the line in its place is such a text.
+func (f *copyFacts) onlyShown(text string) bool {
+	return !slices.ContainsFunc(f.saved, func(entry schema.SessionEntry) bool {
+		return slices.ContainsFunc(redactchoice.TextsOf(entry), func(saved string) bool { return redactchoice.Holds(saved, text) })
+	})
 }
 
 // with forgets what was read with other choices. It is called with mu held.
@@ -866,25 +961,34 @@ func (f *copyFacts) detailsWith(redactor *redactchoice.Redactor, set redactchoic
 		input, quality := f.input, *f.input.Quality
 		title := store.TitleWithout(set, input)
 		quality.TitleGenerated, input.Quality, input.Choices = &title, &quality, set
+		// A publish takes the redacted messages out before the files, so a title is
+		// not made from one of them again.
+		left := f.entries
+		for _, entries := range []*[]schema.SessionEntry{&input.Entries, &left} {
+			if *entries, err = set.RedactMessages(*entries); err != nil {
+				return details, err
+			}
+		}
+		title = push.TitleWithoutFiles(set, input, left)
 		title = push.PublicationTitle(push.PublicationSource{Input: input, Redactor: f.engine})
 		details.Quality.TitleGenerated = &title
 	}
 	return details, nil
 }
 
-func (s *Service) copyFacts(ctx context.Context, id ingest.SessionID, review store.SessionReview, active string, rules Rules, policyDigest string) (*copyFacts, error) {
+func (s *Service) copyFacts(ctx context.Context, id ingest.SessionID, review store.SessionReview, active string, rules Rules, policyDigest string, keep loadedfiles.Keep) (*copyFacts, error) {
 	fields, err := json.Marshal(rules.Fields.Resolve())
 	if err != nil {
 		return nil, err
 	}
-	key := factsKey{id, review.GenerationID, policyDigest, string(fields), active}
+	key := factsKey{id, review.GenerationID, policyDigest, string(fields), active, keep}
 	s.mu.Lock()
 	known := s.facts[key]
 	s.mu.Unlock()
 	if known != nil {
 		return known, nil
 	}
-	facts, err := s.readCopy(ctx, id, rules, policyDigest)
+	facts, err := s.readCopy(ctx, id, rules, keep)
 	if err != nil {
 		return nil, err
 	}
@@ -901,8 +1005,8 @@ func (s *Service) copyFacts(ctx context.Context, id ingest.SessionID, review sto
 	return facts, nil
 }
 
-func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules, policyDigest string) (*copyFacts, error) {
-	reviewed, err := push.LoadReviewedCopy(ctx, s.db, string(id), false)
+func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules, keep loadedfiles.Keep) (*copyFacts, error) {
+	reviewed, err := push.LoadReviewedCopyWithFiles(ctx, s.db, string(id), false, push.LoadedFilePolicy{Now: push.FileChoicesFor(keep)})
 	if err != nil {
 		return nil, err
 	}
@@ -914,7 +1018,13 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 		return nil, err
 	}
 	facts := newCopyFacts(slices.Clone(reviewed.Input.Entries), reviewed.Positions, engine)
-	redacted, err := s.redactedItems(ctx, id, facts, reviewed.Review.GenerationID, rules, policyDigest, engine)
+	facts.setSaved(slices.Clone(reviewed.Recorded))
+	facts.files = reviewed.Input.LoadedFiles
+	findingsPolicy, err := rules.Policy.Digest()
+	if err != nil {
+		return nil, err
+	}
+	redacted, err := s.redactedItems(ctx, id, facts, reviewed.Review.GenerationID, rules, findingsPolicy, engine)
 	if err != nil {
 		return nil, err
 	}
@@ -935,11 +1045,12 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 			facts.extras[entry.EntryIndex] = *entry.Extra
 		}
 	}
-	facts.details.Entries = nil
+	facts.input.Entries, facts.details.Entries = facts.saved, nil
 	if err := facts.addTranscript(reviewed, rules, publication.Transcript); err != nil {
 		return nil, err
 	}
 	facts.title, facts.attached = session.Title, session.AttachedImages
+	facts.addFiles(string(id))
 	facts.addImages(string(id), session)
 	facts.items = append(facts.items, facts.findingsOf(string(id), session)...)
 	facts.items = append(facts.items, redacted...)
@@ -965,6 +1076,61 @@ func itemID(session string, group Group, parts ...string) string {
 		fmt.Fprintf(sum, "%d:%s", len(part), part)
 	}
 	return hex.EncodeToString(sum.Sum(nil)[:16])
+}
+
+// addFiles adds an item for each kind of file the agent loaded, whether it is
+// published or not. It names the files and holds none of their text.
+func (f *copyFacts) addFiles(session string) {
+	for _, kind := range []struct {
+		group Group
+		files loadedfiles.Kind
+	}{{GroupInstructions, loadedfiles.Instructions}, {GroupMemory, loadedfiles.Memory}} {
+		if names := f.files.Only(kind.files).List(); names != "" {
+			f.items = append(f.items, Item{ID: itemID(session, kind.group, "files"), SessionID: session, Group: kind.group, Kind: string(kind.group), Preview: names})
+		}
+	}
+}
+
+// loadedKindOf is the kind of loaded file a group is about.
+func loadedKindOf(group Group) (loadedfiles.Kind, bool) {
+	switch group {
+	case GroupInstructions:
+		return loadedfiles.Instructions, true
+	case GroupMemory:
+		return loadedfiles.Memory, true
+	}
+	return "", false
+}
+
+// fileDecision is what a publish does with the files of one kind. It is nil while
+// neither the person nor a setting decided. The reason says which files go
+// although the choice about their kind includes them.
+func fileDecision(published push.LoadedFilesResult, kind loadedfiles.Kind) (decided *store.Decision, reason string) {
+	for _, part := range published.Kinds {
+		switch {
+		case part.Kind != kind:
+		case part.Included:
+			// Some of the files are published, so the choice shows.
+			decided = new(store.DecisionLeaveIn)
+		case part.Reason != "":
+			decided = new(store.DecisionRedact)
+			reason = "Also left out, because " + string(part.Reason) + ": " + part.Files.List()
+		case part.Decided != push.DecidedByNobody:
+			decided = new(store.DecisionRedact)
+		}
+	}
+	return decided, reason
+}
+
+// fileChoiceOf is the kind of choice an item about loaded files takes.
+func fileChoiceOf(group Group) (store.ChoiceKind, bool) {
+	switch group {
+	case GroupInstructions:
+		return store.ChoiceInstructions, true
+	case GroupMemory:
+		return store.ChoiceMemory, true
+	}
+	return "", false
 }
 
 func (f *copyFacts) addImages(session string, check privacycheck.Session) {
@@ -1052,7 +1218,7 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 	if err != nil {
 		return nil, err
 	}
-	redacted, err := recorder.RedactEntries(facts.entries, stored)
+	redacted, err := recorder.RedactEntries(facts.saved, stored)
 	if err != nil {
 		return nil, err
 	}
@@ -1068,8 +1234,8 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 			return nil, err
 		}
 	}
-	byIndex := make(map[int]schema.SessionEntry, len(facts.entries))
-	for _, entry := range facts.entries {
+	byIndex := make(map[int]schema.SessionEntry, len(facts.saved))
+	for _, entry := range facts.saved {
 		byIndex[entry.EntryIndex] = entry
 	}
 	type value struct{ rule, text string }
@@ -1097,6 +1263,9 @@ func (s *Service) redactedItems(ctx context.Context, id ingest.SessionID, facts 
 				}
 				match := source[finding.Offset : finding.Offset+finding.Length]
 				text := redactchoice.Matched(match)
+				if !redactchoice.Holds(field.Of(facts.entry(record.EntryIndex)), text) {
+					continue // it was in a loaded file that is left out
+				}
 				key := value{finding.Rule, text}
 				n, known := index[key]
 				if !known {
@@ -1305,6 +1474,9 @@ func (s itemStates) addSpots(items []Item) {
 						last++
 					}
 				}
+				if place.ForFile {
+					continue
+				}
 				spot := Spot{
 					ID:    itemID(item.SessionID, "", "place", text, hex.EncodeToString(place.Anchor[:]), fmt.Sprint(same[place.Anchor], all[place.Anchor])),
 					Place: s.facts.place(s.facts.textOf[place.String]), ByRule: found.ByRule[n], Text: text, anchor: place.Anchor,
@@ -1338,7 +1510,7 @@ func (f *copyFacts) ruledPlaces(redactor *redactchoice.Redactor, texts []string)
 		}
 	}
 	if len(unknown) > 0 {
-		for i, places := range redactor.RuledPlaces(unknown, f.texts) {
+		for i, places := range redactor.RuledPlaces(unknown, f.said) {
 			f.ruledAt[unknown[i]] = places
 		}
 	}

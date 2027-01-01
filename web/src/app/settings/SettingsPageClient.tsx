@@ -9,6 +9,7 @@ import { Button, FeedbackPanel, ProviderName, SettingGroup, SettingRow, Settings
 import { useLocalOwnerStatus } from '@/hooks/useLocalOwnerStatus';
 import { fetchSettings, fetchVillageAuth, fetchVillageCollectives, updateSetting } from '@/lib/api/settings';
 import {
+  LOADED_FILE_KEYS,
   RETIRED_KEYS,
   SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
@@ -27,6 +28,7 @@ import { ReadOnlyRow, SettingKeyRow } from '@/components/settings/SettingKeyRow'
 import { DocsLink } from '@/components/DocsLink';
 import { VillageAccountRow } from '@/components/settings/VillageAccountRow';
 import { LocalOwnershipRow } from '@/components/settings/LocalOwnershipRow';
+import { LoadedFilesRow } from '@/components/settings/LoadedFilesRow';
 import { CustomPatterns } from '@/components/settings/CustomPatterns';
 import { AutoPublishRules, type CollectiveNames } from '@/components/settings/AutoPublishRules';
 import { RedactionCategories } from '@/components/settings/RedactionCategories';
@@ -107,7 +109,11 @@ interface GroupBody {
  * what may change, what `peasant config` covers, and which repositories a rule
  * covers all come from the API.
  */
-export default function SettingsPageClient({ section: sectionId }: { section?: string | null } = {}) {
+export default function SettingsPageClient({ section: sectionId, onReviewStale }: {
+  section?: string | null;
+  /** Called when a saved setting changes what a publish holds. */
+  onReviewStale?: () => void;
+} = {}) {
   const section = settingsSection(sectionId);
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [auth, setAuth] = useState<SyncAuthResponse | null>(null);
@@ -168,11 +174,12 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
   }, [readSettings, readAuth]);
 
   const onSaved = useCallback((saved: LocalSetting) => {
+    if (groupOf(saved.key) === 'redaction') onReviewStale?.();
     setLoad((current) => current.state !== 'ready' ? current : {
       state: 'ready',
       data: { ...current.data, settings: current.data.settings.map((setting) => (setting.key === saved.key ? saved : setting)) },
     });
-  }, []);
+  }, [onReviewStale]);
 
   const onRulesChange = useCallback((rules: AutoPublishRule[]) => {
     setLoad((current) => current.state !== 'ready' ? current : { state: 'ready', data: { ...current.data, autoPublish: rules } });
@@ -257,9 +264,11 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
     }),
     redaction: () => {
       const patterns = take('redaction.custom_patterns');
+      const loadedFiles = LOADED_FILE_KEYS.map(take).filter((setting): setting is LocalSetting => setting !== undefined);
       return {
         rows: [
           row('redaction.level'),
+          loadedFiles.length > 0 ? <LoadedFilesRow key="loaded-files" settings={loadedFiles} onSaved={onSaved} /> : null,
           patterns ? <CustomPatterns key="patterns" setting={patterns} onSaved={onSaved} /> : null,
         ],
       };

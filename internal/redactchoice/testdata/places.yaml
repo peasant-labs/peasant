@@ -31,6 +31,7 @@ cases:
   - { name: a_mark_that_was_recorded, text: "curl -u [redacted]:clover https://api.example.org", redact: [clover], leave: [0], want: "curl -u [redacted]:clover https://api.example.org" }
   - { name: many_logins, text: "-u a1:clover -u b2:clover curl -u c3:clover curl -u d4:clover curl -u e5:clover curl -u f6:clover", redact: [clover], leave: [2, 4], want: "-u a1:[redacted] -u b2:[redacted] curl -u [redacted]:clover curl -u <USER_PASSWORD> curl -u [redacted]:clover curl -u <USER_PASSWORD>" }
   - { name: one_of_two_places_in_a_redacted_passage, text: "curl -u admin:clover https://api.example.org and clover", redact: [clover, "admin:clover"], leave: [0, 1], hidden: [0], want: "curl -u <USER_PASSWORD> https://api.example.org and clover" }
+  - { name: beside_a_path_whose_mark_reads_as_a_path, text: "see /home/someone/notes and clover", redact: [clover], leave: [0], want: "see /home/<USER>/notes and clover" }
   - { name: the_start_of_a_named_password_before_a_host, text: "DB_PASSWORD=Winter@home.net PORT=1", redact: [Winter], leave: [0], refused: true, want: "DB_PASSWORD=<EMAIL> PORT=1" }
   - { name: the_start_of_a_password_in_a_url_before_a_host, text: "see https://admin:Winter@home@example.org/x", redact: [Winter], leave: [0], refused: true, want: "see https://<BASIC_AUTH_URI>@<EMAIL>/x" }
   - { name: the_start_of_a_cookie_before_a_host, text: "Cookie: sid=Winter@home.net; lang=en", redact: [Winter], leave: [0], refused: true, want: "Cookie: <COOKIE>" }

@@ -8,9 +8,10 @@ import { LOCAL_OWNER_CLAIM_PATH, LOCAL_OWNER_STATUS_PATH } from '@/lib/api/local
 import { claimResultFor, dueLocalOwnerStatus, notApplicableLocalOwnerStatus, settledLocalOwnerStatus } from '@/test/fixtures/localOwner';
 import SettingsPageClient from './SettingsPageClient';
 import { SettingKeyRow } from '@/components/settings/SettingKeyRow';
+import { SETTINGS_PATH } from '@/lib/api/settings';
 import { isInsideMaskedElement } from '@/lib/feedback/masking';
 import { MaskCategory, MaskMode } from '@/lib/feedback/types';
-import { SETTING_GROUP_OF, SETTINGS_SECTIONS, groupOf, sectionOfGroup, settingsSection, type SettingsSectionId } from '@/lib/settings/catalog';
+import { LOADED_FILES_COPY, SETTING_GROUP_OF, SETTINGS_SECTIONS, groupOf, sectionOfGroup, settingsSection, type SettingsSectionId } from '@/lib/settings/catalog';
 import { SETTING_ROW_STATES } from '@/lib/ft-ui';
 import {
   loadInstallCases,
@@ -19,6 +20,7 @@ import {
   loadPendingPatternWriteCases,
   loadAuthRecoveryCases,
   loadServerKeyNames,
+  loadLoadedFilesRowCases,
   loadSettingWrites,
   loadSettingsSections,
   loadSettingsResponse,
@@ -858,5 +860,38 @@ describe('SettingKeyRow non-text masking fail-safe', () => {
     expect(_choiceElement).toBeTruthy();
     expect(_inferredBooleanElement).toBeTruthy();
     expect(_inferredChoiceElement).toBeTruthy();
+  });
+});
+
+describe('the row for the files an agent loads', () => {
+  it.each(loadLoadedFilesRowCases().map((testCase) => [testCase.name, testCase] as const))('%s', async (_name, testCase) => {
+    const settings = loadSettingsResponse();
+    const served = new Map(settings.settings.map((setting) => [setting.key, setting]));
+    for (const [key, value] of Object.entries({ 'push.instructionFiles': testCase.before.instructions, 'push.memoryFiles': testCase.before.memory })) {
+      Object.assign(served.get(key)!, { value: value === '' ? null : value, effective: value });
+    }
+    mountServer({ settings });
+    serve('PATCH', SETTINGS_PATH, (body) => {
+      const { key, value } = body as { key: string; value: string };
+      return key === testCase.refuses ? answer(400, { key, error: 'config.yaml could not be written.' }) : answer(200, { ...served.get(key)!, value, effective: value });
+    });
+    const onReviewStale = vi.fn();
+    render(<SettingsPageClient section="redaction" onReviewStale={onReviewStale} />);
+    const row = await waitFor(() => rowOf('push.instructionFiles'));
+    expect(rowOf('push.memoryFiles')).toBe(row);
+    const menu = within(row).getByRole<HTMLSelectElement>('combobox', { name: LOADED_FILES_COPY.label });
+    const choices = () => within(menu).getAllByRole<HTMLOptionElement>('option');
+    expect(choices().filter((option) => !option.disabled).map((option) => option.textContent)).toEqual(['ask me each time', 'always include', 'always leave out']);
+    if (testCase.choose !== null) fireEvent.change(menu, { target: { value: choices().find((option) => option.textContent === testCase.choose)!.value } });
+
+    await waitFor(() => {
+      expect(row.getAttribute('data-status')).toBe(testCase.status);
+      expect(menu.selectedOptions[0]).toHaveTextContent(testCase.shown);
+    });
+    expect(row.querySelector('.srow-help')).toHaveTextContent(testCase.help);
+    expect(mutations().map((call) => call.body)).toEqual(testCase.saves);
+    expect(within(row).queryByRole('alert')?.textContent ?? null).toBe(testCase.refuses === null ? null : 'config.yaml could not be written.');
+    // An earlier review is stale once something was saved.
+    expect(onReviewStale.mock.calls.length > 0).toBe(testCase.saves.some((save) => save.key !== testCase.refuses));
   });
 });

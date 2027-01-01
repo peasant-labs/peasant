@@ -1,0 +1,48 @@
+# What counts in each session of a transcript about the instruction files the
+# agent loaded. main starts subagent, subagent starts nested, and other belongs to
+# another transcript. chosen are the answers of the person in their order. A
+# session that is not in want has no answer: the setting decides there, or the
+# person is asked. pruned names the sessions that are pruned after the answers, one
+# with subagents after them.
+requiredNames:
+  - leaving out counts in every session
+  - leaving out in a subagent counts in every session
+  - including counts only in its session
+  - including afterwards counts only in its session
+  - leaving out afterwards counts in every session
+  - the session with the answer goes
+  - two sessions go with an answer
+  - an answer to include goes with its session
+  - each session keeps its own answer when one goes
+cases:
+  - name: leaving out counts in every session
+    chosen: [{ main: redact }]
+    want: { main: redact, subagent: redact, nested: redact }
+  - name: leaving out in a subagent counts in every session
+    chosen: [{ nested: redact }]
+    want: { main: redact, subagent: redact, nested: redact }
+  - name: including counts only in its session
+    chosen: [{ main: leave_in }]
+    want: { main: leave_in }
+  - name: including afterwards counts only in its session
+    chosen: [{ main: redact }, { subagent: leave_in }]
+    want: { main: redact, subagent: leave_in, nested: redact }
+  - name: leaving out afterwards counts in every session
+    chosen: [{ main: leave_in }, { subagent: leave_in }, { nested: redact }]
+    want: { main: redact, subagent: redact, nested: redact }
+  - name: the session with the answer goes
+    chosen: [{ nested: redact }]
+    pruned: [nested]
+    want: { main: redact, subagent: redact }
+  - name: two sessions go with an answer
+    chosen: [{ subagent: redact }]
+    pruned: [nested, subagent]
+    want: { main: redact }
+  - name: an answer to include goes with its session
+    chosen: [{ nested: leave_in }]
+    pruned: [nested]
+    want: {}
+  - name: each session keeps its own answer when one goes
+    chosen: [{ nested: redact }, { main: leave_in }]
+    pruned: [nested]
+    want: { main: leave_in, subagent: redact }

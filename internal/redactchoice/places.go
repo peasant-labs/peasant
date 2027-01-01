@@ -28,8 +28,11 @@ type TextPlace struct {
 	// String is the index of the string, and Start and End are where the text is
 	// in it.
 	String, Start, End int
-	// Anchor names the place as LeftPlaces does.
+	// Anchor names the place as LeftPlaces does, by the string the store holds.
 	Anchor Anchor
+	// ForFile says that the place is in the line that stands for a loaded file. It
+	// has no anchor, because nobody said it.
+	ForFile bool
 }
 
 // place names a place in a string, whose digest is whole. previous is the end of
@@ -43,28 +46,32 @@ func (k Key) place(previous, text string, whole findings.Digest, at span) Anchor
 // Places returns every place of a text in the strings of a session, in their
 // order.
 func (k Key) Places(text Text, session []string) (places []TextPlace) {
-	return k.placesOf([]Text{text}, session)[0]
+	return k.placesOf([]Text{text}, saidAs(session))[0]
 }
 
-func (k Key) placesOf(texts []Text, session []string) [][]TextPlace {
+func (k Key) placesOf(texts []Text, session []Said) [][]TextPlace {
 	of := make([][]TextPlace, len(texts))
 	finder := newFinder(k, texts)
-	previous := ""
-	for n, text := range session {
-		hits := finder.find(text)
+	for n, said := range session {
+		hits := finder.find(said.Shown)
 		slices.SortFunc(hits, func(a, b found) int { return a.at.start - b.at.start })
 		var whole findings.Digest
+		var pieces []piece
 		if len(hits) > 0 {
-			whole = k.digest("string", text)
+			whole, pieces = k.digest("string", said.Saved), said.pieces()
 		}
 		for _, place := range hits {
-			one := TextPlace{String: n, Start: place.at.start, End: place.at.end, Anchor: k.place(previous, text, whole, place.at)}
+			one := TextPlace{String: n, Start: place.at.start, End: place.at.end}
+			if at, ok := inSaved(pieces, place.at); ok {
+				one.Anchor = k.place(said.before, said.Saved, whole, at)
+			} else {
+				one.ForFile = true
+			}
 			// A text without an escape reads the same in more than one way.
 			if !slices.Contains(of[place.text], one) {
 				of[place.text] = append(of[place.text], one)
 			}
 		}
-		previous = text[max(0, len(text)-aroundAnchor):]
 	}
 	return of
 }
@@ -96,7 +103,7 @@ func (s Set) In(copies ...[]string) Set {
 	kept, all := map[string][]keptPlace{}, map[string]bool{}
 	for _, session := range copies {
 		in, holding := make([][]keptPlace, len(session)), map[int]bool{}
-		for n, places := range s.Key.placesOf(texts, session) {
+		for n, places := range s.Key.placesOf(texts, saidAs(session)) {
 			count := func(anchor Anchor) (here, seen int) {
 				for _, place := range places {
 					if place.Anchor == anchor {
@@ -219,11 +226,12 @@ func (r *Redactor) preparedText(recorded string, all []keptPlace) (out prepared,
 			out.hidden, out.kept = hidden, spansOf(places)
 			out.counted = r.countedOf(text, hidden)
 		}
-		if len(hidden) == 0 {
+		result, moved := r.write(text, hidden, applied, spansOf(places))
+		// The mark of a rule can match the rule again, as in /home/<USER>.
+		if result == text {
 			out.result, out.keptResult = text, spansOf(places)
 			return out, true
 		}
-		result, moved := r.write(text, hidden, applied, spansOf(places))
 		for i := range places {
 			places[i].span = moved[i]
 		}
@@ -409,7 +417,7 @@ type RuledPlaces struct {
 
 // RuledPlaces looks for texts in the strings of a session, for all of them at
 // once.
-func (r *Redactor) RuledPlaces(texts []string, session []string) []RuledPlaces {
+func (r *Redactor) RuledPlaces(texts []string, session []Said) []RuledPlaces {
 	named := make([]Text, len(texts))
 	for i, text := range texts {
 		named[i] = r.set.Key.Text(text, false)
@@ -421,7 +429,7 @@ func (r *Redactor) RuledPlaces(texts []string, session []string) []RuledPlaces {
 		for _, place := range places {
 			found, known := matches[place.String]
 			if !known {
-				found = r.matches(session[place.String])
+				found = r.matches(session[place.String].Shown)
 				matches[place.String] = found
 			}
 			of[i].ByRule = append(of[i].ByRule, slices.ContainsFunc(found, func(match redact.Match) bool {

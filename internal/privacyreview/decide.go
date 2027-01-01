@@ -111,6 +111,17 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 			return Review{}, err
 		}
 		decided[session].Places = append(decided[session].Places, places...)
+		if slices.ContainsFunc(state.Items, func(item Item) bool { return item.Kind == KindMissing && item.ID == answer.ItemID }) {
+			// The item does not say which texts are missing. One of them can come back
+			// in another session, so leaving them in ends this only here.
+			for _, choice := range chosen {
+				if choice.Decision == store.DecisionLeaveIn {
+					choice.Decision, choice.Rule = store.DecisionRedact, ""
+					decided[session].Ended = append(decided[session].Ended, choice)
+				}
+			}
+			chosen = slices.DeleteFunc(chosen, func(choice store.RedactionChoice) bool { return choice.Decision == store.DecisionLeaveIn })
+		}
 		decided[session].Chosen = append(decided[session].Chosen, chosen...)
 		decided[session].Withdrawn = append(decided[session].Withdrawn, withdrawn...)
 		decided[session].Secrets = append(decided[session].Secrets, state.secretsOf(withdrawn)...)
@@ -120,7 +131,8 @@ func (s *Service) Decide(ctx context.Context, id string, answers []Answer) (Revi
 		if state.facts == nil {
 			continue
 		}
-		set := store.PlacesIn(state.choices.With(ingest.SessionID(state.ID), decided).Set(s.db.RedactionKey()), state.facts.input)
+		set := state.choices.With(ingest.SessionID(state.ID), decided).Set(s.db.RedactionKey())
+		set = state.facts.asShown(store.PlacesIn(set, state.facts.input))
 		if _, err := state.facts.findingsWith(state.ID, set, s.opts.OwnerEmails); err != nil {
 			return Review{}, err
 		}
@@ -187,7 +199,7 @@ func (s *Service) markStanding(ctx context.Context, state *SessionState, itemID 
 		return err
 	}
 	here := slices.Clone(state.Items[at].missing)
-	store.NoteSeen(state.set.Key, here, state.facts.entries)
+	store.NoteSeen(state.set.Key, here, state.facts.saved)
 	for i := range here {
 		standing[i] = standing[i] || len(here[i].Seen) > 0
 	}
@@ -215,7 +227,7 @@ func redactInAll(sessions []SessionState, decided []store.SessionChoices) {
 					continue // it is noted there, and what is missing stays missing
 				}
 				there := []store.RedactionChoice{choice}
-				if store.NoteSeen(state.set.Key, there, state.facts.entries); len(there[0].Seen) > 0 {
+				if store.NoteSeen(state.set.Key, there, state.facts.saved); len(there[0].Seen) > 0 {
 					decided[other].Chosen = append(decided[other].Chosen, there[0])
 				}
 			}
@@ -337,7 +349,7 @@ func (s SessionState) choicesFor(answer Answer) (chosen, withdrawn []store.Redac
 	if answer.Decision == nil {
 		return nil, choices, nil
 	}
-	store.NoteSeen(s.set.Key, choices, s.facts.entries)
+	store.NoteSeen(s.set.Key, choices, s.facts.saved)
 	item := slices.IndexFunc(s.Items, func(item Item) bool { return item.Kind == KindMissing })
 	if item < 0 || s.Items[item].ID == answer.ItemID {
 		return choices, withdrawn, nil
@@ -388,8 +400,13 @@ func (s SessionState) choicesAbout(answer Answer) ([]store.RedactionChoice, erro
 			return nil, ErrNoLetter
 		}
 		var choices []store.RedactionChoice
-		if len(s.facts.placesOf(answer.Text)) > 0 {
+		if places := s.facts.placesOf(answer.Text); len(places) > 0 {
 			choices = append(choices, s.text(answer.Text, ""))
+			if s.facts.onlyShown(answer.Text) {
+				// It is gone when the person includes the files, so the answer is
+				// about the messages too.
+				choices = append(choices, s.choicesForItem(s.facts.wholeMessage(Item{}, places))...)
+			}
 		}
 		// The same text can be an item, and then the answer is about that too.
 		for _, item := range s.Items {
@@ -466,13 +483,16 @@ func (s SessionState) text(text, rule string) store.RedactionChoice {
 }
 
 func (s SessionState) choicesForItem(item Item) (choices []store.RedactionChoice) {
+	if kind, ok := fileChoiceOf(item.Group); ok {
+		return []store.RedactionChoice{{Kind: kind}}
+	}
 	if item.Image != nil {
 		return []store.RedactionChoice{{Kind: store.ChoiceImage, Image: item.Image.ID}}
 	}
 	whole := item.turn
 	if !whole {
 		for _, text := range item.texts {
-			if len(item.Places) > 0 && len(s.facts.placesOf(text)) == 0 {
+			if len(item.Places) > 0 && (len(s.facts.placesOf(text)) == 0 || s.facts.onlyShown(text)) {
 				// It does not read like this in any message, for example because the
 				// rules took a part of it out, so the answer is about the messages too.
 				whole = true
@@ -484,7 +504,7 @@ func (s SessionState) choicesForItem(item Item) (choices []store.RedactionChoice
 		}
 	}
 	if whole {
-		for _, text := range item.texts {
+		for _, text := range s.facts.asSaved(item.texts) {
 			choices = append(choices, store.RedactionChoice{Kind: store.ChoiceMessage, Text: s.set.Key.Text(text, true)})
 		}
 	}
@@ -539,7 +559,7 @@ func (s *Service) Result(ctx context.Context, id string) (Result, error) {
 }
 
 func (s *Service) build(ctx context.Context, id string, rules Rules) (*push.Publication, string, error) {
-	reviewed, err := push.LoadReviewedCopy(ctx, s.db, id, true)
+	reviewed, err := push.LoadReviewedCopyWithFiles(ctx, s.db, id, true, rules.Files)
 	if err != nil {
 		return nil, "", err
 	}

@@ -67,6 +67,8 @@ requiredNames:
   - push.sharePreference
   - push.autoPublishIntent
   - push.license
+  - push.instructionFiles
+  - push.memoryFiles
   - push.fields.gitRemote
   - push.fields.gitBranch
   - push.fields.projectPath
@@ -106,6 +108,8 @@ editable:
   - push.sharePreference
   - push.autoPublishIntent
   - push.license
+  - push.instructionFiles
+  - push.memoryFiles
   - push.fields.gitRemote
   - push.fields.gitBranch
   - push.fields.projectPath
@@ -143,6 +147,8 @@ choices:
   push.visibility: [private, group, public]
   push.sharePreference: ["", share-later]
   push.license: ["", CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0]
+  push.instructionFiles: ["", include, leave-out]
+  push.memoryFiles: ["", include, leave-out]
   selection.mode: [all, selected]
   display.theme: ["", dark, light]
 peasantConfig:

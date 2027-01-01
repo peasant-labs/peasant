@@ -113,6 +113,10 @@ type Pipeline struct {
 	// reviewedOutputs is nil for a run that sends the sessions as they are now.
 	reviewedCopies  ReviewedInputReader
 	reviewedOutputs map[string]string
+	// files decides about the instruction and memory files harnesses loaded.
+	files LoadedFilePolicy
+	// fileChoices is nil for a run that saves no choice.
+	fileChoices FileChoiceSaver
 }
 
 // Publisher is the authoritative Village publication surface required by the
@@ -197,6 +201,9 @@ func NewPipeline(
 		redactor:  redactor,
 		stderr:    stderr,
 		titles:    titles,
+	}
+	if cfg != nil {
+		pipeline.files = NewLoadedFilePolicy(cfg)
 	}
 	for _, option := range options {
 		option(pipeline)
@@ -284,6 +291,13 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 	}
 
 	result = &PushResult{BaseCandidateCount: baseCount}
+	// What the person says with a flag is saved before anything is sent, so a
+	// later run knows it also when this one fails.
+	named := map[string]FileChoices{}
+	for _, sess := range sessions {
+		named[sess.SessionID] = p.files.Now
+	}
+	result.LoadedFileChoicesError = p.saveFileChoices(ctx, named)
 
 	concurrency := p.runCfg.Concurrency
 	if concurrency <= 0 {
@@ -411,6 +425,7 @@ func (p *Pipeline) Run(ctx context.Context) (result *PushResult, err error) {
 		})
 	}
 	_ = g.Wait()
+	result.LoadedFileChoicesError = errors.Join(result.LoadedFileChoicesError, p.saveAnswers(ctx, result))
 
 	if abortErr != nil {
 		rec.Error(perf.StagePushRun, fmt.Errorf("push stopped after repeated connection failures; check network access before retrying"), nil)
@@ -515,12 +530,7 @@ func (p *Pipeline) changesLicense() bool {
 func (p *Pipeline) getTargetSessions(ctx context.Context, parentSpanID string) (kept []ingest.PushSessionRow, baseCount int, err error) {
 	rec := p.recorder(ctx)
 	discoverySpan := rec.StartChildSpan(perf.StagePushDiscovery, parentSpanID, nil)
-	base, err := QueryPushCandidates(ctx, p.store, PushCandidateQuery{
-		Force:          p.runCfg.Force,
-		SourceProvider: p.runCfg.SourceProvider,
-		Method:         p.cfg.Push.Method,
-		Sources:        p.cfg.Push.Sources,
-	})
+	base, err := p.candidates(ctx)
 	if err != nil {
 		discoverySpan.End(perf.OutcomeFailed, nil)
 		return nil, 0, err
@@ -529,11 +539,27 @@ func (p *Pipeline) getTargetSessions(ctx context.Context, parentSpanID string) (
 	baseCount = len(base)
 
 	selectionSpan := rec.StartChildSpan(perf.StagePushSelection, parentSpanID, nil)
-	kept, withheld := NarrowCandidates(base, p.runCfg)
-	kept = p.dropInheritedWithUnreadyRoot(ctx, kept)
+	kept, withheld := p.narrow(ctx, base)
 	p.noticeWithheld(withheld)
 	selectionSpan.End(perf.OutcomeOK, nil)
 	return kept, baseCount, nil
+}
+
+// candidates are the sessions a run can send, before any narrowing.
+func (p *Pipeline) candidates(ctx context.Context) ([]ingest.PushSessionRow, error) {
+	return QueryPushCandidates(ctx, p.store, PushCandidateQuery{
+		Force:          p.runCfg.Force,
+		SourceProvider: p.runCfg.SourceProvider,
+		Method:         p.cfg.Push.Method,
+		Sources:        p.cfg.Push.Sources,
+	})
+}
+
+// narrow keeps the candidates this run is about. withheld are the ones the saved
+// selection keeps out.
+func (p *Pipeline) narrow(ctx context.Context, base []ingest.PushSessionRow) (kept, withheld []ingest.PushSessionRow) {
+	kept, withheld = NarrowCandidates(base, p.runCfg)
+	return p.dropInheritedWithUnreadyRoot(ctx, kept), withheld
 }
 
 // orderForBudget puts the cheapest sessions first when the run is working
@@ -1113,6 +1139,8 @@ func (p *Pipeline) pushSession(
 			Error:     err,
 		}
 	}
+	files := p.files.Result(SavedFileChoices(input.Choices), input.LoadedFiles)
+	defer func() { sr.LoadedFiles = files }()
 	var (
 		projectHash     schema.ProjectHash
 		previous        *store.PublicationRecord
@@ -1211,6 +1239,10 @@ func (p *Pipeline) pushSession(
 		}
 		if held && !p.changesVisibility() {
 			status = PushStatusSkipped
+		}
+		if !held && previous != nil && p.stillPublishedWithFiles(ctx, sess, files, license, emit) {
+			files.StillPublished = true
+			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusSkipped}
 		}
 		if reason := p.updateHeldReason(ctx, sess.SessionID, held, publishedBefore); reason != "" {
 			return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusHeld, HeldReason: reason}
@@ -1311,6 +1343,10 @@ func (p *Pipeline) pushSession(
 	// part of the operation, so a held operation already carries it.
 	held := !p.runCfg.Force && sess.PushedAt != nil && previous != nil && alreadyHeld(previous.Receipt, operation, expectedFingerprint)
 	if held && !p.changesVisibility() {
+		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusSkipped}
+	}
+	if !held && previous != nil && p.stillPublishedWithFiles(ctx, sess, files, license, emit) {
+		files.StillPublished = true
 		return SessionPushResult{SessionID: sess.SessionID, HostSlug: sess.HostSlug, Title: title, Status: PushStatusSkipped}
 	}
 	// An update is asked about here, where the run knows it is one and has

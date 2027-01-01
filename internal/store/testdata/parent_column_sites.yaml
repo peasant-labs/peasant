@@ -361,6 +361,15 @@ residual:
       The child page predicate reads the resolved-child projection column the
       trigger maintains, not sessions.parent_id. It answers which resolved rows
       belong to the page.
+  - name: store-transcript-of-file-choices
+    file: internal/store/file_choices.go
+    declaration: sqlTranscriptOf
+    literals: 1
+    class: availability
+    reason: >-
+      The walk over the sessions of one transcript reads the resolved-parent
+      projection column the trigger maintains from the parent rule, not
+      sessions.parent_id. It uses that column's index in both directions.
   - name: store-offset-page-child-count
     file: internal/store/offset_page_reader.go
     declaration: Store.ResolvedChildCounts

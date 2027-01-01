@@ -138,10 +138,7 @@ func TitleWithout(set redactchoice.Set, input ingest.PublicationInputBundle) str
 	if err != nil {
 		return redactchoice.TextPlaceholder
 	}
-	about := redact.TitleContext{Harness: input.Metadata.ModelHarness, ProjectPath: input.Metadata.Project.FilePath}
-	if worktree := input.Metadata.Git.Worktree; worktree != nil && *worktree != "" {
-		about.ProjectPath = *worktree
-	}
+	about := TitleContextOf(input)
 	take := set.Taker()
 	for _, entry := range input.Entries {
 		for _, text := range redactchoice.TextsOf(entry) {
@@ -160,6 +157,15 @@ func TitleWithout(set redactchoice.Set, input ingest.PublicationInputBundle) str
 		}
 	}
 	return stored
+}
+
+// TitleContextOf is what a title of the session is cleaned with.
+func TitleContextOf(input ingest.PublicationInputBundle) redact.TitleContext {
+	about := redact.TitleContext{Harness: input.Metadata.ModelHarness, ProjectPath: input.Metadata.Project.FilePath}
+	if worktree := input.Metadata.Git.Worktree; worktree != nil && *worktree != "" {
+		about.ProjectPath = *worktree
+	}
+	return about
 }
 
 // Set is what the choices come to.
@@ -193,12 +199,13 @@ func (c RedactionChoices) Set(key redactchoice.Key) redactchoice.Set {
 			}
 		case ChoiceAllImages:
 			set.AllImages = redacts
-		default:
-			if redacts {
-				set.LeaveOut = append(set.LeaveOut, string(choice.Kind))
-			} else {
-				set.Include = append(set.Include, string(choice.Kind))
-			}
+		}
+	}
+	for _, choice := range countingFileChoices(c.files) {
+		if choice.Decision == DecisionRedact {
+			set.LeaveOut = append(set.LeaveOut, string(choice.Kind))
+		} else {
+			set.Include = append(set.Include, string(choice.Kind))
 		}
 	}
 	return set
@@ -261,7 +268,8 @@ func (s *Store) MissingRedactions(ctx context.Context, id ingest.SessionID, choi
 }
 
 // StandingRedactions says of each choice whether its text or image is in one of
-// the sessions of the transcript of id, as they are stored now.
+// the sessions of the transcript of id, as they are stored now: in a message, in
+// the data beside one, or in the details of a session, such as its title.
 func (s *Store) StandingRedactions(ctx context.Context, id ingest.SessionID, choices []RedactionChoice) ([]bool, error) {
 	sessions, err := s.TranscriptSessions(ctx, id)
 	if err != nil {
@@ -280,8 +288,13 @@ func (s *Store) StandingRedactions(ctx context.Context, id ingest.SessionID, cho
 		}
 		there := slices.Clone(choices)
 		NoteSeen(s.RedactionKey(), there, input.Entries)
-		for i := range there {
-			standing[i] = standing[i] || len(there[i].Seen) > 0
+		said, err := everythingSaid(input)
+		if err != nil {
+			return nil, err
+		}
+		for i, choice := range there {
+			text := choice.Kind != ChoiceImage && !choice.Text.IsForgotten()
+			standing[i] = standing[i] || len(choice.Seen) > 0 || text && s.RedactionKey().First(choice.Text, said) != ""
 		}
 	}
 	return standing, nil
@@ -453,7 +466,8 @@ func (s *Store) writeSeenOnConn(conn *sqlite.Conn, id ingest.SessionID, redacted
 // keepRedactionsOfPrunedOnConn keeps what the person redacted in a transcript of
 // which a session goes. What is redacted in one of its sessions counts in all,
 // and without the pruned one it is not known any more that they belong
-// together. So each of them gets the redactions as its own.
+// together. So each of them gets the redactions as its own, and what counts about
+// the files the agent loaded.
 //
 // The text of a pruned session is gone, and a digest must not give it back to
 // someone who tries every short text. So a session that goes keeps no digest of
@@ -463,7 +477,7 @@ func (s *Store) writeSeenOnConn(conn *sqlite.Conn, id ingest.SessionID, redacted
 // not, it waits for the person as soon as it says something else than now.
 func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.Conn, pruned []string) error {
 	redacted := map[string]bool{}
-	if err := sqlitex.Execute(conn, `SELECT DISTINCT session_id FROM session_redaction_choices WHERE decision = 'redact' AND length(name) > 0`, &sqlitex.ExecOptions{
+	if err := sqlitex.Execute(conn, `SELECT DISTINCT session_id FROM session_redaction_choices WHERE decision = 'redact' AND length(name) > 0 OR `+sqlAboutFiles, &sqlitex.ExecOptions{
 		ResultFunc: func(stmt *sqlite.Stmt) error { redacted[stmt.ColumnText(0)] = true; return nil },
 	}); err != nil {
 		return fmt.Errorf("read what is redacted in the sessions: %w", err)
@@ -510,7 +524,7 @@ func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.C
 			}
 			var others []RedactionChoice
 			for _, choice := range own[from] {
-				if choice.Decision != DecisionRedact || len(choice.name()) == 0 || choice.Text.IsForgotten() && len(choice.Seen) == 0 ||
+				if choice.Decision != DecisionRedact || len(choice.name()) == 0 ||
 					slices.ContainsFunc(own[id], func(known RedactionChoice) bool { return known.Kind == choice.Kind && known.SameThing(choice) }) {
 					continue
 				}
@@ -555,7 +569,7 @@ func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.C
 		}
 		for _, choice := range choices.Own {
 			if choice.Text.IsForgotten() {
-				if len(choice.Seen) == 0 || slices.Contains(choice.Seen, stoodHere) {
+				if len(choice.Seen) == 0 {
 					continue
 				}
 				choice.Seen = []redactchoice.Anchor{notLookedAt}
@@ -574,14 +588,20 @@ func (s *Store) keepRedactionsOfPrunedOnConn(ctx context.Context, conn *sqlite.C
 				return err
 			}
 			if choice.Decision == DecisionRedact {
-				choice = forget(choice, stoodHere)
+				choice = forget(choice, notLookedAt)
 				if err := putRedactionOnConn(conn, ingest.SessionID(id), choice, choice.ChosenAtMs); err != nil {
 					return err
 				}
 			}
 		}
 	}
-	return nil
+	var members []string
+	for id := range parents {
+		if transcripts[topSession(parents, id)] {
+			members = append(members, id)
+		}
+	}
+	return keepFileChoicesOnConn(conn, members)
 }
 
 // everythingSaid returns every string that a publish of a session can send: its
@@ -603,14 +623,33 @@ func everythingSaid(input ingest.PublicationInputBundle) (said []string, err err
 			add(earlier.Content.Entries)
 		}
 	}
-	details, err := json.Marshal(struct {
-		Metadata any
-		Quality  any
-	}{input.Metadata, input.Quality})
+	raw, err := json.Marshal([]any{input.Metadata, input.Quality})
+	var details any
+	if err == nil {
+		err = json.Unmarshal(raw, &details)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("store: read the details of session %s: %w", input.Metadata.SessionID, err)
 	}
-	return append(said, string(details)), nil
+	return appendValues(said, details), nil
+}
+
+// appendValues appends the strings in a document. Its names, and words such as
+// null, are the format and nothing that the session says.
+func appendValues(said []string, value any) []string {
+	switch v := value.(type) {
+	case string:
+		said = append(said, v)
+	case []any:
+		for _, one := range v {
+			said = appendValues(said, one)
+		}
+	case map[string]any:
+		for _, one := range v {
+			said = appendValues(said, one)
+		}
+	}
+	return said
 }
 
 // forgetPlacesOnConn replaces the places of a redaction of which so little is
@@ -631,13 +670,9 @@ func forgetPlacesOnConn(conn *sqlite.Conn, id string, choice RedactionChoice) er
 	return putRedactionOnConn(conn, ingest.SessionID(id), choice, choice.ChosenAtMs)
 }
 
-// stoodHere and notLookedAt stand in place of the contents of a session with a
-// forgotten redaction. Nothing has them, so such a session waits for the person.
-// stoodHere says that the text was in it, notLookedAt that it can be in it now.
-var (
-	stoodHere   = redactchoice.Anchor{}
-	notLookedAt = redactchoice.Anchor{1}
-)
+// notLookedAt stands in place of the contents of a session with a forgotten
+// redaction. No session has it, so such a session waits for the person.
+var notLookedAt = redactchoice.Anchor{1}
 
 // randomText names a text of which nothing is kept.
 func randomText() redactchoice.Text {

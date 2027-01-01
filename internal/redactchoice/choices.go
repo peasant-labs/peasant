@@ -401,7 +401,13 @@ func eachText(at field, value any, change func(at field, text string) string) an
 }
 
 // HasChoices reports whether the person chose anything for the session.
-func (r *Redactor) HasChoices() bool { return !r.set.Empty() }
+func (r *Redactor) HasChoices() bool {
+	// Loaded files are left out before a text gets here, and a choice about them
+	// must not change how the rest is written.
+	texts := r.set
+	texts.Include, texts.LeaveOut = nil, nil
+	return !texts.Empty()
+}
 
 // Extra redacts what an entry holds in its extra member.
 func (r *Redactor) Extra(text string) string { return r.extra(r.TakeImages(text)) }

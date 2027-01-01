@@ -131,6 +131,37 @@ export function loadSettingWrites(): SettingWriteCase[] {
   return cases as unknown as SettingWriteCase[];
 }
 
+const LOADED_FILES_ROW = 'src/app/settings/testdata/loaded-files-row.yaml';
+
+export interface LoadedFilesRowCase {
+  name: string;
+  before: { instructions: string; memory: string };
+  choose: string | null;
+  refuses: string | null;
+  saves: { key: string; value: string }[];
+  status: string;
+  shown: string;
+  help: string;
+}
+
+export function loadLoadedFilesRowCases(): LoadedFilesRowCase[] {
+  const path = LOADED_FILES_ROW;
+  const root = requireRecord(read(path), path);
+  requireExactRequiredFields(root, ['requiredNames', 'cases'], path);
+  if (!Array.isArray(root.cases)) throw new Error(`${path}.cases must be a list`);
+  const cases = root.cases.map((value, index) => {
+    const at = `${path}.cases[${index}]`;
+    const row = requireRecord(value, at);
+    requireExactRequiredFields(row, ['name', 'before', 'choose', 'refuses', 'saves', 'status', 'shown', 'help'], at);
+    requireExactRequiredFields(requireRecord(row.before, `${at}.before`), ['instructions', 'memory'], `${at}.before`);
+    if (!Array.isArray(row.saves)) throw new Error(`${at}.saves must be a list`);
+    row.saves.forEach((save, n) => requireExactRequiredFields(requireRecord(save, `${at}.saves[${n}]`), ['key', 'value'], `${at}.saves[${n}]`));
+    return row;
+  });
+  requireNames(root, cases, path);
+  return cases as unknown as LoadedFilesRowCase[];
+}
+
 export interface InstallCase {
   name: string;
   rules: AutoPublishRule[];

@@ -377,7 +377,7 @@ func (h *syncHandler) handleSyncRedactions(w http.ResponseWriter, r *http.Reques
 	defer job.End()
 	ctx, release := job.Bind(r.Context())
 	defer release()
-	document, err := h.readReviewDocument(ctx, sessionID, cfg.Push.Fields, redactPasses, job)
+	document, err := h.readReviewDocument(ctx, sessionID, cfg, redactPasses, job)
 	if err != nil {
 		refuseScan(w, scanRefusalFor(ctx, err))
 		return
@@ -603,7 +603,7 @@ func (h *syncHandler) readReviewContent(ctx context.Context, sessionIDStr string
 	if err != nil {
 		return "", err
 	}
-	document, err := h.readReviewDocument(ctx, sessionIDStr, cfg.Push.Fields, redactor, nil)
+	document, err := h.readReviewDocument(ctx, sessionIDStr, cfg, redactor, nil)
 	return document.text, err
 }
 
@@ -645,8 +645,9 @@ func (d reviewDocument) locate(offset int) (entryIndex int, toolCallID string, o
 // follows the scan sees a measured one from its start, and then how much the
 // finished passes covered. The transcript is therefore built first, and a
 // refusal to build it still waits for the entries pass, which answers before it.
-func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr string, fields config.PushFieldVisibility, redactor redact.JSONRedactor, job *syncjobs.Job) (reviewDocument, error) {
-	input, detail, err := push.LoadPublicationInput(ctx, h.store, sessionIDStr)
+func (h *syncHandler) readReviewDocument(ctx context.Context, sessionIDStr string, cfg *config.Config, redactor redact.JSONRedactor, job *syncjobs.Job) (reviewDocument, error) {
+	fields := cfg.Push.Fields
+	input, detail, err := push.LoadPublicationInputWithFiles(ctx, h.store, sessionIDStr, ingest.SessionReadSelection{}, push.NewLoadedFilePolicy(cfg))
 	if err != nil {
 		return reviewDocument{}, err
 	}
@@ -1021,7 +1022,9 @@ func (h *syncHandler) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	// opens private with no license, and the collective steps decide who can
 	// read it. An update keeps the audience and license it has.
 	observations := collectiveobservations.New(collectiveobservations.Dependencies{Store: h.store, ConfigHome: h.configHome, NewIdentityReader: func(auth.Credentials) collectiveobservations.IdentityReader { return client }})
-	pipeline, err := push.NewSharePipeline(h.store, client, creds, &pushCfg, redactor, req.SessionIDs, push.WithObservations(observations, time.Now), push.WithJobs(jobs), push.WithPublicationHold(privacyreview.HoldUndecided))
+	files := push.NewLoadedFilePolicy(cfg)
+	files.ByPerson = true
+	pipeline, err := push.NewSharePipeline(h.store, client, creds, &pushCfg, redactor, req.SessionIDs, push.WithObservations(observations, time.Now), push.WithJobs(jobs), push.WithLoadedFiles(files, nil), push.WithPublicationHold(privacyreview.HoldUndecided))
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "create push pipeline: "+err.Error())
 		return

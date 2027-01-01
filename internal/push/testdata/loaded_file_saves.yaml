@@ -1,0 +1,16 @@
+# What a publish saves of a choice when the session has an instruction file and no
+# memory file. now is a flag of this run, answer what the person said when asked,
+# and setting the standing choice. Files that come later follow what is saved.
+requiredNames:
+  - left out by a flag
+  - included by a flag
+  - left out by an answer
+  - included by an answer
+  - decided by a setting
+cases:
+  - {name: left out by a flag, now: {memory: leave-out}, saves: {memory: leave-out}}
+  - {name: included by a flag, now: {memory: include}, saves: {memory: include}}
+  - {name: left out by an answer, answer: {instructions: leave-out, memory: leave-out}, saves: {instructions: leave-out, memory: leave-out}}
+  # The person was not shown a memory file, so they did not include one.
+  - {name: included by an answer, answer: {instructions: include, memory: include}, saves: {instructions: include}}
+  - {name: decided by a setting, setting: {instructions: include, memory: include}, saves: {}}

@@ -232,6 +232,8 @@ type Options struct {
 	Subagents func(ctx context.Context, id string) ([]string, error)
 	// OwnerEmails are the addresses of the person who publishes.
 	OwnerEmails []string
+	// Files decides about the instruction and memory files the agent loaded.
+	Files push.LoadedFilePolicy
 }
 
 // Checker checks sessions of one store. A session in two requested trees is
@@ -364,7 +366,7 @@ func (c *Checker) session(ctx context.Context, id string) Session {
 	if !c.known[id] {
 		return failed(ReasonNotStored)
 	}
-	input, detail, err := push.LoadPublicationInput(ctx, c.db, id)
+	input, detail, err := push.LoadPublicationInputWithFiles(ctx, c.db, id, ingest.SessionReadSelection{}, c.opts.Files)
 	if err != nil {
 		return failed(ReasonUnreadable)
 	}

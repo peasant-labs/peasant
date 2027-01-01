@@ -156,7 +156,7 @@ func (w *world) publish(t *testing.T, how publishHow, id string, options ...push
 	if how == publishByHand {
 		run.PublicationHold = privacyreview.HoldUndecided
 	}
-	cfg := &config.Config{Output: config.OutputConfig{BasePath: "/sync"}, Push: config.PushConfig{Method: config.PushMethodAll, Visibility: config.VisibilityPrivate}}
+	cfg := &config.Config{Output: config.OutputConfig{BasePath: "/sync"}, Push: config.PushConfig{Method: config.PushMethodAll, Visibility: config.VisibilityPrivate, InstructionFiles: w.config(t).Push.InstructionFiles}}
 	creds := &auth.Credentials{APIKey: "fake", KeyID: "kid-1", UserID: "uid-1", Username: "testuser", VillageURL: "https://village.example.com"}
 	pipeline, err := push.NewPipeline(w.db, publisher, creds, cfg, &ingest.OSFileSystem{}, run, redactor, io.Discard, options...)
 	if err != nil {

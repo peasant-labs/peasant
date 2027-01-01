@@ -47,7 +47,10 @@ var settingChoices = map[string]func() []string{
 	"push.visibility":      func() []string { return stringsOf(schema.AllVisibilities) },
 	"push.sharePreference": func() []string { return stringsOf(config.AllSharePreferences) },
 	"push.license":         func() []string { return append([]string{""}, stringsOf(schema.AllLicenses)...) },
-	"selection.mode":       func() []string { return stringsOf(config.AllSelectionModes) },
+	// The empty choice is one of its own: ask each time.
+	"push.instructionFiles": func() []string { return stringsOf(config.AllLoadedFileChoices) },
+	"push.memoryFiles":      func() []string { return stringsOf(config.AllLoadedFileChoices) },
+	"selection.mode":        func() []string { return stringsOf(config.AllSelectionModes) },
 	// The empty theme is a choice of its own: follow the terminal.
 	"display.theme": func() []string { return append([]string{""}, stringsOf(config.AllThemes)...) },
 }

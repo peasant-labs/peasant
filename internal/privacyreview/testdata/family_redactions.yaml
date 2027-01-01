@@ -107,6 +107,62 @@ cases:
     want:
       main: { sent: ["ask [redacted]"], notSent: ["Rosa Example"] }
 
+  - name: files_left_out_in_the_main_session
+    main: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nwater the plants\n</system-reminder>\ntidy the desk" }]
+    subagent: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nbuy green tea\n</system-reminder>\nsweep the floor" }]
+    nested: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nfeed the cat\n</system-reminder>\ndust the shelf" }]
+    other: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\noil the door\n</system-reminder>\nhello" }]
+    before:
+      - files: include
+      - decide: { all: instructions, choose: redact }
+    want:
+      main: { sent: [tidy the desk], notSent: [water the plants] }
+      subagent: { sent: [sweep the floor], notSent: [buy green tea] }
+      nested: { sent: [dust the shelf], notSent: [feed the cat] }
+      other: { sent: [oil the door] }
+
+  - name: files_included_in_the_main_session
+    main: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nwater the plants\n</system-reminder>\ntidy the desk" }]
+    subagent: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nbuy green tea\n</system-reminder>\nsweep the floor" }]
+    before:
+      - decide: { all: instructions, choose: leave_in }
+    want:
+      main: { sent: [water the plants] }
+      subagent: { sent: [sweep the floor], notSent: [buy green tea] }
+
+  - name: files_left_out_in_a_subagent_after_all
+    main: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nwater the plants\n</system-reminder>\ntidy the desk" }]
+    subagent: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nbuy green tea\n</system-reminder>\nsweep the floor" }]
+    before:
+      - decide: { all: instructions, choose: leave_in }
+      - decide: { subagent: true, all: instructions, choose: redact }
+    want:
+      main: { sent: [tidy the desk], notSent: [water the plants] }
+      subagent: { notSent: [buy green tea] }
+
+  - name: files_included_in_one_subagent_after_all
+    main: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nwater the plants\n</system-reminder>\ntidy the desk" }]
+    subagent: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nbuy green tea\n</system-reminder>\nsweep the floor" }]
+    nested: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nfeed the cat\n</system-reminder>\ndust the shelf" }]
+    before:
+      - decide: { all: instructions, choose: redact }
+      - decide: { subagent: true, all: instructions, choose: leave_in }
+    want:
+      main: { notSent: [water the plants] }
+      subagent: { sent: [buy green tea] }
+      nested: { notSent: [feed the cat] }
+
+  - name: a_choice_about_files_outlives_the_session_it_was_made_in
+    main: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nwater the plants\n</system-reminder>\ntidy the desk" }]
+    subagent: [{ role: user, text: "<system-reminder>\nContents of /srv/tools/CLAUDE.md (project instructions):\n\nbuy green tea\n</system-reminder>\nsweep the floor" }]
+    before:
+      - files: include
+      - decide: { subagent: true, all: instructions, choose: redact }
+      - pruneSubagent: true
+    gone: [subagent, nested]
+    want:
+      main: { sent: [tidy the desk], notSent: [water the plants] }
+
   - name: a_short_text_beside_a_message_stays_redacted_after_a_prune
     main: [{ role: user, text: "hello" }, { role: assistant, text: "I see", extra: '{"note":"ask clover"}' }]
     subagent: [{ role: user, text: "the name is clover" }]
@@ -126,3 +182,17 @@ cases:
       - pruneSubagent: true
     want:
       main: { sent: ["hello"], notSent: [tools] }
+
+  - name: a_short_text_that_is_only_a_word_of_the_format_is_not_in_a_session
+    main: [{ role: user, text: "hello" }]
+    subagent: [{ role: user, text: "the value is null" }]
+    gone: [nested]
+    before:
+      - decide: { text: "null", choose: redact, subagent: true }
+      - pruneBoth: true
+      - changeSubagent: [{ role: user, text: "the value is null" }]
+      - look: true
+      - decide: { forgotten: true, done: true }
+    held: [subagent]
+    want:
+      main: { sent: ["hello"] }

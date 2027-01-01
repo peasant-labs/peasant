@@ -1,6 +1,7 @@
 package privacyreview_test
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -78,10 +79,12 @@ type reviewStep struct {
 	Change       []message `yaml:"change"`
 	Setting      string    `yaml:"setting"`
 	DropSettings bool      `yaml:"dropSettings"`
+	Files        string    `yaml:"files"`
 	Prune        bool      `yaml:"prune"`
 	// ChangeSubagent replaces the messages of the subagent session.
 	ChangeSubagent []message `yaml:"changeSubagent"`
 	PruneSubagent  bool      `yaml:"pruneSubagent"`
+	PruneBoth      bool      `yaml:"pruneBoth"`
 	Publish        bool      `yaml:"publish"`
 	Alone          bool      `yaml:"alone"`
 	Look           bool      `yaml:"look"`
@@ -120,6 +123,11 @@ type reviewCase struct {
 		Always      []string                    `yaml:"always"`
 		// States is what the review says about a text: redact, leave_in or open.
 		States map[string]string `yaml:"states"`
+		// Files is what the review says about each kind of loaded file.
+		Files map[privacyreview.Group]struct {
+			State  string `yaml:"state"`
+			Reason string `yaml:"reason"`
+		} `yaml:"files"`
 		// Waits names the sessions of which automatic publishing sends nothing
 		// before the person looked: main and subagent.
 		Waits []string `yaml:"waits"`
@@ -173,6 +181,15 @@ const (
 	subagentSession = "7b7b7b7b-0000-4000-8000-000000000002"
 )
 
+// details are what a session records beside its messages. What is empty is as
+// usual.
+type details struct {
+	Path    string `yaml:"path"`
+	Project string `yaml:"project"`
+	Model   string `yaml:"model"`
+	Title   string `yaml:"title"`
+}
+
 // world is a store with one made-up session, and a settings file.
 type world struct {
 	db       *store.Store
@@ -183,6 +200,7 @@ type world struct {
 	// subagents are published with the session.
 	subagents []string
 	parents   map[schema.SessionID]schema.SessionID
+	details   map[schema.SessionID]details
 	// shown is the review as a page showed it some steps ago.
 	shown privacyreview.Review
 }
@@ -197,7 +215,7 @@ func newWorld(t *testing.T, messages []message) *world {
 	w.service, err = privacyreview.New(w.db, privacyreview.Options{
 		Rules: func() (privacyreview.Rules, error) {
 			patterns, err := config.CustomPatternsToUserPatterns(w.config(t).Redaction.CustomPatterns)
-			return privacyreview.Rules{Policy: store.CurrentRedactionPolicy(redact.Standard, patterns, redact.XDGPaths{})}, err
+			return privacyreview.Rules{Policy: store.CurrentRedactionPolicy(redact.Standard, patterns, redact.XDGPaths{}), Files: push.NewLoadedFilePolicy(w.config(t))}, err
 		},
 		Subagents: func(context.Context, string) ([]string, error) { return w.subagents, nil },
 		SaveAlways: func(ctx context.Context, text string) error {
@@ -233,10 +251,11 @@ func (w *world) saveAs(t *testing.T, id schema.SessionID, messages []message) {
 	if parent := w.parents[id]; parent != "" {
 		meta.ParentUUID = &parent
 	}
-	meta.SessionID, meta.HostSlug, meta.ModelHarness, meta.Model = id, testutil.TestHostSlug, schema.HarnessClaudeCode, testutil.TestModel
+	is := w.details[id]
+	meta.SessionID, meta.HostSlug, meta.ModelHarness, meta.Model = id, testutil.TestHostSlug, schema.HarnessClaudeCode, cmp.Or(schema.ModelID(is.Model), testutil.TestModel)
 	ingested := int64(1740312400000 + w.copies)
 	meta.Timestamp = ingest.TimestampInfo{Start: 1740312000000, End: 1740312360000 + int64(w.copies), Ingested: &ingested}
-	meta.Project = ingest.ProjectInfo{Hash: testutil.TestProjectHash, Name: "tools", FilePath: "/srv/tools"}
+	meta.Project = ingest.ProjectInfo{Hash: testutil.TestProjectHash, Name: cmp.Or(is.Project, "tools"), FilePath: cmp.Or(is.Path, "/srv/tools")}
 	meta.Source = ingest.SourceInfo{FilePath: "session.jsonl", Format: ingest.SourceFormatJSONL}
 	var entries []schema.SessionEntry
 	text := func(value string) *string {
@@ -259,6 +278,11 @@ func (w *world) saveAs(t *testing.T, id schema.SessionID, messages []message) {
 	}
 	w.copies++
 	storetest.SaveSessionCopy(t, w.db, meta, fmt.Sprintf("copy-%d", w.copies), entries)
+	if is.Title != "" {
+		if err := w.db.SaveMetrics(t.Context(), &ingest.SessionMetrics{SessionID: id, QualityMetrics: schema.QualityMetrics{TitleGenerated: &is.Title}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // addSubagent saves a session that the reviewed one started, and has it reviewed
@@ -354,6 +378,10 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		if _, err := config.AddExactText(t.Context(), w.settings, step.Setting, time.Now().Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
+	case step.Files != "":
+		if err := os.WriteFile(w.settings, []byte("push:\n  instructionFiles: "+step.Files+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	case step.DropSettings:
 		if err := os.WriteFile(w.settings, []byte("# my settings\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -373,6 +401,11 @@ func (w *world) run(t *testing.T, step reviewStep) (approval string) {
 		if pruned, err := w.db.PruneSessions(t.Context(), []ingest.SessionID{subagentSession}); err != nil || pruned.Deleted != 1 {
 			t.Fatalf("pruned %+v: %v", pruned, err)
 		}
+	case step.PruneBoth:
+		if pruned, err := w.db.PruneSessions(t.Context(), []ingest.SessionID{reviewedSession, subagentSession}); err != nil || pruned.Deleted != 2 {
+			t.Fatalf("pruned %+v: %v", pruned, err)
+		}
+		w.save(t)
 	case step.Alone:
 		w.subagents = nil
 	case step.Show:
@@ -531,6 +564,19 @@ func TestReview(t *testing.T) {
 				got = approveUndecided
 			case errors.Is(err, store.ErrRedactionMissing):
 				got = approveMissing
+			}
+			for group, want := range tc.Want.Files {
+				at := slices.IndexFunc(review.Sessions[0].Items, func(item privacyreview.Item) bool { return item.Group == group })
+				if at < 0 {
+					t.Fatalf("the review has no item about %s files", group)
+				}
+				state, item := "open", review.Sessions[0].Items[at]
+				if item.Decision != nil {
+					state = string(*item.Decision)
+				}
+				if state != want.State || item.Reason != want.Reason {
+					t.Errorf("the review says %s (%q) about %s files, want %s (%q)", state, item.Reason, group, want.State, want.Reason)
+				}
 			}
 			for text, want := range tc.Want.States {
 				got := "missing"

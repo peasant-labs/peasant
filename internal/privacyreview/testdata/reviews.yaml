@@ -18,8 +18,10 @@
 #   changeSubagent  the same for the subagent session
 #   forgotten answers what a prune lost, and done says that the person is done
 #   setting  a setting that changes the rules, and dropSettings removes all
+#   files    the setting about instruction files: include or leave-out
 #   prune    the session is pruned, and the next harvest reads it again.
-#            pruneSubagent does so for the subagent session, and it stays gone
+#            pruneSubagent does so for the subagent session, and it stays gone.
+#            pruneBoth does both at once
 #   publish  automatic publishing sends the session as it is
 #   alone    the subagent session is not part of the review from now on
 #   show     a page shows the review, and is not loaded again
@@ -531,7 +533,7 @@ cases:
       - changeSubagent: [{ role: user, text: "the code is 471147" }]
     want: { approve: ok, waits: [subagent] }
 
-  - name: the_end_where_the_text_stood_is_one_for_the_transcript
+  - name: the_end_where_the_text_stood_is_none_for_another_session
     messages: [{ role: user, text: "hello" }]
     subagent: [{ role: user, text: "the code is 471147" }]
     steps:
@@ -543,6 +545,7 @@ cases:
       - decide: { forgotten: true, done: true, subagent: true }
       - grow: [{ role: user, text: "about 471147" }]
       - look: true
+      - decide: { forgotten: true, done: true }
       - result: true
     want: { approve: ok, sent: ["about [redacted]", "the code is [redacted]"], notSent: ["471147"] }
 
@@ -632,6 +635,150 @@ cases:
       - decide: { item: possible_passwords, choose: redact }
       - result: true
     want: { approve: ok, notSent: [abcDEF1234567890] }
+
+  - name: instruction_files_are_left_out
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps: [{ result: true }]
+    want: { approve: ok, open: { instructions: 1 }, sent: ["instructions left out (CLAUDE.md)", "write to"], notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: included_instruction_files_are_checked
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - decide: { item: instructions, choose: leave_in }
+      - result: true
+    want: { approve: undecided, open: { possible_passwords: 1 }, sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_choice_beside_left_out_files
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - decide: { item: redacted, part: help@, choose: leave_in }
+      - decide: { all: instructions, choose: redact }
+      - result: true
+    want: { approve: ok, sent: [help@example.org], notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_choice_about_files_after_the_result
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - result: true
+      - decide: { all: instructions, choose: redact }
+    want: { approve: look_again }
+
+  - name: a_setting_about_files_after_the_result
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - result: true
+      - files: leave-out
+    want: { approve: look_again }
+
+  - name: a_setting_decides_about_files
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - files: include
+      - look: true
+      - result: true
+    want: { approve: undecided, open: { possible_passwords: 1 }, sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_choice_about_files_beats_the_setting
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - files: include
+      - look: true
+      - decide: { all: instructions, choose: redact }
+      - result: true
+    want: { approve: ok, notSent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: a_choice_to_include_files_beats_the_setting
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nlog in with Bearer FAKEcanaryNOTaTOKEN, write to rosa@example.org\n</system-reminder>\nwrite to help@example.org" }, { role: assistant, text: "done" }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { item: instructions, choose: leave_in }
+      - result: true
+    want: { approve: undecided, open: { possible_passwords: 1 }, sent: [FAKEcanaryNOTaTOKEN] }
+
+  - name: files_in_one_text_are_left_out_together
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants\n\nContents of /m/MEMORY.md (user's auto-memory):\n\nbuy green tea\n</system-reminder>\ntidy the desk" }, { role: assistant, text: "done" }]
+    steps:
+      - decide: { item: instructions, choose: leave_in }
+      - result: true
+    want:
+      approve: ok
+      open: { memory: 1 }
+      sent: [tidy the desk]
+      notSent: [water the plants, buy green tea]
+      files:
+        instructions: { state: redact, reason: "Also left out, because your agent keeps instructions and memory in one text: CLAUDE.md" }
+        memory: { state: open }
+
+  - name: a_redaction_inside_included_files_holds
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants on monday\n</system-reminder>\ntidy the desk" }]
+    steps:
+      - decide: { item: instructions, choose: leave_in }
+      - decide: { text: "plants on monday", choose: redact }
+      - result: true
+    want: { approve: ok, sent: [water the, tidy the desk], notSent: [plants on monday] }
+
+  - name: a_redaction_holds_when_its_file_is_included_later
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants on monday\n</system-reminder>\ntidy the desk" }, { role: assistant, text: "shall I water the plants?" }]
+    steps:
+      - decide: { text: "water the plants", choose: redact }
+      - decide: { item: instructions, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: [on monday, shall I], notSent: [water the plants] }
+
+  - name: a_text_of_a_left_out_file_stands_elsewhere_too
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants on monday\n</system-reminder>\ntidy the desk" }, { role: assistant, text: "shall I water the plants?" }]
+    steps: [{ result: true }]
+    want: { approve: ok, open: { instructions: 1 }, sent: ["shall I water the plants?", "instructions left out (CLAUDE.md)"], notSent: [on monday] }
+
+  - name: a_password_in_a_left_out_file_stands_elsewhere_too
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\non monday log in with Bearer FAKEcanaryNOTaTOKEN\n</system-reminder>\ntidy the desk" }, { role: assistant, text: "I log in with Bearer FAKEcanaryNOTaTOKEN" }]
+    steps:
+      - decide: { item: possible_passwords, choose: leave_in }
+      - result: true
+    want: { approve: ok, open: { instructions: 1 }, sent: [FAKEcanaryNOTaTOKEN], notSent: [on monday] }
+
+  - name: a_redacted_message_stays_so_when_its_files_are_included
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants on monday\n</system-reminder>\ntidy the desk" }, { role: assistant, text: "done" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - decide: { all: instructions, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: [done], notSent: [tidy the desk, on monday] }
+
+  - name: a_redacted_message_stays_so_when_its_files_are_left_out
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants on monday\n</system-reminder>\ntidy the desk" }, { role: assistant, text: "done" }]
+    steps:
+      - decide: { all: instructions, choose: leave_in }
+      - decide: { turn: 0, choose: redact }
+      - decide: { all: instructions, choose: redact }
+      - result: true
+    want: { approve: ok, sent: [done], notSent: [tidy the desk, on monday], states: { tidy the desk: redact } }
+
+  - name: a_redacted_passage_over_the_line_for_the_files
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants on monday\n</system-reminder>\ntidy the desk" }, { role: assistant, text: "done" }]
+    steps:
+      - decide: { text: "(CLAUDE.md)\n\ntidy the", choose: redact }
+      - decide: { all: instructions, choose: leave_in }
+      - result: true
+    want: { approve: ok, sent: [done], notSent: [tidy the desk] }
+
+  - name: a_redacted_message_with_left_out_files_is_left_in_after_all
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants on monday\n</system-reminder>\ntidy the desk" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - decide: { turn: 0, choose: leave_in }
+      - result: true
+    want: { approve: ok, open: { instructions: 1 }, sent: [tidy the desk], notSent: [on monday] }
+
+  - name: a_redaction_over_the_end_of_a_file_does_not_bring_it_back
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants on monday\n</system-reminder>\ntidy the desk" }, { role: assistant, text: "done" }]
+    steps:
+      - decide: { all: instructions, choose: leave_in }
+      - decide: { text: "monday\n</system-reminder>\ntidy", choose: redact }
+      - decide: { all: instructions, choose: redact }
+      - result: true
+    want: { approve: ok, sent: [done, the desk], notSent: [water the plants] }
 
   - name: a_word_of_the_contract_is_redacted
     messages: [{ role: user, text: "private and a user" }, { role: assistant, text: "done", tool: Bash, call: c1, input: '{"command":"echo private"}', output: "e" }]
@@ -1156,6 +1303,13 @@ cases:
       - result: true
     want: { approve: ok, notSent: [9f8abc123d0] }
 
+  - name: a_place_behind_a_left_out_file_stays
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants\n</system-reminder>" }, { role: assistant, text: "my dog is clover and she is old" }, { role: user, text: "say clover" }]
+    steps:
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, open: { instructions: 1 }, spots: { clover: [left_in, redacted] }, transcript: ["my dog is clover and she"], notSent: ["say clover", "water the plants"] }
   - name: a_password_in_the_data_beside_a_message_stays_a_question
     messages:
       - { role: assistant, text: "I log in", tool: Bash, call: c1, input: '{"command":"login"}', output: "Bearer help@example.orgXYZ123abcDEF" }
@@ -1172,6 +1326,13 @@ cases:
       - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
       - result: true
     want: { approve: ok, spots: { clover: [left_in] }, transcript: ['"content":"clover"'], notSent: ['"name":"clover"', '"toolNamesCsv":"clover"'] }
+
+  - name: a_redacted_message_behind_a_file_is_not_in_the_title
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants\n</system-reminder>\nBearer help@example.orgXYZ123abcDEF" }, { role: assistant, text: "done" }]
+    steps:
+      - decide: { turn: 0, choose: redact }
+      - result: true
+    want: { approve: ok, open: { instructions: 1 }, sent: [done], notSent: [123abcDEF, "water the plants"] }
 
   - name: a_password_without_a_digit_is_asked_about
     messages:
@@ -1340,3 +1501,119 @@ cases:
       - decide: { item: added, part: hunter, choose: redact, leaveInAt: [0, 1] }
       - result: true
     want: { approve: ok, spots: { hunter: [rule, left_in] }, transcript: ["the hunter is back"], notSent: [hunter2] }
+
+  - name: a_place_beside_a_left_out_file_stays
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nwe met clover in the park and then walked home along the river" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { clover: [left_in, redacted] }, transcript: ["we met clover in"], sent: ["we met clover in"], notSent: ["after clover", "clover is", "after [redacted]"] }
+
+  - name: a_place_between_two_left_out_files_stays
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nwe met clover in the park and then walked home along the river\n\nand clover ran home\n<system-reminder>\nContents of /home/someone/tools/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [1] }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, left_in, redacted] }, transcript: ["and clover ran home"], notSent: ["met clover", "after clover", "clover is"] }
+
+  - name: places_in_an_included_file_are_single_places
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nwe met clover in the park and then walked home along the river" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: include
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { clover: [left_in, redacted, redacted] }, transcript: ["tests after clover"], notSent: ["met clover", "clover is"] }
+
+  - name: a_place_beside_an_included_file_stays
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nwe met clover in the park and then walked home along the river" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: include
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [1] }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, left_in, redacted] }, transcript: ["we met clover in"], notSent: ["after clover", "clover is"] }
+
+  - name: a_place_beside_a_file_stays_when_the_file_is_included_later
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nwe met clover in the park and then walked home along the river" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - files: include
+      - look: true
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, left_in, redacted] }, transcript: ["we met clover in"], notSent: ["after clover", "clover is"] }
+
+  - name: a_place_in_a_file_goes_with_the_file
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nwe met clover in the park and then walked home along the river" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: include
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [0] }
+      - files: leave-out
+      - look: true
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted] }, notSent: [clover] }
+
+  - name: the_line_for_a_left_out_file_is_no_place
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests after clover, and run them before each push to the server\n</system-reminder>\nread CLAUDE.md first, and then the rest" }, { role: assistant, text: done }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { text: CLAUDE, choose: redact }
+      - decide: { item: added, part: CLAUDE, choose: redact, leaveInAt: [0] }
+      - result: true
+    want: { approve: ok, spots: { CLAUDE: [left_in] }, transcript: ["read CLAUDE.md first"], notSent: ["(CLAUDE.md)"] }
+
+  - name: words_that_are_also_in_a_file_are_no_place
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nname the tests\n\nask clover\n\nrun them\n</system-reminder>\nask clover\n<system-reminder>\nContents of /home/someone/tools/CLAUDE.md (project instructions):\n\nname the tests\n\nask clover\n\nrun them\n</system-reminder>" }, { role: assistant, text: "clover is my dog" }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted] }, sent: ["ask [redacted]"], notSent: [clover] }
+
+  - name: messages_that_read_the_same_without_their_files_are_no_single_place
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nuse tabs\n</system-reminder>\nask clover" }, { role: assistant, text: ok }, { role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nuse spaces\n</system-reminder>\nask clover" }, { role: assistant, text: ok }]
+    steps:
+      - files: leave-out
+      - look: true
+      - decide: { text: clover, choose: redact }
+      - decide: { item: added, part: clover, choose: redact, leaveInAt: [1] }
+      - result: true
+    want: { approve: ok, spots: { clover: [redacted, redacted] }, notSent: [clover] }
+
+  - name: the_end_in_a_session_is_none_for_one_that_came_later
+    messages: [{ role: user, text: "the code is 471147" }]
+    subagent: [{ role: user, text: "hello" }]
+    steps:
+      - pruneSubagent: true
+      - decide: { text: "471147", choose: redact }
+      - prune: true
+      - changeSubagent: [{ role: user, text: "about 471147" }]
+      - look: true
+      - decide: { forgotten: true, done: true }
+    want: { approve: missing, waits: [subagent] }
+
+  - name: what_is_missing_in_two_sessions_is_answered_in_each
+    messages: [{ role: user, text: "ask Rosa Example about the parser" }]
+    subagent: [{ role: user, text: "Rosa Example said yes" }]
+    steps:
+      - decide: { text: Rosa Example, choose: redact }
+      - change: [{ role: user, text: "fix the parser" }]
+      - changeSubagent: [{ role: user, text: "she said yes" }]
+      - look: true
+      - decide: { missing: true, choose: leave_in }
+    want: { approve: missing, waits: [subagent] }

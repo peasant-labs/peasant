@@ -1,12 +1,13 @@
 # village push with an explicit selection: --session, --sessions-from and
 # --collective. Each case builds one computer (a store, two git repositories
 # "repo" and "other", a config with push.visibility private unless
-# configVisibility says otherwise) signed in to a Village double that knows the
+# configVisibility says otherwise, and configLines adds lines to push) signed in to a Village double that knows the
 # collectives research (open), review (curated, so a share waits for its
 # owner) and two collectives both named twin. Then it runs the production
 # push once per entry in runs, in order, against that one world.
 #
-# seeds: kind ready | needs_ingest | latest_attempt; where repo (default) or
+# seeds: kind ready | needs_ingest | latest_attempt | loaded_files (the agent
+#   loaded CLAUDE.md and two memory files) | loaded_instructions (only the first); where repo (default) or
 #   other; parent makes a subagent session; published publishes the session
 #   before the runs; public then makes its transcript public on the double.
 # selectedOnly: the saved selection (mode selected) admits only these.
@@ -760,3 +761,224 @@ cases:
           - { id: 0b0b0b0b-0000-4000-8000-00000000000b, verdict: will_publish }
           - { id: 0a0a0a0a-0000-4000-8000-00000000000a, verdict: will_publish }
         wantOutputOmits: [session_refused]
+
+  - name: loaded_files_asked_and_kept
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+    runs:
+      - args: [--visibility, private, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        tty: true
+        stdin: "instructions\n"
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains:
+          - "Your agent loaded files that you may want to keep private: CLAUDE.md, 2 memory files."
+          - "Publish them too? none, instructions, memory or all [none] "
+        # The person just said it, so nothing repeats it.
+        wantOutputOmits: ["Left out", "Included", "To change that"]
+      # Asked once: a later run keeps the choice.
+      - args: [--json, --yes, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantStdoutJSON: true
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ['"decided_by": "saved_choice"', '"files": "CLAUDE.md"', '"files": "2 memory files"']
+        wantOutputOmits: [Publish them too]
+
+  - name: loaded_files_no_answer_leaves_them_out
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_instructions }
+    runs:
+      - args: [--visibility, private, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        tty: true
+        stdin: "\n"
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Publish it too? [y/N] "]
+        wantOutputOmits: ["Left out", "To change that"]
+      - args: [--dry-run, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Dry run: would be left out by your saved choice: CLAUDE.md"]
+
+  - name: loaded_files_nobody_to_ask
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+    runs:
+      - args: [--dry-run, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: []
+        wantOutputContains: ["Dry run: would be left out unless you include them: CLAUDE.md, 2 memory files"]
+        wantOutputOmits: [Publish them too]
+      - args: [--quiet, --yes, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["left out: CLAUDE.md, 2 memory files"]
+        wantOutputOmits: [Publish them too]
+
+  - name: loaded_files_flags_decide
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+    runs:
+      - args: [--json, --yes, --instructions, leave-out, --memory, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        tty: true
+        wantStdoutJSON: true
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ['"decided_by": "this_run"', '--instructions include"', '--memory leave-out"']
+
+  - name: loaded_files_asked_again_after_another_answer
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: loaded_instructions }
+    runs:
+      - args: [--visibility, private, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        tty: true
+        stdin: "yes\nboth\nmemory\n"
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Please answer none, instructions, memory or all."]
+      - args: [--dry-run, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["would be left out by your saved choice: CLAUDE.md", "would be included by your saved choice: 2 memory files"]
+      - args: [--visibility, private, --session, 0b0b0b0b-0000-4000-8000-00000000000b]
+        tty: true
+        stdin: "all\ny\n"
+        wantPublished: [0b0b0b0b-0000-4000-8000-00000000000b]
+        wantOutputContains: ["Please answer y or n."]
+      - args: [--dry-run, --force, --session, 0b0b0b0b-0000-4000-8000-00000000000b]
+        wantOutputContains: ["would be included by your saved choice: CLAUDE.md"]
+
+  - name: loaded_files_another_answer_and_then_nothing
+    # The input ends without an answer, so nothing is saved.
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+    runs:
+      - args: [--visibility, private, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        tty: true
+        stdin: "both"
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Left out: CLAUDE.md, 2 memory files"]
+      - args: [--dry-run, --json, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantStdoutJSON: true
+        wantOutputContains: ['"decided_by": "nobody"']
+        wantOutputOmits: ['"decided_by": "saved_choice"']
+
+  - name: loaded_files_asked_for_a_published_session
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+    runs:
+      - args: [--json, --yes, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantStdoutJSON: true
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+      - args: [--visibility, private, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        tty: true
+        stdin: "all\n"
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: [Publish them too]
+        wantOutputOmits: ["contains files your agent loaded"]
+      - args: [--dry-run, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["would be included by your saved choice: CLAUDE.md, 2 memory files"]
+
+  - name: loaded_files_never_asked_with_json_or_yes
+    # An answer waits at the terminal, and nobody reads it.
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: loaded_files }
+    runs:
+      - args: [--json, --visibility, private, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        tty: true
+        stdin: "all\n"
+        wantStdoutJSON: true
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ['"decided_by": "nobody"']
+        wantOutputOmits: [Publish them too]
+      - args: [--yes, --session, 0b0b0b0b-0000-4000-8000-00000000000b]
+        tty: true
+        stdin: "all\n"
+        wantPublished: [0b0b0b0b-0000-4000-8000-00000000000b]
+        wantOutputContains: ["Left out: CLAUDE.md, 2 memory files"]
+        wantOutputOmits: [Publish them too]
+
+  - name: loaded_files_choice_beats_the_setting
+    # The answer about this transcript stays, and the output says what decided.
+    configLines: "  instructionFiles: leave-out\n  memoryFiles: include\n"
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+      - { id: 0b0b0b0b-0000-4000-8000-00000000000b, kind: loaded_files }
+    runs:
+      - args: [--yes, --instructions, include, --memory, leave-out, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputOmits: ["Left out", "Included", "To change that"]
+      - args: [--yes, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Left out by your saved choice: 2 memory files", "Included by your saved choice: CLAUDE.md"]
+      - args: [--yes, --session, 0b0b0b0b-0000-4000-8000-00000000000b]
+        wantPublished: [0b0b0b0b-0000-4000-8000-00000000000b]
+        wantOutputContains: ["Left out by your settings: CLAUDE.md", "Included by your settings: 2 memory files"]
+      - args: [--dry-run, --force, --session, 0b0b0b0b-0000-4000-8000-00000000000b]
+        wantOutputContains: ["Dry run: would be left out by your settings: CLAUDE.md", "Dry run: would be included by your settings: 2 memory files"]
+
+  - name: loaded_agents_file_not_found
+    # Codex says that it loaded AGENTS.md, and no message holds it.
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_unplaced }
+    runs:
+      - args: [--yes, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Peasant can't find AGENTS.md in the transcript, so it could not leave it out. Check the transcript for it."]
+      - args: [--dry-run, --json, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantStdoutJSON: true
+        wantOutputContains: ['"loaded_files_not_found": true']
+
+  - name: loaded_files_in_one_text_go_together
+    # The person includes one kind. The other goes, and takes it along.
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_one_text }
+    runs:
+      - args: [--dry-run, --instructions, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains:
+          - "Dry run: would be left out unless you include them: 1 memory file"
+          - "Dry run: would also be left out, because your agent keeps instructions and memory in one text: CLAUDE.md"
+          - "--instructions include --memory include"
+        wantOutputOmits: [would be included]
+      - args: [--visibility, private, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        tty: true
+        stdin: "instructions\n"
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains:
+          - "Also left out, because your agent keeps instructions and memory in one text: CLAUDE.md"
+          - "--instructions include --memory include"
+        wantOutputOmits: ["Included"]
+      - args: [--dry-run, --json, --force, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantStdoutJSON: true
+        wantOutputContains: ['"reason": "your agent keeps instructions and memory in one text"', '"included": false', '--instructions include --memory include"']
+        wantOutputOmits: ['"included": true']
+      # The choice to include instructions is the one that was saved.
+      - args: [--yes, --memory, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Included by your saved choice: CLAUDE.md", "--instructions leave-out"]
+        wantOutputOmits: [eft out, "Included: 1 memory file"]
+
+  - name: loaded_file_of_no_named_kind
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_unclear }
+    runs:
+      - args: [--yes, --instructions, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Also left out, because this could be memory: CLAUDE.md", "--instructions include --memory include"]
+        wantOutputOmits: ["Included"]
+      - args: [--yes, --memory, include, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantPublished: [0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Included by your saved choice: CLAUDE.md"]
+
+  - name: loaded_files_choice_is_kept_when_the_publish_fails
+    configLines: "  memoryFiles: include\n"
+    refusePublish: [0a0a0a0a-0000-4000-8000-00000000000a]
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+    runs:
+      - args: [--yes, --memory, leave-out, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantExit: 1
+        wantPublished: []
+      - args: [--dry-run, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantOutputContains: ["Dry run: would be left out by your saved choice: 2 memory files"]
+
+  - name: loaded_files_flag_value_refused
+    seeds:
+      - { id: 0a0a0a0a-0000-4000-8000-00000000000a, kind: loaded_files }
+    runs:
+      - args: [--yes, --memory, maybe, --session, 0a0a0a0a-0000-4000-8000-00000000000a]
+        wantExit: 3
+        wantNoWrites: true
+        wantPublished: []
+        wantErrContains: ['--memory must be "include" or "leave-out", not "maybe"', nothing was published]

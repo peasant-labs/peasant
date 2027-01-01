@@ -15,6 +15,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/gitops"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/privacycheck"
+	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/sessionreview"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/redact"
@@ -229,7 +230,7 @@ failed, 1 at least one cannot be published or could not be checked.`,
 				owners = append(owners, email)
 			}
 			checker, err := privacycheck.New(ctx, db, privacycheck.Options{
-				Redactor: built.Redactor, Fields: built.Config.Push.Fields, OwnerEmails: owners,
+				Redactor: built.Redactor, Fields: built.Config.Push.Fields, OwnerEmails: owners, Files: push.NewLoadedFilePolicy(built.Config),
 				Subagents: func(ctx context.Context, id string) ([]string, error) {
 					// The tree comes from the expansion `village push` applies, so a
 					// clean session never carries an unread one into a publish.
