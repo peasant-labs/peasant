@@ -1,12 +1,13 @@
 'use client';
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { fetchKickstartStatus } from '@/lib/kickstart/client';
 import { KICKSTART_ROUTE, SELECTION_ROUTE } from '@/lib/kickstart/entry';
 import { LOCAL_SECTIONS } from '@/lib/nav/sections';
 import { setupWasExited } from '@/lib/setup/exit';
+import { forgetSetupSaved, rememberSetupSaved } from '@/lib/setup/firstPaint';
 
 /**
  * The first-run redirect: while no setup has been saved, every top-level page
@@ -109,6 +110,7 @@ export function useFirstRunDecision(): FirstRunDecision {
     fetchKickstartStatus().then(
       (status) => {
         if (status.configured) {
+          rememberSetupSaved();
           setConfigured(true);
           return;
         }
@@ -119,6 +121,7 @@ export function useFirstRunDecision(): FirstRunDecision {
           setAnswer({ path: pathname, decision: FirstRunDecision.Open });
           return;
         }
+        forgetSetupSaved();
         setAnswer({ path: pathname, decision: FirstRunDecision.Redirecting });
         latestRouter.current.replace(KICKSTART_ROUTE);
       },
@@ -146,6 +149,23 @@ const FirstRunContext = createContext<FirstRunDecision>(FirstRunDecision.Pending
  */
 export function FirstRunProvider({ children }: { children: ReactNode }) {
   return <FirstRunContext.Provider value={useFirstRunDecision()}>{children}</FirstRunContext.Provider>;
+}
+
+/**
+ * Mount once in the app shell, before the page. While it is there the shell after
+ * it is not painted (globals.css), unless this browser knows that setup was saved.
+ * The page is mounted all the same, so what it reads is on its way.
+ *
+ * The export renders one file for all pages beneath a section, so the first render
+ * holds on every page and the real path decides before the next paint. In a tab
+ * where setup was left, every page opens whatever the server answers.
+ */
+export function FirstRunHold() {
+  const decision = useContext(FirstRunContext);
+  const [started, setStarted] = useState(false);
+  useLayoutEffect(() => setStarted(true), []);
+  const opens = decision === FirstRunDecision.Open || (decision === FirstRunDecision.Pending && setupWasExited());
+  return started && opens ? null : <div hidden className="first-run-hold" />;
 }
 
 /**
