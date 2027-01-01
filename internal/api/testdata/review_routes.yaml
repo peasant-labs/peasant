@@ -4,7 +4,7 @@ cases:
   - name: a_password_is_redacted_and_the_reviewed_copy_is_sent
     messages: [{ role: user, text: "log in with Bearer FAKEcanaryNOTaTOKEN please" }]
     steps:
-      - { do: start, status: 200, has: ['"group":"possible_passwords"', '"text":"FAKEcanaryNOTaTOKEN"', '"places":[{"turnIndex":0}]', "peasant sessions suggest --session 8c8c8c8c"], hasNot: ['"choice"'] }
+      - { do: start, status: 200, has: ['"group":"possible_passwords"', '"text":"FAKEcanaryNOTaTOKEN"', '"places":[{"id":"', '"turnIndex":0,"before":"log in with Bearer ","after":" please","likely":true}]', "peasant sessions suggest --session 8c8c8c8c"], hasNot: ['"choice"'] }
       - { do: result, status: 200 }
       - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 409, code: sync_push_undecided }
       - { do: choose, body: '{"answers":[{"itemId":"{{possible_passwords}}","choice":"redact"}]}', status: 200, has: ['"choice":"redact"'] }
@@ -144,6 +144,36 @@ cases:
       - { do: read, status: 200, has: ['"agentState":"not-waiting"'] }
       - { suggest: "Rosa Example" }
       - { do: read, status: 200, has: ['"agentState":"done"', '"agent":"codex"', '"reason":"a made-up name"'], hasNot: ['"choice"'] }
+
+  - name: a_text_stays_at_a_single_place
+    messages: [{ role: user, text: "my dog is clover, and the login is clover too" }, { role: assistant, text: "clover it is" }]
+    steps:
+      - { do: start, status: 200 }
+      - { do: choose, body: '{"answers":[{"text":"clover","choice":"redact"}]}', status: 200, has: ['"before":"my dog is ","after":", and the login is clover too","redacted":true'], hasNot: ['"likely"'] }
+      - { do: choose, body: '{"answers":[{"itemId":"{{added}}","choice":"leave-in","leftIn":["{{added:0}}"]}]}', status: 400 }
+      - { do: choose, body: '{"answers":[{"itemId":"{{added}}","choice":"redact","leftIn":["gone"]}]}', status: 409, code: review_item_gone }
+      - { do: choose, body: '{"answers":[{"itemId":"{{added}}","choice":"redact","leftIn":["{{added:0}}"]}]}', status: 200, has: ['"before":"my dog is ","after":", and the login is clover too"}'] }
+      - { do: result, status: 200 }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 200, has: ['"new":1'] }
+    uploads: 1
+    sent: ["my dog is clover, and the login is [redacted] too", "[redacted] it is"]
+    notSent: ["login is clover", "clover it is"]
+
+  - name: the_files_an_agent_loaded_are_shown
+    messages: [{ role: user, text: "<system-reminder>\nContents of /home/someone/CLAUDE.md (project instructions):\n\nwater the plants\n\nContents of /home/someone/memory/tea.md (user's auto-memory):\n\nbuy green tea\n</system-reminder>" }, { role: user, text: "tidy the desk" }]
+    steps:
+      - { do: files, status: 404, code: review_not_found }
+      - { do: start, status: 200, has: ['"instructions":{"names":["CLAUDE.md"],"count":1}', '"memory":{"names":[],"count":1}'], hasNot: ["water the plants", "tea.md", '"group":"instructions"'] }
+      - { do: files, status: 200, has: ['{"group":"instructions","name":"CLAUDE.md","text":"water the plants","turnIndex":0}', '{"group":"memory","text":"buy green tea","turnIndex":0}'], hasNot: ["/home/someone", "tea.md"] }
+      - { do: choose, body: '{"answers":[{"group":"memory","choice":"leave-in"}]}', status: 200, has: ['"memory":{"names":[],"count":1,"choice":"leave-in"}'] }
+      - { do: choose, body: '{"answers":[{"group":"memory","choice":"redact"}]}', status: 200, has: ['"memory":{"names":[],"count":1,"choice":"redact"}'] }
+      - { do: choose, body: '{"answers":[{"group":"own_images","choice":"leave-in"}]}', status: 400, has: ["never published"] }
+      - { do: files, status: 200, has: ["buy green tea"] }
+      - { do: result, status: 200 }
+      - { do: push, body: '{"sessionIds":["8c8c8c8c-0000-4000-8000-000000000001"],"reviews":[{"sessionId":"8c8c8c8c-0000-4000-8000-000000000001","approval":"{{approval}}"}]}', status: 200, has: ['"new":1'] }
+    uploads: 1
+    sent: ["tidy the desk"]
+    notSent: ["water the plants", "buy green tea", "tea.md", "/home/someone"]
 
   - name: what_is_not_there_is_refused
     messages: [{ role: user, text: "fix the parser" }]

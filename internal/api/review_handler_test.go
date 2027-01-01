@@ -55,6 +55,7 @@ const (
 	callResult reviewCall = "result"
 	callAgent  reviewCall = "agent"
 	callImage  reviewCall = "image"
+	callFiles  reviewCall = "files"
 	callPush   reviewCall = "push"
 )
 
@@ -65,7 +66,8 @@ type reviewRouteCase struct {
 	Steps    []struct {
 		Do reviewCall `yaml:"do"`
 		// Body is the JSON body. {{group}} is the id of the first item of a group,
-		// and {{approval}} the last approval.
+		// and {{approval}} the last approval. {{group:n}} is the id of place n of
+		// that item, from 0.
 		Body string `yaml:"body"`
 		// Path is the image, for "image". {{image}} is the one in the review.
 		Path    string          `yaml:"path"`
@@ -96,6 +98,7 @@ type reviewWorld struct {
 	copies    int
 	messages  []reviewMessage
 	items     map[schema.PrivacyReviewGroup]string
+	places    map[string]string
 	approvals []string
 	image     string
 }
@@ -162,6 +165,9 @@ func (w *reviewWorld) send(t *testing.T, method, path, body string) (*http.Respo
 	for group, id := range w.items {
 		body = strings.ReplaceAll(body, "{{"+string(group)+"}}", id)
 	}
+	for name, id := range w.places {
+		body = strings.ReplaceAll(body, "{{"+name+"}}", id)
+	}
 	if n := len(w.approvals); n > 0 {
 		body = strings.ReplaceAll(body, "{{approval}}", w.approvals[n-1])
 	}
@@ -194,10 +200,13 @@ func (w *reviewWorld) keep(t *testing.T, raw []byte) {
 	if err := review.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	w.items = map[schema.PrivacyReviewGroup]string{}
+	w.items, w.places = map[schema.PrivacyReviewGroup]string{}, map[string]string{}
 	for _, item := range review.Items {
 		if w.items[item.Group] == "" {
 			w.items[item.Group] = item.ID
+			for n, place := range item.Places {
+				w.places[fmt.Sprintf("%s:%d", item.Group, n)] = place.ID
+			}
 		}
 		if item.Image != nil {
 			w.image = item.Image.ID
@@ -234,6 +243,7 @@ func TestReviewRoutes(t *testing.T) {
 		callResult: {http.MethodPost, route(schemaroute.LocalPreparePrivacyReview)},
 		callAgent:  {http.MethodPut, route(schemaroute.LocalSetPrivacyReviewAgent)},
 		callImage:  {http.MethodGet, route(schemaroute.LocalGetPrivacyReviewImage)},
+		callFiles:  {http.MethodGet, route(schemaroute.LocalGetPrivacyReviewFiles)},
 		callPush:   {http.MethodPost, defaults.RouteSyncPush.String()},
 	}
 	for _, tc := range fixture.Cases {
@@ -299,6 +309,14 @@ func TestReviewRoutes(t *testing.T) {
 					t.Errorf("step %d, %s, can be cached", i, step.Do)
 				}
 				switch step.Do {
+				case callFiles:
+					var files schema.PrivacyReviewFiles
+					if err := json.Unmarshal(raw, &files); err != nil {
+						t.Fatal(err)
+					}
+					if err := files.Validate(); err != nil {
+						t.Fatal(err)
+					}
 				case callStart, callRead, callChoose:
 					w.keep(t, raw)
 				case callResult:

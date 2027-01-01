@@ -219,6 +219,9 @@ type SessionState struct {
 	AllImages      *store.Decision
 	AttachedImages int
 	NewMessages    int
+	// Files are the kinds of files that the agent loaded. Items has one for each
+	// of them too, with the answer that counts.
+	Files []LoadedFiles
 	// Changed says that the reviewed part of the session, or the redaction
 	// rules, are not what the person looked at.
 	Changed bool
@@ -227,6 +230,30 @@ type SessionState struct {
 	choices store.RedactionChoices
 	set     redactchoice.Set
 	facts   *copyFacts
+}
+
+// LoadedFiles is one kind of file that the agent loaded by itself.
+type LoadedFiles struct {
+	// Group is GroupInstructions or GroupMemory.
+	Group Group
+	// Names are the file names without folders that say nothing about a person, and
+	// Count is the number of all files.
+	Names []string
+	Count int
+	// Choice is what the person said about this session, and Setting what the
+	// settings always do. Each is nil when it says nothing.
+	Choice, Setting *store.Decision
+}
+
+// FileText is a loaded file as the page of this computer shows it.
+type FileText struct {
+	Group Group
+	// Name is "" for a file whose name could say something about a person.
+	Name string
+	Text string
+	// Turn is the turn in which the agent loaded it, and nil when the transcript
+	// does not show where.
+	Turn *int
 }
 
 // Review is what a person looks at.
@@ -586,6 +613,7 @@ func (s *Service) state(ctx context.Context, id ingest.SessionID, rules Rules, p
 	if state.Items, err = facts.itemsWith(string(id), found, set, suggestions, alwaysTexts(rules.Policy)); err != nil {
 		return SessionState{}, err
 	}
+	state.Files = facts.loadedFiles(files, rules.Files.Setting)
 	published := rules.Files.Result(files, facts.files)
 	for i, item := range state.Items {
 		if kind, ok := loadedKindOf(item.Group); ok {
@@ -646,7 +674,9 @@ type copyFacts struct {
 	// the files, so a choice names a message as it reads there.
 	saved []schema.SessionEntry
 	files loadedfiles.Found
-	texts []string
+	// contents are the texts of those files.
+	contents []loadedfiles.Content
+	texts    []string
 	// textOf holds the entry of each of the texts, and before what stands before
 	// each in the saved entries.
 	textOf []int
@@ -1058,7 +1088,7 @@ func (s *Service) readCopy(ctx context.Context, id ingest.SessionID, rules Rules
 	}
 	facts := newCopyFacts(slices.Clone(reviewed.Input.Entries), reviewed.Positions, engine)
 	facts.setSaved(slices.Clone(reviewed.Recorded))
-	facts.files = reviewed.Input.LoadedFiles
+	facts.files, facts.contents = reviewed.Input.LoadedFiles, reviewed.LoadedFiles
 	findingsPolicy, err := rules.Policy.Digest()
 	if err != nil {
 		return nil, err
@@ -1180,6 +1210,32 @@ func (s *Service) reviewedCopy(ctx context.Context, id ingest.SessionID) (*copyF
 	return s.copyFacts(ctx, id, review, changes.Active, rules, policyDigest, keep)
 }
 
+// FileTexts returns the instruction and memory files that the agent loaded in the
+// reviewed copy, whatever was chosen about them. sessionID is the session or the
+// subagent session that loaded them.
+func (s *Service) FileTexts(ctx context.Context, sessionID string) ([]FileText, error) {
+	member, err := ingest.NewSessionID(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	facts, err := s.reviewedCopy(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	texts := []FileText{}
+	for _, content := range facts.contents {
+		one := FileText{Group: GroupInstructions, Name: content.Name, Text: content.Text}
+		if content.Kind == loadedfiles.Memory {
+			one.Group = GroupMemory
+		}
+		if at := facts.place(content.Entry).Position; at != nil {
+			one.Turn = &at.Turn
+		}
+		texts = append(texts, one)
+	}
+	return texts, nil
+}
+
 // ErrNoImage says that the reviewed copy has no such image.
 var ErrNoImage = errors.New("this image is not in the session")
 
@@ -1215,6 +1271,31 @@ func (f *copyFacts) addFiles(session string) {
 			f.items = append(f.items, Item{ID: itemID(session, kind.group, "files"), SessionID: session, Group: kind.group, Kind: string(kind.group), Preview: names})
 		}
 	}
+}
+
+// loadedFiles lists the kinds of files the agent loaded, with what was chosen
+// about each.
+func (f *copyFacts) loadedFiles(saved, setting push.FileChoices) (kinds []LoadedFiles) {
+	decided := func(choice config.LoadedFileChoice) *store.Decision {
+		switch choice {
+		case config.LoadedFileInclude:
+			return decision(store.DecisionLeaveIn)
+		case config.LoadedFileLeaveOut:
+			return decision(store.DecisionRedact)
+		}
+		return nil
+	}
+	for _, kind := range []LoadedFiles{
+		{Group: GroupInstructions, Choice: decided(saved.Instructions), Setting: decided(setting.Instructions)},
+		{Group: GroupMemory, Choice: decided(saved.Memory), Setting: decided(setting.Memory)},
+	} {
+		is, _ := loadedKindOf(kind.Group)
+		of := f.files.Only(is)
+		if kind.Names, kind.Count = of.Names(), of.Count(is); kind.Count > 0 {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
 }
 
 // loadedKindOf is the kind of loaded file a group is about.

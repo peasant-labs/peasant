@@ -37,6 +37,7 @@ func (h *reviewHandler) register(mux *http.ServeMux) {
 	mux.HandleFunc(schemaroute.LocalPreparePrivacyReview.MuxPattern(), h.handleResult)
 	mux.HandleFunc(schemaroute.LocalSetPrivacyReviewAgent.MuxPattern(), h.handleAgent)
 	mux.HandleFunc(schemaroute.LocalGetPrivacyReviewImage.MuxPattern(), h.handleImage)
+	mux.HandleFunc(schemaroute.LocalGetPrivacyReviewFiles.MuxPattern(), h.handleFiles)
 }
 
 // newPrivacyReview builds the reviews of this server. They use the settings a
@@ -64,7 +65,7 @@ func (h *syncHandler) reviewRules() (privacyreview.Rules, error) {
 	// A publish from the page names no level, and gets this one.
 	level := config.ResolveRedactionPolicy("").Effective
 	xdg := redact.XDGPaths{DataHome: string(h.dataDir()), ConfigHome: string(h.configDir()), StateHome: string(h.stateDir())}
-	return privacyreview.Rules{Policy: store.CurrentRedactionPolicy(level, patterns, xdg), Fields: cfg.Push.Fields}, nil
+	return privacyreview.Rules{Policy: store.CurrentRedactionPolicy(level, patterns, xdg), Fields: cfg.Push.Fields, Files: push.NewLoadedFilePolicy(cfg)}, nil
 }
 
 func (h *reviewHandler) handleStart(w http.ResponseWriter, r *http.Request) {
@@ -84,8 +85,11 @@ func (h *reviewHandler) handleChoices(w http.ResponseWriter, r *http.Request) {
 	}
 	answers := make([]privacyreview.Answer, len(request.Answers))
 	for i, given := range request.Answers {
-		answer := privacyreview.Answer{SessionID: given.SessionID, ItemID: given.ItemID, Text: given.Text, Turn: given.TurnIndex, Always: given.Always, Done: given.Done}
+		answer := privacyreview.Answer{SessionID: given.SessionID, ItemID: given.ItemID, Text: given.Text, Turn: given.TurnIndex, Always: given.Always, Done: given.Done, LeaveInAt: given.LeftIn}
 		switch given.Group {
+		case schema.PrivacyReviewGroupOwnImages:
+			writeAPIError(w, http.StatusBadRequest, errOwnImages.Error(), "")
+			return
 		case schema.PrivacyReviewGroupImages:
 			answer.All = store.ChoiceAllImages
 		case schema.PrivacyReviewGroupInstructions:
@@ -152,6 +156,27 @@ func (h *reviewHandler) handleImage(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// errOwnImages refuses an answer about the images a person attached. No part of a
+// publish carries them yet.
+var errOwnImages = errors.New("images you attached are never published; nothing was changed")
+
+func (h *reviewHandler) handleFiles(w http.ResponseWriter, r *http.Request) {
+	files, err := h.service.FileTexts(r.Context(), r.PathValue("sessionId"))
+	if err != nil {
+		refuseReview(w, r, err)
+		return
+	}
+	body := schema.PrivacyReviewFiles{Files: []schema.PrivacyReviewFile{}}
+	for _, file := range files {
+		body.Files = append(body.Files, schema.PrivacyReviewFile{Group: schema.PrivacyReviewGroup(file.Group), Name: file.Name, Text: file.Text, TurnIndex: file.Turn})
+	}
+	if err := body.Validate(); err != nil {
+		writeAPIError(w, http.StatusInternalServerError, err.Error(), "")
+		return
+	}
+	writeReview(w, body)
+}
+
 func decodeReviewBody(w http.ResponseWriter, r *http.Request, into interface{ Validate() error }) bool {
 	err := decodeStrict(http.MaxBytesReader(w, r.Body, reviewBodyLimit), into)
 	if err == nil {
@@ -213,7 +238,7 @@ func refuseReview(w http.ResponseWriter, r *http.Request, err error) {
 func refusesAnswer(err error) bool {
 	return slices.ContainsFunc([]error{
 		privacyreview.ErrPasswordAlways, privacyreview.ErrRedactionStays, privacyreview.ErrCannotPublish,
-		privacyreview.ErrForgotten, privacyreview.ErrNotDone, privacyreview.ErrNoLetter,
+		privacyreview.ErrForgotten, privacyreview.ErrNotDone, privacyreview.ErrNoLetter, privacyreview.ErrNoPlaces,
 	}, func(refusal error) bool { return errors.Is(err, refusal) })
 }
 
@@ -241,12 +266,23 @@ func reviewWire(review privacyreview.Review) schema.PrivacyReview {
 		AgentState: agentStateWire[review.Agent], Agent: review.AgentName, AgentPrompt: privacyreview.AgentPrompt(review.SessionID),
 	}
 	for _, session := range review.Sessions {
-		body.Sessions = append(body.Sessions, schema.PrivacyReviewSession{
+		of := schema.PrivacyReviewSession{
 			SessionID: session.ID, Title: session.Title, AllImages: choiceWire(session.AllImages),
 			NewMessages: session.NewMessages, ImagesKeptLocal: session.AttachedImages,
-		})
+		}
+		for _, files := range session.Files {
+			wire := &schema.PrivacyReviewLoadedFiles{Names: files.Names, Count: files.Count, Choice: choiceWire(files.Choice), Setting: choiceWire(files.Setting)}
+			if files.Group == privacyreview.GroupMemory {
+				of.Memory = wire
+			} else {
+				of.Instructions = wire
+			}
+		}
+		body.Sessions = append(body.Sessions, of)
 		for _, item := range session.Items {
-			body.Items = append(body.Items, reviewItemWire(item))
+			if item.Group != privacyreview.GroupInstructions && item.Group != privacyreview.GroupMemory {
+				body.Items = append(body.Items, reviewItemWire(item))
+			}
 		}
 	}
 	// The steps go by group over all sessions, not session by session.
@@ -265,8 +301,26 @@ func reviewItemWire(item privacyreview.Item) schema.PrivacyReviewItem {
 	if item.Image != nil {
 		wire.Image = &schema.PrivacyReviewImage{ID: item.Image.ID.String(), MediaType: item.Image.MediaType, Bytes: item.Image.Bytes, Tool: item.Image.Tool}
 	}
+	// A text can stand more than once in a message, and each time is a place that
+	// the person can choose. An entry without one, such as the data beside a
+	// message, is still a place where it is.
+	single := map[int]bool{}
+	for _, spot := range item.Spots {
+		if spot.Position == nil {
+			continue
+		}
+		single[spot.EntryIndex] = true
+		at := schema.PrivacyReviewPlace{
+			ID: spot.ID, TurnIndex: spot.Position.Turn, ToolCallID: spot.Position.ToolCallID,
+			Before: spot.Before, After: spot.After, Likely: spot.Likely, Redacted: spot.Redacted,
+		}
+		if spot.Text != item.Text {
+			at.Text = spot.Text
+		}
+		wire.Places = append(wire.Places, at)
+	}
 	for _, place := range item.Places {
-		if place.Position == nil {
+		if place.Position == nil || single[place.EntryIndex] {
 			continue
 		}
 		at := schema.PrivacyReviewPlace{TurnIndex: place.Position.Turn, ToolCallID: place.Position.ToolCallID}
@@ -274,6 +328,7 @@ func reviewItemWire(item privacyreview.Item) schema.PrivacyReviewItem {
 			wire.Places = append(wire.Places, at)
 		}
 	}
+	slices.SortStableFunc(wire.Places, func(a, b schema.PrivacyReviewPlace) int { return a.TurnIndex - b.TurnIndex })
 	return wire
 }
 

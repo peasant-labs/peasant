@@ -12,3 +12,5 @@ requiredNames:
   - leaving_a_text_in_ends_its_redaction_in_a_subagent
   - a_missing_redaction_is_ended
   - a_short_redaction_is_made_again_after_a_prune
+  - a_text_stays_at_a_single_place
+  - the_files_an_agent_loaded_are_shown
