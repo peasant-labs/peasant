@@ -1,0 +1,19 @@
+# Which annotations a push takes along after it did not publish the session
+# "deleted", whose transcript its owner deleted. The session "online" is on the
+# site. sent, lost and retracted are what the push reads: an active annotation,
+# one whose message is gone, and one this computer retired. None of a deleted
+# session's annotations is read, so none is sent and none stops the others.
+requiredNames:
+  - deleted-session
+  - commit-link-of-the-deleted-session
+  - message-of-the-deleted-session
+  - online-session
+  - commit-link-of-the-online-session
+  - project
+cases:
+  - {name: deleted-session, target: session, session: deleted, want: false}
+  - {name: message-of-the-deleted-session, target: entry, session: deleted, want: false}
+  - {name: commit-link-of-the-deleted-session, target: association, association: deleted, want: false}
+  - {name: online-session, target: session, session: online, want: true}
+  - {name: commit-link-of-the-online-session, target: association, association: online, want: true}
+  - {name: project, target: project, want: true}

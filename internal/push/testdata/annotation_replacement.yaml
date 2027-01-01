@@ -1,0 +1,315 @@
+# What stays on the site over several pushes. The stand-in keeps a manifest and
+# applies a request as the site does: it adds the annotations, then drops the
+# retracted hashes. Each step is one push of the annotations in `active`, with
+# those in `retired` superseded, and `site` is every text the site then holds.
+#
+# `oldVersion` is a push by a version that sent the stored text. `manifestDown: true`
+# answers the manifest request with an error. `forget` loses the local record of
+# sent annotations first. `computer` names the one that pushes: each has a record
+# of its own. `damage` spoils every line with a hash in one file of the record or
+# in `both`, and leaves the other lines. `only` selects annotations by id. The annotation named
+# `session_scope` has the type metadata.session_scope. `total` and `retracted`
+# are what the push counts. `turnless` takes the turn away from the retired ones.
+#
+# The start of a name says who made the annotation. `own_…` ones are session
+# outcomes by Peasant's own rule, `imported_…` ones are session outcomes by a rule
+# of another tool, and `rule_…` ones are free text by a rule. A person made all
+# others, and the `person_…` ones are session outcomes too.
+requiredNames:
+  - raw_copy_is_replaced
+  - raw_copy_of_a_retired_annotation_is_retracted
+  - raw_copy_is_replaced_without_a_manifest
+  - raw_copy_beside_a_redacted_one_is_removed
+  - a_new_pattern_replaces_the_copy
+  - a_removed_pattern_replaces_the_copy
+  - a_changed_pattern_replaces_the_copy
+  - retired_after_a_pattern_change
+  - retired_when_the_record_is_lost
+  - retired_with_the_same_redacted_text_as_an_active_one
+  - unselected_annotation_is_left_alone
+  - unselected_active_one_keeps_a_shared_redacted_text
+  - another_computers_annotation_stays
+  - nothing_changed_sends_nothing
+  - replacements_leave_with_their_own_request
+  - raw_copy_on_another_turn_is_replaced
+  - raw_copy_on_another_turn_of_a_retired_annotation
+  - raw_copy_on_another_turn_after_a_failed_manifest
+  - raw_copy_on_a_late_turn_is_replaced
+  - pattern_removed_and_added_again_after_the_search
+  - rule_based_retired_when_the_record_is_lost
+  - second_computer_with_the_same_redacted_text
+  - second_computer_that_sent_it_too
+  - damaged_record_before_a_pattern_change
+  - damaged_copy_before_a_pattern_change
+  - both_damaged_with_a_raw_copy_on_another_turn
+  - lost_one_does_not_stop_the_others
+  - lost_one_leaves_no_raw_copy
+  - lost_one_takes_its_published_copy_back
+  - lost_one_leaves_the_same_text_of_another
+  - lost_one_waits_for_the_manifest
+  - lost_one_is_said_once
+  - lost_one_is_said_again_after_a_failed_push
+  - lost_one_that_comes_back
+  - lost_one_said_where_nobody_sees_it
+  - lost_one_keeps_no_older_form
+  - session_scope_is_retracted_and_never_sent
+  - session_scope_on_a_site_that_dropped_it
+  - session_scope_without_a_manifest
+  - rule_based_new_one_is_not_sent
+  - rule_based_published_one_stays_after_retirement
+  - rule_based_published_one_stays_after_a_newer_one
+  - rule_based_published_one_stays_after_it_moved
+  - rule_based_published_one_stays_after_it_lost_its_turn
+  - rule_based_published_one_is_still_redacted
+  - rule_based_without_a_manifest
+  - rule_based_selected_by_id_is_not_sent
+  - imported_rule_annotation_is_sent_and_retracted
+  - a_persons_annotation_of_the_same_type_is_sent_and_retracted
+annotations:
+  scope: worked in /Users/dana/code/demo
+  rule_scope: worked in /Users/dana/code/demo
+  bird: the bluefinch release
+  mail_old: ask dana@example.com
+  mail_new: ask robin@example.com
+  plain: all tests pass
+  session_scope: /Users/dana/code/demo/src
+  own_old: resolved
+  own_new: partial
+  person_old: failed
+  imported_old: failed
+# Those with the type of a session outcome.
+outcomes: {own_old: true, own_new: true, person_old: true, imported_old: true}
+cases:
+  # `lost` are annotations of people whose message is gone. They are not sent, and
+  # a published copy is taken back. `said` is how many of them the push names:
+  # each one once, so all of them when it is not given. `unseen` is a push that
+  # cannot show the line, as from the dashboard.
+  - name: lost_one_does_not_stop_the_others
+    steps:
+      - {active: [plain], lost: [mail_old], site: [all tests pass]}
+  - name: lost_one_leaves_no_raw_copy
+    steps:
+      - {active: [scope, plain], oldVersion: true, turn: 3, site: [worked in /Users/dana/code/demo, all tests pass]}
+      - {active: [plain], lost: [scope], turn: 3, site: [all tests pass]}
+  - name: lost_one_takes_its_published_copy_back
+    steps:
+      - {active: [scope, plain], turn: 3, site: [worked in /Users/<USER>/code/demo, all tests pass]}
+      - {active: [bird], lost: [scope, plain], turn: 3, site: [the bluefinch release]}
+  - name: lost_one_leaves_the_same_text_of_another
+    steps:
+      - {active: [mail_old], turn: 3, site: ["ask <EMAIL>"]}
+      - {active: [mail_new], lost: [mail_old], turn: 3, site: ["ask <EMAIL>"]}
+  - name: lost_one_waits_for_the_manifest
+    steps:
+      - {active: [plain], turn: 3, site: [all tests pass]}
+      - {lost: [plain], turn: 3, manifestDown: true, site: [all tests pass]}
+      - {lost: [plain], turn: 3, said: 0, site: []}
+  - name: lost_one_is_said_once
+    steps:
+      - {active: [plain], lost: [mail_old], turn: 3, site: [all tests pass]}
+      - {active: [plain], lost: [mail_old, bird], turn: 3, said: 1, site: [all tests pass]}
+      - {active: [plain], lost: [mail_old, bird], turn: 3, said: 0, noUpload: true, site: [all tests pass]}
+  - name: lost_one_is_said_again_after_a_failed_push
+    steps:
+      - {active: [plain], lost: [mail_old], turn: 3, refuse: true, site: []}
+      - {active: [plain], lost: [mail_old], turn: 3, site: [all tests pass]}
+  - name: lost_one_that_comes_back
+    steps:
+      - {active: [scope], turn: 3, site: [worked in /Users/<USER>/code/demo]}
+      - {lost: [scope], turn: 3, site: []}
+      - {active: [scope], turn: 5, site: [worked in /Users/<USER>/code/demo]}
+      - {lost: [scope], turn: 5, site: []}
+      - {lost: [scope], turn: 5, said: 0, site: []}
+  - name: lost_one_said_where_nobody_sees_it
+    steps:
+      - {active: [plain], turn: 3, site: [all tests pass]}
+      - {lost: [plain], turn: 3, unseen: true, site: []}
+      - {lost: [plain], turn: 3, site: []}
+      - {lost: [plain], turn: 3, said: 0, site: []}
+  - name: lost_one_keeps_no_older_form
+    steps:
+      - {active: [bird], patterns: [bluefinch], turn: 3, site: [the <OWN> release]}
+      - {lost: [bird], patterns: [release], turn: 3, site: []}
+  - name: damaged_record_before_a_pattern_change
+    steps:
+      - {active: [bird], patterns: [bluefinch], site: [the <OWN> release]}
+      - {active: [bird], patterns: [release], damage: record, site: [the bluefinch <OWN>]}
+      - {active: [bird], patterns: [the], site: [<OWN> bluefinch release]}
+  - name: damaged_copy_before_a_pattern_change
+    steps:
+      - {active: [bird], patterns: [bluefinch], site: [the <OWN> release]}
+      - {active: [bird], patterns: [release], damage: copy, site: [the bluefinch <OWN>]}
+      - {active: [bird], patterns: [the], site: [<OWN> bluefinch release]}
+  # The search for other turns was done and its find was lost, so it runs again.
+  - name: both_damaged_with_a_raw_copy_on_another_turn
+    steps:
+      - {active: [scope], oldVersion: true, turn: 3, site: [worked in /Users/dana/code/demo]}
+      - {active: [scope], turn: 9, refuse: true, site: [worked in /Users/dana/code/demo]}
+      - {active: [scope], turn: 9, damage: both, site: [worked in /Users/<USER>/code/demo]}
+  - name: raw_copy_is_replaced
+    steps:
+      - {active: [scope, plain], oldVersion: true, site: [worked in /Users/dana/code/demo, all tests pass]}
+      - {active: [scope, plain], site: [worked in /Users/<USER>/code/demo, all tests pass]}
+  - name: raw_copy_of_a_retired_annotation_is_retracted
+    steps:
+      - {active: [scope], oldVersion: true, site: [worked in /Users/dana/code/demo]}
+      - {active: [plain], retired: [scope], site: [all tests pass]}
+  - name: raw_copy_is_replaced_without_a_manifest
+    steps:
+      - {active: [scope], oldVersion: true, site: [worked in /Users/dana/code/demo]}
+      - {active: [scope], manifestDown: true, site: [worked in /Users/<USER>/code/demo]}
+  - name: raw_copy_beside_a_redacted_one_is_removed
+    steps:
+      - {active: [scope], site: [worked in /Users/<USER>/code/demo]}
+      - {active: [scope], oldVersion: true, site: [worked in /Users/<USER>/code/demo, worked in /Users/dana/code/demo]}
+      - {active: [scope], site: [worked in /Users/<USER>/code/demo]}
+  - name: a_new_pattern_replaces_the_copy
+    steps:
+      - {active: [bird, scope], site: [the bluefinch release, worked in /Users/<USER>/code/demo]}
+      - {active: [bird, scope], patterns: [bluefinch, demo], site: [the <OWN> release, worked in /Users/<USER>/code/<OWN>]}
+  - name: a_removed_pattern_replaces_the_copy
+    steps:
+      - {active: [bird], patterns: [bluefinch], site: [the <OWN> release]}
+      - {active: [bird], site: [the bluefinch release]}
+      - {active: [bird], patterns: [bluefinch], site: [the <OWN> release]}
+  - name: a_changed_pattern_replaces_the_copy
+    steps:
+      - {active: [bird], patterns: [finch], site: [the blue<OWN> release]}
+      - {active: [bird], patterns: [bluefinch], site: [the <OWN> release]}
+  - name: retired_after_a_pattern_change
+    steps:
+      - {active: [bird], patterns: [finch], site: [the blue<OWN> release]}
+      - {active: [plain], retired: [bird], patterns: [bluefinch], site: [all tests pass]}
+  # Without the record, the redacted copy can be another computer's.
+  - name: retired_when_the_record_is_lost
+    steps:
+      - {active: [scope], site: [worked in /Users/<USER>/code/demo]}
+      - {active: [plain], retired: [scope], forget: true, site: [worked in /Users/<USER>/code/demo, all tests pass]}
+  - name: rule_based_retired_when_the_record_is_lost
+    steps:
+      - {active: [rule_scope], site: [worked in /Users/<USER>/code/demo]}
+      - {active: [plain], retired: [rule_scope], forget: true, site: [all tests pass]}
+  - name: second_computer_with_the_same_redacted_text
+    steps:
+      - {computer: one, active: [mail_old], turn: 2, site: [ask <EMAIL>]}
+      - {computer: two, active: [mail_new], turn: 2, noUpload: true, site: [ask <EMAIL>]}
+      - {computer: two, active: [plain], retired: [mail_new], turn: 2, site: [ask <EMAIL>, all tests pass]}
+  - name: second_computer_that_sent_it_too
+    steps:
+      - {computer: two, active: [mail_new], turn: 2, site: [ask <EMAIL>]}
+      - {computer: one, active: [mail_old], turn: 2, noUpload: true, site: [ask <EMAIL>]}
+      - {computer: two, retired: [mail_new], turn: 2, site: []}
+      - {computer: one, active: [mail_old], turn: 2, site: [ask <EMAIL>]}
+  - name: retired_with_the_same_redacted_text_as_an_active_one
+    steps:
+      - {active: [mail_old], site: [ask <EMAIL>]}
+      - {active: [mail_new], retired: [mail_old], site: [ask <EMAIL>]}
+  - name: unselected_annotation_is_left_alone
+    steps:
+      - {active: [scope, mail_old], oldVersion: true, site: [worked in /Users/dana/code/demo, ask dana@example.com]}
+      - {active: [scope, mail_old], only: [scope], site: [worked in /Users/<USER>/code/demo, ask dana@example.com]}
+  - name: unselected_active_one_keeps_a_shared_redacted_text
+    steps:
+      - {active: [mail_old], site: [ask <EMAIL>]}
+      - {active: [mail_new, plain], retired: [mail_old], only: [plain], site: [ask <EMAIL>, all tests pass]}
+  - name: another_computers_annotation_stays
+    others: [written elsewhere]
+    steps:
+      - {active: [scope], retired: [plain], site: [written elsewhere, worked in /Users/<USER>/code/demo]}
+  - name: nothing_changed_sends_nothing
+    steps:
+      - {active: [scope, bird], patterns: [bluefinch], site: [worked in /Users/<USER>/code/demo, the <OWN> release]}
+      - {active: [scope, bird], patterns: [bluefinch], noUpload: true, site: [worked in /Users/<USER>/code/demo, the <OWN> release]}
+  # `copies` makes that many annotations of each one named, on as many
+  # sessions: more than one request holds. `failAfter` refuses every request
+  # after that many, and `rawLeft` is how many unredacted copies then remain.
+  - name: replacements_leave_with_their_own_request
+    copies: 1100
+    steps:
+      - {active: [scope], oldVersion: true, held: 1100, rawLeft: 1100}
+      - {active: [scope], failAfter: 1, held: 1100, rawLeft: 600}
+      - {active: [scope], held: 1100, rawLeft: 0}
+  # `turn` puts the annotations on that turn. A re-index moved this one.
+  - name: raw_copy_on_another_turn_is_replaced
+    steps:
+      - {active: [mail_old, plain], turn: 3, oldVersion: true, site: [ask dana@example.com, all tests pass]}
+      - {active: [mail_old], turn: 7, site: [ask <EMAIL>, all tests pass]}
+      - {active: [mail_old], turn: 9, patterns: [ask], site: [<OWN> <EMAIL>, all tests pass]}
+  - name: raw_copy_on_another_turn_of_a_retired_annotation
+    steps:
+      - {active: [mail_old], turn: 3, oldVersion: true, site: [ask dana@example.com]}
+      - {retired: [mail_old], turn: 7, retracted: 1, site: []}
+  - name: raw_copy_on_another_turn_after_a_failed_manifest
+    steps:
+      - {active: [mail_old], turn: 3, oldVersion: true, site: [ask dana@example.com]}
+      - {active: [mail_old], turn: 7, manifestDown: true, site: [ask dana@example.com, ask <EMAIL>]}
+      - {active: [mail_old], turn: 7, site: [ask <EMAIL>]}
+  - name: raw_copy_on_a_late_turn_is_replaced
+    steps:
+      - {active: [mail_old], turn: 30000, oldVersion: true, site: [ask dana@example.com]}
+      - {active: [mail_old], turn: 7, site: [ask <EMAIL>]}
+  # `others` makes the first push search. The search is not repeated, so the
+  # record has to name the unredacted copy the second push sends.
+  - name: pattern_removed_and_added_again_after_the_search
+    others: [written elsewhere]
+    steps:
+      - {active: [bird], turn: 3, patterns: [bluefinch], site: [written elsewhere, the <OWN> release]}
+      - {active: [bird], turn: 3, site: [written elsewhere, the bluefinch release]}
+      - {active: [bird], turn: 9, patterns: [bluefinch], site: [written elsewhere, the <OWN> release]}
+  - name: session_scope_is_retracted_and_never_sent
+    steps:
+      - {active: [session_scope, plain], oldVersion: true, site: [/Users/dana/code/demo/src, all tests pass]}
+      - {active: [session_scope, plain], total: 1, retracted: 1, site: [all tests pass]}
+      - {active: [session_scope, plain], total: 1, retracted: 0, noUpload: true, site: [all tests pass]}
+  - name: session_scope_on_a_site_that_dropped_it
+    steps:
+      - {active: [session_scope], total: 0, retracted: 0, noUpload: true, site: []}
+      - {active: [session_scope], only: [session_scope], total: 0, retracted: 0, noUpload: true, site: []}
+  - name: session_scope_without_a_manifest
+    steps:
+      - {active: [session_scope, plain], oldVersion: true, site: [/Users/dana/code/demo/src, all tests pass]}
+      - {active: [session_scope], manifestDown: true, total: 0, retracted: 0, noUpload: true, site: [/Users/dana/code/demo/src, all tests pass]}
+      - {active: [session_scope, plain], total: 1, retracted: 1, site: [all tests pass]}
+  - name: rule_based_new_one_is_not_sent
+    steps:
+      - {active: [own_old, plain], total: 1, retracted: 0, site: [all tests pass]}
+      - {active: [own_old, plain], total: 1, retracted: 0, noUpload: true, site: [all tests pass]}
+  - name: rule_based_published_one_stays_after_retirement
+    steps:
+      - {active: [own_old], oldVersion: true, site: [resolved]}
+      - {active: [own_old], total: 0, retracted: 0, noUpload: true, site: [resolved]}
+      - {retired: [own_old], total: 0, retracted: 0, noUpload: true, site: [resolved]}
+  - name: rule_based_published_one_stays_after_a_newer_one
+    steps:
+      - {active: [own_old], oldVersion: true, site: [resolved]}
+      - {active: [own_new], retired: [own_old], total: 0, retracted: 0, noUpload: true, site: [resolved]}
+  - name: rule_based_published_one_stays_after_it_moved
+    steps:
+      - {active: [own_old], turn: 3, oldVersion: true, site: [resolved]}
+      - {active: [own_old], turn: 7, total: 0, retracted: 0, noUpload: true, site: [resolved]}
+  - name: rule_based_published_one_stays_after_it_lost_its_turn
+    steps:
+      - {active: [own_old, person_old], turn: 3, oldVersion: true, site: [resolved, failed]}
+      - {retired: [own_old, person_old], turn: 3, turnless: true, retracted: 1, site: [resolved]}
+  - name: rule_based_published_one_is_still_redacted
+    steps:
+      - {active: [own_old, own_new], oldVersion: true, site: [resolved, partial]}
+      - {active: [own_old], retired: [own_new], patterns: [resolved, partial], total: 2, retracted: 2, site: [<OWN>]}
+      - {active: [own_old], retired: [own_new], patterns: [resolved, partial], total: 0, retracted: 0, noUpload: true, site: [<OWN>]}
+      - {active: [own_old], retired: [own_new], total: 2, retracted: 1, site: [resolved, partial]}
+  - name: rule_based_without_a_manifest
+    steps:
+      - {active: [own_old], oldVersion: true, site: [resolved]}
+      - {active: [own_new], retired: [own_old], manifestDown: true, total: 0, retracted: 0, noUpload: true, site: [resolved]}
+  - name: rule_based_selected_by_id_is_not_sent
+    steps:
+      - {active: [own_old, plain], only: [own_old], total: 0, retracted: 0, noUpload: true, site: []}
+  - name: a_persons_annotation_of_the_same_type_is_sent_and_retracted
+    steps:
+      - {active: [person_old], total: 1, site: [failed]}
+      - {retired: [person_old], total: 0, retracted: 1, site: []}
+  # `annotate import` takes the kind `rule` with any annotator name and text.
+  - name: imported_rule_annotation_is_sent_and_retracted
+    steps:
+      - {active: [imported_old], total: 1, site: [failed]}
+      - {retired: [imported_old], total: 0, retracted: 1, site: []}

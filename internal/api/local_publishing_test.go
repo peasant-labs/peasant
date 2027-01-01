@@ -408,7 +408,7 @@ func TestSyncPushOfADeletedTranscript(t *testing.T) {
 }
 
 // TestSyncPushWithoutAnAnswerSendsNoAnnotations publishes a changed session and
-// an unchanged one that carries an annotation. While the site does not say what
+// an unchanged one that carries a person's annotation. While the site does not say what
 // it still holds, nothing is published and the annotation waits too.
 func TestSyncPushWithoutAnAnswerSendsNoAnnotations(t *testing.T) {
 	t.Parallel()
@@ -416,16 +416,16 @@ func TestSyncPushWithoutAnAnswerSendsNoAnnotations(t *testing.T) {
 	for _, id := range []string{insideSessionID, outsideSessionID} {
 		world.publish(t, id)
 	}
-	annotator, err := world.db.GetAnnotatorIDByName(t.Context(), "outcome-classifier")
+	annotator, err := world.db.GetAnnotatorIDByName(t.Context(), "human-web")
 	if err != nil {
 		t.Fatal(err)
 	}
-	annotationType, err := world.db.GetAnnotationTypeID(t.Context(), testutil.TestTypeIDSessionOutcome)
+	annotationType, err := world.db.GetAnnotationTypeID(t.Context(), testutil.TestTypeIDSessionApproval)
 	if err != nil {
 		t.Fatal(err)
 	}
 	annotated := outsideSessionID
-	if _, err := world.db.CreateAnnotation(t.Context(), store.CreateAnnotationParams{SessionID: &annotated, AnnotatorID: annotator, AnnotationTypeID: annotationType, Value: "resolved"}); err != nil {
+	if _, err := world.db.CreateAnnotation(t.Context(), store.CreateAnnotationParams{SessionID: &annotated, AnnotatorID: annotator, AnnotationTypeID: annotationType, Value: "approve"}); err != nil {
 		t.Fatal(err)
 	}
 	seedPublishingSessionSaying(t, world.db, insideSessionID, insideProject, "https://github.com/acme/tools.git", "what was said later")

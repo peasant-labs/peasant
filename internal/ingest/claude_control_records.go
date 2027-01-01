@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -81,19 +82,236 @@ var claudeOwnerRotationRecordTypes = map[string]bool{
 	"file-history-snapshot": true,
 }
 
-// claudeUnmarkedRequestRecordTypes is the admission-proof set of
-// request-accounting record kinds Claude Code writes into subagent transcripts
-// carrying sessionId and agentId but no isSidechain scope marker. This is an
-// admission-proof set, not a parser vocabulary change: the kinds still resolve
-// to opaque retained evidence. An admitted session is therefore a partial
-// capture whose retained evidence requires retained_unknown_v1 to transfer. An
-// absent marker on these kinds does not break native subagent proof; an
-// explicit false still contradicts it, and the agentId must still agree with
-// every other record.
-var claudeUnmarkedRequestRecordTypes = map[string]bool{
-	"api-request":       true,
-	"api-request-blob":  true,
-	"api-request-shape": true,
+// claudeRequestBlobRecordKind is the bookkeeping line that repeats a message of
+// a request. The conversation lines hold the same message, so the copy is
+// ignored like the rest of the line.
+const claudeRequestBlobRecordKind = "api-request-blob"
+
+// claudeArtifactLedgerRecordKind has the artifact- prefix of a control record.
+// It names the account, so it is ignored as bookkeeping instead of kept as a
+// control entry, whose payload is shown and published.
+const claudeArtifactLedgerRecordKind = "artifact-autoreact-ledger"
+
+// claudeBookkeepingRecordKinds are the lines Claude Code writes beside the
+// conversation about its own requests, tools, account and data. They hold
+// nothing a reader of the session is missing, so they are known and ignored: the
+// line stays in the saved transcript, and none of its fields, an account or a
+// credential among them, reaches the index, the metadata or a publication.
+func claudeBookkeepingRecordKinds() []string {
+	return []string{
+		"data-flow-records",
+		"api-request",
+		claudeRequestBlobRecordKind,
+		"api-request-route",
+		"api-request-shape",
+		"tools-used",
+		"session-owner",
+		"derived-from",
+		claudeArtifactLedgerRecordKind,
+	}
+}
+
+func isClaudeBookkeepingRecord(recordType string) bool {
+	return slices.Contains(claudeBookkeepingRecordKinds(), recordType)
+}
+
+// claudeBookkeepingEnvelope is what later stages read of an ignored bookkeeping
+// line: its kind alone. Its other fields share names with conversation fields
+// but not their types or their meaning. It reports false for any other line, and
+// for a bookkeeping line that carries conversation content, which is retained
+// as unread evidence (claudeUnreadPayload).
+func claudeBookkeepingEnvelope(recordType string, fields map[string]json.RawMessage) ([]byte, bool) {
+	if !isClaudeBookkeepingRecord(recordType) || fields["content"] != nil {
+		return nil, false
+	}
+	if fields["message"] != nil && recordType != claudeRequestBlobRecordKind {
+		return nil, false
+	}
+	envelope, err := json.Marshal(map[string]string{"type": recordType})
+	return envelope, err == nil
+}
+
+// namesClaudeBookkeeping reports whether a bookkeeping kind occurs in the bytes
+// as a JSON string, so the ones without any are never decoded.
+func namesClaudeBookkeeping(raw []byte) bool {
+	return slices.ContainsFunc(claudeBookkeepingRecordKinds(), func(kind string) bool {
+		return bytes.Contains(raw, []byte(`"`+kind+`"`))
+	})
+}
+
+// isClaudeBookkeepingLine reports whether a source line is a bookkeeping line.
+func isClaudeBookkeepingLine(raw []byte) bool {
+	return namesClaudeBookkeeping(raw) && isClaudeBookkeepingRecord(claudeLineKind(raw))
+}
+
+// claudeLineKind returns the kind of a source line, or "" when it has none.
+func claudeLineKind(raw []byte) string {
+	var line struct {
+		Type claudeRecordType `json:"type"`
+	}
+	if json.Unmarshal(raw, &line) != nil {
+		return ""
+	}
+	return line.Type.String()
+}
+
+// withoutClaudeBookkeeping returns a transcript without its bookkeeping lines and
+// its queue lines. A request line repeats messages of the conversation, commands
+// among them, so a scan of the raw transcript would read one command twice, or
+// one of another session as this one's. A queued prompt ran nothing by itself.
+func withoutClaudeBookkeeping(transcript []byte) []byte {
+	queueName := []byte(`"` + claudeQueueRecordKind + `"`)
+	if !namesClaudeBookkeeping(transcript) && !bytes.Contains(transcript, queueName) {
+		return transcript
+	}
+	kept := make([]byte, 0, len(transcript))
+	for line := range bytes.Lines(transcript) {
+		queued := bytes.Contains(line, queueName) && claudeLineKind(line) == claudeQueueRecordKind
+		if !queued && !isClaudeBookkeepingLine(line) {
+			kept = append(kept, line...)
+		}
+	}
+	return kept
+}
+
+// namesClaudeAccount reports whether a field of a control record names the account
+// a session ran with. Such a record can be exported and published, so it never
+// holds one, however the name is written.
+func namesClaudeAccount(field string) bool {
+	name := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(field))
+	for _, part := range []string{"account", "organization", "credential", "oauth", "email"} {
+		if strings.Contains(name, part) {
+			return true
+		}
+	}
+	return slices.Contains([]string{"org", "orgid", "orguuid", "orgname"}, name)
+}
+
+// withoutClaudeAccount returns a value without the fields that name the account,
+// at any depth. A value that has none is returned as it was written.
+func withoutClaudeAccount(raw json.RawMessage) json.RawMessage {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil || !dropClaudeAccount(value) {
+		return raw
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return json.RawMessage("null")
+	}
+	return encoded
+}
+
+// dropClaudeAccount removes those fields and reports whether there were any.
+func dropClaudeAccount(value any) bool {
+	dropped := false
+	switch value := value.(type) {
+	case map[string]any:
+		for name, field := range value {
+			if namesClaudeAccount(name) {
+				delete(value, name)
+				dropped = true
+			} else if dropClaudeAccount(field) {
+				dropped = true
+			}
+		}
+	case []any:
+		for _, item := range value {
+			if dropClaudeAccount(item) {
+				dropped = true
+			}
+		}
+	}
+	return dropped
+}
+
+// claudeUnreadPayload is what is kept of a line this build does not read. It can
+// be exported and published, and nothing says what an unknown field holds, so
+// only its kind, the id of the line and the conversation in it are kept. The
+// saved transcript has the whole line.
+func claudeUnreadPayload(raw []byte) ([]byte, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	kept := keepClaudeFields(fields, "type", "subtype", "uuid", "summary")
+	for _, name := range []string{"content", "result"} {
+		if value, ok := claudeUnreadContent(fields[name]); ok {
+			kept[name] = value
+		}
+	}
+	var message map[string]json.RawMessage
+	if json.Unmarshal(fields["message"], &message) == nil && message != nil {
+		keptMessage := keepClaudeFields(message, "role")
+		if value, ok := claudeUnreadContent(message["content"]); ok {
+			keptMessage["content"] = value
+		}
+		kept["message"], _ = json.Marshal(keptMessage)
+	}
+	return json.Marshal(kept)
+}
+
+// keepClaudeFields returns the named fields whose value is a text.
+func keepClaudeFields(fields map[string]json.RawMessage, names ...string) map[string]json.RawMessage {
+	kept := make(map[string]json.RawMessage, len(names))
+	for _, name := range names {
+		var text string
+		if len(fields[name]) > 0 && json.Unmarshal(fields[name], &text) == nil {
+			kept[name] = fields[name]
+		}
+	}
+	return kept
+}
+
+// claudeUnreadContent returns the conversation in a content value: a text, or
+// blocks with the fields this build knows. It reports false for anything else.
+func claudeUnreadContent(raw json.RawMessage) (json.RawMessage, bool) {
+	var text string
+	if len(raw) == 0 || json.Unmarshal(raw, &text) == nil {
+		return raw, len(raw) > 0
+	}
+	var blocks []map[string]json.RawMessage
+	if json.Unmarshal(raw, &blocks) != nil {
+		return nil, false
+	}
+	for i, block := range blocks {
+		blocks[i] = claudeUnreadBlock(block)
+	}
+	encoded, err := json.Marshal(blocks)
+	return encoded, err == nil
+}
+
+// claudeUnreadBlock returns the conversation in a content block this build does
+// not show. The input of a tool call is what the agent wrote, whatever its fields
+// are called, so it is kept whole. A block that names no tool has no such input.
+func claudeUnreadBlock(block map[string]json.RawMessage) map[string]json.RawMessage {
+	kept := keepClaudeFields(block, "type", "text", "thinking", "id", "name", "tool_use_id")
+	if value, ok := claudeUnreadContent(block["content"]); ok {
+		kept["content"] = value
+	}
+	if input := block["input"]; len(input) > 0 && kept["name"] != nil {
+		kept["input"] = input
+	}
+	return kept
+}
+
+// claudeRecordNeedsSidechainMarker reports whether a record that names its agent
+// must also carry isSidechain before it can support a native subagent proof. A
+// kind this build reads as part of the conversation must, and so must a record
+// without a kind. Claude Code also writes bookkeeping lines into subagent
+// transcripts that carry sessionId and agentId but no marker. Those lines hold
+// no conversation to misplace, and new kinds arrive with new Claude Code
+// versions, so an absent marker on any other kind proves nothing either way: the
+// line must still name the same session and the same agent as every other
+// record, and an explicit false still contradicts the proof. This decides
+// admission only. How a line is stored is decided by the record-kind vocabulary,
+// so a kind it does not hold stays opaque retained evidence.
+func claudeRecordNeedsSidechainMarker(recordType string) bool {
+	if isClaudeBookkeepingRecord(recordType) {
+		return false
+	}
+	return recordType == "" || slices.Contains(claudeStrictRecordKinds(), recordType)
 }
 
 // isClaudeOwnerRotationRecord reports whether a record kind is one this build
@@ -103,7 +321,9 @@ func isClaudeOwnerRotationRecord(recordType string) bool {
 }
 
 // isClaudeControlRecordType reports whether a record type names a control
-// record this build represents.
+// record this build represents. It also names claudeArtifactLedgerRecordKind,
+// which an earlier build stored as a control entry, so an entry that is already
+// stored is never read as conversation. claudeControlRecordKind stores no new one.
 func isClaudeControlRecordType(recordType string) bool {
 	if strings.HasPrefix(recordType, claudeArtifactControlPrefix) {
 		return true
@@ -138,7 +358,7 @@ func claudeControlRecordKind(line claudeIndexLine) string {
 	if line.Type == "system" && line.Subtype == "compact_boundary" {
 		return ClaudeCompactBoundaryLabel
 	}
-	if isClaudeControlRecordType(line.Type) {
+	if isClaudeControlRecordType(line.Type) && !isClaudeBookkeepingRecord(line.Type) {
 		return line.Type
 	}
 	return ""
@@ -166,14 +386,14 @@ func claudeControlRecordFields(raw []byte, line claudeIndexLine) (partType *stri
 }
 
 // stripClaudeControlEnvelope returns the payload without its transcript
-// envelope fields. The map is new; the caller's payload is not altered.
+// envelope fields and, at any depth, the account. The map is new; the caller's payload is not altered.
 func stripClaudeControlEnvelope(payload map[string]json.RawMessage) map[string]json.RawMessage {
 	stripped := make(map[string]json.RawMessage, len(payload))
 	for key, value := range payload {
-		if claudeControlRecordEnvelopeKeys[key] {
+		if claudeControlRecordEnvelopeKeys[key] || namesClaudeAccount(key) {
 			continue
 		}
-		stripped[key] = value
+		stripped[key] = withoutClaudeAccount(value)
 	}
 	return stripped
 }

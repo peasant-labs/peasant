@@ -2,6 +2,7 @@ package ingest_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -29,8 +30,14 @@ import (
 var unknownPublicSourceYAML []byte
 
 type unknownPublicSourceCase struct {
-	PayloadPrefix string         `yaml:"payload_prefix"`
-	PayloadSuffix string         `yaml:"payload_suffix"`
+	PayloadPrefix string `yaml:"payload_prefix"`
+	PayloadSuffix string `yaml:"payload_suffix"`
+	// Payload, Stored and Expected replace the document's for this case: the line
+	// in the source, what the store keeps of it, and what an export then holds.
+	Payload  string `yaml:"payload"`
+	Stored   string `yaml:"stored"`
+	Expected string `yaml:"expected"`
+
 	Complete      bool           `yaml:"complete"`
 	Namespace     string         `yaml:"namespace"`
 	Name          string         `yaml:"name"`
@@ -98,10 +105,13 @@ func TestUnknownSourceToPublication(t *testing.T) {
 			fs := &ingest.OSFileSystem{}
 			body := strings.Repeat("synthetic-", 1024)
 			secretBody := strings.Repeat("A", 36)
-			payload := strings.ReplaceAll(strings.ReplaceAll(doc.Payload, "SECRET_BODY", secretBody), "BODY", body)
-			expected := strings.ReplaceAll(doc.Expected, "BODY", body)
-			payload = c.PayloadPrefix + payload + c.PayloadSuffix
-			expected = c.PayloadPrefix + expected + c.PayloadSuffix
+			fill := strings.NewReplacer("SECRET_BODY", secretBody, "BODY", body)
+			payload := c.PayloadPrefix + fill.Replace(cmp.Or(c.Payload, doc.Payload)) + c.PayloadSuffix
+			expected := c.PayloadPrefix + fill.Replace(doc.Expected) + c.PayloadSuffix
+			stored := payload
+			if c.Stored != "" {
+				stored, expected = fill.Replace(c.Stored), fill.Replace(c.Expected)
+			}
 			data := strings.ReplaceAll(c.Source, "UNKNOWN", payload)
 			sid, err := ingest.NewSessionID(testutil.TestSessionUUID)
 			if err != nil {
@@ -182,8 +192,8 @@ func TestUnknownSourceToPublication(t *testing.T) {
 				if p == nil || p.SourceRef != "source-0" || p.RecordIndex != c.RecordIndices[i] || p.Position != c.Positions[i] || record.Position.Line != int(c.RecordIndices[i])+1 || record.Position.JSONPointer != c.Pointers[i] || record.Namespace != c.Namespace {
 					t.Fatalf("actual traversal not retained: %+v want record %d position %d pointer %s", record.Position, c.RecordIndices[i], c.Positions[i], c.Pointers[i])
 				}
-				if string(record.Payload) != payload {
-					t.Fatalf("stored evidence is not raw source bytes: got %.300s want %.300s", record.Payload, payload)
+				if string(record.Payload) != stored {
+					t.Fatalf("stored evidence differs: got %.300s want %.300s", record.Payload, stored)
 				}
 			}
 			detail, err := export.ExportSession(ctx, db, fs, sid.String())

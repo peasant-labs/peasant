@@ -89,13 +89,74 @@ session_entries (DB) → ListEntries() → RedactEntries() ───┤
 | **Client** | `internal/push/client.go:138-175` → `VillageClient.UploadAnnotations()` |
 | **Wire type sent** | `schema.AnnotationPushRequest` containing `[]schema.AnnotationPushItem` |
 | **Wire type received** | `schema.AnnotationPushResponse` |
-| **Caller chain** | `cmd/peasant/cmd_push.go:159` → `push.PushAnnotations()` (`push/annotations.go:79-94`) |
+| **Caller chain** | `cmd/peasant/cmd_push.go` and `internal/api/sync_handler.go` → `push.PushAnnotationsSelected()` (`push/annotations.go`) |
 | **Trigger** | `peasant push` CLI command (same as transcripts) |
 | **Consent gate** | Same push wizard |
 | **Auth** | Bearer token (`client.go:153`) |
 | **Batching** | 500 annotations per HTTP request (`annotations.go:34`) |
 
-**No redaction applied to annotations.** Annotation values are computed locally (classifier outputs, quality scores). The `reason` field may contain free-text that could theoretically include sensitive content.
+**Redaction.** `PushAnnotationsSelected()` is the only sender, and it refuses to run
+without a redactor. Its callers pass the engine the transcripts of the same run use.
+`RedactAnnotationText()` (`push/annotation_redaction.go`) redacts the value, the reason, the
+annotator name and the provenance, with the names of its details. `peasant export annotations`
+uses the same function. It keeps a value that is in the permissible values of its type, and a
+known provenance method. Targets and `typeId` are identifiers and are not redacted. One
+annotation that cannot be redacted stops the whole call before any request, also in a dry run.
+
+**Not sent.** `metadata.session_scope` holds a folder path. `PushAnnotationsSelected()` never
+sends it, does not count it, and retracts a copy while Village's manifest lists one.
+
+**Automatic annotations.** While `defaults.AutomaticAnnotations` is off, a push neither adds
+nor retracts the four `quality.*` types made by Peasant's own rules. It ignores whether
+the local row is active, superseded, retired or without a target. It only replaces one that the
+manifest lists in a form redaction changes. An annotation of the same type by a
+person, an agent or another tool's rule is not automatic.
+
+A person's annotation whose message is no longer in the transcript is not sent either. The
+others are sent. A published copy is retracted like that of a retired annotation, because
+Village would show it on whatever message has its number now. The first push that succeeds
+after the message is gone names it in `Lost`, and `sent-annotations.jsonl` keeps a mark, so
+later ones do not. A dry run names it until then and writes no mark. The dashboard cannot show
+it, so its push writes none either. Every re-index looks for the message again. Once it is
+certainly back, the annotation is on it again and the next push publishes it. Certain means the
+same id, or for a message without one the same words, once in the session, at the same place.
+The words of an attachment, an image or a control record do not count, because another one of its
+kind has the same.
+
+**Content hash.** `contentHash` is computed over the redacted form, because Village stores and
+lists annotations by the hash it is sent and never computes one. Each push retracts, in the
+same request that sends the new form:
+
+- the hash of the stored text, which versions before the redaction published
+- the forms an earlier set of patterns produced, from `sent-annotations.jsonl` in the state
+  directory (`push/sent_annotations.go`, mode 0600). Lines are written before anything is sent,
+  and only for an annotation whose text redaction changed. Each line is also in
+  `sent-annotations-copy.jsonl`. A damaged file is renamed to `<name>.damaged-<time>` and
+  rebuilt from every readable line of both. When neither file was whole, completed searches
+  are forgotten and run again
+- the unredacted copy on another turn, when a re-index moved the annotation after it was
+  published. Active and retired annotations are both searched for. The turn is part of the
+  hash, so the push tries the first 50,000 turns against the manifest
+  (`push/turn_search.go`)
+
+The search runs only while the manifest holds a hash the push can't account for. A completed
+search is recorded for the account and is not repeated. A search without a manifest, or one
+that ran out of time, is not complete, and the next push runs it again. When the push has a
+deadline, as in a Git hook, searches use at most a quarter of the time left, and the first
+5,000 turns of every annotation come first.
+
+**Two computers.** Village doesn't keep which computer sent an annotation, and two annotations
+of a person can redact to the same text on the same turn. So a redacted form by a person or an
+agent is retracted only when the record says this computer sent it. A form that Village already
+held is not recorded. The unredacted form can't be told apart this way, because older versions
+kept no record: a push retracts it when its text, turn and annotator are exactly those of a
+local annotation. If the other computer still has that annotation, its next push publishes it
+again, redacted.
+
+A hash that an active annotation is published under is never retracted, because two
+annotations can have the same redacted form. Without a manifest (`GET
+/api/v1/annotations/manifest` failed) a push still retracts the older forms of what it sends,
+and leaves superseded annotations for the next push.
 
 ### Call 3: Schema Version Query
 

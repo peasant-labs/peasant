@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.50.2] - 2026-12-31
+
+- redact the whole private key (#1647)
+
 ## [0.50.1] - 2026-12-31
 
 - keep the original text that only the database holds (#1640)

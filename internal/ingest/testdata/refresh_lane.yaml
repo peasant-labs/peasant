@@ -13,7 +13,9 @@ transcript:
   - '{"sessionId":"97200000-0000-4000-8000-000000000001","type":"user","uuid":"entry-first","timestamp":"2023-11-14T22:13:20Z","cwd":"/work/project","message":{"role":"user","content":"first synthetic turn"}}'
   - '{"sessionId":"97200000-0000-4000-8000-000000000001","type":"assistant","uuid":"entry-second","timestamp":"2023-11-14T22:13:21Z","cwd":"/work/project","message":{"role":"assistant","model":"claude-synthetic","content":[{"type":"text","text":"second synthetic turn"}]}}'
 append_record: '{"sessionId":"97200000-0000-4000-8000-000000000001","type":"user","uuid":"entry-third","timestamp":"2023-11-14T22:13:22Z","cwd":"/work/project","message":{"role":"user","content":"appended synthetic turn"}}'
-retained_unknown_record: '{"sessionId":"97200000-0000-4000-8000-000000000001","type":"future.additive.event","uuid":"entry-fourth","timestamp":"2023-11-14T22:13:23Z","data":{"payload":"synthetic retained evidence"}}'
+retained_unknown_record: '{"sessionId":"97200000-0000-4000-8000-000000000001","type":"future.additive.event","uuid":"entry-fourth","timestamp":"2023-11-14T22:13:23Z","content":"synthetic retained evidence","data":{"payload":"synthetic other field"}}'
+# What is kept of it: its kind, its id and its conversation.
+retained_unknown_stored: '{"content":"synthetic retained evidence","type":"future.additive.event","uuid":"entry-fourth"}'
 oversized_record: '{"sessionId":"97200000-0000-4000-8000-000000000001","type":"assistant","uuid":"entry-fourth","timestamp":"2023-11-14T22:13:23Z","message":{"role":"assistant","model":"claude-synthetic","content":[{"type":"text","text":"%s"}]}}'
 malformed_record: '{not-json}'
 cases:

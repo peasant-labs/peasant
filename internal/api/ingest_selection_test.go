@@ -656,6 +656,20 @@ func webIngestConfig(t *testing.T, source, output string, item ingestSelectionCa
 
 func runWebIngest(t *testing.T, handler *syncHandler, throughRoute bool) *ingest.PipelineResult {
 	t.Helper()
+	result := startWebIngest(t, handler, throughRoute)
+	db, err := store.Open(string(handler.dbPath()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if written, err := db.ListSystemAnnotations(t.Context()); err != nil || len(written) != 0 {
+		t.Fatalf("the web ingest wrote %d automatic annotations while they are off, err %v", len(written), err)
+	}
+	return result
+}
+
+func startWebIngest(t *testing.T, handler *syncHandler, throughRoute bool) *ingest.PipelineResult {
+	t.Helper()
 	if throughRoute {
 		response := httptest.NewRecorder()
 		handler.handleSyncIngest(response, httptest.NewRequest(http.MethodPost, "/api/v1/sync/ingest", nil))

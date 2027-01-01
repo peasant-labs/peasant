@@ -386,6 +386,12 @@ func (p *Pipeline) detectSessionCommitsAcrossLanes(
 		userEmail, _ = p.git.UserEmail(emailCtx)
 		emailCancel()
 	}
+	if meta.ModelHarness == HarnessClaudeCode {
+		if reader == nil {
+			reader = osCommitTranscriptReader{}
+		}
+		reader = claudeConversationReader{transcripts: reader}
+	}
 	detector := newCommitDetectorWithReader(p.gitAnalyzer, userEmail, reader)
 	sessionRemote := ""
 	if meta.Git.Remote != nil {

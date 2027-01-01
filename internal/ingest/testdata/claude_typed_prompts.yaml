@@ -1,0 +1,307 @@
+# Prompts Claude Code delivered while the agent worked. `lines` stand between a
+# question with its reply and a last reply.
+#
+#   user         every user message a reader sees after the question, as
+#                "<entry>: <text>". A link to a turn and a note name the entry. An
+#                attachment is one entry before and after it becomes a message, so
+#                no later number changes: a line is always at its own number.
+#   attachments  the entries that stay an attachment, without their text
+#   harness      the entries whose text is shown as the harness's
+#   unread       how many parts the session is partial for
+#   kept         a text each unread part holds, in order
+requiredNames:
+  - a-prompt-of-a-person
+  - a-prompt-without-an-origin
+  - a-prompt-without-an-origin-or-a-mode
+  - a-prompt-in-blocks
+  - a-prompt-with-an-image
+  - a-prompt-that-is-only-an-image
+  - a-prompt-that-invokes-a-skill
+  - a-prompt-with-a-reminder-after-it
+  - a-notification
+  - a-notification-named-by-its-origin-alone
+  - a-notification-named-by-its-mode-alone
+  - a-notification-that-names-nobody
+  - a-teammate-message-that-names-nobody
+  - a-prompt-marked-as-the-harness-s
+  - a-line-marked-as-the-harness-s
+  - a-person-s-text-with-the-shape-of-a-notification
+  - an-origin-that-is-not-known
+  - an-origin-of-another-shape
+  - a-mode-that-is-not-known
+  - a-prompt-that-is-a-user-line-too
+  - a-prompt-that-is-a-user-line-before-it
+  - a-prompt-inside-a-user-line-with-others
+  - a-prompt-whose-source-is-a-user-line
+  - the-same-words-typed-again-after-a-reply
+  - the-same-words-queued-twice
+  - a-prompt-its-queue-lines-and-its-mirror
+  - a-prompt-after-blank-lines
+  - an-empty-prompt
+  - a-prompt-no-user-message-can-have
+  - a-prompt-whose-source-has-another-text
+  - a-prompt-whose-source-has-another-text-and-whose-text-is-beside-it
+  - a-prompt-whose-source-lacks-its-image
+  - a-prompt-whose-source-lacks-a-block-of-another-kind
+  - an-origin-that-is-not-known-with-a-user-line
+  - an-origin-that-is-not-known-with-its-queue-lines
+  - an-origin-that-is-not-known-with-blocks
+  - two-origins-that-are-not-known
+  - an-origin-that-is-not-known-without-a-text
+  - a-mode-that-is-no-text
+  - a-prompt-that-is-an-object
+  - a-prompt-of-a-shape-that-is-not-known
+  - an-origin-that-is-not-known-with-half-a-character
+  - a-notification-from-an-origin-that-is-not-known
+  - a-line-marked-as-the-harness-s-from-an-origin-that-is-not-known
+before:
+  - '{"type":"user","uuid":"q","message":{"role":"user","content":"synthetic question"}}'
+  - '{"type":"assistant","uuid":"r1","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"synthetic reply"}]}}'
+after:
+  - '{"type":"assistant","uuid":"r2","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"synthetic last reply"}]}}'
+cases:
+  - name: a-prompt-of-a-person
+    user: ["2: stop and\nadd a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"stop and\nadd a synthetic timer","commandMode":"prompt","origin":{"kind":"human"}}}'
+  - name: a-prompt-without-an-origin
+    user: ["2: add a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt"}}'
+  - name: a-prompt-without-an-origin-or-a-mode
+    user: ["2: add a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer"}}'
+  - name: a-prompt-in-blocks
+    user: ["2: stop and\nadd a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"stop and"},{"type":"text","text":"add a synthetic timer"}],"commandMode":"prompt","origin":{"kind":"human"}}}'
+  # Showing the image would renumber every later entry, so it is counted as unread.
+  - name: a-prompt-with-an-image
+    user: ["2: add a synthetic timer"]
+    unread: 1
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"add a synthetic timer"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}],"commandMode":"prompt","origin":{"kind":"human"}}}'
+  - name: a-prompt-that-is-only-an-image
+    user: ["2: "]
+    unread: 1
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}],"commandMode":"prompt","origin":{"kind":"human"}}}'
+  - name: a-prompt-that-invokes-a-skill
+    user: ["2: <command-name>/synthetic-skill</command-name>"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"<command-name>/synthetic-skill</command-name>","commandMode":"prompt","origin":{"kind":"human"}}}'
+  - name: a-prompt-with-a-reminder-after-it
+    user: ["2: add a synthetic timer<system-reminder>synthetic</system-reminder>"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer<system-reminder>synthetic</system-reminder>","commandMode":"prompt"}}'
+  - name: a-notification
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"<task-notification>\n<summary>synthetic task done</summary>\n</task-notification>","commandMode":"task-notification","origin":{"kind":"task-notification"}}}'
+  - name: a-notification-named-by-its-origin-alone
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"synthetic task done","commandMode":"prompt","origin":{"kind":"task-notification"}}}'
+  - name: a-notification-named-by-its-mode-alone
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"synthetic task done","commandMode":"task-notification"}}'
+  - name: a-notification-that-names-nobody
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"<task-notification>\n<summary>synthetic task done</summary>\n</task-notification>"}}'
+  - name: a-teammate-message-that-names-nobody
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"<teammate-message teammate_id=\"synthetic\">done</teammate-message>","commandMode":"prompt"}}'
+  - name: a-prompt-marked-as-the-harness-s
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","isMeta":true}}'
+  - name: a-line-marked-as-the-harness-s
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","isMeta":true,"attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt"}}'
+  # The same text in a user line is shown as the harness's too.
+  - name: a-person-s-text-with-the-shape-of-a-notification
+    harness: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"<task-notification>\n<summary>synthetic task done</summary>\n</task-notification>","commandMode":"prompt","origin":{"kind":"human"}}}'
+  - name: an-origin-that-is-not-known
+    attachments: [2]
+    unread: 1
+    kept: ["add a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"synthetic-future-origin"}}}'
+  - name: an-origin-of-another-shape
+    attachments: [2]
+    unread: 1
+    kept: ["add a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":["human"]}}'
+  - name: a-mode-that-is-not-known
+    attachments: [2]
+    unread: 1
+    kept: ["add a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"synthetic-future-mode","origin":{"kind":"human"}}}'
+  - name: a-prompt-that-is-a-user-line-too
+    user: ["3: add a synthetic timer"]
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"human"}}}'
+      - '{"type":"user","uuid":"u","message":{"role":"user","content":"add a synthetic timer"}}'
+  - name: a-prompt-that-is-a-user-line-before-it
+    user: ["2: add a synthetic timer"]
+    attachments: [3]
+    lines:
+      - '{"type":"user","uuid":"u","message":{"role":"user","content":"add a synthetic timer"}}'
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"human"}}}'
+  - name: a-prompt-inside-a-user-line-with-others
+    user: ["3: add a synthetic timer\nthen test it"]
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"human"}}}'
+      - '{"type":"user","uuid":"u","message":{"role":"user","content":"add a synthetic timer\nthen test it"}}'
+  - name: a-prompt-whose-source-is-a-user-line
+    user: ["4: add a synthetic timer"]
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"human"},"source_uuid":"u"}}'
+      - '{"type":"assistant","uuid":"a1","message":{"id":"n1","role":"assistant","content":[{"type":"text","text":"synthetic reply"}]}}'
+      - '{"type":"user","uuid":"u","message":{"role":"user","content":"add a synthetic timer"}}'
+  - name: the-same-words-typed-again-after-a-reply
+    user: ["2: add a synthetic timer", "4: add a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"human"}}}'
+      - '{"type":"assistant","uuid":"a1","message":{"id":"n1","role":"assistant","content":[{"type":"text","text":"synthetic reply"}]}}'
+      - '{"type":"user","uuid":"u","message":{"role":"user","content":"add a synthetic timer"}}'
+  - name: the-same-words-queued-twice
+    user: ["2: add a synthetic timer", "3: add a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"human"}}}'
+      - '{"type":"attachment","uuid":"p2","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"human"}}}'
+  - name: a-prompt-its-queue-lines-and-its-mirror
+    user: ["4: add a synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+      - '{"type":"queue-operation","operation":"remove","content":"add a synthetic timer"}'
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"human"}}}'
+      - '{"type":"last-prompt","lastPrompt":"add a synthetic timer"}'
+  - name: a-prompt-after-blank-lines
+    user: ["2: add a synthetic timer"]
+    lines:
+      - ''
+      - ''
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"human"}}}'
+  - name: an-empty-prompt
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":" ","commandMode":"prompt","origin":{"kind":"human"}}}'
+  - name: a-prompt-no-user-message-can-have
+    attachments: [2]
+    unread: 1
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":5}],"commandMode":"prompt","origin":{"kind":"human"}}}'
+  # The attachment is no message of its own, and nothing shows its text.
+  - name: a-prompt-whose-source-has-another-text
+    user: ["4: rename the synthetic button"]
+    attachments: [2]
+    unread: 1
+    kept: ["add a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"human"},"source_uuid":"u"}}'
+      - '{"type":"assistant","uuid":"a1","message":{"id":"n1","role":"assistant","content":[{"type":"text","text":"synthetic reply"}]}}'
+      - '{"type":"user","uuid":"u","message":{"role":"user","content":"rename the synthetic button"}}'
+  - name: a-prompt-whose-source-has-another-text-and-whose-text-is-beside-it
+    user: ["3: add a synthetic timer", "5: rename the synthetic button"]
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"human"},"source_uuid":"u"}}'
+      - '{"type":"user","uuid":"u2","message":{"role":"user","content":"add a synthetic timer"}}'
+      - '{"type":"assistant","uuid":"a1","message":{"id":"n1","role":"assistant","content":[{"type":"text","text":"synthetic reply"}]}}'
+      - '{"type":"user","uuid":"u","message":{"role":"user","content":"rename the synthetic button"}}'
+  - name: a-prompt-whose-source-lacks-its-image
+    user: ["3: add a synthetic timer"]
+    attachments: [2]
+    unread: 1
+    kept: ["add a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"add a synthetic timer"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}],"commandMode":"prompt","origin":{"kind":"human"},"source_uuid":"u"}}'
+      - '{"type":"user","uuid":"u","message":{"role":"user","content":"add a synthetic timer"}}'
+  - name: a-prompt-whose-source-lacks-a-block-of-another-kind
+    user: ["3: add a synthetic timer"]
+    attachments: [2]
+    unread: 1
+    kept: ["synthetic part"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"add a synthetic timer"},{"type":"synthetic-block","text":"synthetic part"}],"commandMode":"prompt","origin":{"kind":"human"},"source_uuid":"u"}}'
+      - '{"type":"user","uuid":"u","message":{"role":"user","content":"add a synthetic timer"}}'
+  - name: an-origin-that-is-not-known-with-a-user-line
+    user: ["3: add a synthetic timer"]
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"synthetic-future-origin"}}}'
+      - '{"type":"user","uuid":"u","message":{"role":"user","content":"add a synthetic timer"}}'
+  # The text is kept once.
+  - name: an-origin-that-is-not-known-with-its-queue-lines
+    attachments: [3]
+    unread: 1
+    kept: ["add a synthetic timer"]
+    lines:
+      - '{"type":"queue-operation","operation":"enqueue","content":"add a synthetic timer"}'
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":"prompt","origin":{"kind":"synthetic-future-origin"}}}'
+      - '{"type":"queue-operation","operation":"remove","content":"add a synthetic timer"}'
+  - name: an-origin-that-is-not-known-with-blocks
+    attachments: [2]
+    unread: 1
+    kept: ["then test it"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"add a synthetic timer"},{"type":"text","text":"then test it"}],"origin":{"kind":"synthetic-future-origin"}}}'
+  - name: two-origins-that-are-not-known
+    attachments: [2, 3]
+    unread: 2
+    kept: ["add a synthetic timer", "then test it"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","origin":{"kind":"synthetic-future-origin"}}}'
+      - '{"type":"attachment","uuid":"p2","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"then test it","origin":{"kind":"synthetic-future-origin"}}}'
+  - name: an-origin-that-is-not-known-without-a-text
+    attachments: [2, 3, 4, 5]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":" ","origin":{"kind":"synthetic-future-origin"}}}'
+      - '{"type":"attachment","uuid":"p2","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":[{"type":"text","text":""}],"origin":{"kind":"synthetic-future-origin"}}}'
+      - '{"type":"attachment","uuid":"p3","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":null,"origin":{"kind":"synthetic-future-origin"}}}'
+      - '{"type":"attachment","uuid":"p4","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","origin":{"kind":"synthetic-future-origin"}}}'
+  - name: a-mode-that-is-no-text
+    attachments: [2]
+    unread: 1
+    kept: ["add a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer","commandMode":5,"origin":{"kind":"human"}}}'
+  - name: a-prompt-that-is-an-object
+    attachments: [2]
+    unread: 1
+    kept: ["add a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":{"type":"text","text":"add a synthetic timer"},"commandMode":"prompt","origin":{"kind":"human"}}}'
+  - name: a-prompt-of-a-shape-that-is-not-known
+    attachments: [2]
+    unread: 1
+    kept: [""]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":5,"commandMode":"prompt","origin":{"kind":"human"}}}'
+  - name: an-origin-that-is-not-known-with-half-a-character
+    attachments: [2]
+    unread: 1
+    kept: ["add a synthetic timer"]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"add a synthetic timer \ud83d","origin":{"kind":"synthetic-future-origin"}}}'
+  - name: a-notification-from-an-origin-that-is-not-known
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","attachment":{"type":"queued_command","prompt":"synthetic task done","commandMode":"task-notification","origin":{"kind":"synthetic-future-origin"}}}'
+  - name: a-line-marked-as-the-harness-s-from-an-origin-that-is-not-known
+    attachments: [2]
+    lines:
+      - '{"type":"attachment","uuid":"p","timestamp":"2026-01-01T00:00:02Z","isMeta":true,"attachment":{"type":"queued_command","prompt":"synthetic task done","origin":{"kind":"synthetic-future-origin"}}}'

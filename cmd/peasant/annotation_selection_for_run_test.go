@@ -4,9 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
-	"github.com/peasant-labs/schema"
 )
 
 // TestAnnotationSelectionForRun_ChooserScopesToPublishedSessions pins the CLI
@@ -35,14 +33,7 @@ func TestAnnotationSelectionForRun_ChooserScopesToPublishedSessions(t *testing.T
 	left := "left-out"
 	result.Sessions = append(result.Sessions, push.SessionPushResult{SessionID: left, Status: push.PushStatusHeld, LeftOut: push.LeftOutDeleted})
 	scoped := annotationSelectionForRun(push.AnnotationSelection{}, false, result)
-	published := "published"
-	if scoped.IncludesRetraction(ingest.AnnotationPushRow{TargetKind: schema.TargetSession, SessionID: &left}) {
-		t.Error("a left-out session's annotation is sent")
-	}
-	if !scoped.IncludesRetraction(ingest.AnnotationPushRow{TargetKind: schema.TargetSession, SessionID: &published}) {
-		t.Error("another session's annotation is not sent")
-	}
-	if scoped.IncludesUnresolvedAnchor(ingest.AnnotationTargetAnchorRow{SessionID: left}) {
-		t.Error("a left-out session's annotation can stop the others")
+	if !scoped.LeftOutSessionIDs[left] || scoped.LeftOutSessionIDs["published"] {
+		t.Fatalf("only the deleted session's annotations stay here; got %+v", scoped)
 	}
 }

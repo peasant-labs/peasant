@@ -1149,7 +1149,7 @@ func TestPrintAnnotationSummary_ReportsPermanentRowsBesideTransientFailure(t *te
 		Unpublishable: []push.UnpublishableAnnotation{unpublishable},
 	}, errors.New("temporary village failure"), false)
 	out := buf.String()
-	for _, want := range []string{"Your transcript push was not affected", "annotation-without-target", "peasant --data-dir '/tmp/bound data' annotate prune", "--dry-run"} {
+	for _, want := range []string{"annotation-without-target", "peasant --data-dir '/tmp/bound data' annotate prune", "--dry-run"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("annotation failure output does not contain %q:\n%s", want, out)
 		}
@@ -1568,42 +1568,6 @@ func TestPushStages_BothSucceed(t *testing.T) {
 	}
 	if !strings.Contains(out, "1 updated") {
 		t.Errorf("output should contain annotation updated count; got: %s", out)
-	}
-}
-
-// TestPushStages_AnnotationFails_TranscriptSucceeds verifies that when the
-// annotation push fails but transcripts succeed, the annotation error is reported
-// clearly alongside the transcript summary.
-func TestPushStages_AnnotationFails_TranscriptSucceeds(t *testing.T) {
-	t.Parallel()
-	result := &push.PushResult{
-		New:     1,
-		Skipped: 0,
-		Errors:  0,
-	}
-	// annSummary is non-nil because PushAnnotations returns a partial summary even on error.
-	annSummary := &push.AnnotationPushSummary{Total: 3}
-	annErr := fmt.Errorf("annotation server: connection refused")
-
-	var buf bytes.Buffer
-	printPushSummary(&buf, result, countsOfResult(result), false, false)
-	printAnnotationSummary(&buf, annSummary, annErr, false)
-	out := buf.String()
-
-	// Transcript summary should succeed.
-	if !strings.Contains(out, "1 new") {
-		t.Errorf("output should contain transcript new count; got: %s", out)
-	}
-
-	// Annotation error must be surfaced with user-facing context.
-	if !strings.Contains(out, "Annotations: push failed") {
-		t.Errorf("output should contain 'Annotations: push failed' line; got: %s", out)
-	}
-	if !strings.Contains(out, "connection refused") {
-		t.Errorf("output should contain the annotation error message; got: %s", out)
-	}
-	if !strings.Contains(out, "not affected") {
-		t.Errorf("output should reassure user that transcript push was not affected; got: %s", out)
 	}
 }
 

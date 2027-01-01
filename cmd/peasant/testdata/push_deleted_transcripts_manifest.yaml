@@ -22,6 +22,9 @@ requiredNames:
   - cannot_tell_site_error
   - annotations_follow_an_answer
   - annotations_wait_without_an_answer
+  - annotations_stay_with_a_deleted_transcript
+  - sent_refused_and_deleted_does_not_say_the_others_were_sent
+  - sent_and_refused_says_the_others_were_sent
   - a_refusal_beside_no_answer_says_nothing_was_sent
   - cannot_tell_older_site
   - cannot_tell_login_refused

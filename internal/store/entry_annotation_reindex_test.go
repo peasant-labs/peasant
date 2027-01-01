@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,17 +30,17 @@ type annotationRepairFixtures struct {
 }
 
 type annotationRepairCase struct {
-	Name          string                            `yaml:"name"`
-	Annotator     string                            `yaml:"annotator"`
-	TypeID        string                            `yaml:"type_id"`
-	OldEntries    []annotationRepairEntry           `yaml:"old_entries"`
-	Target        annotationRepairTarget            `yaml:"target"`
-	NewEntries    []annotationRepairEntry           `yaml:"new_entries"`
-	WantState     store.AnnotationTargetAnchorState `yaml:"want_state"`
-	WantStart     int                               `yaml:"want_start"`
-	WantEnd       int                               `yaml:"want_end"`
-	WantNoTarget  bool                              `yaml:"want_no_target"`
-	WantPushError bool                              `yaml:"want_push_error"`
+	Name         string                            `yaml:"name"`
+	Annotator    string                            `yaml:"annotator"`
+	TypeID       string                            `yaml:"type_id"`
+	OldEntries   []annotationRepairEntry           `yaml:"old_entries"`
+	Target       annotationRepairTarget            `yaml:"target"`
+	NewEntries   []annotationRepairEntry           `yaml:"new_entries"`
+	WantState    store.AnnotationTargetAnchorState `yaml:"want_state"`
+	WantStart    int                               `yaml:"want_start"`
+	WantEnd      int                               `yaml:"want_end"`
+	WantNoTarget bool                              `yaml:"want_no_target"`
+	WantLost     bool                              `yaml:"want_lost"`
 	// WantStaysLocal: a push succeeds and sends nothing for this annotation.
 	WantStaysLocal bool `yaml:"want_stays_local"`
 }
@@ -84,7 +85,7 @@ func TestIndexSessionEntries_CarriesEntryAnnotationsAcrossAReindex(t *testing.T)
 
 	seedReindexSession(t, s)
 	indexReindexEntries(t, s, 4)
-	annotationID := annotateReindexEntry(t, s, 1, 2)
+	annotationID := annotateReindexEntryWith(t, s, 1, 2, "human-web", reindexTypeID)
 
 	if got := entryTargetCount(t, s, annotationID); got != 1 {
 		t.Fatalf("seeded annotation has %d target row(s), want 1", got)
@@ -103,7 +104,7 @@ func TestIndexSessionEntries_CarriesEntryAnnotationsAcrossAReindex(t *testing.T)
 	// annotation conversion path. A preserved target must remain publishable;
 	// merely retaining a child row is not enough if it no longer forms a valid
 	// wire target.
-	summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, push.AnnotationSelection{}, true, 1)
+	summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, annotationRedaction(t), push.AnnotationSelection{}, true, 1)
 	if err != nil {
 		t.Fatalf("dry-run annotation push after re-index: %v", err)
 	}
@@ -238,23 +239,21 @@ func TestIndexSessionEntries_TargetAnchorRepairFixtures(t *testing.T) {
 				assertReindexTargetSpan(t, s, annotationID, tc.WantStart, tc.WantEnd)
 			}
 			if tc.WantStaysLocal {
-				summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, push.AnnotationSelection{}, true, 1)
+				summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, annotationRedaction(t), push.AnnotationSelection{}, true, 1)
 				if err != nil {
 					t.Fatalf("a private note with a lost target stopped the push: %v", err)
+				}
+				if len(summary.Lost) != 0 {
+					t.Errorf("a private note is named as not published: %+v", summary.Lost)
 				}
 				if summary.Total != 0 {
 					t.Fatalf("push selected %d annotation(s), want none: a private note never leaves this computer", summary.Total)
 				}
 			}
-			if tc.WantPushError {
-				_, err := push.PushAnnotationsSelected(context.Background(), nil, s, push.AnnotationSelection{}, true, 1)
-				if err == nil {
-					t.Fatal("push with unresolved target succeeded; want fail-closed error")
-				}
-				for _, want := range []string{annotationID, "unresolved annotation target", "how to fix"} {
-					if !strings.Contains(err.Error(), want) {
-						t.Errorf("push error does not contain %q:\n%v", want, err)
-					}
+			if tc.WantLost {
+				summary, err := push.PushAnnotationsSelected(context.Background(), nil, s, annotationRedaction(t), push.AnnotationSelection{}, true, 1)
+				if err != nil || summary.Total != 0 || !slices.Equal(summary.Lost, []push.LostAnnotation{{ID: annotationID, SessionID: reindexSessionID}}) {
+					t.Fatalf("push with a lost message: %+v, err %v; want it left out and named", summary, err)
 				}
 				_, err = peasantExport.ExportAnnotations(context.Background(), s, reindexSessionID)
 				if err == nil {
@@ -270,8 +269,26 @@ func TestIndexSessionEntries_TargetAnchorRepairFixtures(t *testing.T) {
 	}
 }
 
+// TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss re-indexes a session whose
+// published annotation loses its turn. An agent's is retracted. A rule-based one
+// stays on village while automatic annotations are off.
 func TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss(t *testing.T) {
 	t.Parallel()
+	t.Run("agent", func(t *testing.T) {
+		t.Parallel()
+		runPushAfterTargetLoss(t, "judge-agent", 1)
+	})
+	t.Run("rule", func(t *testing.T) {
+		t.Parallel()
+		runPushAfterTargetLoss(t, reindexSignalRule, 0)
+	})
+}
+
+// reindexSignalRule is the annotator of Peasant's own rule for reindexTypeID.
+const reindexSignalRule = "frustration-signal-classifier"
+
+func runPushAfterTargetLoss(t *testing.T, annotator string, wantRetracted int) {
+	t.Helper()
 	s := openTestStore(t)
 	seedReindexSession(t, s)
 	indexReindexCustomEntries(t, s, []schema.SessionEntry{
@@ -279,7 +296,16 @@ func TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss(t *t
 		reindexContentEntry(1, "stale classifier target"),
 		reindexContentEntry(2, "charlie"),
 	})
-	annotationID := annotateReindexEntry(t, s, 1, 2)
+	if annotator != reindexSignalRule {
+		model, provider := "judge-model", "judge-provider"
+		if err := s.EnsureModelMinimal(t.Context(), model, provider); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateAnnotator(t.Context(), store.CreateAnnotatorParams{Kind: schema.AnnotatorAgent, Name: annotator, DisplayName: annotator, ModelID: &model, ProviderKey: &provider}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	annotationID := annotateReindexEntryWith(t, s, 1, 2, annotator, reindexTypeID)
 	oldItem := schema.AnnotationPushItem{
 		TargetKind: schema.TargetEntry,
 		EntryTarget: &schema.AnnotationEntryTarget{
@@ -289,7 +315,7 @@ func TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss(t *t
 		},
 		TypeID:        reindexTypeID,
 		Value:         "detected",
-		AnnotatorName: reindexAnnotator,
+		AnnotatorName: annotator,
 	}
 	oldHash := oldItem.ComputeContentHash()
 	if err := s.UpdateContentHash(context.Background(), annotationID, oldHash); err != nil {
@@ -323,15 +349,16 @@ func TestIndexSessionEntries_PushRetractsPublishedClassifierAfterTargetLoss(t *t
 	defer server.Close()
 
 	client := village.NewVillageClient(server.URL, "test-api-key", nil)
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, s, push.AnnotationSelection{}, false, 1)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, s, annotationRedaction(t), push.AnnotationSelection{}, false, 1)
 	if err != nil {
 		t.Fatalf("push after classifier target loss: %v", err)
 	}
-	if summary.Retracted != 1 {
-		t.Fatalf("retracted count = %d, want 1", summary.Retracted)
+	var wantHashes []string
+	if wantRetracted > 0 {
+		wantHashes = []string{oldHash}
 	}
-	if len(received.Retractions) != 1 || received.Retractions[0] != oldHash {
-		t.Fatalf("wire retractions = %v, want [%s]", received.Retractions, oldHash)
+	if summary.Retracted != wantRetracted || !slices.Equal(received.Retractions, wantHashes) {
+		t.Fatalf("retracted %d, wire retractions %v; want %d and %v", summary.Retracted, received.Retractions, wantRetracted, wantHashes)
 	}
 	if len(received.Annotations) != 0 {
 		t.Fatalf("active annotations sent after classifier target loss = %d, want 0", len(received.Annotations))
@@ -359,6 +386,7 @@ func loadAnnotationRepairFixtures(t *testing.T) annotationRepairFixtures {
 		"unresolved-human-missing-target":              false,
 		"unresolved-private-note-does-not-stop-a-push": false,
 		"superseded-classifier-ambiguous":              false,
+		"unresolved-attachment-that-became-a-message":  false,
 	}
 	for _, tc := range fixtures.Cases {
 		if _, ok := requiredNames[tc.Name]; ok {
@@ -381,8 +409,8 @@ func repairEntries(fixtures []annotationRepairEntry) []schema.SessionEntry {
 			entryType = schema.EntryTypeToolUse
 		}
 		role := schema.RoleAssistant
-		if fixture.Role == "user" {
-			role = schema.RoleUser
+		if fixture.Role != "" {
+			role = schema.Role(fixture.Role)
 		}
 		entry := schema.SessionEntry{
 			SessionID:      schema.SessionID(reindexSessionID),
@@ -495,6 +523,11 @@ func annotateReindexEntry(t *testing.T, s *store.Store, entryIndex, endIndex int
 
 func annotateReindexEntryWith(t *testing.T, s *store.Store, entryIndex, endIndex int, annotatorName, typeID string) string {
 	t.Helper()
+	return annotateSessionEntryWith(t, s, reindexSessionID, entryIndex, endIndex, annotatorName, typeID)
+}
+
+func annotateSessionEntryWith(t *testing.T, s *store.Store, sessionID string, entryIndex, endIndex int, annotatorName, typeID string) string {
+	t.Helper()
 	ctx := context.Background()
 	annotatorID, err := s.GetAnnotatorIDByName(ctx, annotatorName)
 	if err != nil || annotatorID == "" {
@@ -505,7 +538,7 @@ func annotateReindexEntryWith(t *testing.T, s *store.Store, entryIndex, endIndex
 		t.Fatalf("resolve annotation type %q: id=%q err=%v", typeID, annotationTypeID, err)
 	}
 	id, err := s.CreateEntryAnnotation(ctx, ingest.EntryAnnotationParams{
-		SessionID:        reindexSessionID,
+		SessionID:        sessionID,
 		EntryIndex:       entryIndex,
 		EndIndex:         endIndex,
 		AnnotatorID:      annotatorID,

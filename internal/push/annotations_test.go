@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/push"
+	"github.com/peasant-labs/peasant/internal/testutil"
 	"github.com/peasant-labs/peasant/internal/village"
 	"github.com/peasant-labs/schema"
 )
@@ -27,7 +29,7 @@ type stubAnnotationStore struct {
 	err           error
 	superseded    []ingest.AnnotationPushRow // returned by ListSupersededAnnotations
 	supersededErr error
-	unresolved    []ingest.AnnotationTargetAnchorRow
+	lost          []ingest.AnnotationPushRow
 }
 
 // Compile-time guard: stubAnnotationStore must satisfy ingest.AnnotationQueryStore.
@@ -42,12 +44,12 @@ func (s *stubAnnotationStore) ReadAnnotationPushSnapshot(_ context.Context, sele
 			snapshot.Annotations = append(snapshot.Annotations, row)
 		}
 	}
-	for _, row := range s.unresolved {
-		if selection.IncludesUnresolvedAnchor(row) {
-			snapshot.Unresolved = append(snapshot.Unresolved, row)
+	for _, row := range s.lost {
+		if selection.IncludesLost(row) {
+			snapshot.Lost = append(snapshot.Lost, row)
 		}
 	}
-	if len(snapshot.Unresolved) > 0 || !includeRetractions {
+	if !includeRetractions {
 		return snapshot, nil
 	}
 	if s.supersededErr != nil {
@@ -70,7 +72,7 @@ func (s *stubAnnotationStore) ListSupersededAnnotations(_ context.Context) ([]in
 }
 
 func (s *stubAnnotationStore) ListUnresolvedAnnotationTargetAnchors(_ context.Context, _ string) ([]ingest.AnnotationTargetAnchorRow, error) {
-	return s.unresolved, nil
+	return nil, nil
 }
 
 // newSessionAnnotationRow returns a session-level AnnotationPushRow for testing.
@@ -113,7 +115,7 @@ func TestPushAnnotations_DryRun(t *testing.T) {
 	defer srv.Close()
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotations(context.Background(), client, store, true /* dryRun */)
+	summary, err := push.PushAnnotations(context.Background(), client, store, annotationRedaction(t), true /* dryRun */)
 	if err != nil {
 		t.Fatalf("PushAnnotations dry-run: unexpected error: %v", err)
 	}
@@ -170,7 +172,7 @@ func TestPushAnnotations_HappyPath(t *testing.T) {
 	defer srv.Close()
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotations(context.Background(), client, store, false /* dryRun */)
+	summary, err := push.PushAnnotations(context.Background(), client, store, annotationRedaction(t), false /* dryRun */)
 	if err != nil {
 		t.Fatalf("PushAnnotations: unexpected error: %v", err)
 	}
@@ -240,7 +242,7 @@ func TestPushAnnotationsSelected_FiltersByID(t *testing.T) {
 	}
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, selection, false, push.DefaultConcurrency)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), selection, false, push.DefaultConcurrency)
 	if err != nil {
 		t.Fatalf("PushAnnotationsSelected: unexpected error: %v", err)
 	}
@@ -270,7 +272,7 @@ func TestPushAnnotationsSelected_FiltersBySession(t *testing.T) {
 		TargetKind:    schema.TargetProject,
 		SessionID:     nil, // not session-scoped → passes the session gate
 		ProjectHash:   &ph,
-		TypeID:        "metadata.session_scope",
+		TypeID:        testutil.TestTypeIDSessionOutcome,
 		Value:         "x",
 		IsPrimary:     true,
 		AnnotatorName: "system",
@@ -290,7 +292,7 @@ func TestPushAnnotationsSelected_FiltersBySession(t *testing.T) {
 
 	client := village.NewVillageClient("http://unused.invalid", testAPIKey, nil)
 	// dry-run: no HTTP; summary.Total reflects the filtered set.
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, selection, true, push.DefaultConcurrency)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), selection, true, push.DefaultConcurrency)
 	if err != nil {
 		t.Fatalf("PushAnnotationsSelected: unexpected error: %v", err)
 	}
@@ -300,28 +302,18 @@ func TestPushAnnotationsSelected_FiltersBySession(t *testing.T) {
 	}
 }
 
-func TestPushAnnotationsSelected_UnresolvedTargetRespectsSessionSelection(t *testing.T) {
+// TestPushAnnotationsSelected_LostRespectsSessionSelection names an annotation
+// whose message is gone only to a push that covers its session.
+func TestPushAnnotationsSelected_LostRespectsSessionSelection(t *testing.T) {
 	t.Parallel()
-	store := &stubAnnotationStore{
-		rows: []ingest.AnnotationPushRow{
-			newSessionAnnotationRow("session-B", "outcome", "ok"),
-		},
-		unresolved: []ingest.AnnotationTargetAnchorRow{{
-			AnnotationID:  "unresolved-A",
-			SessionID:     "session-A",
-			AnnotatorName: "human-web",
-			TypeID:        "quality.frustration_signal",
-		}},
-	}
-
-	if _, err := push.PushAnnotationsSelected(context.Background(), nil, store, push.AnnotationSelection{SessionIDs: map[string]bool{"session-B": true}}, true, 1); err != nil {
-		t.Fatalf("unresolved target outside selected session blocked push: %v", err)
-	}
-	if _, err := push.PushAnnotationsSelected(context.Background(), nil, store, push.AnnotationSelection{SessionIDs: map[string]bool{"session-A": true}}, true, 1); err == nil {
-		t.Fatal("unresolved target inside selected session did not block push")
-	}
-	if _, err := push.PushAnnotationsSelected(context.Background(), nil, store, push.AnnotationSelection{}, true, 1); err == nil {
-		t.Fatal("unresolved target did not block unscoped push")
+	lost := newSessionAnnotationRow("session-A", "quality.turn_flag", "highlight")
+	lost.ID = "lost-A"
+	store := &stubAnnotationStore{rows: []ingest.AnnotationPushRow{newSessionAnnotationRow("session-B", "outcome", "ok")}, lost: []ingest.AnnotationPushRow{lost}}
+	for session, want := range map[string][]push.LostAnnotation{"session-A": {{ID: "lost-A", SessionID: "session-A"}}, "session-B": nil} {
+		summary, err := push.PushAnnotationsSelected(t.Context(), nil, store, annotationRedaction(t), push.AnnotationSelection{SessionIDs: map[string]bool{session: true}}, true, 1)
+		if err != nil || !reflect.DeepEqual(summary.Lost, want) {
+			t.Errorf("%s: %+v, err %v; want lost %+v", session, summary, err, want)
+		}
 	}
 }
 
@@ -363,7 +355,7 @@ func TestPushAnnotationsSelected_AssociationTarget(t *testing.T) {
 	defer server.Close()
 
 	client := village.NewVillageClient(server.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{
 		SessionIDs: map[string]bool{sessionID: true},
 	}, false, push.DefaultConcurrency)
 	if err != nil {
@@ -417,7 +409,7 @@ func TestPushAnnotationsSelected_InvalidAssociationTargetStopsBeforeNetwork(t *t
 		AssociationSessionID: &associationSession,
 	}}}
 	client := village.NewVillageClient(server.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, push.DefaultConcurrency)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, push.DefaultConcurrency)
 	if err != nil {
 		t.Fatalf("PushAnnotationsSelected returned a fatal error for one unpublishable row: %v", err)
 	}
@@ -478,7 +470,7 @@ func TestPushAnnotationsSelected_UnpublishableRowDoesNotBlockValidRows(t *testin
 		newSessionAnnotationRow("session-valid", "outcome", "success"),
 	}}
 	client := village.NewVillageClient(server.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, 1)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, 1)
 	if err != nil {
 		t.Fatalf("push with one valid and one unpublishable annotation: %v", err)
 	}
@@ -509,7 +501,7 @@ func TestPushAnnotationsSelected_RepositoryScopeWithholdsUnattributableMalformed
 	selection := push.AnnotationSelection{
 		RepositoryProjectHashes: map[string]bool{"project-in-scope": true},
 	}
-	summary, err := push.PushAnnotationsSelected(context.Background(), nil, store, selection, true, 1)
+	summary, err := push.PushAnnotationsSelected(context.Background(), nil, store, annotationRedaction(t), selection, true, 1)
 	if err != nil {
 		t.Fatalf("repository-scoped dry run: %v", err)
 	}
@@ -578,7 +570,7 @@ func TestPushAnnotationsSelected_LabelAndSessionAreANDed(t *testing.T) {
 	}
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, selection, false, push.DefaultConcurrency)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), selection, false, push.DefaultConcurrency)
 	if err != nil {
 		t.Fatalf("PushAnnotationsSelected: unexpected error: %v", err)
 	}
@@ -637,7 +629,7 @@ func TestPushAnnotationsSelected_FiltersByContentHash(t *testing.T) {
 	}
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, selection, false, push.DefaultConcurrency)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), selection, false, push.DefaultConcurrency)
 	if err != nil {
 		t.Fatalf("PushAnnotationsSelected: unexpected error: %v", err)
 	}
@@ -679,7 +671,7 @@ func TestPushAnnotationsSelected_EmptySelectionPushesAll(t *testing.T) {
 	defer srv.Close()
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, push.AnnotationSelection{}, false, push.DefaultConcurrency)
+	summary, err := push.PushAnnotationsSelected(context.Background(), client, store, annotationRedaction(t), push.AnnotationSelection{}, false, push.DefaultConcurrency)
 	if err != nil {
 		t.Fatalf("PushAnnotationsSelected: unexpected error: %v", err)
 	}
@@ -742,7 +734,7 @@ func TestPushAnnotations_PartialFailure(t *testing.T) {
 	defer srv.Close()
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotations(context.Background(), client, store, false)
+	summary, err := push.PushAnnotations(context.Background(), client, store, annotationRedaction(t), false)
 	if err != nil {
 		t.Fatalf("PushAnnotations: unexpected fatal error: %v (per-item errors should be in summary)", err)
 	}
@@ -777,7 +769,7 @@ func TestPushAnnotations_EmptyStore(t *testing.T) {
 	defer srv.Close()
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotations(context.Background(), client, store, false)
+	summary, err := push.PushAnnotations(context.Background(), client, store, annotationRedaction(t), false)
 	if err != nil {
 		t.Fatalf("PushAnnotations on empty store: unexpected error: %v", err)
 	}
@@ -816,7 +808,7 @@ func TestPushAnnotations_NotFound_GracefulDegradation(t *testing.T) {
 	defer srv.Close()
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotations(context.Background(), client, store, false)
+	summary, err := push.PushAnnotations(context.Background(), client, store, annotationRedaction(t), false)
 
 	// 404 = village does not support annotations. Not an error.
 	if err != nil {
@@ -860,7 +852,7 @@ func TestPushAnnotations_ServerError(t *testing.T) {
 	defer srv.Close()
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotations(context.Background(), client, store, false)
+	summary, err := push.PushAnnotations(context.Background(), client, store, annotationRedaction(t), false)
 
 	// A 500 from the server is a fatal error: it means the whole batch was rejected.
 	if err == nil {
@@ -922,7 +914,7 @@ func TestPushAnnotations_ContentHashesAreComputed(t *testing.T) {
 	defer srv.Close()
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	_, err := push.PushAnnotations(context.Background(), client, store, false)
+	_, err := push.PushAnnotations(context.Background(), client, store, annotationRedaction(t), false)
 	if err != nil {
 		t.Fatalf("PushAnnotations: %v", err)
 	}
@@ -971,7 +963,7 @@ func TestPushAnnotations_SystemTypesOnly(t *testing.T) {
 	defer srv.Close()
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotations(context.Background(), client, store, false)
+	summary, err := push.PushAnnotations(context.Background(), client, store, annotationRedaction(t), false)
 	if err != nil {
 		t.Fatalf("PushAnnotations: %v", err)
 	}
@@ -1032,7 +1024,7 @@ func TestPushAnnotations_SupersededExcluded(t *testing.T) {
 	defer srv.Close()
 
 	client := village.NewVillageClient(srv.URL, testAPIKey, nil)
-	summary, err := push.PushAnnotations(context.Background(), client, store, false)
+	summary, err := push.PushAnnotations(context.Background(), client, store, annotationRedaction(t), false)
 	if err != nil {
 		t.Fatalf("PushAnnotations: %v", err)
 	}

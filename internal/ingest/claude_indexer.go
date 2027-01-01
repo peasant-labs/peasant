@@ -35,6 +35,8 @@ const (
 	// TagTeammateMessage is the opening tag for teammate/subagent messages
 	// injected by the harness for multi-agent coordination.
 	TagTeammateMessage = "<teammate-message"
+	// TagTeammateMessageClose is the closing tag for teammate messages.
+	TagTeammateMessageClose = "</teammate-message>"
 
 	// TagLocalCommand is the opening prefix for local command output
 	// (stdout/stderr/caveat from user's shell commands).
@@ -210,6 +212,8 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 	// levelState tracks the ultracode session mode in source order so each
 	// assistant entry carries the level that governed it.
 	var levelState claudeThinkingLevelState
+	var queue claudeQueue
+	prompts := claudePromptsDelivered(data)
 
 	type replyRecordIdentity struct {
 		uuid   string
@@ -238,6 +242,9 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 		// Unknown-kind retention can replace trimmed with a re-encoded copy, so the
 		// source size is taken first.
 		sourceBytes := len(trimmed)
+		if record, typed := prompts.typed[scanner.Line()]; typed {
+			raw, trimmed = record, record
+		}
 		var unknown []RetainedUnknown
 		if idx.retainUnknown {
 			filtered, records, whole, err := prepareUnknownJSONL(HarnessClaudeCode, raw, scanner.Line(), &traversal)
@@ -250,15 +257,33 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 					return nil, err
 				}
 				carrier.RawByteLength = &sourceBytes
+				if records[0].Kind == claudeQueueRecordKind {
+					var queued claudeIndexLine
+					if err := json.Unmarshal(raw, &queued); err == nil && len(queued.Message.Content) == 0 {
+						queue.queue(len(entries), queued.Content)
+					}
+				}
 				entries = append(entries, carrier)
 				entryIndex++
 				continue
 			}
 			trimmed, unknown = filtered, records
+			if payload, unread := prompts.unread[scanner.Line()]; unread {
+				record, err := claudeUnreadPrompt(payload, scanner.Line(), &traversal)
+				if err != nil {
+					return nil, err
+				}
+				unknown = append(unknown, record)
+			}
 		}
 
 		var line claudeIndexLine
 		decodeErr := json.Unmarshal(trimmed, &line)
+		if isClaudeBookkeepingRecord(line.Type) {
+			// A path that retains unknown data did this above. The others must not
+			// project the message a request line repeats either.
+			trimmed, line, decodeErr = []byte("{}"), claudeIndexLine{Type: line.Type}, nil
+		}
 		if strict {
 			if decodeErr != nil {
 				return nil, decodeErr
@@ -316,6 +341,12 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 				seenReplyRecords[key] = struct{}{}
 			}
 			messageIDs[entry.EntryIndex] = id
+		}
+		if line.Type == claudeQueueRecordKind && len(line.Message.Content) == 0 {
+			queue.queue(len(entries), line.Content)
+		} else {
+			_, unread := prompts.unread[scanner.Line()]
+			queue.deliver(line, entry, unread)
 		}
 		entries = append(entries, entry)
 		parentIndex := entryIndex
@@ -391,6 +422,8 @@ func (idx *ClaudeIndexer) parseClaudeSourceEntries(ctx context.Context, sessionI
 			entries = append(entries, childEntries...)
 		}
 	}
+
+	queue.settle(sessionID, entries, idx.fullContent)
 
 	// An omission-only scan can consume physical records without yielding an
 	// iteration above. Still honor cancellation before emitting its placeholders.
@@ -870,7 +903,7 @@ func decomposeClaudeContentBlocks(ctx context.Context, idx *ClaudeIndexer, sessi
 
 	var entries []schema.SessionEntry
 	for _, block := range blocks {
-		if plainUserPrompt && block.Type == "text" {
+		if block.Type == claudeQueuedImageKind || plainUserPrompt && block.Type == "text" {
 			continue
 		}
 		entry := schema.SessionEntry{
