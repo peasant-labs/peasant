@@ -38,7 +38,8 @@ requiredNames:
   - another-spelling-of-a-known-remote
   - a-clone-with-the-known-remote-beside-its-own
   - a-clone-of-the-left-out-folder-itself
-  - a-fork-with-another-remote
+  - a-fork-of-a-project-that-was-left-out
+  - a-fork-of-the-chosen-project
   - a-fork-without-a-remote
   - a-recorded-project-that-is-gone-under-another-name
   - an-unrelated-project-while-a-recorded-one-is-gone
@@ -83,7 +84,8 @@ cases:
   - {name: another-spelling-of-a-known-remote, folder: /elsewhere/beta, git: "repo:clone", remote: "git@work:ACME/Beta", newProjects: true, want: false}
   - {name: a-clone-with-the-known-remote-beside-its-own, folder: /elsewhere/beta, git: "repo:clone", remote: "https://example.test/wren/beta", remotes: ["https://example.test/acme/beta.git"], newProjects: true, want: false}
   - {name: a-clone-of-the-left-out-folder-itself, folder: /elsewhere/beta, git: "repo:clone", remotes: [/work/beta], firstCommit: unread, newProjects: true, want: false}
-  - {name: a-fork-with-another-remote, folder: /elsewhere/beta, git: "repo:fork", remote: "https://example.test/wren/beta", firstCommit: be7a, newProjects: true, want: true}
+  - {name: a-fork-of-a-project-that-was-left-out, folder: /elsewhere/beta, git: "repo:fork", remote: "https://example.test/wren/beta", firstCommit: be7a, newProjects: true, want: false, why: "it has the history of a project on the list"}
+  - {name: a-fork-of-the-chosen-project, folder: /elsewhere/ledger, git: "repo:fork", remote: "https://example.test/wren/ledger", firstCommit: 1ed, newProjects: true, want: true}
   - {name: a-fork-without-a-remote, folder: /elsewhere/beta, git: "repo:fork", firstCommit: be7a, newProjects: true, want: false, why: "it has the history of a project on the list"}
   - {name: a-recorded-project-that-is-gone-under-another-name, gone: recorded, folder: /elsewhere/globe, git: "repo:globe", remote: "https://example.test/acme/globe", firstCommit: a71a5, newProjects: true, want: false, why: "it has the history of a project on the list"}
   - {name: an-unrelated-project-while-a-recorded-one-is-gone, gone: recorded, folder: /work/orchard, git: "repo:orchard", newProjects: true, want: true}

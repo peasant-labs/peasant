@@ -27,14 +27,12 @@ func WithKnownProjects(forest Forest, saved *config.KnownProjects) *config.Known
 	added := len(known.Projects)
 	for _, project := range availableProjects(selectionTree(forest)) {
 		for _, session := range project.sessions {
-			seen := knownFrom(session.candidate)
-			if len(seen.ClonePaths)+len(seen.GitRemotes) == 0 {
-				continue
-			}
-			if entry := known.Find(seen); entry != nil {
-				entry.Learn(seen)
-			} else {
-				known.Projects = append(known.Projects, seen)
+			for _, seen := range knownFrom(session.candidate) {
+				if entry := known.Find(seen); entry != nil {
+					entry.Learn(seen)
+				} else {
+					known.Projects = append(known.Projects, seen)
+				}
 			}
 		}
 	}
@@ -49,8 +47,9 @@ func WithKnownProjects(forest Forest, saved *config.KnownProjects) *config.Known
 }
 
 // knownFrom is what one session says about its project: the folder where it is, and
-// how the session recorded it when that differs or the folder is gone.
-func knownFrom(candidate ingest.DiscoveryCandidate) config.KnownProject {
+// how the session recorded it when that differs or the folder is gone. A folder that is
+// gone can have been a worktree, so the repositories around it are known as well.
+func knownFrom(candidate ingest.DiscoveryCandidate) []config.KnownProject {
 	recorded, here := candidate.RecordedDir.String(), candidate.ClonePath.String()
 	if here == "" && recorded != "" {
 		here = ingest.PhysicalFolder(recorded)
@@ -69,7 +68,16 @@ func knownFrom(candidate ingest.DiscoveryCandidate) config.KnownProject {
 		seen.GitRemotes = []string{candidate.GitRemote}
 	}
 	project.Learn(seen)
-	return project
+	if len(project.ClonePaths)+len(project.GitRemotes) == 0 {
+		return nil
+	}
+	known := []config.KnownProject{project}
+	if candidate.ClonePath == "" && here != "" {
+		for _, checkout := range ingest.CheckoutsAround(here) {
+			known = append(known, config.KnownProject{ClonePaths: []string{checkout}})
+		}
+	}
+	return known
 }
 
 // NewProjects are the projects on the list that the next import takes in by itself,

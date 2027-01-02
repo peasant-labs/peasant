@@ -222,14 +222,19 @@ becomes of its folder. A project you did not see yet comes in by itself, unless 
   owner and name: the host, upper case and `.git` at the end make no difference, so an SSH alias is the
   same remote. A remote that is a path is the folder it names, so a clone of a left-out folder stays out.
   Outside Git, a folder above a known one is known as well.
-- It starts with the same commit as a known project. With a remote of its own it then counts as a fork,
-  which is new, as long as the known project is still in its folder.
+- It starts with the same commit as a left-out project. It can be that project, renamed on its site and
+  cloned again, or a fork of it: Peasant cannot tell. A fork of a chosen project, with a remote of its
+  own, comes in.
 - It has the name of a left-out project that Peasant cannot recognize in another way: one outside Git, or
   one that was gone before an import could record it. The name is that of the folder or of the repository
   in a remote. Upper case, and a number or "copy" at the end, make no difference.
 
-While the box is on, every import records the repository, the remotes and the first commit of each known
-project whose folder is there. So a repository that is moved, renamed or cloned later stays out.
+While the box is on, an import records the repository, the remotes and the first commit of each known
+project whose folder is there, and again after its Git configuration changed. So a repository that is
+moved, renamed or cloned later stays out. When a session worked in a folder that is gone, Peasant also
+records the repository around that folder, and one beside it whose name the folder's name starts with, as
+in `app` and `app-fix`: it was probably a worktree. A folder that does not answer within a second, as on
+a drive that is away, is taken for gone in that import.
 
 What waits is on the list without a tick, and the log has a line with the reason: the web server writes
 it, and so does `peasant harvest` when its output goes to a file. A repository Git cannot read waits, and

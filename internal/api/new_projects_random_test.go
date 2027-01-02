@@ -40,6 +40,8 @@ type restlessProject struct {
 	// read its repository in one of them. What was never recorded is known by its names.
 	names    map[string]bool
 	recorded bool
+	// main is the folder of a repository that was only seen in a removed worktree.
+	main string
 }
 
 // restlessComputer does what people do to their project folders, and keeps count of
@@ -117,6 +119,7 @@ func TestWhatWasLeftOutStaysOutWhateverHappensToItsFolder(t *testing.T) {
 			for range 2 + c.random.IntN(2) {
 				c.longGone()
 			}
+			c.seenInWorktree()
 			c.save()
 			for range 25 {
 				c.step()
@@ -241,6 +244,23 @@ func (c *restlessComputer) longGone() {
 // says no more than its folder, two projects can share one.
 var commonFolders = []string{"src", "docs", "web", "tools", "data"}
 
+// seenInWorktree is a repository that is there, and whose only session worked in a
+// worktree that was removed before the first save: beside it, or in it.
+func (c *restlessComputer) seenInWorktree() {
+	p := &restlessProject{name: c.newName(), seen: true, git: true}
+	p.main = filepath.Join(c.root, p.name)
+	p.folders = []string{p.main}
+	c.must(os.MkdirAll(p.main, 0o700))
+	c.git(p.main, "init", "-q", "-b", "main")
+	c.git(p.main, "commit", "-q", "--allow-empty", "-m", p.name)
+	tree := []string{p.main + "-fix", filepath.Join(p.main, "trees", "fix")}[c.random.IntN(2)]
+	c.git(p.main, "worktree", "add", "-q", "--detach", tree)
+	c.projects = append(c.projects, p)
+	c.note("%s, seen only in a worktree that is removed", p.name)
+	c.record(p, tree)
+	c.git(p.main, "worktree", "remove", "--force", tree)
+}
+
 // record adds a session that works in the folder, or in one below it.
 func (c *restlessComputer) record(p *restlessProject, folder string) {
 	root := filepath.Base(folder)
@@ -307,8 +327,8 @@ func (c *restlessComputer) dropWorktree() {
 	}
 }
 
-// clone makes another clone. Its remote is the folder it was cloned from, none, or the
-// remote of the project, spelled in some way.
+// clone makes another clone. Its remote is the folder it was cloned from, none, another
+// one, or the remote of the project, spelled in some way.
 func (c *restlessComputer) clone() {
 	p := c.pick(hereGit)
 	if p == nil {
@@ -316,7 +336,8 @@ func (c *restlessComputer) clone() {
 	}
 	folder := c.another(p.name)
 	c.git(c.root, "clone", "-q", p.folders[0], folder)
-	remotes := []string{p.folders[0], ""}
+	// The last one is the same project, renamed on its site, or a fork of it.
+	remotes := []string{p.folders[0], "", "https://example.test/acme/" + c.newName() + ".git"}
 	if p.remote != "" {
 		name := strings.TrimSuffix(filepath.Base(p.remote), ".git")
 		remotes = append(remotes, p.remote, "git@work:acme/"+name+".git", "ssh://git@Example.test/Acme/"+strings.ToUpper(name))
@@ -451,7 +472,7 @@ func (c *restlessComputer) noteRecorded(known *config.KnownProjects) {
 			continue
 		}
 		p.recorded = slices.ContainsFunc(known.Projects, func(entry config.KnownProject) bool {
-			return len(entry.FirstCommits) > 0 && slices.Contains(entry.ClonePaths, session.CWD)
+			return len(entry.FirstCommits) > 0 && (slices.Contains(entry.ClonePaths, session.CWD) || slices.Contains(entry.ClonePaths, p.main))
 		})
 	}
 }

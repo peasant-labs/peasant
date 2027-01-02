@@ -32,8 +32,13 @@ type KnownProject struct {
 	FirstCommits []string `yaml:"firstCommits,omitempty"`
 	// ClonePaths lists the folders its sessions worked in.
 	ClonePaths []string `yaml:"clonePaths,omitempty"`
-	// found is set when the last Refresh found it in one of its places.
-	found bool
+	// GitConfigAt is when the Git configuration of its repository last changed when it
+	// was read. It is read again after the next change.
+	GitConfigAt time.Time `yaml:"gitConfigAt,omitempty"`
+	// found is set when the last Refresh found it in one of its places, and goneNames
+	// are the names of its places, with the folders above that are gone as well.
+	found     bool
+	goneNames []string
 }
 
 // Clone returns a copy that shares nothing. The copy of nil is nil.
@@ -94,6 +99,9 @@ func (p *KnownProject) Learn(more KnownProject) {
 		}
 	}
 	slices.Sort(p.ClonePaths)
+	if !more.GitConfigAt.IsZero() {
+		p.GitConfigAt = more.GitConfigAt
+	}
 }
 
 func (p KnownProject) hasRemote(remote string) bool {
@@ -131,50 +139,6 @@ type RepositoryHistory struct {
 	Shallow      bool
 }
 
-// Refresh reads every known project that is in its place again, so that its
-// identity is complete before its folder goes away. Every import and every list
-// does it before it judges what is new: a project that was not found counts as gone.
-func (k *KnownProjects) Refresh(ctx context.Context, git RepositoryReader) {
-	for index := range k.Projects {
-		k.Projects[index].refresh(ctx, git)
-	}
-}
-
-func (p *KnownProject) refresh(ctx context.Context, git RepositoryReader) {
-	p.found = false
-	for _, place := range p.places() {
-		folder := ClonePath(place)
-		if info, err := os.Stat(place); err != nil || !info.IsDir() {
-			continue
-		}
-		if p.complete() {
-			// Another repository can be in its place now.
-			if !git.HasCommit(ctx, folder, p.FirstCommits[0]) {
-				continue
-			}
-		} else {
-			identity, err := git.ResolveRepositoryIdentity(ctx, folder)
-			key := RepositoryKey(folder, identity, err)
-			if key == "" || p.Repository != "" && key != p.Repository {
-				continue
-			}
-			if key.String() == place {
-				p.found = true
-				return
-			}
-			p.Learn(KnownProject{Repository: key})
-			if history, err := git.History(ctx, folder); err == nil && !history.Shallow {
-				p.Learn(KnownProject{FirstCommits: history.FirstCommits})
-			}
-		}
-		if remotes, err := git.Remotes(ctx, folder); err == nil {
-			p.Learn(KnownProject{GitRemotes: remotes})
-		}
-		p.found = true
-		return
-	}
-}
-
 // SameRemote is what two spellings of one remote share: the owner and the name,
 // in lower case. The host is no part of it, because an SSH alias hides it. A
 // remote that is a path is that folder.
@@ -195,7 +159,7 @@ func localRemote(remote string) string {
 	if !filepath.IsAbs(path) {
 		return ""
 	}
-	return strings.TrimSuffix(PhysicalFolder(filepath.Clean(path)), string(filepath.Separator)+".git")
+	return strings.TrimSuffix(filepath.Clean(path), string(filepath.Separator)+".git")
 }
 
 // WaitReason says why a project does not come in by itself. It is empty for one
@@ -220,6 +184,8 @@ type foundProject struct {
 	sessions   []DiscoveryCandidate
 	repository RepositoryCohortKey
 	remotes    []string
+	// worktrees are all the worktrees Git knows of its repository.
+	worktrees []string
 }
 
 // NewProjects returns the projects among the sessions that are new, and
@@ -239,7 +205,7 @@ func (m SelectionMatcher) NewProjects(ctx context.Context, git RepositoryReader,
 		}
 		project, seen := projects[key]
 		if !seen {
-			project = &foundProject{repository: candidate.Repository}
+			project = &foundProject{repository: candidate.Repository, worktrees: worktreesAround(candidate.ClonePath.String())}
 			projects[key] = project
 		}
 		project.sessions = append(project.sessions, candidate)
@@ -286,6 +252,8 @@ func (m SelectionMatcher) waits(ctx context.Context, git RepositoryReader, proje
 			return waitOlder
 		}
 	}
+	ctx, cancel := context.WithTimeout(ctx, repositoryWait)
+	defer cancel()
 	inGit := project.repository.String() != folder.String()
 	var history RepositoryHistory
 	if inGit {
@@ -304,12 +272,15 @@ func (m SelectionMatcher) waits(ctx context.Context, git RepositoryReader, proje
 	names := project.names()
 	for _, known := range m.known.Projects {
 		shared := slices.ContainsFunc(history.FirstCommits, func(commit string) bool { return slices.Contains(known.FirstCommits, commit) })
-		// With a remote of its own it is a fork at most, while the other one is there.
-		if shared && !(hosted && known.found) {
+		// A fork of a chosen project is new. One of a project that was left out can be that
+		// project, renamed on its site and cloned again.
+		fork := hosted && known.found && !m.leftOut(known)
+		if shared && !fork {
 			return waitSameHistory
 		}
 		// In Git, one that is there or was recorded is recognized by what it is.
-		recognized := inGit && (known.found || known.complete() && !history.Shallow)
+		recorded := known.complete() && !history.Shallow
+		recognized := inGit && (known.found || recorded)
 		if !recognized && m.leftOut(known) && slices.ContainsFunc(known.names(), func(name string) bool { return slices.Contains(names, name) }) {
 			return waitSameName
 		}
@@ -326,6 +297,9 @@ func (p KnownProject) is(project foundProject) bool {
 		return true
 	}
 	places := p.places()
+	if slices.ContainsFunc(project.worktrees, func(folder string) bool { return slices.Contains(places, folder) }) {
+		return true
+	}
 	for _, remote := range project.remotes {
 		if p.hasRemote(remote) || slices.Contains(places, SameRemote(remote)) {
 			return true
@@ -350,18 +324,10 @@ func (p KnownProject) is(project foundProject) bool {
 	return false
 }
 
-// names are the names the project can turn up under again: its folders, with the ones
-// above that are gone as well, and its repository on the site it is hosted on.
+// names are the names the project can turn up under again: its folders, and its
+// repository on the site it is hosted on.
 func (p KnownProject) names() []string {
-	var names []string
-	for _, place := range p.places() {
-		names = append(names, plainName(place))
-		for above := NearestFolder(place); place != above && filepath.Dir(place) != above; {
-			place = filepath.Dir(place)
-			names = append(names, plainName(place))
-		}
-	}
-	return append(names, remoteNames(p.GitRemotes)...)
+	return append(slices.Clone(p.goneNames), remoteNames(p.GitRemotes)...)
 }
 
 // names are the names of the project's folder and of its remotes. Outside Git a
@@ -456,12 +422,17 @@ func (b *SelectionMatcherBuilder) SetKnownProjects(known *KnownProjects) *Select
 	return b
 }
 
+// foldersOf places each known folder in its repository. One that Refresh found outside
+// Git is a project of its own.
 func foldersOf(known *KnownProjects) map[ClonePath]RepositoryCohortKey {
 	folders := map[ClonePath]RepositoryCohortKey{}
 	if known != nil {
 		for _, project := range known.Projects {
 			for _, folder := range project.ClonePaths {
 				folders[ClonePath(folder)] = project.Repository
+				if project.found && project.Repository == "" {
+					folders[ClonePath(folder)] = RepositoryCohortKey(folder)
+				}
 			}
 		}
 	}
@@ -524,7 +495,7 @@ func (m SelectionMatcher) Repository(ctx context.Context, git RepositoryIdentity
 	if folder == "" || m.known == nil || !decides {
 		return ""
 	}
-	if repository := m.knownFolders[folder]; repository != "" {
+	if repository, listed := m.knownFolders[folder]; listed && (repository != "" || !m.importNewProjects) {
 		return repository
 	}
 	if git == nil {

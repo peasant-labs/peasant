@@ -376,6 +376,9 @@ func (g *ExecGitResolver) Remotes(ctx context.Context, dir ClonePath) ([]string,
 			}
 			remote = filepath.Join(top, remote)
 		}
+		if folder := localRemote(remote); folder != "" {
+			remote = PhysicalFolder(folder)
+		}
 		remotes = append(remotes, remote)
 	}
 	return remotes, nil
