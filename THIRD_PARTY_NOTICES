@@ -4955,7 +4955,7 @@ is the identifier declared in its package.json.
 ================================================================================
 
 ================================================================================
-Package: @peasant-labs/fairtrade@0.21.0
+Package: @peasant-labs/fairtrade@0.21.1
 File:    LICENSE
 ================================================================================
 
@@ -5162,7 +5162,7 @@ File:    LICENSE
    limitations under the License.
 
 ================================================================================
-Package: @peasant-labs/fairtrade@0.21.0 — bundled THIRD_PARTY_NOTICES.md
+Package: @peasant-labs/fairtrade@0.21.1 — bundled THIRD_PARTY_NOTICES.md
 ================================================================================
 # Third-party notices
 
@@ -5192,10 +5192,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## Grok, Devin and Kiro brand marks
+## Grok, Antigravity, Devin and Kiro brand marks
 
 Grok geometry is reproduced from theSVG's `public/icons/grok-xai/default.svg`
-(https://github.com/glincker/thesvg). Devin and Kiro monochrome geometry is
+(https://github.com/glincker/thesvg), and Antigravity geometry from its
+`public/icons/antigravity-google/mono.svg`, which is Google's one-colour icon
+from https://antigravity.google/press/. Devin and Kiro monochrome geometry is
 reproduced from Devicons (https://github.com/vorillaz/devicons). The product
 marks identify recorded harnesses and do not imply endorsement.
 
