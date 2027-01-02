@@ -520,7 +520,18 @@
 /* Where a row is one line, what follows the button is as wide in every row, so the buttons line up. */
 @container st (width >= 36rem) {
   .setup-tree .st-node[data-kind='session'] > .st-row .st-facts {
-    min-width: 17rem;
+    min-width: 8rem;
+  }
+}
+/* In a narrow list (a phone, or beside a preview) the preview box takes much of the title's line, so the agent's icon ends the line under it. */
+@container st (width < 36rem) {
+  .setup-tree .st[data-harness-icons] .st-row {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+  }
+  .setup-tree .st-mark {
+    grid-row: 2;
+    grid-column: 3 / -1;
+    justify-self: end;
   }
 }
 .setup-tree .st-node[data-kind='session'] > .st-row .st-title:hover::after {

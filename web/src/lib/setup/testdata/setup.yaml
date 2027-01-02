@@ -6,6 +6,8 @@ forest:
     - no-branches-puts-sessions-under-the-project
     - a-harness-restates-the-groups-above-it
     - a-harness-named-on-the-project-covers-its-sessions
+    - an-agents-name-finds-its-sessions
+    - a-word-inside-an-agents-name-does-not
     - a-search-with-no-match-draws-nothing
     - last-active-draws-what-is-recent-enough
     - last-active-leaves-out-a-session-with-no-time
@@ -27,6 +29,14 @@ forest:
       tree: forest
       view: {query: "", harness: claude, byBranch: true}
       rows: ["p-ledger:some", "g-main<p-ledger:some", "s-one<g-main:all", "s-two<g-main:none"]
+    - name: an-agents-name-finds-its-sessions
+      tree: an-agent-without-a-logo
+      view: {query: Antigravity CLI, harness: null, byBranch: true}
+      rows: ["p-ledger:none", "s-three<p-ledger:none"]
+    - name: a-word-inside-an-agents-name-does-not
+      tree: an-agent-without-a-logo
+      view: {query: cli, harness: null, byBranch: true}
+      rows: []
     - name: a-search-with-no-match-draws-nothing
       tree: forest
       view: {query: zebra, harness: null, byBranch: true}

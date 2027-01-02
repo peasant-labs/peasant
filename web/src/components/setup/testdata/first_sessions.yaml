@@ -10,6 +10,7 @@ requiredNames:
   - sessions-whose-folder-is-gone-are-listed-and-not-chosen
   - a-computer-with-only-deleted-folders-still-has-sessions
   - search-draws-the-rows-that-match
+  - each-agent-is-its-icon-and-is-found-by-name
   - slash-moves-to-the-search
   - a-harness-narrows-the-list
   - grouping-by-git-branch-can-be-turned-off
@@ -94,6 +95,18 @@ cases:
       - expectRows: [p-orchard, g-orchard, s-three]
       - type: {name: search sessions, text: nothing like this}
       - expectText: [no session matches.]
+
+  # The name is the icon's own, for a screen reader and its tooltip. The row does not say it again.
+  - name: each-agent-is-its-icon-and-is-found-by-name
+    server:
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: an-agent-without-a-logo}}
+    steps:
+      - expectControl: {role: img, name: claude code, count: 1}
+      - expectControl: {role: img, name: codex, count: 1}
+      - expectControl: {role: img, name: antigravity cli, shows: a, count: 1}
+      - expectTallies: [3 sessions, session, session, session]
+      - type: {name: search sessions, text: codex}
+      - expectRows: [p-ledger, s-two]
 
   - name: slash-moves-to-the-search
     steps:

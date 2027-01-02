@@ -139,7 +139,7 @@ export function FirstSessionsList({
           {drawn === 0 ? (
             <p className="setup-sub setup-nothing" role="status">no session matches.</p>
           ) : (
-            <SelectionTree nodes={described} value={chosen} collapsedIds={folded} onCollapsedChange={setFolded} onSelectionChange={onSelectionChange} onPreview={setPreviewId} previewId={previewId} ariaLabel="sessions to import" />
+            <SelectionTree harnessIcons nodes={described} value={chosen} collapsedIds={folded} onCollapsedChange={setFolded} onSelectionChange={onSelectionChange} onPreview={setPreviewId} previewId={previewId} ariaLabel="sessions to import" />
           )}
         </div>
         {previewRow !== null && sessionId !== null && (
