@@ -35,7 +35,9 @@ requiredNames:
   - setup-no-claude-code
   - setup-conflicted
   - selection-scope-none-selected
+  - selection-scope-a-new-one-selected
   - selection-scope-scanning
+  - village-skipped
 cases:
   - name: fresh
     session:
@@ -496,27 +498,27 @@ cases:
       stops:
         - key: village
           kind: connection
-          title: how you'll use
+          title: usage
           visible: true
           guide: {}
           fields:
             - key: village-connect
               kind: action
-              label: how you'll use peasant
+              label: usage
               value: null
               options:
                 - {value: skip, label: local, description: everything stays on this computer.}
                 - {value: accept, label: online, description: "log in to village, the site where you share sessions with others."}
         - key: import-privacy
           kind: config
-          title: import & privacy
+          title: preferences
           visible: true
           guide: {}
           fields:
             - key: auto-ingest-new-branches
               kind: toggle
               label: new Git branches
-              description: sessions on a new Git branch come in without asking.
+              description: when you start working on a new branch of a project you chose, its sessions are imported too. turn this off to pick new branches yourself.
               value: false
               options:
                 - {value: "true", label: import automatically}
@@ -534,7 +536,7 @@ cases:
             - key: redaction-level
               kind: choice
               label: redaction
-              description: "hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay."
+              description: "redacts keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay."
               value: standard
               options:
                 - {value: standard, label: standard}
@@ -598,7 +600,7 @@ cases:
         - key: redaction-level
           kind: choice
           label: redaction
-          description: "hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay."
+          description: "redacts keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay."
           value: standard
           options:
             - {value: standard, label: standard}
@@ -617,7 +619,19 @@ cases:
       revision: 5
       stops[selection].fields[transcripts].value: []
 
+  - name: selection-scope-a-new-one-selected
+    extends: selection-scope
+    set:
+      stops[selection].fields[transcripts].value: [s-one, s-new]
+
   - name: selection-scope-scanning
     extends: selection-scope
     set:
       scan: {state: running, phase: reading projects, done: 1, total: 4}
+
+  # The first question answered no, in the section list.
+  - name: village-skipped
+    extends: fresh
+    set:
+      revision: 2
+      stops[village].fields[village-connect].value: skip

@@ -136,12 +136,18 @@ cases:
       - expectFoot: {tabOrder: [prev, "no", "yes"]}
 
   - name: expired-session-draws-no-answers
+    fakeTimers: clock
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
+      "GET /api/v1/kickstart/sessions/ses-full": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-full": [{body: {revision: 2, stale: false, view: {$model: village-skipped}}}, {status: 422, body: {code: kickstart_answer_refused, error: peasant did not take the answer}}]
     steps:
       - expectFoot: {end: ["no", "yes"]}
-      - push: {kind: closed, sessionId: ses-full, revision: 1, reason: expired}
-      - expectText: [this setup session timed out]
+      - click: "no"
+      - socket: close
+      - advance: 1860000
+      - socket: open
+      - expectText: ["you were away for a while, so the setup process expired.", "your last answers weren't saved."]
       - expectFoot: {end: []}
       - expectControl: {role: button, name: "yes", present: false}
       - expectControl: {role: button, name: "no", present: false}

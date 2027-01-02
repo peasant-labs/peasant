@@ -23,6 +23,9 @@ const (
 	// SetupLeftOut stands under the list of first sessions. A save excludes what
 	// was listed and not chosen, and the settings open the same list again.
 	SetupLeftOut = "what you leave out stays out. choose it any time in settings."
+	// SetupOwnPatterns is said under redaction in the terminal. It names the
+	// browser because the terminal's own settings do not show the patterns.
+	SetupOwnPatterns = "you can add your own custom patterns in the browser settings."
 	// SetupLogInSlow is said once a login has waited for SetupLogInSlowAfter: a
 	// login that ends on a page of the browser is not always reported back.
 	SetupLogInSlow = "if your browser says the login failed, stop waiting and try again."
@@ -38,8 +41,8 @@ const (
 	SetupActionOnline = "accept"
 )
 
-// BuildSetupModel returns the three steps of setup: how you'll use peasant,
-// import & privacy, and review & save. Saving comes before choosing sessions, so
+// BuildSetupModel returns the three steps of setup: usage, preferences,
+// and review & save. Saving comes before choosing sessions, so
 // there is no selection stop and no ingest stop: the sessions are chosen after
 // the save, in a model of ScopeSelection, and that save starts the import.
 //
@@ -59,17 +62,17 @@ func setupStops() []Stop {
 	return []Stop{
 		{
 			Key:   FlowVillage,
-			Title: "how you'll use",
+			Title: "usage",
 			Phase: &Phase{},
 			Fields: []Field{
-				Action(FieldVillage, "how you'll use peasant", "",
+				Action(FieldVillage, "usage", "",
 					ActionOption{Token: SetupActionLocal, Label: "local", Description: "everything stays on this computer."},
 					ActionOption{Token: SetupActionOnline, Label: "online", Description: "log in to village, the site where you share sessions with others."}),
 			},
 		},
 		{
 			Key:    FlowImportPrivacy,
-			Title:  "import & privacy",
+			Title:  "preferences",
 			Fields: []Field{setupBranchesField(), setupRetentionField(), setupRedactionField()},
 		},
 		{
@@ -84,7 +87,7 @@ func setupStops() []Stop {
 // setupBranchesField names both positions of the switch, so a review can say
 // what the switch does and not only that it is on.
 func setupBranchesField() Field {
-	field := Toggle(FieldAutoIngest, "new Git branches", "sessions on a new Git branch come in without asking.", autoIngestLens()).(*field)
+	field := Toggle(FieldAutoIngest, "new Git branches", "when you start working on a new branch of a project you chose, its sessions are imported too. turn this off to pick new branches yourself.", autoIngestLens()).(*field)
 	field.options = []Option{
 		{Value: "true", Label: "import automatically"},
 		{Value: "false", Label: "leave out"},
@@ -110,7 +113,7 @@ func setupRedactionField() Field {
 	for _, level := range config.OfferedRedactionLevels {
 		options = append(options, EnumOption[redact.RedactionLevel]{Label: level.String(), Value: level})
 	}
-	field := newChoice(FieldPrivacy, "redaction", "hides keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay.", redactionLens(), options)
+	field := newChoice(FieldPrivacy, "redaction", "redacts keys and passwords, emails and phone numbers, and your username in file paths. people's names, project names and git links stay.", redactionLens(), options)
 	field.example = setupRedactionExample
 	return field
 }

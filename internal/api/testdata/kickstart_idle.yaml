@@ -1,0 +1,20 @@
+# When a setup session is dropped for going idle. Each step is something a page
+# does, or minutes that pass; `alive` is whether the session is still there after
+# them. The pages connect to the real hub, over a real WebSocket.
+requiredNames:
+  - nobody-has-it-open
+  - an-open-page-keeps-it
+  - the-half-hour-starts-when-the-last-page-is-gone
+  - a-page-that-comes-back-in-time-keeps-it
+  - a-connection-that-shows-no-setup-does-not-count
+cases:
+  - name: nobody-has-it-open
+    steps: [{minutes: 29, alive: true}, {minutes: 2, alive: false}]
+  - name: an-open-page-keeps-it
+    steps: [{connect: a}, {minutes: 600, alive: true}]
+  - name: the-half-hour-starts-when-the-last-page-is-gone
+    steps: [{connect: a}, {connect: b}, {minutes: 600, alive: true}, {leave: a}, {minutes: 600, alive: true}, {leave: b}, {minutes: 29, alive: true}, {minutes: 2, alive: false}]
+  - name: a-page-that-comes-back-in-time-keeps-it
+    steps: [{connect: a}, {leave: a}, {minutes: 20, alive: true}, {connect: a}, {minutes: 600, alive: true}]
+  - name: a-connection-that-shows-no-setup-does-not-count
+    steps: [{connect: a, topic: stats}, {minutes: 31, alive: false}]

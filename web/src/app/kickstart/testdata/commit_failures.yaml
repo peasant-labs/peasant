@@ -16,8 +16,8 @@ requiredNames:
   - changing-config-is-shown
   - a-body-that-is-not-json-is-shown-as-text
   - an-envelope-with-no-reason-gets-a-sentence-that-says-what-to-do
-  - saving-a-session-the-server-forgot-ends-it
-  - answering-a-session-the-server-forgot-ends-it
+  - saving-a-session-that-is-gone-twice-stops
+  - answering-a-session-that-is-gone-twice-stops
   - a-retry-after-a-refused-save-saves
   - answering-while-the-session-is-being-saved-adds-what-the-page-does
   - answering-a-hidden-field-adds-what-changed
@@ -171,7 +171,7 @@ cases:
       - expectText: ["the server gave no reason; retry, then check the peasant server log"]
       - expectNoText: [your setup is saved]
 
-  - name: saving-a-session-the-server-forgot-ends-it
+  - name: saving-a-session-that-is-gone-twice-stops
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: second-tab-answer}}
       # The village question is answered no; the page keeps the view it drew.
@@ -189,12 +189,13 @@ cases:
       - click: continue
       - click: continue
       - click: save and import
-      # The session is gone: the page says so and offers a new one, not a retry.
-      - expectText: [this setup session timed out]
-      - expectControl: {role: button, name: open a new setup}
-      - expectControl: {role: button, name: save and import, present: false}
+      # The page opens another one and saves that. It is gone too, so the page stops.
+      - expectText: [setup could not start]
+      - expectControl: {role: button, name: try again}
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions/ses-full/commit", count: 2}
 
-  - name: answering-a-session-the-server-forgot-ends-it
+  - name: answering-a-session-that-is-gone-twice-stops
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
       # The village question is answered no first; the page keeps the view it drew.
@@ -208,8 +209,9 @@ cases:
       - click: "no"
       - click: continue
       - choose: plan to publish later
-      - expectText: [this setup session timed out]
-      - expectControl: {role: button, name: open a new setup}
+      - expectText: [setup could not start]
+      - expectControl: {role: button, name: try again}
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
 
   - name: a-retry-after-a-refused-save-saves
     server:
@@ -263,7 +265,7 @@ cases:
           - Wait for the save to finish, then reload the session.
           - "you do not need to reload: this page moves to the finish by itself when the save ends."
       # The session is not over: nothing says it timed out, and the page stays where it is.
-      - expectNoText: [this setup session timed out, your setup is saved]
+      - expectNoText: [you were away, your setup is saved]
       - expectControl: {role: button, name: open a new setup, present: false}
 
   - name: answering-a-hidden-field-adds-what-changed
@@ -283,7 +285,7 @@ cases:
       - expectText:
           - The answer for a hidden field was refused
           - "another answer hides that question now. the page shows the questions that apply, so answer again there if it still asks."
-      - expectNoText: [this setup session timed out]
+      - expectNoText: [you were away]
 
   # What ends a session is the server saying it has none, by its own code. A 404
   # that names another thing (a forest row that is gone) leaves the session open.
@@ -302,7 +304,7 @@ cases:
       - click: continue
       - choose: plan to publish later
       - expectText: [No row has the id]
-      - expectNoText: [this setup session timed out]
+      - expectNoText: [you were away]
       - expectControl: {role: button, name: open a new setup, present: false}
 
   # A refusal whose code is not in the contract's closed set is never shown as

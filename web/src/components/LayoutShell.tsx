@@ -17,7 +17,7 @@ import { FeedbackProvider } from '@/components/feedback/FeedbackProvider';
 import { DevAnnotateOverlay } from '@/components/dev/DevAnnotateOverlay';
 import { playEnter } from '@/lib/motion/enter';
 import { parseTranscriptRoute } from '@/lib/navigation/projectRoutes';
-import { FirstRunProvider } from '@/hooks/useFirstRun';
+import { FirstRunHold, FirstRunProvider } from '@/hooks/useFirstRun';
 import { KICKSTART_ROUTE } from '@/lib/kickstart/entry';
 
 /** The transcript holds dialogs that position against the screen, so it only fades in. */
@@ -88,11 +88,14 @@ export function LayoutShell({ children }: { children: ReactNode }) {
                 <main>{children}</main>
               </>
             ) : (
+              <>
+              <FirstRunHold />
               <FeedbackProvider>
                 <AppSidebarLayout sidebar={<LocalSidebar />} viewport={viewport} notice={<PageNotices />} mainAs="main">
                   {children}
                 </AppSidebarLayout>
               </FeedbackProvider>
+              </>
             )}
           </FirstRunProvider>
           <PageEnter />

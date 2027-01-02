@@ -315,7 +315,7 @@ Association-target annotations are explicit semantic records. They are sent only
 when an eligible local producer has written them, including an intentional local
 import. Pulled foreign annotations and data are one-way and never become local
 push or re-push candidates. The push command sends transcript metadata, including
-durable association anchors, before annotation batches; a Village that cannot
+durable association anchors, before annotation batches; a village that cannot
 resolve the referenced owner-scoped association rejects the annotation batch
 rather than accepting a dangling target.
 

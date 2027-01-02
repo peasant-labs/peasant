@@ -97,7 +97,7 @@ setup:
       wantContains: ["setup is open in your browser", "http://localhost:8690/kickstart", "› set up here instead", "ctrl+c stop"]
     - key: how-youll-use
       press: [down, enter]
-      wantContains: ["1. how you'll use", "› local", "everything stays on this computer."]
+      wantContains: ["1. usage", "› local", "everything stays on this computer."]
     - key: logging-in
       login: waits
       press: [down, enter, down, enter]
@@ -113,7 +113,7 @@ setup:
       wantContains: ["login didn't finish", "choose online to try again."]
     - key: import-and-privacy
       press: [down, enter, enter]
-      wantContains: ["› new Git branches", "don't delete", "redaction", "your own patterns", "continue"]
+      wantContains: ["› new Git branches", "don't delete", "redaction", "your own custom patterns", "continue"]
     - key: review
       press: [down, enter, enter, down, down, enter]
       wantContains: ["› save", "peasant config"]

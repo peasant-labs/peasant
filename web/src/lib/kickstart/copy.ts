@@ -22,7 +22,7 @@ export interface KickstartCopy {
   readonly openFailed: string;
   /** The notice after the server refused a save and named `count` rows. */
   refused(count: number): string;
-  /** The panel drawn when the session timed out. */
+  /** The panel drawn when the person was away and their last answers could not be kept. */
   readonly expired: {
     readonly title: string;
     readonly body: string;
@@ -44,8 +44,8 @@ const WIZARD: KickstartCopy = Object.freeze({
   refused: (count: number) =>
     `nothing was saved: ${count === 1 ? 'a value' : 'some values'} changed in your saved settings while you set up. settle ${count === 1 ? 'it' : 'them'} on this page, then save again.`,
   expired: Object.freeze({
-    title: 'this setup session timed out',
-    body: 'nothing was saved, and the answers you had not saved are gone. open a new one to start again from your saved settings.',
+    title: 'you were away for a while, so the setup process expired.',
+    body: "your last answers weren't saved.",
     reopen: 'open a new setup',
   }),
   conflicts: Object.freeze({
@@ -61,8 +61,8 @@ const SELECTION: KickstartCopy = Object.freeze({
   refused: (count: number) =>
     `nothing was saved: ${count === 1 ? 'a value' : 'some values'} changed in your saved settings while you chose sessions. settle ${count === 1 ? 'it' : 'them'} on this page, then save again.`,
   expired: Object.freeze({
-    title: 'this selection session timed out',
-    body: 'nothing was saved, and the choices you had not saved are gone. reopen it to start again from your saved selection.',
+    title: 'you were away for a while, so this page expired.',
+    body: "your last choices weren't saved.",
     reopen: 'reopen the selection',
   }),
   conflicts: Object.freeze({

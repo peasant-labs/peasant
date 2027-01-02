@@ -72,11 +72,7 @@ export function ImportPrivacyStep({ stop, answer }: { stop: KickstartStop; answe
               </div>
               {field.description !== null && <p className="setup-sub">{field.description}</p>}
               <Example field={field} />
-              {field.key === REDACTION_FIELD && (
-                <p className="setup-soon">
-                  {SETUP_COPY.ownPatterns} <span className="setup-tag">soon</span>
-                </p>
-              )}
+              {field.key === REDACTION_FIELD && <p className="setup-sub setup-patterns">{SETUP_COPY.ownPatterns}</p>}
               {field.refusal !== null && (
                 <p className="ks-refusal" role="alert">
                   <ServerText>{field.refusal.error}</ServerText>

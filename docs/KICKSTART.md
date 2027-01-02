@@ -27,11 +27,11 @@ The first page offers two places:
 
 Then come three steps. A line at the top shows where you are, and a finished step is green.
 
-1. **How you'll use.** `local` keeps everything on this computer. `online` logs you in with GitHub
+1. **Usage.** `local` keeps everything on this computer. `online` logs you in with GitHub
    to village, the site where you share sessions with others. The page shows the login address for
    a browser that did not open; it works only on this computer, and `c` copies it. If the login does
    not finish, the step says why, names the log file, and lets you choose again.
-2. **Import & privacy.** Whether sessions on a new Git branch come in without asking, how long Claude
+2. **Preferences.** Whether sessions on a new Git branch come in without asking, how long Claude
    Code keeps its sessions (when Claude Code is on this computer), and what redaction hides. Local
    imports stay original unless you run `peasant redact`; redaction applies to what you publish.
 3. **Review & save.** Every answer, and `save`. Until then nothing is written. Leaving earlier asks
@@ -91,10 +91,10 @@ your first sessions. The steps, their words and their rules come from the server
 when it shows, and whether an answer is valid are decided there, and the page draws them. Setup fills
 the whole screen, without the sidebar.
 
-1. **How you'll use.** `local` keeps everything on this computer. `online` asks you to log in to
+1. **Usage.** `local` keeps everything on this computer. `online` asks you to log in to
    village with GitHub, on the same row. You can go on with `online` only once you are logged
    in. If the login does not finish, the choice goes back to `local` and the row says why.
-2. **Import & privacy.** Whether sessions on a new Git branch come in without asking, how long Claude
+2. **Preferences.** Whether sessions on a new Git branch come in without asking, how long Claude
    Code keeps its sessions (shown when Claude Code sessions were found, or while the scan still runs),
    and the redaction level with an example made by the real redactor.
 3. **Review & save.** Every answer with a way back to it, and the exact changes to `config.yaml`.
@@ -102,7 +102,7 @@ the whole screen, without the sidebar.
 Saving comes before choosing sessions, so leaving after the third step loses nothing. The save imports
 nothing by itself.
 
-- **First sessions (optional).** After the save you can choose sessions and import them, or skip. Only
+- **Import sessions (optional).** After the save you can choose sessions and import them, or skip. Only
   sessions that peasant already holds, or that you saved before, start chosen. Search, a harness
   filter and grouping by Git branch change which rows are listed, and never what is chosen. Skipping
   saves no selection, so a later `peasant harvest` still imports every session; `/selection` narrows
@@ -126,6 +126,9 @@ nothing by itself.
 - **Many tabs.** Every tab of a page shares one live session. An answer in one tab appears in the
   others without a reload. If you change a field that another tab changed after you last looked, your
   answer is applied and the page says which field it replaced.
+- **Coming back later.** Unsaved answers are kept in memory for as long as a page shows them, and for 30
+  minutes after the last one is gone. If they are gone when a page comes back, for example because
+  Peasant was restarted, the page opens a new session at the same step and puts your answers into it.
 - **Scan and import.** The scan of your sessions starts when the page opens and its progress
   is shown as it runs. The import runs once, after you import your first sessions or save `/selection`,
   and keeps running if you close the page.
@@ -359,7 +362,7 @@ from the chooser remains a separate user action. A restrictive, empty, stale, or
 selection cannot hide the library or produce an all-hidden state.
 
 A direct link to a stored session or canonical project still resolves. Saving a narrow selection
-does not delete files or database rows, and it does not unpublish Village copies.
+does not delete files or database rows, and it does not unpublish village copies.
 
 `peasant prune --unselected` is a separate destructive command. It requires
 `selection.mode: selected`. It checks harness, project, clone, branch, explicit session, and exact
