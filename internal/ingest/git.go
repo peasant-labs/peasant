@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/peasant-labs/peasant/internal/proc"
 )
@@ -347,7 +346,8 @@ func (k RepositoryCohortKey) mainFolder() string {
 	if !ordinary || !named {
 		return ""
 	}
-	if folder, main := strings.CutSuffix(gitDirectory, "/.git"); main {
+	gitDirectory = filepath.FromSlash(gitDirectory)
+	if folder, main := strings.CutSuffix(gitDirectory, string(filepath.Separator)+".git"); main {
 		return folder
 	}
 	return strings.TrimSuffix(gitDirectory, ".git")
@@ -401,21 +401,11 @@ func (g *ExecGitResolver) History(ctx context.Context, dir ClonePath) (Repositor
 	if _, err := runGit(ctx, "git", "-C", dir.String(), "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
 		return history, ctx.Err()
 	}
-	out, err := runGit(ctx, "git", "-C", dir.String(), "log", "--max-parents=0", "--format=%H %ct", "HEAD")
+	out, err := runGit(ctx, "git", "-C", dir.String(), "rev-list", "--max-parents=0", "HEAD")
 	if err != nil {
 		return RepositoryHistory{}, err
 	}
-	for _, line := range strings.Split(out, "\n") {
-		commit, written, _ := strings.Cut(line, " ")
-		seconds, err := strconv.ParseInt(written, 10, 64)
-		if err != nil {
-			return RepositoryHistory{}, fmt.Errorf("read when commit %s was made: %w", commit, err)
-		}
-		history.FirstCommits = append(history.FirstCommits, commit)
-		if began := time.Unix(seconds, 0); history.Began.IsZero() || began.Before(history.Began) {
-			history.Began = began
-		}
-	}
+	history.FirstCommits = strings.Fields(out)
 	return history, nil
 }
 

@@ -214,29 +214,34 @@ the browser and in the terminal, on `/selection`, and a switch in settings. It i
 
 The box says nothing about the projects on the list. Each save records all of them in
 `selection.knownProjects`, chosen or not, and what was on the list and not chosen stays out, whatever
-becomes of its folder. So a project comes in by itself only when it is provably new:
+becomes of its folder. A project you did not see yet comes in by itself, unless one of these holds:
 
-- None of its sessions is older than the last save of the list, or than the moment the switch was turned
+- One of its sessions is older than the last save of the list, or than the moment the switch was turned
   on. A project that appeared while the page was open waits, too.
-- Its repository, every remote of it, and its folder or one above it are unknown. Remotes are compared by
+- Its repository, one of its remotes, or its folder or one above it is known. Remotes are compared by
   owner and name: the host, upper case and `.git` at the end make no difference, so an SSH alias is the
   same remote. A remote that is a path is the folder it names, so a clone of a left-out folder stays out.
-- It does not start with the same commit as a known project. With a remote of its own it then counts as a
-  fork, which is new, as long as the known project is still in its folder.
-- It cannot be a left-out project that is gone from its folder. Peasant recognizes one that it recorded
-  completely: every import, while the box is on, records the repository, the remotes and the first
-  commit of each known project whose folder is there. While a left-out project is gone that was never
-  recorded that way, a repository waits that has no remote, or whose first commit is older than the save.
-  A shallow clone waits while any left-out project is gone.
-- It is in Git, or nothing was left out. Outside Git, nothing tells a new folder from a copy of one that
-  was left out.
+  Outside Git, a folder above a known one is known as well.
+- It starts with the same commit as a known project. With a remote of its own it then counts as a fork,
+  which is new, as long as the known project is still in its folder.
+- It has the name of a left-out project that Peasant cannot recognize in another way: one outside Git, or
+  one that was gone before an import could record it. The name is that of the folder or of the repository
+  in a remote. Upper case, and a number or "copy" at the end, make no difference.
 
-Every other project waits on the list without a tick. The log has a line with the reason for each: the
-web server writes it, and so does `peasant harvest` when its output goes to a file. A repository Git cannot read waits, and so does a project of Cursor, whose
-recordings do not say when they started. Tick it once and it is chosen.
+While the box is on, every import records the repository, the remotes and the first commit of each known
+project whose folder is there. So a repository that is moved, renamed or cloned later stays out.
 
-A Git repository inside another folder or repository is a project of its own. So is a repository that was
-made after the save with `git init`, also when its files are a copy of a project that was left out.
+What waits is on the list without a tick, and the log has a line with the reason: the web server writes
+it, and so does `peasant harvest` when its output goes to a file. A repository Git cannot read waits, and
+so does a project of Cursor, whose recordings do not say when they started. Tick it once and it is
+chosen.
+
+The limit: a left-out project of which Peasant knows only the name, because it is outside Git or was
+deleted before the save, comes in like a new one when it comes back under a completely different name with
+only new sessions, and so does a copy of a left-out project that was made a new repository with
+`git init`. It is imported on this computer only, and nothing is published.
+
+A Git repository inside another folder or repository is a project of its own.
 
 Turning the switch on in settings makes the same record. Peasant first searches this computer for
 projects, and the switch shows on when they are recorded. The ones without a rule are left out, also

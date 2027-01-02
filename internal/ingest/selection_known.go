@@ -128,7 +128,6 @@ type RepositoryReader interface {
 // are not where it really starts.
 type RepositoryHistory struct {
 	FirstCommits []string
-	Began        time.Time
 	Shallow      bool
 }
 
@@ -196,11 +195,11 @@ func localRemote(remote string) string {
 	if !filepath.IsAbs(path) {
 		return ""
 	}
-	return strings.TrimSuffix(PhysicalFolder(filepath.Clean(path)), "/.git")
+	return strings.TrimSuffix(PhysicalFolder(filepath.Clean(path)), string(filepath.Separator)+".git")
 }
 
 // WaitReason says why a project does not come in by itself. It is empty for one
-// that is provably new.
+// that is new.
 type WaitReason string
 
 const (
@@ -210,10 +209,8 @@ const (
 	waitUnreadable  WaitReason = "git cannot read its repository"
 	waitNoStart     WaitReason = "nothing says when one of its sessions started"
 	waitOlder       WaitReason = "one of its sessions is older than the last save of the list"
-	waitOutsideGit  WaitReason = "it is outside git, so it may be a copy of a project that was left out"
 	waitSameHistory WaitReason = "it has the history of a project on the list"
-	waitShallow     WaitReason = "it is a shallow clone, and a project that was left out is gone from its folder, so this may be it"
-	waitMissing     WaitReason = "a project that was left out is gone from its folder, and this may be it"
+	waitSameName    WaitReason = "a project that was left out has the same name, and nothing shows that this is another one"
 )
 
 func (r WaitReason) String() string { return string(r) }
@@ -225,7 +222,7 @@ type foundProject struct {
 	remotes    []string
 }
 
-// NewProjects returns the projects among the sessions that are provably new, and
+// NewProjects returns the projects among the sessions that are new, and
 // logs why each of the others waits. The known projects have to be refreshed first.
 func (m SelectionMatcher) NewProjects(ctx context.Context, git RepositoryReader, candidates []DiscoveryCandidate) map[RepositoryCohortKey]bool {
 	if !m.importNewProjects || m.known == nil {
@@ -264,9 +261,10 @@ func (m SelectionMatcher) NewProjects(ctx context.Context, git RepositoryReader,
 	return fresh
 }
 
-// waits says why a project is not provably new. What was on the list and not chosen
-// has to stay out, whatever became of its folder, so a project comes in by itself
-// only when it cannot be one of those.
+// waits says why a project may be one that was on the list and not chosen. Those have
+// to stay out, whatever became of their folder. One of which only the name is known
+// holds back only what has that name: most computers have such projects, and holding
+// back more would keep every new one out.
 func (m SelectionMatcher) waits(ctx context.Context, git RepositoryReader, project *foundProject) WaitReason {
 	listed := func() bool {
 		return slices.ContainsFunc(m.known.Projects, func(known KnownProject) bool { return known.is(*project) })
@@ -288,37 +286,32 @@ func (m SelectionMatcher) waits(ctx context.Context, git RepositoryReader, proje
 			return waitOlder
 		}
 	}
-	if project.repository.String() == folder.String() {
-		if slices.ContainsFunc(m.known.Projects, m.leftOut) {
-			return waitOutsideGit
+	inGit := project.repository.String() != folder.String()
+	var history RepositoryHistory
+	if inGit {
+		remotes, err := git.Remotes(ctx, folder)
+		if err != nil {
+			return waitUnreadable
 		}
-		return waitNot
-	}
-	remotes, err := git.Remotes(ctx, folder)
-	if err != nil {
-		return waitUnreadable
-	}
-	history, err := git.History(ctx, folder)
-	if err != nil {
-		return waitUnreadable
-	}
-	if project.remotes = append(project.remotes, remotes...); listed() {
-		return waitListed
+		if history, err = git.History(ctx, folder); err != nil {
+			return waitUnreadable
+		}
+		if project.remotes = append(project.remotes, remotes...); listed() {
+			return waitListed
+		}
 	}
 	hosted := slices.ContainsFunc(project.remotes, func(remote string) bool { return localRemote(remote) == "" })
-	old := history.Began.Before(m.known.At)
+	names := project.names()
 	for _, known := range m.known.Projects {
 		shared := slices.ContainsFunc(history.FirstCommits, func(commit string) bool { return slices.Contains(known.FirstCommits, commit) })
-		switch {
-		case hosted && known.found:
-			// With a remote of its own it is a fork at most.
-		case shared:
+		// With a remote of its own it is a fork at most, while the other one is there.
+		if shared && !(hosted && known.found) {
 			return waitSameHistory
-		case known.found || !m.leftOut(known):
-		case history.Shallow:
-			return waitShallow
-		case (!hosted || old) && !m.identified(known):
-			return waitMissing
+		}
+		// In Git, one that is there or was recorded is recognized by what it is.
+		recognized := inGit && (known.found || known.complete() && !history.Shallow)
+		if !recognized && m.leftOut(known) && slices.ContainsFunc(known.names(), func(name string) bool { return slices.Contains(names, name) }) {
+			return waitSameName
 		}
 	}
 	return waitNot
@@ -326,7 +319,8 @@ func (m SelectionMatcher) waits(ctx context.Context, git RepositoryReader, proje
 
 // is reports whether the project is the known one, by its repository, a remote or a
 // folder. A folder below a known one belongs to it, up to the checkout: a
-// repository inside another folder is a project of its own.
+// repository inside another folder is a project of its own. Outside Git a folder
+// above a known one belongs to it as well: the sessions seen so far were below.
 func (p KnownProject) is(project foundProject) bool {
 	if p.Repository != "" && p.Repository == project.repository {
 		return true
@@ -338,6 +332,12 @@ func (p KnownProject) is(project foundProject) bool {
 		}
 	}
 	for _, session := range project.sessions {
+		outsideGit := p.Repository == "" && project.repository.String() == session.ClonePath.String()
+		if outsideGit && slices.ContainsFunc(p.ClonePaths, func(place string) bool {
+			return strings.HasPrefix(place, session.ClonePath.String()+string(filepath.Separator))
+		}) {
+			return true
+		}
 		for folder := session.ClonePath.String(); ; folder = filepath.Dir(folder) {
 			if slices.Contains(places, folder) || slices.ContainsFunc(p.GitRemotes, func(listed string) bool { return localRemote(listed) == folder }) {
 				return true
@@ -350,14 +350,65 @@ func (p KnownProject) is(project foundProject) bool {
 	return false
 }
 
-// identified reports whether the known project will be recognized wherever it turns
-// up: its own identity is complete, or it was a worktree or a clone of one whose is.
-func (m SelectionMatcher) identified(known KnownProject) bool {
-	self := foundProject{repository: known.Repository, remotes: known.GitRemotes}
-	for _, folder := range known.ClonePaths {
-		self.sessions = append(self.sessions, DiscoveryCandidate{ClonePath: ClonePath(folder)})
+// names are the names the project can turn up under again: its folders, with the ones
+// above that are gone as well, and its repository on the site it is hosted on.
+func (p KnownProject) names() []string {
+	var names []string
+	for _, place := range p.places() {
+		names = append(names, plainName(place))
+		for above := NearestFolder(place); place != above && filepath.Dir(place) != above; {
+			place = filepath.Dir(place)
+			names = append(names, plainName(place))
+		}
 	}
-	return slices.ContainsFunc(m.known.Projects, func(other KnownProject) bool { return other.complete() && other.is(self) })
+	return append(names, remoteNames(p.GitRemotes)...)
+}
+
+// names are the names of the project's folder and of its remotes. Outside Git a
+// session can have worked in a folder below it.
+func (p foundProject) names() []string {
+	names := remoteNames(p.remotes)
+	if main := p.repository.mainFolder(); main != "" {
+		names = append(names, plainName(main))
+	}
+	for _, session := range p.sessions {
+		folder := session.ClonePath.String()
+		if p.repository.String() == folder {
+			names = append(names, plainName(folder), plainName(filepath.Dir(folder)))
+			continue
+		}
+		for !hasGit(folder) && folder != filepath.Dir(folder) {
+			folder = filepath.Dir(folder)
+		}
+		names = append(names, plainName(folder))
+	}
+	return names
+}
+
+func remoteNames(remotes []string) []string {
+	var names []string
+	for _, remote := range remotes {
+		if same := SameRemote(remote); same != "" {
+			names = append(names, plainName(same))
+		}
+	}
+	return names
+}
+
+// plainName is the last part of a path in lower case, without what a second copy of a
+// folder gets at its end: a number, "copy", or both.
+func plainName(path string) string {
+	name := strings.ToLower(filepath.Base(path))
+	for {
+		shorter := strings.TrimRight(name, " ._-()0123456789")
+		if before, isCopy := strings.CutSuffix(shorter, "copy"); isCopy && strings.TrimRight(before, " ._-") != before {
+			shorter = strings.TrimRight(before, " ._-")
+		}
+		if shorter == "" || shorter == name {
+			return name
+		}
+		name = shorter
+	}
 }
 
 // leftOut reports whether no saved rule names the known project.
@@ -418,7 +469,7 @@ func foldersOf(known *KnownProjects) map[ClonePath]RepositoryCohortKey {
 }
 
 // ImportingNewProjects returns the matcher that also takes in, at discovery, the
-// sessions of a project that is provably new. It decides what is imported. Matching
+// sessions of a project that is new. It decides what is imported. Matching
 // for a push, which reads the saved rules only, never takes them in.
 func (m SelectionMatcher) ImportingNewProjects() SelectionMatcher {
 	m.importNewProjects = true

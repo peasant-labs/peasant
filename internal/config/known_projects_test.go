@@ -2,6 +2,7 @@ package config_test
 
 import (
 	_ "embed"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -27,9 +28,14 @@ func TestKnownProjectsRoundTrip(t *testing.T) {
 	if err := testutil.DecodeNamedFixtureYAML(knownProjectsData, &fixture); err != nil {
 		t.Fatal(err)
 	}
+	here, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.VolumeName(here) + filepath.FromSlash("/work/")
 	for _, test := range fixture.Cases {
 		t.Run(test.Name, func(t *testing.T) {
-			cfg, err := config.Parse([]byte("version: 1\nselection: " + test.Selection + "\n"))
+			cfg, err := config.Parse([]byte("version: 1\nselection: " + strings.ReplaceAll(test.Selection, "{work}", work) + "\n"))
 			if test.Error != "" {
 				if err == nil || !strings.Contains(err.Error(), test.Error) {
 					t.Fatalf("error = %v, want %q", err, test.Error)

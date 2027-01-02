@@ -65,7 +65,6 @@ func TestSelectionOfFoldersNoRuleNames(t *testing.T) {
 			Remotes     []string `yaml:"remotes"`
 			FirstCommit string   `yaml:"firstCommit"`
 			Shallow     bool     `yaml:"shallow"`
-			Began       string   `yaml:"began"`
 			Started     string   `yaml:"started"`
 			Branch      *string  `yaml:"branch"`
 			Gone        string   `yaml:"gone"`
@@ -144,7 +143,7 @@ func TestSelectionOfFoldersNoRuleNames(t *testing.T) {
 				}
 				git.remotes = append(git.remotes, remote)
 			}
-			git.history = ingest.RepositoryHistory{FirstCommits: []string{"f5e5"}, Began: when[test.Began], Shallow: test.Shallow}
+			git.history = ingest.RepositoryHistory{FirstCommits: []string{"f5e5"}, Shallow: test.Shallow}
 			if test.FirstCommit != "" {
 				git.history.FirstCommits = []string{test.FirstCommit}
 			}

@@ -1,9 +1,9 @@
 # What the matcher says at discovery about a project no rule names: whether it is
-# provably new, and a branch in another worktree of a chosen project. `folder` is where
+# new, and a branch in another worktree of a chosen project. `folder` is where
 # the session worked, below a temporary folder, and `git` the key Git answers for its
 # repository. Without `git` the folder is outside Git, and `unreadable` is a repository
-# Git could not read. `started` and `began` say whether the session and the history of
-# the repository started before or after the last save: after, unless a case says more.
+# Git could not read. `started` says whether the session started before or after the
+# last save: after, unless a case says more.
 # `remotes` are the remotes Git lists beside the one the session names in `remote`, and
 # one that starts with / is a folder below the temporary one. `why` is the reason in
 # the log. Without it nothing is logged.
@@ -19,9 +19,7 @@ known:
   - {clonePaths: [/work/papers]}
 missing:
   recorded: {repository: "repo:atlas", gitRemotes: ["https://example.test/acme/atlas"], firstCommits: [a71a5], clonePaths: [/work/atlas]}
-  unrecorded: {clonePaths: [/work/lost]}
-  worktree: {clonePaths: [/work/beta/trees/fix]}
-  clone: {gitRemotes: ["git@work:acme/beta.git"], clonePaths: [/work/second-beta]}
+  unrecorded: {clonePaths: [/gone/lost/src]}
   chosen: {clonePaths: [/work/rented]}
 requiredNames:
   - a-new-repository
@@ -31,10 +29,9 @@ requiredNames:
   - the-box-is-off
   - no-list-was-saved
   - an-empty-list-was-saved
-  - a-folder-outside-git-with-nothing-left-out
-  - a-folder-outside-git
   - a-left-out-folder-outside-git
   - a-folder-below-a-known-one
+  - a-folder-above-a-known-one
   - a-project-that-was-left-out
   - another-worktree-of-a-project-that-was-left-out
   - another-clone-of-a-project-that-was-left-out
@@ -44,15 +41,22 @@ requiredNames:
   - a-fork-with-another-remote
   - a-fork-without-a-remote
   - a-recorded-project-that-is-gone-under-another-name
-  - a-shallow-clone-while-a-recorded-project-is-gone
-  - a-shallow-clone
   - an-unrelated-project-while-a-recorded-one-is-gone
-  - no-remote-while-an-unrecorded-project-is-gone
-  - old-history-while-an-unrecorded-project-is-gone
-  - a-remote-and-new-history-while-an-unrecorded-project-is-gone
-  - no-remote-while-a-worktree-of-a-recorded-project-is-gone
-  - no-remote-while-a-clone-of-a-recorded-project-is-gone
-  - no-remote-while-a-chosen-project-is-gone
+  - a-folder-outside-git
+  - a-copy-of-a-left-out-folder-outside-git
+  - a-copy-without-git-of-a-project-that-was-left-out
+  - another-name-while-an-unrecorded-project-is-gone
+  - another-name-outside-git-while-an-unrecorded-project-is-gone
+  - the-name-of-an-unrecorded-project-that-is-gone
+  - the-name-of-an-unrecorded-project-in-a-remote
+  - the-name-of-an-unrecorded-project-outside-git
+  - the-name-of-a-recorded-project-that-is-gone
+  - a-shallow-clone-with-the-name-of-a-recorded-project-that-is-gone
+  - a-shallow-clone-with-another-name
+  - the-name-of-a-chosen-project-that-is-gone
+  - a-name-that-only-ends-in-copy
+  - a-shallow-fork-of-a-project-that-is-there
+  - a-worktree-of-a-repository-with-the-name-of-an-unrecorded-project
   - a-session-from-before-the-save
   - a-session-without-a-time
   - a-repository-git-cannot-read
@@ -63,35 +67,41 @@ requiredNames:
   - a-worktree-without-a-branch
   - new-branches-are-off
 cases:
-  - {name: a-new-repository, folder: /work/orchard, git: "repo:orchard", remote: "https://example.test/acme/orchard", began: before, newProjects: true, want: true}
+  - {name: a-new-repository, folder: /work/orchard, git: "repo:orchard", remote: "https://example.test/acme/orchard", newProjects: true, want: true}
   - {name: a-new-repository-without-a-remote, folder: /work/orchard, git: "repo:orchard", newProjects: true, want: true}
   - {name: a-new-project-of-another-harness, harness: codex, folder: /work/orchard, git: "repo:orchard", newProjects: true, want: true}
   - {name: a-new-repository-inside-a-folder-that-was-left-out, folder: /work/papers/thesis, git: "repo:thesis", newProjects: true, want: true}
   - {name: the-box-is-off, folder: /work/orchard, git: "repo:orchard", want: false}
   - {name: no-list-was-saved, unsaved: true, folder: /work/orchard, git: "repo:orchard", newProjects: true, newBranches: true, want: false}
   - {name: an-empty-list-was-saved, empty: true, folder: /work/orchard, git: "repo:orchard", newProjects: true, want: true}
-  - {name: a-folder-outside-git-with-nothing-left-out, empty: true, folder: /work/notes, newProjects: true, want: true}
-  - {name: a-folder-outside-git, folder: /work/notes, newProjects: true, want: false, why: "it is outside git, so it may be a copy of a project that was left out"}
   - {name: a-left-out-folder-outside-git, folder: /work/papers, newProjects: true, want: false}
   - {name: a-folder-below-a-known-one, folder: /work/papers/drafts, newProjects: true, want: false}
+  - {name: a-folder-above-a-known-one, folder: /work, newProjects: true, want: false}
   - {name: a-project-that-was-left-out, folder: /work/beta, git: "repo:beta", newProjects: true, newBranches: true, want: false}
   - {name: another-worktree-of-a-project-that-was-left-out, folder: /work/beta-two, git: "repo:beta", branch: fresh, newProjects: true, newBranches: true, want: false}
   - {name: another-clone-of-a-project-that-was-left-out, folder: /elsewhere/beta, git: "repo:clone", remote: "git@example.test:acme/beta.git", newProjects: true, newBranches: true, want: false}
   - {name: another-spelling-of-a-known-remote, folder: /elsewhere/beta, git: "repo:clone", remote: "git@work:ACME/Beta", newProjects: true, want: false}
   - {name: a-clone-with-the-known-remote-beside-its-own, folder: /elsewhere/beta, git: "repo:clone", remote: "https://example.test/wren/beta", remotes: ["https://example.test/acme/beta.git"], newProjects: true, want: false}
   - {name: a-clone-of-the-left-out-folder-itself, folder: /elsewhere/beta, git: "repo:clone", remotes: [/work/beta], firstCommit: unread, newProjects: true, want: false}
-  - {name: a-fork-with-another-remote, folder: /elsewhere/beta, git: "repo:fork", remote: "https://example.test/wren/beta", firstCommit: be7a, began: before, newProjects: true, want: true}
-  - {name: a-fork-without-a-remote, folder: /elsewhere/beta, git: "repo:fork", firstCommit: be7a, began: before, newProjects: true, want: false, why: "it has the history of a project on the list"}
-  - {name: a-recorded-project-that-is-gone-under-another-name, gone: recorded, folder: /elsewhere/globe, git: "repo:globe", remote: "https://example.test/acme/globe", firstCommit: a71a5, began: before, newProjects: true, want: false, why: "it has the history of a project on the list"}
-  - {name: a-shallow-clone-while-a-recorded-project-is-gone, gone: recorded, folder: /elsewhere/globe, git: "repo:globe", remote: "https://example.test/acme/globe", shallow: true, newProjects: true, want: false, why: "it is a shallow clone, and a project that was left out is gone from its folder, so this may be it"}
-  - {name: a-shallow-clone, folder: /elsewhere/globe, git: "repo:globe", remote: "https://example.test/acme/globe", shallow: true, newProjects: true, want: true}
-  - {name: an-unrelated-project-while-a-recorded-one-is-gone, gone: recorded, folder: /work/orchard, git: "repo:orchard", began: before, newProjects: true, want: true}
-  - {name: no-remote-while-an-unrecorded-project-is-gone, gone: unrecorded, folder: /work/orchard, git: "repo:orchard", newProjects: true, want: false, why: "a project that was left out is gone from its folder, and this may be it"}
-  - {name: old-history-while-an-unrecorded-project-is-gone, gone: unrecorded, folder: /work/orchard, git: "repo:orchard", remote: "https://example.test/acme/orchard", began: before, newProjects: true, want: false, why: "a project that was left out is gone from its folder, and this may be it"}
-  - {name: a-remote-and-new-history-while-an-unrecorded-project-is-gone, gone: unrecorded, folder: /work/orchard, git: "repo:orchard", remote: "https://example.test/acme/orchard", newProjects: true, want: true}
-  - {name: no-remote-while-a-worktree-of-a-recorded-project-is-gone, gone: worktree, folder: /work/orchard, git: "repo:orchard", newProjects: true, want: true}
-  - {name: no-remote-while-a-clone-of-a-recorded-project-is-gone, gone: clone, folder: /work/orchard, git: "repo:orchard", newProjects: true, want: true}
-  - {name: no-remote-while-a-chosen-project-is-gone, gone: chosen, folder: /work/orchard, git: "repo:orchard", newProjects: true, want: true}
+  - {name: a-fork-with-another-remote, folder: /elsewhere/beta, git: "repo:fork", remote: "https://example.test/wren/beta", firstCommit: be7a, newProjects: true, want: true}
+  - {name: a-fork-without-a-remote, folder: /elsewhere/beta, git: "repo:fork", firstCommit: be7a, newProjects: true, want: false, why: "it has the history of a project on the list"}
+  - {name: a-recorded-project-that-is-gone-under-another-name, gone: recorded, folder: /elsewhere/globe, git: "repo:globe", remote: "https://example.test/acme/globe", firstCommit: a71a5, newProjects: true, want: false, why: "it has the history of a project on the list"}
+  - {name: an-unrelated-project-while-a-recorded-one-is-gone, gone: recorded, folder: /work/orchard, git: "repo:orchard", newProjects: true, want: true}
+  - {name: a-folder-outside-git, folder: /work/diary, newProjects: true, want: true}
+  - {name: a-copy-of-a-left-out-folder-outside-git, folder: "/elsewhere/Papers copy 2", newProjects: true, want: false, why: "a project that was left out has the same name, and nothing shows that this is another one"}
+  - {name: a-copy-without-git-of-a-project-that-was-left-out, folder: /elsewhere/beta-copy/src, newProjects: true, want: false, why: "a project that was left out has the same name, and nothing shows that this is another one"}
+  - {name: another-name-while-an-unrecorded-project-is-gone, gone: unrecorded, folder: /work/orchard, git: "repo:orchard", newProjects: true, want: true}
+  - {name: another-name-outside-git-while-an-unrecorded-project-is-gone, gone: unrecorded, folder: /work/diary, newProjects: true, want: true}
+  - {name: the-name-of-an-unrecorded-project-that-is-gone, gone: unrecorded, folder: /elsewhere/LOST-2, git: "repo:back", remote: "https://example.test/acme/orchard", newProjects: true, want: false, why: "a project that was left out has the same name, and nothing shows that this is another one"}
+  - {name: the-name-of-an-unrecorded-project-in-a-remote, gone: unrecorded, folder: /work/orchard, git: "repo:orchard", remote: "https://example.test/acme/lost.git", newProjects: true, want: false, why: "a project that was left out has the same name, and nothing shows that this is another one"}
+  - {name: the-name-of-an-unrecorded-project-outside-git, gone: unrecorded, folder: "/elsewhere/lost (1)", newProjects: true, want: false, why: "a project that was left out has the same name, and nothing shows that this is another one"}
+  - {name: the-name-of-a-recorded-project-that-is-gone, gone: recorded, folder: /elsewhere/atlas, git: "repo:other", newProjects: true, want: true}
+  - {name: a-shallow-clone-with-the-name-of-a-recorded-project-that-is-gone, gone: recorded, folder: /elsewhere/atlas, git: "repo:other", shallow: true, newProjects: true, want: false, why: "a project that was left out has the same name, and nothing shows that this is another one"}
+  - {name: a-shallow-clone-with-another-name, gone: recorded, folder: /elsewhere/globe, git: "repo:globe", shallow: true, newProjects: true, want: true}
+  - {name: the-name-of-a-chosen-project-that-is-gone, gone: chosen, folder: /elsewhere/rented, git: "repo:rented", newProjects: true, want: true}
+  - {name: a-name-that-only-ends-in-copy, gone: unrecorded, folder: /work/lostcopy, git: "repo:other", newProjects: true, want: true}
+  - {name: a-shallow-fork-of-a-project-that-is-there, folder: /elsewhere/beta, git: "repo:fork", remote: "https://example.test/wren/beta", shallow: true, newProjects: true, want: true}
+  - {name: a-worktree-of-a-repository-with-the-name-of-an-unrecorded-project, gone: unrecorded, folder: /elsewhere/fix, git: "repo:20:/elsewhere/lost/.git", newProjects: true, want: false, why: "a project that was left out has the same name, and nothing shows that this is another one"}
   - {name: a-session-from-before-the-save, folder: /work/orchard, git: "repo:orchard", started: before, newProjects: true, want: false, why: "one of its sessions is older than the last save of the list"}
   - {name: a-session-without-a-time, folder: /work/orchard, git: "repo:orchard", started: unknown, newProjects: true, want: false, why: "nothing says when one of its sessions started"}
   - {name: a-repository-git-cannot-read, folder: /work/broken, unreadable: true, newProjects: true, newBranches: true, want: false, why: "git cannot read its repository"}

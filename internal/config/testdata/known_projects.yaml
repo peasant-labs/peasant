@@ -2,7 +2,7 @@
 # projects the configuration holds, or null when the file has no such list, which is
 # not the same as one without a project. An entry that names no project is refused: it
 # would be read past, and a project that was left out would be imported. So is a list
-# without its time.
+# without its time. `{work}` is an absolute folder on this system.
 requiredNames:
   - no-list
   - a-list-without-a-project-stays-a-list
@@ -18,13 +18,14 @@ cases:
     selection: "{mode: selected, knownProjects: {at: 2026-03-01T12:00:00.25Z}}"
     known: 0
   - name: a-repository-and-a-folder-outside-git
-    selection: '{mode: selected, knownProjects: {at: 2026-03-01T12:00:00Z, projects: [{repository: "repo:17:/work/ledger/.git", gitRemotes: ["https://example.test/acme/ledger.git", "git@work:acme/books.git"], firstCommits: [0123abcd], clonePaths: [/work/ledger, /work/ledger-two]}, {clonePaths: [/work/notes]}]}}'
+    selection: >-
+      {mode: selected, knownProjects: {at: 2026-03-01T12:00:00Z, projects: [{repository: "repo:17:ledger", gitRemotes: ["https://example.test/acme/ledger.git", "git@work:acme/books.git"], firstCommits: [0123abcd], clonePaths: ['{work}ledger', '{work}ledger-two']}, {clonePaths: ['{work}notes']}]}}
     known: 2
   - name: a-list-without-its-time
-    selection: "{mode: selected, knownProjects: {projects: [{clonePaths: [/work/notes]}]}}"
+    selection: "{mode: selected, knownProjects: {projects: [{clonePaths: ['{work}notes']}]}}"
     error: "selection.knownProjects does not say when the list was saved"
   - name: an-entry-that-names-nothing
-    selection: "{mode: selected, knownProjects: {at: 2026-03-01T12:00:00Z, projects: [{clonePaths: [/work/notes]}, {}]}}"
+    selection: "{mode: selected, knownProjects: {at: 2026-03-01T12:00:00Z, projects: [{clonePaths: ['{work}notes']}, {}]}}"
     error: "selection.knownProjects.projects[1] names no project"
   - name: a-relative-folder
     selection: "{mode: selected, knownProjects: {at: 2026-03-01T12:00:00Z, projects: [{clonePaths: [notes]}]}}"

@@ -325,8 +325,7 @@ type SelectionMatcher struct {
 	// known are the projects of the last saved list, or nil when none was saved.
 	known        *KnownProjects
 	knownFolders map[ClonePath]RepositoryCohortKey
-	// importNewProjects takes in the projects of newProjects, which are provably
-	// new.
+	// importNewProjects takes in the projects of newProjects.
 	importNewProjects bool
 	newProjects       map[RepositoryCohortKey]bool
 }

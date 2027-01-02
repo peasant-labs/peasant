@@ -36,6 +36,10 @@ type restlessProject struct {
 	// was on a saved list or judged by an import.
 	kind string
 	seen bool
+	// names are the folders the list showed it in, and recorded is set once an import
+	// read its repository in one of them. What was never recorded is known by its names.
+	names    map[string]bool
+	recorded bool
 }
 
 // restlessComputer does what people do to their project folders, and keeps count of
@@ -57,12 +61,19 @@ type restlessComputer struct {
 	date string
 	// counts are the normal new projects by what the first import did with them.
 	counts *newProjectCounts
+	// rootOf is the folder of a session's project, or of the copy it worked in.
+	rootOf map[ingest.SessionID]string
+	// named counts the names given so far.
+	named int
 }
 
 // newProjectCounts says how often a normal new project came in by itself.
 type newProjectCounts struct {
 	mu      sync.Mutex
 	in, all map[string]int
+	// limit holds the left-out projects that came in because only other names of them
+	// were known.
+	limit map[string]bool
 }
 
 func (n *newProjectCounts) add(kind string, in bool) {
@@ -80,11 +91,13 @@ func (n *newProjectCounts) add(kind string, in bool) {
 // left out. The seeds are fixed, so a failure repeats.
 func TestWhatWasLeftOutStaysOutWhateverHappensToItsFolder(t *testing.T) {
 	t.Parallel()
-	counts := &newProjectCounts{in: map[string]int{}, all: map[string]int{}}
+	counts := &newProjectCounts{in: map[string]int{}, all: map[string]int{}, limit: map[string]bool{}}
 	t.Cleanup(func() {
-		t.Logf("came in by themselves: %v of %v", counts.in, counts.all)
-		if counts.in[hostedNew] == 0 || counts.in[withoutRemote] == 0 {
-			t.Error("no new project came in, so nothing was tested")
+		t.Logf("came in by themselves: %v of %v; left out, never recorded, and back under another name: %d", counts.in, counts.all, len(counts.limit))
+		for _, kind := range []string{hostedNew, hostedOld, withoutRemote, outsideGit} {
+			if 2*counts.in[kind] <= counts.all[kind] {
+				t.Errorf("%d of %d normal new projects came in: %s", counts.in[kind], counts.all[kind], kind)
+			}
 		}
 	})
 	for seed := range uint64(8) {
@@ -97,10 +110,13 @@ func TestWhatWasLeftOutStaysOutWhateverHappensToItsFolder(t *testing.T) {
 			c := &restlessComputer{
 				t: t, random: rand.New(rand.NewPCG(seed, 7)), root: root,
 				of: map[ingest.SessionID]*restlessProject{}, leftOut: map[ingest.SessionID]bool{}, cfg: config.BaseConfig(),
-				file: filepath.Join(root, "config.yaml"), counts: counts,
+				file: filepath.Join(root, "config.yaml"), counts: counts, rootOf: map[ingest.SessionID]string{},
 			}
 			c.create()
 			c.create()
+			for range 2 + c.random.IntN(2) {
+				c.longGone()
+			}
 			c.save()
 			for range 25 {
 				c.step()
@@ -167,7 +183,7 @@ func here(p *restlessProject) bool    { return p.away == "" }
 func hereGit(p *restlessProject) bool { return p.away == "" && p.git }
 
 func (c *restlessComputer) create() {
-	p := &restlessProject{name: fmt.Sprintf("p%02d", len(c.projects)), kind: outsideGit}
+	p := &restlessProject{name: c.newName(), kind: outsideGit}
 	folder := filepath.Join(c.root, p.name)
 	c.must(os.MkdirAll(folder, 0o700))
 	if kind := c.random.IntN(7); kind < 6 {
@@ -188,10 +204,48 @@ func (c *restlessComputer) create() {
 	c.record(p, folder)
 }
 
+// newName is a folder name nothing else has, also without a number at its end.
+func (c *restlessComputer) newName() string {
+	c.named++
+	return "site" + string(rune('a'+c.named/26)) + string(rune('a'+c.named%26)) + "x"
+}
+
+// another is a place for a project that is moved or copied: in another folder under
+// its own name, with what a second copy gets at its end, or under a new name.
+func (c *restlessComputer) another(name string) string {
+	above := filepath.Join(c.root, c.newName())
+	c.must(os.MkdirAll(above, 0o700))
+	names := []string{name, strings.ToUpper(name), name + " copy", name + "-2", c.newName(), c.newName()}
+	return filepath.Join(above, names[c.random.IntN(len(names))])
+}
+
+// longGone is a project whose folder was deleted before the first save.
+func (c *restlessComputer) longGone() {
+	p := &restlessProject{name: c.newName(), seen: true, git: c.random.IntN(2) == 0}
+	folder := filepath.Join(c.root, p.name)
+	c.must(os.MkdirAll(folder, 0o700))
+	if p.git {
+		c.git(folder, "init", "-q", "-b", "main")
+		c.git(folder, "commit", "-q", "--allow-empty", "-m", p.name)
+	}
+	p.folders = []string{folder}
+	c.projects = append(c.projects, p)
+	c.note("long gone %s git=%v", p.name, p.git)
+	c.record(p, folder)
+	p.away = filepath.Join(c.root, "deleted", p.name)
+	c.must(os.MkdirAll(filepath.Dir(p.away), 0o700))
+	c.must(os.Rename(folder, p.away))
+}
+
+// commonFolders are names many projects have a folder of. Outside Git, where a session
+// says no more than its folder, two projects can share one.
+var commonFolders = []string{"src", "docs", "web", "tools", "data"}
+
 // record adds a session that works in the folder, or in one below it.
 func (c *restlessComputer) record(p *restlessProject, folder string) {
+	root := filepath.Base(folder)
 	if c.random.IntN(3) == 0 {
-		folder = filepath.Join(folder, "part")
+		folder = filepath.Join(folder, commonFolders[c.random.IntN(len(commonFolders))])
 		c.must(os.MkdirAll(folder, 0o700))
 	}
 	id := ingest.SessionID(fmt.Sprintf("%08d-0000-4000-8000-000000000000", len(c.sessions)))
@@ -203,7 +257,7 @@ func (c *restlessComputer) record(p *restlessProject, folder string) {
 		SessionID: id, Harness: ingest.HarnessClaudeCode, CWD: folder, Branch: branch,
 		CreatedAt: time.Now(), ProjectName: p.name, SourcePath: ingest.ResolvedPath(filepath.Join(c.root, "recordings", id.String()+".jsonl")),
 	})
-	c.of[id] = p
+	c.of[id], c.rootOf[id] = p, root
 	c.note("  session %s in %s", id[:8], strings.TrimPrefix(folder, c.root))
 }
 
@@ -215,10 +269,10 @@ func (c *restlessComputer) work() {
 
 func (c *restlessComputer) move() {
 	if p := c.pick(here); p != nil {
-		to := filepath.Join(c.root, fmt.Sprintf("moved%d", len(c.log)))
+		to := c.another(p.name)
 		c.must(os.Rename(p.folders[0], to))
 		p.folders[0] = to
-		c.note("move %s to %s", p.name, filepath.Base(to))
+		c.note("move %s to %s", p.name, strings.TrimPrefix(to, c.root))
 		c.record(p, to)
 	}
 }
@@ -226,16 +280,16 @@ func (c *restlessComputer) move() {
 // copy copies the whole folder, as a file manager does.
 func (c *restlessComputer) copy() {
 	if p := c.pick(here); p != nil {
-		to := filepath.Join(c.root, fmt.Sprintf("copy%d", len(c.log)))
+		to := c.another(p.name)
 		c.must(os.CopyFS(to, os.DirFS(p.folders[0])))
-		c.note("copy %s to %s", p.name, filepath.Base(to))
+		c.note("copy %s to %s", p.name, strings.TrimPrefix(to, c.root))
 		c.record(p, to)
 	}
 }
 
 func (c *restlessComputer) addWorktree() {
 	if p := c.pick(hereGit); p != nil {
-		name := fmt.Sprintf("tree%d", len(c.log))
+		name := c.newName()
 		folder := filepath.Join(c.root, name)
 		c.git(p.folders[0], "worktree", "add", "-q", "--detach", folder)
 		p.folders = append(p.folders, folder)
@@ -260,7 +314,7 @@ func (c *restlessComputer) clone() {
 	if p == nil {
 		return
 	}
-	folder := filepath.Join(c.root, fmt.Sprintf("clone%d", len(c.log)))
+	folder := c.another(p.name)
 	c.git(c.root, "clone", "-q", p.folders[0], folder)
 	remotes := []string{p.folders[0], ""}
 	if p.remote != "" {
@@ -273,7 +327,7 @@ func (c *restlessComputer) clone() {
 	} else {
 		c.git(folder, "remote", "set-url", "origin", remote)
 	}
-	c.note("clone %s as %s with remote %q", p.name, filepath.Base(folder), strings.TrimPrefix(remote, c.root))
+	c.note("clone %s as %s with remote %q", p.name, strings.TrimPrefix(folder, c.root), strings.TrimPrefix(remote, c.root))
 	c.record(p, folder)
 }
 
@@ -297,9 +351,12 @@ func (c *restlessComputer) putAway() {
 
 func (c *restlessComputer) putBack() {
 	if p := c.pick(func(p *restlessProject) bool { return p.away != "" }); p != nil {
+		if c.random.IntN(2) == 0 {
+			p.folders[0] = c.another(p.name)
+		}
 		c.must(os.Rename(p.away, p.folders[0]))
 		p.away = ""
-		c.note("put %s back", p.name)
+		c.note("put %s back as %s", p.name, strings.TrimPrefix(p.folders[0], c.root))
 		c.record(p, p.folders[0])
 	}
 }
@@ -346,6 +403,7 @@ func (c *restlessComputer) save() {
 	// A project that only has sessions without a tick was left out as well.
 	for _, p := range c.projects {
 		p.seen = true
+		c.list(p)
 		if p.chosen && p.away != "" {
 			p.leftOut = false
 			continue
@@ -368,6 +426,43 @@ func (c *restlessComputer) save() {
 	c.note("save %d of %d", len(ids), len(c.sessions))
 }
 
+// list notes the folders a saved list showed the project in.
+func (c *restlessComputer) list(p *restlessProject) {
+	if p.names == nil {
+		p.names = map[string]bool{}
+	}
+	for _, session := range c.sessions {
+		if c.of[session.SessionID] == p {
+			p.names[withoutCopy(filepath.Base(session.CWD))] = true
+		}
+	}
+}
+
+func withoutCopy(name string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(name), " copy"), "-2")
+}
+
+// noteRecorded notes the projects an import has read while they were in a folder the
+// list showed them in.
+func (c *restlessComputer) noteRecorded(known *config.KnownProjects) {
+	for _, session := range c.sessions {
+		p := c.of[session.SessionID]
+		if p.names == nil || p.recorded {
+			continue
+		}
+		p.recorded = slices.ContainsFunc(known.Projects, func(entry config.KnownProject) bool {
+			return len(entry.FirstCommits) > 0 && slices.Contains(entry.ClonePaths, session.CWD)
+		})
+	}
+}
+
+// onlyOtherNamesAreKnown is the limit the documentation names: nothing of the left-out
+// project was ever recorded but the names of its folders, and this one has another.
+func (c *restlessComputer) onlyOtherNamesAreKnown(id ingest.SessionID) bool {
+	p := c.of[id]
+	return !c.leftOut[id] && !p.recorded && !p.names[withoutCopy(c.rootOf[id])]
+}
+
 func (c *restlessComputer) importAll() {
 	c.t.Helper()
 	git := &ingest.ExecGitResolver{}
@@ -376,6 +471,7 @@ func (c *restlessComputer) importAll() {
 	filter, _ := selectionfilter.New(refreshed, git, ingest.NewPhysicalPathResolver())
 	c.must(filter.Prepare(c.t.Context(), c.sessions))
 	c.note("import")
+	c.noteRecorded(refreshed.Selection.KnownProjects)
 	in := map[*restlessProject]bool{}
 	for _, session := range c.sessions {
 		if !filter.Match(session) {
@@ -383,6 +479,12 @@ func (c *restlessComputer) importAll() {
 		}
 		p := c.of[session.SessionID]
 		in[p] = true
+		if p.leftOut && c.onlyOtherNamesAreKnown(session.SessionID) {
+			c.counts.mu.Lock()
+			c.counts.limit[c.root+p.name] = true
+			c.counts.mu.Unlock()
+			continue
+		}
 		if c.leftOut[session.SessionID] || p.leftOut {
 			c.t.Fatalf("session %s of %s was imported (on the list without a tick: %v, its project left out: %v)\n%s",
 				session.SessionID[:8], p.name, c.leftOut[session.SessionID], p.leftOut, strings.Join(c.log, "\n"))

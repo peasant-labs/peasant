@@ -10,7 +10,7 @@ requiredNames:
   - box-on-a-later-project-comes-in
   - a-project-that-appears-while-the-page-is-open
   - a-project-left-out-stays-out-with-everything-in-it
-  - a-folder-outside-git-waits-when-something-was-left-out
+  - a-folder-outside-git-is-known-by-its-path
   - everything-keeps-taking-in-later-projects
   - a-harness-without-rules-is-everything-too
   - a-switch-that-was-already-on-waits-for-a-save
@@ -29,7 +29,6 @@ requiredNames:
   - the-switch-off-and-on-again-starts-over
   - the-switch-with-everything-saved-records-nothing
   - a-folder-that-was-gone-at-the-save-stays-known
-  - a-project-seen-only-in-a-deleted-worktree-stays-known
   - a-session-outside-git-in-a-subfolder-belongs-to-the-folder
   - every-remote-a-project-had-is-known
   - a-remote-that-changed-after-the-save-is-known-too
@@ -37,8 +36,8 @@ requiredNames:
   - a-fork-with-another-remote-is-new
   - a-project-that-was-renamed-on-its-site-and-moved-stays-known
   - a-moved-project-with-another-one-in-its-place-stays-known
-  - a-deleted-worktree-with-another-name-holds-what-may-be-its-project
-  - a-renamed-or-copied-folder-outside-git-is-not-new
+  - a-project-deleted-before-the-save-is-known-by-its-name
+  - a-moved-or-copied-folder-outside-git-is-known-by-its-name
   - a-clone-of-the-folder-that-was-left-out-is-not-new
   - a-project-with-a-session-from-before-the-save-waits-on-the-list
   - a-worktree-left-out-after-its-repository-moved
@@ -209,8 +208,7 @@ cases:
           present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
           absent: [44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555, 66666666-6666-4666-8666-666666666666, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]
 
-  # Nothing tells another folder from a copy of the one that was left out.
-  - name: a-folder-outside-git-waits-when-something-was-left-out
+  - name: a-folder-outside-git-is-known-by-its-path
     world:
       computer: *twoProjects
       config: |
@@ -249,8 +247,8 @@ cases:
       - ingest:
           runs: 2
           finished: 2
-          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
-          absent: [44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555, 66666666-6666-4666-8666-666666666666, 77777777-7777-4777-8777-777777777777]
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 77777777-7777-4777-8777-777777777777]
+          absent: [44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555, 66666666-6666-4666-8666-666666666666]
 
   # The file says everything, so the box is ticked before anybody touches it. The
   # list is still exactly what is imported now.
@@ -1030,20 +1028,6 @@ cases:
       - call: POST /api/v1/sync/ingest
       - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]}
 
-  # Nobody knows its remote: it has none, and its own folder was on no list.
-  - name: a-project-seen-only-in-a-deleted-worktree-stays-known
-    world: *alphaChosen
-    steps:
-      - shell: 'mkdir -p beta && cd beta && git init -q -b main && git -c user.email=a@example.test -c user.name=a -c commit.gpgsign=false commit -q --allow-empty -m beta'
-      - recordBranch: {of: beta, in: beta-fix, branch: fix, sessions: [44444444-4444-4444-8444-444444444444]}
-      - shell: 'rm -r beta-fix'
-      - call: PATCH /api/v1/settings
-        body: {key: daemon.projectMode, value: opt-out}
-        json: {value: opt-out}
-      - recordBranch: {of: beta, in: beta-next, branch: next, sessions: [77777777-7777-4777-8777-777777777777]}
-      - call: POST /api/v1/sync/ingest
-      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
-
   # A repository in that folder is a project of its own, so it comes in.
   - name: a-session-outside-git-in-a-subfolder-belongs-to-the-folder
     world: *alphaChosen
@@ -1152,39 +1136,39 @@ cases:
       - call: POST /api/v1/sync/ingest
       - ingest: {runs: 2, finished: 2, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]}
 
-  # The worktree was all anybody saw of the project, and nothing of it was recorded. So
-  # what may be that project waits: a repository without a remote, and a clone with a
-  # history from before the save. A project with a remote and a new history comes in.
-  - name: a-deleted-worktree-with-another-name-holds-what-may-be-its-project
+  # Its folder was gone at the save, so nothing but its name was recorded. What has that
+  # name waits. What has another one comes in, also when it is the same project: that is
+  # the limit the documentation names.
+  - name: a-project-deleted-before-the-save-is-known-by-its-name
     world: *alphaChosen
     steps:
       - shell: 'mkdir beta && cd beta && git init -q -b main && git -c user.email=a@example.test -c user.name=a -c commit.gpgsign=false commit -q --allow-empty -m beta'
-      - recordBranch: {of: beta, in: quiet, branch: fix, sessions: [44444444-4444-4444-8444-444444444444]}
-      - shell: 'rm -r quiet'
+      - recordBranch: {of: beta, branch: fix, sessions: [44444444-4444-4444-8444-444444444444]}
+      - shell: 'mv beta away'
       - call: PATCH /api/v1/settings
         body: {key: daemon.projectMode, value: opt-out}
         json: {value: opt-out}
-      - recordBranch: {of: beta, branch: next, sessions: [77777777-7777-4777-8777-777777777777]}
-      - shell: 'git clone -q beta loud && git -C loud remote set-url origin https://example.test/acme/loud.git'
-      - record: {loud: [88888888-8888-4888-8888-888888888888]}
-      - shell: 'mkdir gamma && cd gamma && git init -q -b main && git remote add origin https://example.test/acme/gamma.git && GIT_COMMITTER_DATE=2099-01-01T00:00:00Z git -c user.email=a@example.test -c user.name=a -c commit.gpgsign=false commit -q --allow-empty -m gamma'
+      - shell: 'mkdir other && git clone -q away other/Beta-2 && git clone -q away unlike && for to in other/Beta-2 unlike; do git -C $to remote remove origin; done'
       - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      - recordBranch: {of: other/Beta-2, branch: next, sessions: [77777777-7777-4777-8777-777777777777]}
+      - recordBranch: {of: unlike, branch: next, sessions: [88888888-8888-4888-8888-888888888888]}
+      - recordPlain: {papers: [55555555-5555-4555-8555-555555555555]}
       - call: POST /api/v1/sync/ingest
-      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]}
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666, 88888888-8888-4888-8888-888888888888, 55555555-5555-4555-8555-555555555555], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
 
-  - name: a-renamed-or-copied-folder-outside-git-is-not-new
+  - name: a-moved-or-copied-folder-outside-git-is-known-by-its-name
     world: *alphaChosen
     steps:
       - recordPlain: {notes: [44444444-4444-4444-8444-444444444444]}
       - call: PATCH /api/v1/settings
         body: {key: daemon.projectMode, value: opt-out}
         json: {value: opt-out}
-      - shell: 'cp -R notes copy'
-      - recordPlain: {copy: [77777777-7777-4777-8777-777777777777]}
+      - shell: 'cp -R notes "notes copy"'
+      - recordPlain: {notes copy: [77777777-7777-4777-8777-777777777777]}
       - call: POST /api/v1/sync/ingest
       - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
-      - shell: 'mv notes papers'
-      - recordPlain: {papers: [88888888-8888-4888-8888-888888888888]}
+      - shell: 'mkdir other && mv notes other/Notes'
+      - recordPlain: {other/Notes: [88888888-8888-4888-8888-888888888888]}
       - call: POST /api/v1/sync/ingest
       - ingest: {runs: 2, finished: 2, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]}
 
