@@ -16,6 +16,8 @@ type CandidateInput struct {
 	ProjectPath string
 	Branch      string
 	SessionID   ingest.SessionID
+	// Source is the file a discovered session was read from.
+	Source string
 }
 
 type physicalIdentity struct {
@@ -61,6 +63,8 @@ func PrepareCandidates(
 			ProjectName: input.ProjectName,
 			Branch:      input.Branch,
 			SessionID:   input.SessionID,
+			Source:      input.Source,
+			RecordedDir: ingest.RecordedFolder(input.ProjectPath),
 		}
 		candidate.ClonePath = resolvePath(input.ProjectPath, resolver, resolvedByRawPath, failedRawPaths)
 		candidates[index] = candidate

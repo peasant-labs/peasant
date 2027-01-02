@@ -136,7 +136,7 @@ func (st *kickstartSessions) runScan(ctx context.Context, sess *kickstartSession
 	if ctx.Err() != nil {
 		return
 	}
-	forest := st.forestOf(ctx, rows, listings, subagents)
+	forest := st.forestOf(ctx, rows, inventory, listings, subagents)
 	baseline, err := onboarding.PrepareBaseline(cfg, listings, rows, st.env.paths)
 	if err != nil {
 		st.failScan(ctx, sess, gen, fmt.Errorf("prepare the saved selection for this scan: %w", err))
@@ -161,13 +161,15 @@ func (st *kickstartSessions) runScan(ctx context.Context, sess *kickstartSession
 }
 
 // forestOf is the list a page draws of what a scan found.
-func (st *kickstartSessions) forestOf(ctx context.Context, rows []store.IngestedSessionRow, listings []onboarding.SessionListing, subagents discovery.SubagentRelation) onboarding.Forest {
+func (st *kickstartSessions) forestOf(ctx context.Context, rows []store.IngestedSessionRow, inventory discovery.ProviderInventory, listings []onboarding.SessionListing, subagents discovery.SubagentRelation) onboarding.Forest {
 	prepared := discovery.PrepareSessionListingsWith(ctx, listings, st.env.paths, st.env.repositories)
 	ingested := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		ingested[row.SessionID] = true
 	}
-	return discovery.BuildForest(prepared, ingested, subagents)
+	forest := discovery.BuildForest(prepared, ingested, subagents)
+	forest.Unread = inventory.Unread()
+	return forest
 }
 
 // finishScan installs a finished scan. It prunes the tree answer to the sessions
@@ -286,6 +288,9 @@ func providerNote(inventory discovery.ProviderInventory) string {
 			detail = string(found.State)
 		}
 		notes = append(notes, fmt.Sprintf("%s could not be read: %s", schema.HarnessDisplayName(harness), detail))
+	}
+	if note := discovery.UnreadNote(inventory.Unread()); note != "" {
+		notes = append(notes, note)
 	}
 	return strings.Join(notes, "; ")
 }

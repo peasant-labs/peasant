@@ -42,6 +42,10 @@ func TestSelectionOfFoldersNoRuleNames(t *testing.T) {
 			Unreadable  bool   `yaml:"unreadable"`
 			Remote      string `yaml:"remote"`
 			Branch      string `yaml:"branch"`
+			Recorded    string `yaml:"recorded"`
+			FirstCommit string `yaml:"firstCommit"`
+			Source      string `yaml:"source"`
+			Session     string `yaml:"session"`
 			Unsaved     bool   `yaml:"unsaved"`
 			Empty       bool   `yaml:"empty"`
 			NewProjects bool   `yaml:"newProjects"`
@@ -61,8 +65,13 @@ func TestSelectionOfFoldersNoRuleNames(t *testing.T) {
 			case !test.Unsaved:
 				builder.SetKnownProjects([]ingest.KnownProject{
 					{Repository: "repo:ledger", ClonePaths: []string{"/work/ledger", "/work/ledger-old"}},
-					{Repository: "repo:beta", GitRemote: "https://example.test/acme/beta", ClonePaths: []string{"/work/beta"}},
+					{Repository: "repo:beta", GitRemotes: []string{"https://example.test/acme/beta"}, ClonePaths: []string{"/work/beta"}},
 					{ClonePaths: []string{"/work/papers"}},
+					{ClonePaths: []string{"/work/atlas-fix"}},
+					{GitRemotes: []string{"https://example.test/acme/tools"}, ClonePaths: []string{"/srv/host/tools"}},
+					{FirstCommits: []string{"c0ffee"}},
+					{Sessions: []string{"known"}},
+					{UnreadFolders: []string{"/recordings/shut"}},
 				})
 			}
 			if !test.Empty {
@@ -79,7 +88,14 @@ func TestSelectionOfFoldersNoRuleNames(t *testing.T) {
 			}
 			candidate := ingest.DiscoveryCandidate{
 				Harness: harness, GitRemote: test.Remote, ClonePath: ingest.ClonePath(test.Folder), Branch: test.Branch, SessionID: "s",
+				RecordedDir: ingest.ClonePath(test.Recorded), Source: test.Source,
 				RemoteMultiplicity: ingest.DiscoveryIdentityUnique, NameMultiplicity: ingest.DiscoveryIdentityUnique,
+			}
+			if test.Session != "" {
+				candidate.SessionID = ingest.SessionID(test.Session)
+			}
+			if test.FirstCommit != "" {
+				candidate.FirstCommits = []string{test.FirstCommit}
 			}
 			git := &gitAnswers{repository: test.Git, unreadable: test.Unreadable}
 			candidate.Repository = matcher.Repository(t.Context(), git, candidate.ClonePath, test.NewBranches)

@@ -198,6 +198,8 @@ type kickstartStep struct {
 	RecordPlain map[string][]string `yaml:"recordPlain"`
 	// RecordBranch adds recordings on a new branch of a project.
 	RecordBranch *kickstartBranch `yaml:"recordBranch"`
+	// Shell runs commands in the folder that holds the projects.
+	Shell string `yaml:"shell"`
 	// ReleaseIngest lets one held import run.
 	ReleaseIngest bool `yaml:"releaseIngest"`
 	// FailIngest ends the last import with this error.
@@ -654,6 +656,8 @@ func (w *kickstartWorld) run(index int, step kickstartStep) {
 		w.saving.recordPlain(w.t, step.RecordPlain)
 	case step.RecordBranch != nil:
 		w.saving.recordBranch(w.t, *step.RecordBranch)
+	case step.Shell != "":
+		w.saving.shell(w.t, step.Shell)
 	case step.ReleaseIngest:
 		w.releaseIngest()
 	case step.FailIngest != "":

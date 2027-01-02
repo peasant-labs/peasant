@@ -16,7 +16,7 @@ cases:
     selection: "{mode: selected, knownProjects: []}"
     known: 0
   - name: a-repository-and-a-folder-outside-git
-    selection: '{mode: selected, knownProjects: [{repository: "repo:17:/work/ledger/.git", gitRemote: "https://example.test/acme/ledger.git", clonePaths: [/work/ledger, /work/ledger-two]}, {clonePaths: [/work/notes]}]}'
+    selection: '{mode: selected, knownProjects: [{repository: "repo:17:/work/ledger/.git", gitRemotes: ["https://example.test/acme/ledger.git", "git@work:acme/books.git"], firstCommits: [0123abcd], sessions: [s-1], clonePaths: [/work/ledger, /work/ledger-two]}, {clonePaths: [/work/notes]}]}'
     known: 2
   - name: an-entry-that-names-nothing
     selection: "{mode: selected, knownProjects: [{clonePaths: [/work/notes]}, {}]}"

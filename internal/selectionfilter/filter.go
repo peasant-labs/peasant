@@ -118,6 +118,7 @@ func (f *Filter) Prepare(ctx context.Context, sessions []ingest.DiscoveredSessio
 			ProjectPath: projectPath,
 			Branch:      branch,
 			SessionID:   session.SessionID,
+			Source:      string(session.SourcePath),
 		}
 	}
 
@@ -133,6 +134,7 @@ func (f *Filter) Prepare(ctx context.Context, sessions []ingest.DiscoveredSessio
 		sessionsByID[session.SessionID] = session
 	}
 	f.placeInRepositories(ctx, candidates)
+	matcher := f.matcher.Learning(candidates)
 	if err := ctx.Err(); err != nil {
 		f.prepared, f.recordedConflicts = nil, nil
 		return err
@@ -140,8 +142,8 @@ func (f *Filter) Prepare(ctx context.Context, sessions []ingest.DiscoveredSessio
 	for _, candidate := range candidates {
 		f.prepared[candidate.SessionID] = preparedSelection{
 			candidate: candidate,
-			decision:  f.matcher.MatchDiscoveryCandidateDecision(candidate, f.autoIngestNewBranches),
-			excluded:  f.matcher.ExcludesCandidate(candidate),
+			decision:  matcher.MatchDiscoveryCandidateDecision(candidate, f.autoIngestNewBranches),
+			excluded:  matcher.ExcludesCandidate(candidate),
 			session:   sessionsByID[candidate.SessionID],
 		}
 	}
@@ -156,6 +158,7 @@ func (f *Filter) Prepare(ctx context.Context, sessions []ingest.DiscoveredSessio
 // for each folder the saved list does not know.
 func (f *Filter) placeInRepositories(ctx context.Context, candidates []ingest.DiscoveryCandidate) {
 	identities, _ := f.git.(ingest.RepositoryIdentityResolver)
+	firstCommits := ingest.NewFirstCommitReader(identities)
 	repositories := make(map[ingest.ClonePath]ingest.RepositoryCohortKey)
 	for index := range candidates {
 		folder := candidates[index].ClonePath
@@ -165,6 +168,9 @@ func (f *Filter) placeInRepositories(ctx context.Context, candidates []ingest.Di
 			repositories[folder] = repository
 		}
 		candidates[index].Repository = repository
+		if f.matcher.NeedsFirstCommits() {
+			firstCommits.Read(ctx, &candidates[index])
+		}
 	}
 }
 

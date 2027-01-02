@@ -232,6 +232,15 @@ func (c *kickstartCommitWorld) recordPlain(t *testing.T, folders map[string][]st
 	}
 }
 
+func (c *kickstartCommitWorld) shell(t *testing.T, commands string) {
+	t.Helper()
+	run := exec.Command("sh", "-e", "-c", commands)
+	run.Dir = c.dir
+	if out, err := run.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", commands, err, out)
+	}
+}
+
 // write adds a recording for each session id that worked in the folder.
 func (c *kickstartCommitWorld) write(t *testing.T, folder, branch string, ids []string) {
 	t.Helper()

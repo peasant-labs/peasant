@@ -337,6 +337,38 @@ func submoduleRepositoryCohortKey(superproject RepositoryCohortKey, relativePath
 	)
 }
 
+// mainFolder is the folder of the repository's main checkout, or "" when the key
+// does not name an ordinary repository.
+func (k RepositoryCohortKey) mainFolder() string {
+	sized, ordinary := strings.CutPrefix(k.String(), "repo:")
+	_, gitDirectory, named := strings.Cut(sized, ":")
+	if !ordinary || !named {
+		return ""
+	}
+	if folder, main := strings.CutSuffix(gitDirectory, "/.git"); main {
+		return folder
+	}
+	return strings.TrimSuffix(gitDirectory, ".git")
+}
+
+// FirstCommitResolver answers the commits without a parent that a folder's history
+// starts from. They stay the same when the repository is moved or copied.
+type FirstCommitResolver interface {
+	FirstCommits(ctx context.Context, dir ClonePath) ([]string, error)
+}
+
+var _ FirstCommitResolver = (*ExecGitResolver)(nil)
+
+// FirstCommits reads the whole history, so it is asked only about a repository
+// without a remote. One without any commit has none.
+func (g *ExecGitResolver) FirstCommits(ctx context.Context, dir ClonePath) ([]string, error) {
+	if _, err := runGit(ctx, "git", "-C", dir.String(), "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+		return nil, ctx.Err()
+	}
+	out, err := runGit(ctx, "git", "-C", dir.String(), "rev-list", "--max-parents=0", "HEAD")
+	return strings.Fields(out), err
+}
+
 func lengthPrefixedRepositoryComponent(value string) string {
 	return strconv.Itoa(len(value)) + ":" + value
 }

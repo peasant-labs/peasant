@@ -68,6 +68,7 @@ func PrepareSessionListingsWith(
 	nameEvidence := make([]selectionprojection.CohortEvidence, len(sessions))
 	repositoryIdentities := map[ingest.ClonePath]ingest.RepositoryIdentity{}
 	repositoryKeys := map[ingest.ClonePath]ingest.RepositoryCohortKey{}
+	firstCommits := ingest.NewFirstCommitReader(repositoryResolver)
 
 	for index, listing := range sessions {
 		harness := ingest.Harness(listing.Harness)
@@ -79,6 +80,8 @@ func PrepareSessionListingsWith(
 				ProjectName: listing.ProjectName,
 				Branch:      listing.Branch,
 				SessionID:   ingest.SessionID(listing.SessionID),
+				Source:      listing.Source.Path,
+				RecordedDir: ingest.RecordedFolder(listing.WorkingDir),
 			},
 		}
 		if listing.WorkingDir != "" && resolver != nil {
@@ -101,6 +104,7 @@ func PrepareSessionListingsWith(
 				}
 				row.RepositoryIdentity = repositoryIdentity
 				row.Candidate.Repository = repositoryKeys[clonePath]
+				firstCommits.Read(ctx, &row.Candidate)
 			}
 		}
 		cohort[index] = row

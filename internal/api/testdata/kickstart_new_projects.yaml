@@ -28,6 +28,15 @@ requiredNames:
   - the-switch-leaves-skipped-worktrees-out
   - the-switch-off-and-on-again-starts-over
   - the-switch-with-everything-saved-records-nothing
+  - a-folder-that-was-gone-at-the-save-stays-known
+  - a-project-seen-only-in-a-deleted-worktree-stays-known
+  - a-session-outside-git-in-a-subfolder-belongs-to-the-folder
+  - every-remote-a-project-had-is-known
+  - a-remote-that-changed-after-the-save-is-known-too
+  - a-moved-repository-without-a-remote-is-known-by-its-first-commit
+  - a-fork-with-another-remote-is-new
+  - a-link-that-leads-to-another-folder-now-is-not-new
+  - recordings-that-could-not-be-read-are-not-new
 cases:
   # With the box off, a later import takes in what was chosen and nothing else.
   - name: box-off-a-later-project-stays-out
@@ -981,3 +990,165 @@ cases:
           finished: 1
           present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444]
           absent: []
+
+  # What was on the list stays known, whatever becomes of its folder.
+  # Its folder was away when the list was saved. It is back, with the old session and a
+  # new one in it, and with a clone of it in another place.
+  - name: a-folder-that-was-gone-at-the-save-stays-known
+    world: &alphaChosen
+      computer:
+        alpha: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - shell: 'mv beta away'
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'mv away beta && git clone -q beta beta-copy && cd beta-copy && git remote set-url origin https://example.test/acme/beta.git'
+      - record: {beta: [77777777-7777-4777-8777-777777777777]}
+      - record: {beta-copy: [88888888-8888-4888-8888-888888888888]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]}
+
+  # Nobody knows its remote: it has none, and its own folder was on no list.
+  - name: a-project-seen-only-in-a-deleted-worktree-stays-known
+    world: *alphaChosen
+    steps:
+      - shell: 'mkdir -p beta && cd beta && git init -q -b main && git -c user.email=a@example.test -c user.name=a -c commit.gpgsign=false commit -q --allow-empty -m beta'
+      - recordBranch: {of: beta, in: beta-fix, branch: fix, sessions: [44444444-4444-4444-8444-444444444444]}
+      - shell: 'rm -r beta-fix'
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - recordBranch: {of: beta, in: beta-next, branch: next, sessions: [77777777-7777-4777-8777-777777777777]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
+
+  # A repository in that folder is a project of its own, so it comes in.
+  - name: a-session-outside-git-in-a-subfolder-belongs-to-the-folder
+    world: *alphaChosen
+    steps:
+      - recordPlain: {notes: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - recordPlain: {notes/drafts: [77777777-7777-4777-8777-777777777777]}
+      - record: {notes/site: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
+
+  # The remote changed after the first save. The clones spell the old and the new one in
+  # other ways: an SSH alias, upper case, and no .git at the end.
+  - name: every-remote-a-project-had-is-known
+    world: *alphaChosen
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'cd beta && git remote set-url origin https://example.test/acme/renamed.git'
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-in}
+        json: {value: opt-in}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'for to in old new; do git init -q -b main copy-$to; done; git -C copy-old remote add origin git@work:Acme/Beta; git -C copy-new remote add origin ssh://git@example.test/acme/RENAMED.git'
+      - record: {copy-old: [77777777-7777-4777-8777-777777777777], copy-new: [88888888-8888-4888-8888-888888888888]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]}
+
+  - name: a-remote-that-changed-after-the-save-is-known-too
+    world: *alphaChosen
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'cd beta && git remote set-url origin https://example.test/acme/renamed.git && cd .. && git init -q -b main copy && git -C copy remote add origin https://example.test/acme/renamed'
+      - record: {copy: [77777777-7777-4777-8777-777777777777]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
+
+  - name: a-moved-repository-without-a-remote-is-known-by-its-first-commit
+    world: *alphaChosen
+    steps:
+      - shell: 'mkdir -p beta && cd beta && git init -q -b main && git -c user.email=a@example.test -c user.name=a -c commit.gpgsign=false commit -q --allow-empty -m beta'
+      - recordBranch: {of: beta, branch: fix, sessions: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'mv beta elsewhere'
+      - record: {elsewhere: [77777777-7777-4777-8777-777777777777]}
+      - shell: 'mkdir gamma && cd gamma && git init -q -b main && git -c user.email=a@example.test -c user.name=a -c commit.gpgsign=false commit -q --allow-empty -m gamma'
+      - recordBranch: {of: gamma, branch: fix, sessions: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
+
+  - name: a-fork-with-another-remote-is-new
+    world: *alphaChosen
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'git clone -q beta fork && git -C fork remote set-url origin https://example.test/wren/beta.git'
+      - record: {fork: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666], absent: [44444444-4444-4444-8444-444444444444]}
+
+  # The session recorded the link. Nothing says where it led then.
+  - name: a-link-that-leads-to-another-folder-now-is-not-new
+    world: *alphaChosen
+    steps:
+      - shell: 'mkdir old other && ln -s old work'
+      - recordPlain: {work: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'rm work && ln -s other work'
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444]}
+
+  # A folder of recordings that cannot be read can hold a project nobody saw. The
+  # switch stays off and says why. A save on the page says it too, and what is in the
+  # folder does not come in when it can be read again: nobody was asked about it.
+  - name: recordings-that-could-not-be-read-are-not-new
+    world: *alphaChosen
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - shell: chmod 000 recordings/-beta
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        status: 500
+        contains: {error: "could not be read and are not on the list"}
+      - configLacks: ["projectMode", "knownProjects:"]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        contains: {scan.notice: "could not be read and are not on the list"}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: true}}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+        contains: {diagnostics.0: "could not be read and are not on the list"}
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444]}
+      - shell: chmod 700 recordings/-beta
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 2, finished: 2, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666], absent: [44444444-4444-4444-8444-444444444444]}

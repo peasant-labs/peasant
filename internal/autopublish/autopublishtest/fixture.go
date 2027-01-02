@@ -58,7 +58,7 @@ var fieldsOf = map[Driver][]string{
 	DriverValidate:    {"rules", "rulesFile", "invalid"},
 	DriverInstall:     {"rules", "install", "foreignHook", "remoteRecorded", "status", "code", "hooks", "remedyContains", "snippetContains", "label", "installed"},
 	DriverRuleBody:    {"method", "body", "rulesFile", "unavailable", "status", "code"},
-	DriverPush:        {"rules", "rulesFile", "rulesLocked", "unknownStart", "hookWithoutStart", "config", "flags", "unscoped", "noRemote", "sessions", "before", "villagePublic", "failShare", "stallShare", "failTranscriptRead", "failShareRead", "selected", "historical", "deleteRule", "reads", "outputOmits", "villageDecides", "privateBeforeAgain", "again", "errorContains", "outputContains", "publishes", "visibilityIntent", "public", "license", "audience", "others", "ownerUpdates", "ownerVisibilities", "attemptContains"},
+	DriverPush:        {"rules", "rulesFile", "rulesLocked", "unknownStart", "hookWithoutStart", "config", "flags", "unscoped", "noRemote", "sessions", "before", "villagePublic", "failShare", "stallShare", "failTranscriptRead", "failShareRead", "selected", "importedAsNew", "historical", "deleteRule", "reads", "outputOmits", "villageDecides", "privateBeforeAgain", "again", "errorContains", "outputContains", "publishes", "visibilityIntent", "public", "license", "audience", "others", "ownerUpdates", "ownerVisibilities", "attemptContains"},
 	DriverHook:        {"uploadExits"},
 	DriverVillageAuto: {"failTranscriptRead", "rules", "foreignHook", "handAdded", "forkUpstream", "hooksPath", "publications", "unrecorded", "signedOut", "errorContains", "outputContains", "output", "rule", "ruleIds", "installed", "binding", "statusContains"},
 }
@@ -194,6 +194,9 @@ type Case struct {
 	DeleteRule         string   `yaml:"deleteRule"`
 	Historical         int      `yaml:"historical"`
 	Selected           bool     `yaml:"selected"`
+	// ImportedAsNew says the world's sessions were imported for being in a new
+	// project: no rule of the selection names them.
+	ImportedAsNew bool `yaml:"importedAsNew"`
 	// VillageDecides sets shares on Village after the push, as a collective
 	// owner or the developer would, and PrivateBeforeAgain makes the
 	// transcript private there; Again then pushes once more with these flags.

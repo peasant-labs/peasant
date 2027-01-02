@@ -113,7 +113,8 @@ func CompileSelectionMatcher(selection SelectionConfig) ingest.SelectionMatcher 
 		known := make([]ingest.KnownProject, len(*selection.KnownProjects))
 		for index, project := range *selection.KnownProjects {
 			known[index] = ingest.KnownProject{
-				Repository: ingest.RepositoryCohortKey(project.Repository), GitRemote: project.GitRemote, ClonePaths: project.ClonePaths,
+				Repository: ingest.RepositoryCohortKey(project.Repository),
+				GitRemotes: project.GitRemotes, FirstCommits: project.FirstCommits, ClonePaths: project.ClonePaths, Sessions: project.Sessions, UnreadFolders: project.UnreadFolders,
 			}
 		}
 		b.SetKnownProjects(known)
@@ -560,12 +561,20 @@ type SelectionHarnessConfig struct {
 // were last saved, chosen or not.
 type KnownProject struct {
 	// Repository is the key all worktrees of the project share. It is left out for
-	// a folder that is no Git repository, which is known by its path.
+	// a folder that is no Git repository or was gone, which is known by its path.
 	Repository string `yaml:"repository,omitempty"`
-	// GitRemote is the project's remote, so another clone of it is not new.
-	GitRemote string `yaml:"gitRemote,omitempty"`
+	// GitRemotes lists every remote it was seen with, so another clone is not new.
+	GitRemotes []string `yaml:"gitRemotes,omitempty"`
+	// FirstCommits names the start of its history when it has no remote, so it is
+	// not new after it was moved.
+	FirstCommits []string `yaml:"firstCommits,omitempty"`
 	// ClonePaths lists the folders its sessions worked in.
 	ClonePaths []string `yaml:"clonePaths,omitempty"`
+	// Sessions lists sessions that name no folder.
+	Sessions []string `yaml:"sessions,omitempty"`
+	// UnreadFolders lists folders of transcripts that could not be read then. What
+	// is in them was on no list, so it is not new either.
+	UnreadFolders []string `yaml:"unreadFolders,omitempty"`
 }
 
 // SelectionConfig controls which projects, branches, and sessions are ingested.
@@ -1232,8 +1241,8 @@ func validateKnownProjects(projects *[]KnownProject) error {
 		return nil
 	}
 	for index, project := range *projects {
-		if project.Repository == "" && project.GitRemote == "" && len(project.ClonePaths) == 0 {
-			return fmt.Errorf("config: selection.knownProjects[%d] names no project. Give it a repository, a gitRemote or clonePaths, or remove it", index)
+		if project.Repository == "" && len(project.GitRemotes)+len(project.FirstCommits)+len(project.ClonePaths)+len(project.Sessions)+len(project.UnreadFolders) == 0 {
+			return fmt.Errorf("config: selection.knownProjects[%d] names no project. Give it a repository, gitRemotes or clonePaths, or remove it", index)
 		}
 		for pathIndex, folder := range project.ClonePaths {
 			if !filepath.IsAbs(folder) || filepath.Clean(folder) != folder || strings.TrimSpace(folder) != folder {

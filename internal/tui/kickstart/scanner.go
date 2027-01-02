@@ -2,6 +2,7 @@ package kickstart
 
 import (
 	"context"
+	"strings"
 	"sync"
 
 	"github.com/peasant-labs/peasant/internal/discovery"
@@ -250,6 +251,8 @@ func nodeMeta(node onboarding.Node, ingested map[string]bool, projectID string) 
 			settings.MetaClonePath:          node.Candidate.ClonePath.String(),
 			settings.MetaGitDirectory:       node.Labels.Location,
 			settings.MetaRepository:         node.Candidate.Repository.String(),
+			settings.MetaRecordedDir:        node.Candidate.RecordedDir.String(),
+			settings.MetaFirstCommits:       strings.Join(node.Candidate.FirstCommits, " "),
 			settings.MetaRemoteMultiplicity: multiplicityText(node.Candidate.RemoteMultiplicity),
 			settings.MetaNameMultiplicity:   multiplicityText(node.Candidate.NameMultiplicity),
 		}

@@ -2,6 +2,7 @@ package settings
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
@@ -141,6 +142,8 @@ func forestCandidate(node *kit.TreeNode, kind onboarding.NodeKind, inherited onb
 	if repository := metaOf(node, MetaRepository); repository != "" {
 		candidate.Repository = ingest.RepositoryCohortKey(repository)
 	}
+	candidate.RecordedDir = ingest.ClonePath(metaOf(node, MetaRecordedDir))
+	candidate.FirstCommits = strings.Fields(metaOf(node, MetaFirstCommits))
 	if multiplicity := multiplicityOf(node, MetaRemoteMultiplicity); multiplicity != ingest.DiscoveryIdentityUnproven {
 		candidate.RemoteMultiplicity = multiplicity
 	}

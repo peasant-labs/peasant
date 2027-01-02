@@ -38,7 +38,7 @@ func RestoreSelectionImporting(forest Forest, saved config.SelectionConfig, newP
 	markExplicitSessions(sanitized, projects)
 	matcher := config.CompileSelectionMatcher(sanitized)
 	if newProjects {
-		matcher = matcher.ImportingNewProjects()
+		matcher = matcher.ImportingNewProjects().Learning(candidatesOf(projects))
 	}
 	for projectIndex := range projects {
 		project := &projects[projectIndex]
@@ -868,7 +868,10 @@ func appendSession(project *availProject, node *sNode, branch string) {
 				GitRemote:          gitRemote,
 				ProjectName:        projectName,
 				ClonePath:          clonePath,
+				Source:             node.candidate.Source,
+				RecordedDir:        node.candidate.RecordedDir,
 				Repository:         node.candidate.Repository,
+				FirstCommits:       node.candidate.FirstCommits,
 				Branch:             branch,
 				SessionID:          sessionID,
 				RemoteMultiplicity: node.candidate.RemoteMultiplicity,

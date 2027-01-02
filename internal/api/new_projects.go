@@ -31,7 +31,7 @@ func (unwatchedScan) SetProgress(int, int) {}
 
 // findProjects scans this computer for the projects a list would show now. It
 // runs on the server's own context, so leaving the page does not stop it. It
-// refuses when reading a harness failed: a project that was not seen would later
+// refuses when a harness, or a folder of it, could not be read: a project that was not seen would later
 // pass for a new one and be imported. A harness with no folder configured is
 // imported from no more than it is listed.
 func (st *kickstartSessions) findProjects(cfg *config.Config) (*foundProjects, error) {
@@ -46,14 +46,14 @@ func (st *kickstartSessions) findProjects(cfg *config.Config) (*foundProjects, e
 	}
 	failed := discovery.ProviderInventory{}
 	for harness, found := range inventory {
-		if found.State == discovery.DiscoveryFailed {
+		if found.State == discovery.DiscoveryFailed || len(found.Unread) > 0 {
 			failed[harness] = found
 		}
 	}
 	if notice := providerNote(failed); notice != "" {
 		return nil, errors.New(notice)
 	}
-	return &foundProjects{forest: st.forestOf(ctx, rows, listings, subagents), listings: listings, stored: rows, sessions: st}, nil
+	return &foundProjects{forest: st.forestOf(ctx, rows, inventory, listings, subagents), listings: listings, stored: rows, sessions: st}, nil
 }
 
 // leftOut is the selection with every project found that has no rule left out, and

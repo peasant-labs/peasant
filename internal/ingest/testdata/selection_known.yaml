@@ -6,6 +6,9 @@
 #
 # The rules are one chosen project, /work/ledger on main, and the exclusion of its
 # branch draft in the worktree /work/ledger-old. Both are known as `repo:ledger`.
+#
+# Also known: the folders /work/atlas-fix and /srv/host/tools, which were gone, the first commit c0ffee, the
+# session `known`, which named no folder, and the unread recordings in /recordings/shut.
 requiredNames:
   - a-new-repository
   - a-new-folder-outside-git
@@ -24,6 +27,16 @@ requiredNames:
   - a-left-out-branch-in-a-new-worktree
   - a-worktree-without-a-branch
   - new-branches-are-off
+  - another-spelling-of-a-known-remote
+  - a-fork-with-another-owner
+  - a-folder-below-a-known-one
+  - a-folder-above-a-known-one
+  - a-repository-with-the-name-of-a-folder-that-was-gone
+  - a-repository-around-a-folder-that-was-gone
+  - a-session-that-recorded-a-known-folder
+  - a-repository-with-a-known-first-commit
+  - a-session-that-was-listed-without-a-folder
+  - a-recording-in-a-folder-that-could-not-be-read
 cases:
   - {name: a-new-repository, folder: /work/orchard, git: "repo:orchard", branch: main, newProjects: true, want: true}
   - {name: a-new-folder-outside-git, folder: /work/notes, newProjects: true, want: true}
@@ -42,3 +55,13 @@ cases:
   - {name: a-left-out-branch-in-a-new-worktree, folder: /work/ledger-two, git: "repo:ledger", branch: draft, newBranches: true, want: false}
   - {name: a-worktree-without-a-branch, folder: /work/ledger-two, git: "repo:ledger", newBranches: true, want: false}
   - {name: new-branches-are-off, folder: /work/ledger-two, git: "repo:ledger", branch: fresh, newProjects: true, want: false}
+  - {name: another-spelling-of-a-known-remote, folder: /elsewhere/beta, git: "repo:clone", remote: "git@work:ACME/Beta", branch: main, newProjects: true, want: false}
+  - {name: a-fork-with-another-owner, folder: /elsewhere/beta, git: "repo:fork", remote: "https://example.test/wren/beta", branch: main, newProjects: true, want: true}
+  - {name: a-folder-below-a-known-one, folder: /work/papers/drafts, newProjects: true, want: false}
+  - {name: a-folder-above-a-known-one, folder: /work, newProjects: true, want: false}
+  - {name: a-repository-with-the-name-of-a-folder-that-was-gone, folder: /code/atlas-next, git: "repo:16:/code/atlas/.git", branch: main, newProjects: true, want: false}
+  - {name: a-repository-around-a-folder-that-was-gone, folder: /elsewhere/other, git: "repo:14:/srv/host/.git", branch: main, newProjects: true, want: false}
+  - {name: a-session-that-recorded-a-known-folder, folder: /elsewhere/papers, recorded: /work/papers, newProjects: true, want: false}
+  - {name: a-repository-with-a-known-first-commit, folder: /elsewhere/moved, git: "repo:moved", firstCommit: c0ffee, branch: main, newProjects: true, want: false}
+  - {name: a-session-that-was-listed-without-a-folder, session: known, folder: /work/notes, newProjects: true, want: false}
+  - {name: a-recording-in-a-folder-that-could-not-be-read, source: /recordings/shut/s.jsonl, folder: /work/notes, newProjects: true, want: false}

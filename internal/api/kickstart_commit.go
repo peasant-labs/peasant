@@ -11,6 +11,7 @@ import (
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/defaults"
+	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/schema"
 )
@@ -162,6 +163,9 @@ func (c *kickstartCommitter) finish(w http.ResponseWriter, id string, result onb
 	// after this answer is written.
 	if result.Retention.Status == onboarding.RetentionFailed {
 		body.Diagnostics = []string{result.Retention.Note}
+	}
+	if note := discovery.UnreadNote(draft.Listed.Unread); note != "" {
+		body.Diagnostics = append(body.Diagnostics, note)
 	}
 
 	finish, closeErr := c.sessions.closeCommitted(id, body)

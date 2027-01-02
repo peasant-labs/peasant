@@ -103,3 +103,32 @@ func newPathIdentityError(dir, reason, fix string, cause error) error {
 	}
 	return fmt.Errorf("%s: %w", message, cause)
 }
+
+// PhysicalFolder resolves the symbolic links of a folder. For one that is gone
+// it resolves the part that is still there, so /tmp/gone and /private/tmp/gone
+// stay one folder.
+func PhysicalFolder(folder string) string {
+	folder = filepath.Clean(folder)
+	existing := NearestFolder(folder)
+	physical, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		return folder
+	}
+	rest, err := filepath.Rel(existing, folder)
+	if err != nil {
+		return folder
+	}
+	return filepath.Join(physical, rest)
+}
+
+// NearestFolder is the folder itself, or the closest one above it that is there.
+func NearestFolder(folder string) string {
+	for {
+		info, err := os.Stat(folder)
+		if above := filepath.Dir(folder); (err != nil || !info.IsDir()) && above != folder {
+			folder = above
+			continue
+		}
+		return folder
+	}
+}

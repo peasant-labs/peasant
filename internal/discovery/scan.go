@@ -60,12 +60,14 @@ func Scan(
 		// selection still controls which providers ingestion enables.
 		src.Enabled = true
 		setPhase(progress, DiscoveringPhase(provider))
-		adapter := factory(fs, git, salt.Salt{})
+		files, unread := watchFolders(fs)
+		adapter := factory(files, git, salt.Salt{})
 		ingest.AttachClaudeEvidenceCache(adapter, evidence)
 		if progress != nil {
 			ingest.AttachDiscoveryProgress(adapter, &scanDiscoveryProgress{harness: provider, progress: progress})
 		}
 		discovered, err := adapter.Discover(ctx, src)
+		discovery.Unread = unread()
 		if err != nil {
 			discovery.State = DiscoveryFailed
 			discovery.Detail = err.Error()

@@ -352,9 +352,15 @@ type DiscoveryCandidate struct {
 	GitRemote   string
 	ProjectName string
 	ClonePath   ClonePath
+	// Source is the file the session was read from.
+	Source string
+	// RecordedDir is the folder as the session recorded it, also when it is gone.
+	RecordedDir ClonePath
 	// Repository is the key every worktree of the project shares. Empty means it
 	// could not be told, and nothing is taken in by it.
-	Repository         RepositoryCohortKey
+	Repository RepositoryCohortKey
+	// FirstCommits identify a repository without a remote.
+	FirstCommits       []string
 	Branch             string
 	SessionID          SessionID
 	RemoteMultiplicity DiscoveryIdentityMultiplicity

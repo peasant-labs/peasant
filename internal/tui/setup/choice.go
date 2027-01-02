@@ -62,6 +62,7 @@ func openChoice(ctx context.Context, source Source, found Found) (*choice, error
 	}
 	prepared := discovery.PrepareSessionListingsWith(ctx, found.Listings, source.Paths, source.Repositories)
 	forest := discovery.BuildForest(prepared, imported, found.Subagents)
+	forest.Unread = found.Inventory.Unread()
 	baseline, err := onboarding.PrepareBaseline(loaded, found.Listings, stored, source.Paths)
 	if err != nil {
 		return nil, fmt.Errorf("read the saved choice of sessions: %w", err)
@@ -187,5 +188,9 @@ func (c *choice) save(ctx context.Context, ids []string, newProjects *bool) (sav
 	if err != nil {
 		return "", err
 	}
-	return committed(result, c.resolutions)
+	note, err := committed(result, c.resolutions)
+	if note == "" {
+		note = savedNote(discovery.UnreadNote(c.forest.Unread))
+	}
+	return note, err
 }

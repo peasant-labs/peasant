@@ -213,15 +213,31 @@ the browser and in the terminal, on `/selection`, and a switch in settings. It i
 - **Off.** Only what you chose is imported.
 
 The box says nothing about the projects on the list. Each save records all of them in
-`selection.knownProjects`, chosen or not, by the repository their worktrees share, their Git remote
-and their folders. A project you left out therefore stays out with every branch, every worktree and
-every other clone of it. A folder that is no Git repository is known by its path. When a folder is
-gone, or Git cannot read it, Peasant cannot tell which project it was and leaves it out.
+`selection.knownProjects`, chosen or not, and what was on the list and not chosen stays out, whatever
+its folder looks like later. A project you left out stays out with every branch, every worktree and
+every other clone of it. Peasant knows a project again by any of these:
+
+- the repository its worktrees share;
+- every Git remote it was seen with, compared by owner and name. The host, upper case and `.git` at the
+  end make no difference, so an SSH alias is the same remote;
+- its folders, also when they were gone at the save. Outside Git, a folder below or above one
+  that was on the list counts as the same project;
+- the first commit of its history, when it has no remote. So you can move it.
+
+These count as new: a fork whose remote has another owner or name, and a Git repository inside another
+folder or repository.
+
+When Peasant cannot tell whether a project is new, it does not import it. The list then shows it without
+a tick. That is so for a repository Git cannot read, for one that carries the name of a folder that was
+gone, and for recordings in a folder that could not be read when you saved. The save names that folder.
+
+One case is not recognized: a project whose remote changed and whose folder moved after the last save.
+Save the list between the two, or leave the project out when it appears.
 
 Turning the switch on in settings makes the same record. Peasant first searches this computer for
 projects, and the switch shows on when they are recorded. The ones without a rule are left out, also
-the ones that appeared while the switch was off. If a harness cannot be read, the switch stays off and
-says why, because a project nobody saw would later pass for a new one.
+the ones that appeared while the switch was off. If a harness or a folder of its recordings cannot be
+read, the switch stays off and says why, because a project nobody saw would later pass for a new one.
 
 Without `knownProjects` nothing counts as new, whatever the file says. An older version could turn
 the switch on without any effect. It is shown as on, and it starts to work with the first save of the

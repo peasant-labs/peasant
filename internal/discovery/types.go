@@ -1,6 +1,9 @@
 package discovery
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/onboarding"
 )
@@ -25,6 +28,29 @@ type ProviderDiscovery struct {
 	// Absent reports that no folder or file this harness is read from exists on
 	// this computer. The scan of it is still a finished scan that found nothing.
 	Absent bool
+	// Unread are the folders of this harness that are there and could not be read.
+	// Their sessions are missing from the list.
+	Unread []string
+}
+
+// Unread lists the unread folders of every harness. It is empty, never nil, when a
+// scan read them all.
+func (i ProviderInventory) Unread() []string {
+	folders := []string{}
+	for _, found := range i {
+		folders = append(folders, found.Unread...)
+	}
+	slices.Sort(folders)
+	return folders
+}
+
+// UnreadNote says which folders of transcripts could not be read, or "" when a
+// scan read them all.
+func UnreadNote(folders []string) string {
+	if len(folders) == 0 {
+		return ""
+	}
+	return "the sessions in these folders could not be read and are not on the list: " + strings.Join(folders, ", ")
 }
 
 // DiscoveryState distinguishes an honest empty scan from a harness that could

@@ -83,6 +83,11 @@ const (
 	MetaNameMultiplicity   = "nameMultiplicity"
 	// MetaRepository carries the key all worktrees of a session's project share.
 	MetaRepository = "repository"
+	// MetaRecordedDir carries the folder as the session recorded it.
+	MetaRecordedDir = "recordedDir"
+	// MetaFirstCommits carries the first commits of a repository without a remote,
+	// separated by spaces.
+	MetaFirstCommits = "firstCommits"
 	// Multiplicity values are named rather than inferred from absent metadata.
 	// An absent or unknown value remains fail-closed.
 	MetaMultiplicityUnproven  = "unproven"
