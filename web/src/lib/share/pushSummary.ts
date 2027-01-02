@@ -51,7 +51,7 @@ function sentence(text: string): string {
 
 /** One session's row. A session the answer leaves out was not sent, and says so. */
 export function pushRowResult(result: SyncPushSessionResult | undefined, names: ReadonlyMap<string, string>): PushRowResult {
-  if (!result) return { state: PushRowState.Unanswered, notes: ['peasant online did not say what happened to this session. open it to see if it is there.'] };
+  if (!result) return { state: PushRowState.Unanswered, notes: ['village did not say what happened to this session. open it to see if it is there.'] };
   const notes = result.status === SyncPushSessionStatus.Error && result.error ? [sentence(result.error)] : [];
   for (const step of result.steps ?? []) {
     if (step.step === SyncPushStep.Content && step.reason && result.status === SyncPushSessionStatus.Held) notes.push(sentence(step.reason));
@@ -74,7 +74,7 @@ export interface Reader {
   waiting: number;
 }
 
-/** Who can read a set of sessions, as peasant online says it. */
+/** Who can read a set of sessions, as village says it. */
 export interface Readers {
   /** How many of the sessions are online. */
   published: number;

@@ -14,7 +14,7 @@ import { SignedOut } from './SignedOut';
 import './village.css';
 
 /**
- * The page of peasant online on this computer. Logged out, it is the way to log in.
+ * The page of village on this computer. Logged out, it is the way to log in.
  * While the login is being read nothing is claimed either way. A read that failed
  * keeps the last answer; with none, the saved observations say what is wrong.
  */
@@ -26,7 +26,7 @@ export default function VillagePageClient() {
   const signedOut = auth !== undefined && auth !== null && !auth.authenticated;
   if (auth !== undefined && !signedOut) return <Observations handle={auth?.username || null} />;
   return <div className="asb-page"><div className="village-page">
-    <h1 className="iu-page-title page-title">peasant online</h1>
+    <h1 className="iu-page-title page-title">village</h1>
     {signedOut
       ? <SignedOut onSignedIn={() => { fetchVillageAuth().then(setAuth, () => setAuth(null)); }} />
       : <Skeleton label="checking whether you're logged in" avatar={false} lines={2} />}

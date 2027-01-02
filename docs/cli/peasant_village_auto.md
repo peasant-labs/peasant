@@ -6,7 +6,7 @@ Publish this repository's sessions on every git push, to the collectives you pub
 
 Turn on auto-publish for one repository, in one step.
 
-auto reads the collectives you published to last from peasant online: the
+auto reads the collectives you published to last from village: the
 collectives that can read, or wait to read, the transcript this computer
 published last for your account. When that transcript is shared with none, the
 rule names none: a new transcript is private to you, and an update keeps its
@@ -87,5 +87,5 @@ peasant village auto [--dir <repo>] [flags]
 
 ### SEE ALSO
 
-* [peasant village](peasant_village.md)	 - Interact with peasant online
+* [peasant village](peasant_village.md)	 - Publish to village, and work with the transcripts there
 

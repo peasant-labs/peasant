@@ -27,7 +27,7 @@ commands do today.
 | 0 | The command succeeded. An empty result is a success. |
 | 1 | The command failed after it had started its work. |
 | 2 | The command refused how it was called: flags that cannot be combined, a flag value outside its closed set, a `--sessions-from` input it cannot read, or a confirmation it cannot ask for. Nothing was attempted. Fix the call; retrying it unchanged fails again. |
-| 3 | `village push`, `village share`, `village unshare` or `village delete` stopped before it sent peasant online anything to change. Nothing was published, shared, unshared or deleted, and nothing was recorded as published. |
+| 3 | `village push`, `village share`, `village unshare` or `village delete` stopped before it sent village anything to change. Nothing was published, shared, unshared or deleted, and nothing was recorded as published. |
 | 4 | `sessions review` ran to the end and found residue. No session failed, and at least one has blocking findings. Advisory findings alone never make it exit 4. A session it could not review makes it exit 1 instead. |
 | 130 | ctrl+c stopped the command at a question. The line on the terminal says what was not done. |
 | 143 | A terminate signal stopped the command at a question, in the same way. |
@@ -146,7 +146,7 @@ Empty codes:
 | `filters_excluded_all` | Sessions exist, and the filters, selection or scope excluded every one. |
 | `input_list_was_empty` | The input list named nothing to act on. |
 | `nothing_changed` | There was nothing new to do. |
-| `not_fetched_yet` | A local copy of state from peasant online has not been fetched yet. |
+| `not_fetched_yet` | A local copy of state from village has not been fetched yet. |
 | `no_matching_entries` | Stored sessions were read, and no entry met the command's selection. |
 
 Both sets are closed. A new code is added to the set before any command prints
@@ -171,7 +171,7 @@ Every command that has `--yes` also accepts `-y`.
 
 `village push` has its own public-consent rule. A public push needs `--yes`
 (or `--non-interactive`) or a `y` at its prompt. Under `--json` without `--yes`
-a public push is refused before any request to peasant online, exits 3, and
+a public push is refused before any request to village, exits 3, and
 names `--yes` in the document's `refusal` field.
 
 `village share` has no consent exception and follows the same order, with one
@@ -179,8 +179,7 @@ difference: its refusal exits 3, like the other `village share` stops, and under
 `--json` it names `--yes` in the document's `refusal` field. A run with nothing
 to ask, because every collective already has a share, shows no prompt.
 
-`village unshare` never asks, because a transcript can be shared again on peasant
-online.
+`village unshare` never asks, because a transcript can be shared again on village.
 
 `village delete` always asks, and has no `--yes`. Where it cannot ask, under
 `--json` or without a terminal, it exits 3, deletes nothing, and gives the
@@ -189,19 +188,19 @@ document's `confirm_command` field under `--json`. The code in its `--confirm`
 stands for the transcript, its title, who can read it and the exact subagent
 transcripts, as they were shown. The command reads all of that again, and
 deletes nothing when the code does not match. A change in the moment between
-that last read and the deletion cannot be seen, because peasant online cannot
+that last read and the deletion cannot be seen, because village cannot
 be told what is expected. The command therefore reads the list once more after
 the deletion, and exits 1 and names any other transcript that is gone too. A
 transcript that was published in that same moment cannot be named. An agent shows the person what would be deleted and asks before it
 runs the command. At a terminal the command also reads everything again after
 the yes, and asks again when something changed.
 
-## What a refusal from peasant online says
+## What a refusal from village says
 
-When peasant online refuses a request with a sentence written for people, a
+When village refuses a request with a sentence written for people, a
 `village` command shows only that sentence. The operation, the HTTP status and
 the code stay in the `--json` document and in the push error log. A refusal
-without such a sentence keeps the operation, the status and peasant online's
+without such a sentence keeps the operation, the status and village's
 short error text. The body itself is never printed. When it has no error text,
 the `--json` document and the log keep its first 200 characters, without markup.
 
@@ -251,9 +250,9 @@ changes nothing and exits 3. Its `--json` document has these keys, with `warning
 | key | meaning |
 |---|---|
 | `collectives` | The collectives the run acted on, as `{id, name}`. |
-| `transcripts` | One entry per transcript of yours, with `transcript_id`, `title`, `steps`, and what peasant online said afterwards: `visibility`, `readers`, a sentence that says who can read it, and `collectives`, those that still have it, as `{id, name, status}`. |
+| `transcripts` | One entry per transcript of yours, with `transcript_id`, `title`, `steps`, and what village said afterwards: `visibility`, `readers`, a sentence that says who can read it, and `collectives`, those that still have it, as `{id, name, status}`. |
 | `transcripts[].subagents` | One entry, with the same fields, per subagent transcript that a change was meant for, or that other people can still read. |
-| `errors` | One `{ref, message}` per reference that did not resolve to a transcript of yours, with `status`, `code` and `detail` when peasant online refused it. |
+| `errors` | One `{ref, message}` per reference that did not resolve to a transcript of yours, with `status`, `code` and `detail` when village refused it. |
 | `notes` | What else a person should know. |
 | `refusal` | Why a run changed nothing and exited 3. Only on such a run. |
 
@@ -267,13 +266,13 @@ the same command again is safe.
 
 ## The `village delete` document
 
-`village delete` deletes one transcript of yours from peasant online.
+`village delete` deletes one transcript of yours from village.
 
 | key | meaning |
 |---|---|
 | `transcript_id`, `title`, `visibility`, `readers`, `collectives` | The transcript, and who could read it before the deletion. |
 | `subagents` | How many subagent transcripts go with it. Absent when they were not counted, and then nothing is deleted. |
-| `deleted` | Whether the transcript is gone from peasant online. |
+| `deleted` | Whether the transcript is gone from village. |
 | `subagents_left` | The ids of counted subagent transcripts that are still online after the deletion. Absent when that is not known. |
 | `also_gone` | The ids of other transcripts of yours that were online before the deletion, were not shown, and are gone after it. |
 | `confirm_command` | The command that deletes it, for after the person said yes. Only when the run could not ask. |
@@ -329,7 +328,7 @@ Verdicts: `will_publish`, `will_update`, `unchanged`, `held`, `excluded`,
 Both sets are closed. `needs_ingest` names the forced harvest that re-indexes
 the session; `no_model_reply` is a session that has not reached a model (it
 holds no assistant reply yet, only setup or local commands), so its source
-names no model, which peasant online requires. A later reply in the session
+names no model, which village requires. A later reply in the session
 can add one, which the next harvest records; a harvest alone cannot.
 `too_large_to_publish` is a session whose transcript entries or content
 document is larger than the 64 MiB publication redaction input cap; its detail
@@ -361,11 +360,11 @@ counts add up to the number of entries:
 
 `not_ready`, `excluded` and `unknown_session` appear only with a plan. A push
 that names no sessions keeps the counts it always printed, and there a session
-that is not ready counts in `errors`. The text summary prints the same counts, and the push error log and the `--profile-output` outcome read them too: with a plan, a session that is not ready was not sent, which is not an error, so it alone writes no error log and does not fail the profile. The exit status reads the same counts: a run that reached peasant online exits 1 when `errors` is above zero (an upload error, an upload peasant online refused, or a failed share), and a session that is `not_ready`, `excluded` or `unchanged` never makes it exit 1. A push that names no sessions decides the same way from its `sessions`, leaving out those that were not ready.
+that is not ready counts in `errors`. The text summary prints the same counts, and the push error log and the `--profile-output` outcome read them too: with a plan, a session that is not ready was not sent, which is not an error, so it alone writes no error log and does not fail the profile. The exit status reads the same counts: a run that reached village exits 1 when `errors` is above zero (an upload error, an upload village refused, or a failed share), and a session that is `not_ready`, `excluded` or `unchanged` never makes it exit 1. A push that names no sessions decides the same way from its `sessions`, leaving out those that were not ready.
 The `sessions` list still holds only the sessions the run sent or tried to
 send, so it can be shorter than the plan.
 
-`village push` reports every refusal it makes before it sends peasant online
+`village push` reports every refusal it makes before it sends village
 anything to write with exit status 3, a refusal of how it was called included:
 an unreadable `--sessions-from` list, a session id the store does not hold, an
 unknown collective (found by the one read, `GET /api/v1/collectives`, that

@@ -4,7 +4,7 @@ Refresh foreign annotations on your pushed transcripts (login required)
 
 ### Synopsis
 
-Refresh the foreign annotations (authored by other peasant online users) on the
+Refresh the foreign annotations (authored by other people on village) on the
 transcripts you have pushed. Your own authored annotations are excluded. Pulled
 annotation data is foreign and one-way: it never re-enters your annotate-push
 candidate set.
@@ -24,7 +24,7 @@ peasant village annotations sync [flags]
       --json             Output as JSON instead of human-readable
       --quiet            Suppress the summary; print only errors and a final result line
       --session string   Refresh only the pushed transcript correlated to this local session ID (default: all)
-      --verbose          Show extra detail (peasant online host, transcripts scanned, excluded own-authored count)
+      --verbose          Show extra detail (village host, transcripts scanned, excluded own-authored count)
 ```
 
 ### Options inherited from parent commands

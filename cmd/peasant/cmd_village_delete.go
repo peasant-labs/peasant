@@ -45,8 +45,8 @@ func buildVillageDeleteCommand(isTTY func(io.Reader) bool) *cobra.Command {
 	var opts villageDeleteOptions
 	cmd := &cobra.Command{
 		Use:   "delete <transcript-uuid|url>",
-		Short: "Delete one of your transcripts from peasant online for good",
-		Long: `Delete one of your own transcripts from peasant online for good. This cannot be
+		Short: "Delete one of your transcripts from village for good",
+		Long: `Delete one of your own transcripts from village for good. This cannot be
 undone. The copy on this computer stays, and anyone who already downloaded a copy
 keeps it.
 
@@ -75,7 +75,7 @@ To take a transcript out of a collective and keep it online, use
 }
 
 // deleteDocument is the --json document. What it says about the transcript is
-// what peasant online answered before the deletion.
+// what village answered before the deletion.
 type deleteDocument struct {
 	TranscriptID schema.TranscriptID                `json:"transcript_id,omitempty"`
 	Title        string                             `json:"title,omitempty"`
@@ -104,7 +104,7 @@ type deleteDocument struct {
 func runVillageDelete(cmd *cobra.Command, opts villageDeleteOptions, args []string, isTTY func(io.Reader) bool) error {
 	ctx := cmd.Context()
 	doc := deleteDocument{Collectives: []accessShare{}, Notes: []string{}, Meta: clicontract.NewMeta()}
-	// refuse ends a run that asked peasant online to delete nothing, exit
+	// refuse ends a run that asked village to delete nothing, exit
 	// status 3. short is the message under --json, where the document already
 	// holds the rest.
 	refuse := func(cause error, short string) error {
@@ -125,7 +125,7 @@ func runVillageDelete(cmd *cobra.Command, opts villageDeleteOptions, args []stri
 
 	switch len(args) {
 	case 0:
-		return refuseText("Say which transcript: give its id, or the address of its page on peasant online. " + nothingDeleted)
+		return refuseText("Say which transcript: give its id, or the address of its page on village. " + nothingDeleted)
 	case 1:
 	default:
 		return refuseText("Delete one transcript at a time, so that each one gets its own yes. " + nothingDeleted)
@@ -160,7 +160,7 @@ func runVillageDelete(cmd *cobra.Command, opts villageDeleteOptions, args []stri
 		doc.ConfirmCommand = fmt.Sprintf("%s village delete %s --%s %s", clicommand.Prefix(commandBinding(cmd)), id, deleteConfirmFlag, shown.code)
 		return refuse(errors.New(deleteNeedsYes(shown, doc.ConfirmCommand)), "Nothing was deleted yet. Show the person the title, the readers and the number of subagent transcripts, and ask them about this transcript. A general or earlier yes does not count. After they say yes, run confirm_command.")
 	default:
-		lead := "This deletes a transcript from peasant online for good:"
+		lead := "This deletes a transcript from village for good:"
 		for {
 			question := lead + "\n\n" + shown.lines() + "\nIf you are an agent, ask the person first.\nDelete it? [y/N] "
 			yes, err := readConfirmation(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), question, "nothing was deleted")
@@ -197,7 +197,7 @@ func runVillageDelete(cmd *cobra.Command, opts villageDeleteOptions, args []stri
 			return err
 		}
 	} else if doc.Deleted {
-		fmt.Fprintf(cmd.OutOrStdout(), "%s was deleted from peasant online.\n", name)
+		fmt.Fprintf(cmd.OutOrStdout(), "%s was deleted from village.\n", name)
 		if deletion.left != nil && count > len(*deletion.left) {
 			fmt.Fprintln(cmd.OutOrStdout(), subagentsGone(count-len(*deletion.left)))
 		}
@@ -339,7 +339,7 @@ func (d *deleteDocument) show(plan deletionPlan) {
 // written for an agent as much as for a person.
 func deleteNeedsYes(plan deletionPlan, command string) string {
 	return "Nothing was deleted yet. A person has to say yes to this first.\n\n" +
-		"This would be deleted from peasant online for good:\n\n" +
+		"This would be deleted from village for good:\n\n" +
 		plan.lines() +
 		"\nIf you are an agent, show the person these lines and ask them about this transcript.\n" +
 		"A general or earlier yes does not count. After they say yes to it, run:\n\n" +
@@ -353,7 +353,7 @@ func subagentsGone(count int) string {
 	return fmt.Sprintf("Its %d subagent transcripts were deleted too.", count)
 }
 
-// transcriptDeletion is how a deletion ended, by what peasant online says after
+// transcriptDeletion is how a deletion ended, by what village says after
 // it.
 type transcriptDeletion struct {
 	deleted bool
@@ -365,7 +365,7 @@ type transcriptDeletion struct {
 }
 
 // deleteTranscript asks for the deletion once and then reads what is left. A
-// failed answer does not say that nothing was deleted: peasant online deletes
+// failed answer does not say that nothing was deleted: village deletes
 // first and removes the stored content afterwards, and an answer can be lost.
 func deleteTranscript(ctx context.Context, client *village.VillageClient, owner schema.VillageUser, plan deletionPlan) transcriptDeletion {
 	id := plan.own.ID
@@ -377,7 +377,7 @@ func deleteTranscript(ctx context.Context, client *village.VillageClient, owner 
 		case unanswered(deleteErr) && !transcriptGone(readErr):
 			// The deletion can still be under way, so a transcript that is
 			// still there now proves nothing.
-			deletion.failure = newOnlineFailure("Peasant online did not answer, so it may or may not be deleted. Run the command again to check.", deleteErr)
+			deletion.failure = newOnlineFailure("Village did not answer, so it may or may not be deleted. Run the command again to check.", deleteErr)
 			return deletion
 		case readErr == nil:
 			deletion.failure = newOnlineFailure("The transcript is still online. "+whyFailed(deleteErr), deleteErr)
@@ -388,7 +388,7 @@ func deleteTranscript(ctx context.Context, client *village.VillageClient, owner 
 		}
 		deletion.deleted = true
 		if status, ok := answered(deleteErr); ok && !transcriptGone(deleteErr) {
-			deletion.failure = newOnlineFailure(fmt.Sprintf("The transcript is gone, but peasant online reported a problem while it deleted it (%d). %s", status, village.RefusalSentence(deleteErr)), deleteErr)
+			deletion.failure = newOnlineFailure(fmt.Sprintf("The transcript is gone, but village reported a problem while it deleted it (%d). %s", status, village.RefusalSentence(deleteErr)), deleteErr)
 			deletion.failure.Message = strings.TrimSpace(deletion.failure.Message)
 		}
 	}
@@ -414,9 +414,9 @@ func deleteTranscript(ctx context.Context, client *village.VillageClient, owner 
 	}
 	deletion.left = &left
 	if count := len(deletion.alsoGone); count > 0 {
-		text := fmt.Sprintf("%d more of your transcripts are gone from peasant online, and you were not shown them:\n", count)
+		text := fmt.Sprintf("%d more of your transcripts are gone from village, and you were not shown them:\n", count)
 		if count == 1 {
-			text = "1 more of your transcripts is gone from peasant online, and you were not shown it:\n"
+			text = "1 more of your transcripts is gone from village, and you were not shown it:\n"
 		}
 		deletion.failure = newOnlineFailure(text+idLines(deletion.alsoGone), errors.New("transcripts outside the confirmed plan were gone after the deletion"))
 	}

@@ -47,5 +47,5 @@ peasant village share [<transcript-uuid|url>]... [flags]
 
 ### SEE ALSO
 
-* [peasant village](peasant_village.md)	 - Interact with peasant online
+* [peasant village](peasant_village.md)	 - Publish to village, and work with the transcripts there
 

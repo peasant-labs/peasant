@@ -64,7 +64,7 @@ type PublicationError struct {
 }
 
 func (e *PublicationError) Error() string {
-	return fmt.Sprintf("publication failed at %s after HTTP %d; no local applied state was changed and retry remains targeted to this session; fix the peasant online deployment or response contract, then retry: %v", e.Stage, e.StatusCode, e.Err)
+	return fmt.Sprintf("publication failed at %s after HTTP %d; no local applied state was changed and retry remains targeted to this session; fix the village deployment or response contract, then retry: %v", e.Stage, e.StatusCode, e.Err)
 }
 func (e *PublicationError) Unwrap() error { return e.Err }
 
@@ -409,7 +409,7 @@ func (c *VillageClient) sendForReceipt(req *http.Request, upload *uploadFollower
 	receipt, err := schema.DecodePublishResponse(raw)
 	if err != nil {
 		profileResponseFailure(req.Context(), operationPublish)
-		return schema.AuthoritativePublishResponse{}, status, attemptOutcome{}, &PublicationError{Stage: PublicationStagePublishDecode, StatusCode: status, Err: fmt.Errorf("authoritative publish: peasant online returned malformed 2xx receipt: %w", err)}
+		return schema.AuthoritativePublishResponse{}, status, attemptOutcome{}, &PublicationError{Stage: PublicationStagePublishDecode, StatusCode: status, Err: fmt.Errorf("authoritative publish: village returned malformed 2xx receipt: %w", err)}
 	}
 	return receipt, status, attemptOutcome{}, nil
 }
@@ -469,7 +469,7 @@ func (c *VillageClient) UpdateOwner(ctx context.Context, id schema.TranscriptID,
 	var result schema.OwnerTranscriptUpdateResponse
 	if err = json.Unmarshal(raw, &result); err != nil {
 		profileResponseFailure(ctx, operationVisibility)
-		return schema.OwnerTranscriptUpdateResponse{}, resp.StatusCode, &PublicationError{Stage: PublicationStageOwnerDecode, StatusCode: resp.StatusCode, Err: fmt.Errorf("owner update: peasant online returned malformed 2xx response: %w", err)}
+		return schema.OwnerTranscriptUpdateResponse{}, resp.StatusCode, &PublicationError{Stage: PublicationStageOwnerDecode, StatusCode: resp.StatusCode, Err: fmt.Errorf("owner update: village returned malformed 2xx response: %w", err)}
 	}
 	return result, resp.StatusCode, nil
 }

@@ -12,7 +12,7 @@ export const DOCS = {
   selection: `${DOCS_URL}#kickstart`,
   /** Removing recorded sessions: `peasant prune` (and what `kickstart --reset` deletes). */
   prune: `${DOCS_URL}#prune`,
-  /** Signing in to peasant online from this computer, and signing out. */
+  /** Signing in to village from this computer, and signing out. */
   signIn: `${DOCS_URL}#sign-in`,
   /** config.yaml and hooks.yaml: where they live, and `peasant config`. */
   settingsFiles: `${DOCS_URL}#configuration`,

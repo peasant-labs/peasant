@@ -51,7 +51,7 @@ cases:
       # The village question is answered no; the page keeps the view it drew.
       "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false}}
     steps:
-      - expectText: [step 1 of 8, peasant online]
+      - expectText: [step 1 of 8, village]
       - expectNoText: [auto-ingest, sharing]
       - click: "no"
       - click: continue
@@ -94,13 +94,13 @@ cases:
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
     steps:
-      - expectText: [peasant online, step 1 of 8]
+      - expectText: [village, step 1 of 8]
       - expectNoText: [sharing]
       # The server connects the village account and re-evaluates visibility:
       # one stop leaves the rail and another joins it. The page only draws it.
       - push: {kind: session, model: connected}
       - expectText: [sharing, step 1 of 8]
-      - expectNoText: [peasant online]
+      - expectNoText: [village]
 
   - name: review-stacks-rows-summary-then-collapsed-diff
     server:
@@ -132,7 +132,7 @@ cases:
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
     steps:
-      - expectText: [peasant online, connect to peasant online now?, step 1 of 8]
+      - expectText: [village, connect to village now?, step 1 of 8]
       - expectControl: {role: button, name: "yes"}
       - expectControl: {role: button, name: "no"}
       # The question is answered from the foot, where continue sits on other stops.
@@ -194,7 +194,7 @@ cases:
     steps:
       - expectText: [step 1 of 8]
       - expectControl: {role: navigation, name: set up peasant progress}
-      - expectControl: {role: button, name: "step 1 of 8, peasant online", disabled: false}
+      - expectControl: {role: button, name: "step 1 of 8, village", disabled: false}
       # The stop the server hides is not a step; the next visible one is, and is locked.
       - expectControl: {role: button, name: "step 2 of 8, choose sessions to import", disabled: true}
       - expectControl: {role: button, name: "step 3 of 8, auto-ingest new branches", present: false}

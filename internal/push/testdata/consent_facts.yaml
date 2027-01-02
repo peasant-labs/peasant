@@ -20,8 +20,8 @@ requiredNames:
   - the-privacy-notice
 cases:
   - name: how-many-sessions-and-where
-    short: a redacted copy of 3 sessions to peasant online
-    full: peasant redacts 3 sessions before it publishes to peasant online
+    short: a redacted copy of 3 sessions to village
+    full: peasant redacts 3 sessions before it publishes to village
   - name: nothing-is-sent-yet
     short: nothing is sent before you confirm on the next page
   - name: what-is-redacted
@@ -56,7 +56,7 @@ cases:
     full: unless an auto-publish rule shares it with collectives
   - name: an-update-keeps-its-license
     short: an update keeps its license
-    full: an update keeps the license it has on peasant online
+    full: an update keeps the license it has on village
   - name: who-can-read-it
     short: who can read it only you, until you share it. an update keeps its readers
     full: "who can read it: only you, until you share it. an update keeps its readers"

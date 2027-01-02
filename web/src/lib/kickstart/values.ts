@@ -249,7 +249,7 @@ export const KickstartNextStep = Object.freeze({
     detail: 'see your projects and the sessions that were just imported.',
     href: '/',
   }),
-  VillageLogin: closed('village-login', 'connect to peasant online later', {
+  VillageLogin: closed('village-login', 'connect to village later', {
     detail: 'log in from your account settings. connecting publishes nothing.',
     href: settingsSectionHref('account'),
   }),

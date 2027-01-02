@@ -194,7 +194,7 @@ describe('the publish step', () => {
     const rowsShown = () => within(screen.getByRole('region', { name: PushStepLabels.Sessions })).getAllByRole('listitem');
     const rows = rowsShown();
     expect(rows.map((row) => row.querySelector('.share-send-state')!.textContent)).toEqual(entry.rows);
-    // Who can read it is what peasant online answers, not what was asked of it.
+    // Who can read it is what village answers, not what was asked of it.
     const region = () => screen.queryByRole('region', { name: PushStepLabels.Readers });
     if (entry.afterwards) await waitFor(() => expect(within(region()!).getByText(entry.afterwards!)).toBeInTheDocument());
     else if (!entry.readers) await waitFor(() => expect(region()).toBeNull());
@@ -220,7 +220,7 @@ describe('the publish step', () => {
     expect(rowsShown().map((row) => row.querySelector('.share-send-state')!.textContent)).toEqual(entry.rows);
   });
 
-  it('says so when peasant online cannot say who can read it', async () => {
+  it('says so when village cannot say who can read it', async () => {
     const user = userEvent.setup();
     let down = true;
     mount({
@@ -254,7 +254,7 @@ describe('the publish step', () => {
     mount({ cache: new Map([['standard:sess-0', { status: 'success', redactions: [], matchCount: 6 }]]) });
     expect(await screen.findByText(hiddenDetails(6))).toBeInTheDocument();
     expect(screen.getByText(/the originals stay on this computer/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'peasant online' })).toHaveAttribute('href', 'https://configured.example.test');
+    expect(screen.getByRole('link', { name: 'village' })).toHaveAttribute('href', 'https://configured.example.test');
   });
 
   it('says how many parts are left out of what is sent', async () => {
@@ -278,7 +278,7 @@ describe('the publish step', () => {
       authenticated: () => signedIn,
       collectives: () => (signedIn ? Response.json({ collectives: COLLECTIVES }) : Response.json({ error: 'log in first', code: 'village_signed_out' }, { status: 401 })),
     });
-    expect(await screen.findByText('log in to peasant online to share your sessions with others.')).toBeInTheDocument();
+    expect(await screen.findByText('log in to village, the site where you share sessions with others.')).toBeInTheDocument();
     expect(publish()).toBeDisabled();
     signedIn = true;
     await userEvent.click(screen.getByRole('button', { name: PushStepLabels.LogIn }));
@@ -305,8 +305,8 @@ describe('the publish step', () => {
 
   it('still publishes when the collectives cannot be read', async () => {
     let down = true;
-    mount({ collectives: () => (down ? Response.json({ error: 'peasant online did not answer', code: 'village_unreachable' }, { status: 502 }) : Response.json({ collectives: COLLECTIVES })) });
-    expect(await screen.findByText('peasant online did not answer')).toBeInTheDocument();
+    mount({ collectives: () => (down ? Response.json({ error: 'village did not answer', code: 'village_unreachable' }, { status: 502 }) : Response.json({ collectives: COLLECTIVES })) });
+    expect(await screen.findByText('village did not answer')).toBeInTheDocument();
     expect(publish()).toBeEnabled();
     down = false;
     await userEvent.click(screen.getByRole('button', { name: PushStepLabels.TryAgain }));

@@ -182,7 +182,7 @@ export const KEY_COPY: Readonly<Record<string, KeyCopy>> = {
     options: { '': 'follow the terminal' },
   },
   'user.email': { label: 'your email', help: 'empty uses your git email.' },
-  'village.url': { label: 'peasant online address', help: 'where peasant publishes. empty uses the default.' },
+  'village.url': { label: 'village address', help: 'where peasant publishes. empty uses the default.' },
   'push.method': {
     label: 'what peasant village push sends',
     options: { all: 'all sessions', 'by-source': 'by source' },

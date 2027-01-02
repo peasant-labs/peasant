@@ -2,11 +2,11 @@
 # it says once the push answers. Every push goes through the real request
 # builder and the real response decoder.
 #
-# online is what peasant online then holds: per session its collectives and their
+# online is what village then holds: per session its collectives and their
 # share status, or null for a session that is not online. readers is what "who can
 # read it" lists from that, as "collective: line", and afterwards its one line when
 # it lists none, or its line under them; with neither, nothing is online and the part
-# is gone. public says which sessions peasant online has as public. retry is the
+# is gone. public says which sessions village has as public. retry is the
 # refusal the second try gets. noAutomatic marks a push that put nothing online, so the line
 # about automatic publishing stays away.
 requiredNames:

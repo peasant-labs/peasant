@@ -36,8 +36,8 @@ cases:
       - click: start setup
       - expectText: [how you'll use, import & privacy, review & save, first sessions (optional)]
       - expectControl: {role: radio, name: local, checked: true}
-      - expectText: [everything stays on this computer., log in to peasant online to share your sessions with others.]
-      - expectNoText: [agent, recorded, village, collective]
+      - expectText: [everything stays on this computer., "log in to village, the site where you share sessions with others."]
+      - expectNoText: [agent, recorded, collective]
       - click: back
       - expectText: [welcome to peasant]
 

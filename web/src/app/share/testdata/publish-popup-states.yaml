@@ -317,7 +317,7 @@ cases:
       bar: { state: publishing, text: publishing to 2 collectives, action: publish }
       popup:
         heading: publishing to 2 collectives
-        texts: ['privacy check, 10 details hidden', sending to peasant online, share with Acme Platform and Acme Company, you can close this., cancel publish]
+        texts: ['privacy check, 10 details hidden', sending to village, share with Acme Platform and Acme Company, you can close this., cancel publish]
         primary: { label: keep going in the background, enabled: true }
       request: { add: [Acme Platform, Acme Company], remove: [] }
 
@@ -602,7 +602,7 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['your collectives can’t load: can’t reach peasant online right now.']
+        texts: ['your collectives can’t load: can’t reach village right now.']
         primary: { label: publish, enabled: false }
       request: null
 
@@ -647,7 +647,7 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: ['stopped while starting the github login: can’t reach peasant online right now.']
+        texts: ['stopped while starting the github login: can’t reach village right now.']
         primary: { label: retry, enabled: true }
       request: null
 

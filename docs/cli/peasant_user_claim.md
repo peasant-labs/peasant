@@ -5,7 +5,7 @@ Claim local sessions and annotations for the logged-in account
 ### Synopsis
 
 Claim this data directory's local sessions and annotations for the logged-in
-peasant online account.
+village account.
 
 By default only unclaimed artifacts are claimed. --all is an explicit
 reassignment of every local session and annotation; it appends a new claim

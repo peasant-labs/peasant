@@ -1,4 +1,4 @@
-# What a person reads, and what the log and --json keep, when peasant online
+# What a person reads, and what the log and --json keep, when village
 # refuses a request with this body. `people` is the text for a person, `log` the
 # text of the error, and `excerpt` what the log and --json add to it. They use the operation "do the thing: " and status 409.
 requiredNames: [sentence, sentence_with_code, several_sentences, label, operator_message, no_error, html_page, empty_body, code_that_is_no_code, control_characters, sentence_on_two_lines, too_long_for_a_person, one_word, code_that_is_a_number, code_that_is_an_object, code_that_is_null, reversed_text, long_page]
@@ -6,26 +6,26 @@ cases:
   - name: sentence
     body: '{"error":"This transcript is too large to publish (212 MB), and the limit is 128 MB."}'
     people: This transcript is too large to publish (212 MB), and the limit is 128 MB.
-    log: "do the thing: peasant online returned 409: This transcript is too large to publish (212 MB), and the limit is 128 MB."
+    log: "do the thing: village returned 409: This transcript is too large to publish (212 MB), and the limit is 128 MB."
   - name: sentence_with_code
     body: '{"error":"You cannot share here.","code":"not_a_member"}'
     people: You cannot share here.
-    log: "do the thing: peasant online returned 409 (not_a_member): You cannot share here."
+    log: "do the thing: village returned 409 (not_a_member): You cannot share here."
   - name: several_sentences
     body: '{"error":"  This is too large. Nothing was uploaded.  "}'
     people: This is too large. Nothing was uploaded.
-    log: "do the thing: peasant online returned 409: This is too large. Nothing was uploaded."
+    log: "do the thing: village returned 409: This is too large. Nothing was uploaded."
   - name: label
     body: '{"error":"Transcript not found"}'
-    people: &label "do the thing: peasant online returned 409: Transcript not found"
+    people: &label "do the thing: village returned 409: Transcript not found"
     log: *label
   - name: operator_message
     body: '{"error":"failed to read the blob store: retry."}'
-    people: &operator "do the thing: peasant online returned 409: failed to read the blob store: retry."
+    people: &operator "do the thing: village returned 409: failed to read the blob store: retry."
     log: *operator
   - name: no_error
     body: '{"message":"This is not where the words belong."}'
-    people: &none "do the thing: peasant online returned 409: no error text"
+    people: &none "do the thing: village returned 409: no error text"
     log: *none
     excerpt: '{"message":"This is not where the words belong."}'
   - name: html_page
@@ -40,14 +40,14 @@ cases:
   - name: code_that_is_no_code
     body: '{"error":"You cannot share here.","code":"a b\n<c>"}'
     people: You cannot share here.
-    log: "do the thing: peasant online returned 409: You cannot share here."
+    log: "do the thing: village returned 409: You cannot share here."
   - name: control_characters
     body: '{"error":"This is \u001b[2Jrefused."}'
     people: "This is [2Jrefused."
-    log: "do the thing: peasant online returned 409: This is [2Jrefused."
+    log: "do the thing: village returned 409: This is [2Jrefused."
   - name: sentence_on_two_lines
     body: '{"error":"This is refused.\nTry again."}'
-    people: &lines "do the thing: peasant online returned 409: This is refused.\nTry again."
+    people: &lines "do the thing: village returned 409: This is refused.\nTry again."
     log: *lines
   - name: too_long_for_a_person
     repeat: 300
@@ -56,16 +56,16 @@ cases:
     log: ""
   - name: one_word
     body: '{"error":"Forbidden."}'
-    people: &word "do the thing: peasant online returned 409: Forbidden."
+    people: &word "do the thing: village returned 409: Forbidden."
     log: *word
   - name: code_that_is_a_number
     body: '{"error":"You cannot share here.","code":4031}'
     people: You cannot share here.
-    log: "do the thing: peasant online returned 409 (4031): You cannot share here."
+    log: "do the thing: village returned 409 (4031): You cannot share here."
   - name: code_that_is_an_object
     body: '{"error":"You cannot share here.","code":{"a":1}}'
     people: You cannot share here.
-    log: &uncoded "do the thing: peasant online returned 409: You cannot share here."
+    log: &uncoded "do the thing: village returned 409: You cannot share here."
   - name: code_that_is_null
     body: '{"error":"You cannot share here.","code":null}'
     people: You cannot share here.

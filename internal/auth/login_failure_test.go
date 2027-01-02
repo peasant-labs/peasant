@@ -188,7 +188,7 @@ func runLoginFailure(t *testing.T, tc loginFailureCase) {
 		}
 	}
 	if opened := state != ""; opened != (tc.Health == nil) || ready != opened {
-		t.Fatalf("a browser opened: %t, ready: %t; both only happen when peasant online is up", opened, ready)
+		t.Fatalf("a browser opened: %t, ready: %t; both only happen when village is up", opened, ready)
 	}
 	absent := append(tc.Want.Absent, testLoginCode, testLoginKey)
 	if state != "" {
@@ -204,7 +204,7 @@ func runLoginFailure(t *testing.T, tc loginFailureCase) {
 	}
 }
 
-// onlineUp is peasant online where a test needs no more than that it is up.
+// onlineUp is village where a test needs no more than that it is up.
 func onlineUp(t *testing.T) string {
 	t.Helper()
 	online := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))

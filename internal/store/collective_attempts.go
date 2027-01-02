@@ -208,7 +208,7 @@ func (s *Store) installContributionAttemptSources(ctx context.Context, invocatio
 		ordinals := make(map[int32]bool, len(source.Events))
 		collective, err := uuid.Parse(source.CollectiveID.String())
 		if err != nil || collective.String() != source.CollectiveID.String() {
-			return ContributionAttemptInstall{}, fmt.Errorf("install contribution attempts: invalid collective ID; no evidence changed; stage canonical Village UUIDs")
+			return ContributionAttemptInstall{}, fmt.Errorf("install contribution attempts: invalid collective ID; no evidence changed; stage canonical village UUIDs")
 		}
 		if _, err := schema.NewTranscriptID(source.TranscriptID.String()); err != nil {
 			return ContributionAttemptInstall{}, err

@@ -1,6 +1,6 @@
 # --json is an output format and never stands in for public consent. Each case
 # runs the production push over one publishable session against a local
-# peasant online that records every request. Every case also asserts that
+# village that records every request. Every case also asserts that
 # stdout is exactly one JSON document and that no consent prompt was printed.
 #
 # configVisibility is push.visibility in the config file; args are appended to

@@ -1702,7 +1702,7 @@ func TestPipeline_ReceiptPersistenceFailureIsPartialFailure(t *testing.T) {
 		t.Fatalf("receipt persistence failure must remain retryable: %+v", result)
 	}
 	for _, want := range []string{
-		"Peasant online accepted",
+		"Village accepted",
 		"constraint violation",
 		"terminal receipt could not be persisted",
 	} {

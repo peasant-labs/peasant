@@ -20,14 +20,14 @@ import (
 )
 
 // What village unshare and village delete share: whose transcript it is, who
-// can read it, and what a person is told when peasant online does not answer.
+// can read it, and what a person is told when village does not answer.
 
 // copiesStay is said by both commands: taking a transcript back reaches no copy.
 const copiesStay = "Anyone who already downloaded a copy keeps it."
 
 // notTranscriptMessage refuses a reference that is neither an id nor a page.
 func notTranscriptMessage(ref string) string {
-	return fmt.Sprintf("%s is not a transcript. Give its id, or the address of its page on peasant online.", quoted(ref))
+	return fmt.Sprintf("%s is not a transcript. Give its id, or the address of its page on village.", quoted(ref))
 }
 
 // takeBackRef reads one transcript id or page address.
@@ -134,12 +134,12 @@ func policiesOf(collectives []schema.VillageUserCollective) collectivePolicies {
 	return policies
 }
 
-// readersOf says who can read a transcript, from peasant online's answer. It
+// readersOf says who can read a transcript, from village's answer. It
 // restates each collective's own policy and decides nothing.
 func readersOf(access village.TranscriptAccess, policies collectivePolicies) string {
 	switch access.Visibility {
 	case schema.VillageTranscriptVisibilityPublic:
-		return "It is still public: anyone with the link can read it. To stop that, make it private on peasant online."
+		return "It is still public: anyone with the link can read it. To stop that, make it private on village."
 	case schema.VillageTranscriptVisibilityPrivate:
 		return "Only you can read it."
 	}
@@ -209,7 +209,7 @@ func newOnlineFailure(message string, err error) *onlineFailure {
 	return failure
 }
 
-// answered reports whether peasant online answered the request behind err, and
+// answered reports whether village answered the request behind err, and
 // with which status.
 func answered(err error) (int, bool) {
 	var refusal *village.StatusError
@@ -220,7 +220,7 @@ func answered(err error) (int, bool) {
 }
 
 // unanswered reports a request that may have been carried out all the same: the
-// connection was lost, or a proxy gave up on peasant online.
+// connection was lost, or a proxy gave up on village.
 func unanswered(err error) bool {
 	if status, ok := answered(err); ok {
 		gateway := []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout}
@@ -230,7 +230,7 @@ func unanswered(err error) bool {
 	return errors.As(err, &transport) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
-// transcriptGone reports a transcript peasant online no longer serves.
+// transcriptGone reports a transcript village no longer serves.
 func transcriptGone(err error) bool {
 	status, ok := answered(err)
 	return ok && (status == http.StatusNotFound || status == http.StatusGone)
@@ -247,17 +247,17 @@ func whyFailed(err error) string {
 	case errors.As(err, &refusal) && refusal.StatusCode == http.StatusUnauthorized:
 		return "Your login no longer works. Run 'peasant village login'."
 	case errors.As(err, &refusal):
-		return fmt.Sprintf("Peasant online answered with an error (%d). Try again in a few minutes.", refusal.StatusCode)
+		return fmt.Sprintf("Village answered with an error (%d). Try again in a few minutes.", refusal.StatusCode)
 	case errors.Is(err, village.ErrOwnerNotNamed), errors.Is(err, village.ErrParentNotNamed):
-		return "This peasant online is too old for this command."
+		return "This village server is too old for this command."
 	case errors.Is(err, village.ErrUnreadableAnswer):
-		return "This version of peasant cannot read what peasant online answered. Update peasant, then run the command again."
+		return "This version of peasant cannot read what village answered. Update peasant, then run the command again."
 	case errors.Is(err, village.ErrListChanged):
 		return "Your list of transcripts changed at the same time. Run the command again."
 	case errors.Is(err, context.Canceled):
 		return "The command was stopped."
 	case errors.As(err, &transport), errors.Is(err, context.DeadlineExceeded):
-		return "Peasant online could not be reached. Check your connection, then run the command again."
+		return "Village could not be reached. Check your connection, then run the command again."
 	default:
 		return err.Error()
 	}

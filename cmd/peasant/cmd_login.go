@@ -25,7 +25,7 @@ import (
 func loginURLPrinter(out io.Writer) func(string) {
 	return func(loginURL string) {
 		style := newCLIStyle(out)
-		fmt.Fprintf(out, "log in to peasant online in your browser:\n\n%s\n\n", style.link(loginURL))
+		fmt.Fprintf(out, "log in to village in your browser:\n\n%s\n\n", style.link(loginURL))
 		fmt.Fprintf(out, "open it on this computer. it stops waiting after %s. %s stops it now.\n",
 			auth.LoginWaitWords(), style.strong("ctrl+c"))
 	}
@@ -35,8 +35,8 @@ func BuildLoginCommand() *cobra.Command {
 	var local bool
 	cmd := &cobra.Command{
 		Use:   "login",
-		Short: "Log in to peasant online via GitHub",
-		Long: "Sign in to peasant online with your GitHub account.\n\n" +
+		Short: "Log in to village via GitHub",
+		Long: "Log in with your GitHub account to village, the site where you share sessions with others.\n\n" +
 			"The command prints a link, opens it in your browser and waits up to " + auth.LoginWaitWords() + "\n" +
 			"while you sign in. Ctrl+C stops it. A script or a coding agent can start it; a\n" +
 			"person then signs in in the browser.\n\n" +
@@ -132,7 +132,7 @@ func BuildLoginCommand() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&local, "local", false, "Log in to a local development server of peasant online (https://localhost:8443)")
+	cmd.Flags().BoolVar(&local, "local", false, "Log in to a local development server of village (https://localhost:8443)")
 	_ = cmd.Flags().MarkHidden("local")
 	return cmd
 }
