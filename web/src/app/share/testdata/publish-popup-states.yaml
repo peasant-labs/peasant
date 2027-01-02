@@ -207,7 +207,7 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: [connect this computer to peasant online once to publish., continue with GitHub, nothing leaves your machine until you publish.]
+        texts: ["connect this computer once to village, the site where you share sessions with others.", continue with GitHub, nothing leaves your machine until you publish.]
         primary: null
       request: null
 
@@ -632,7 +632,7 @@ cases:
       bar: { state: not-published, text: not published, action: publish }
       popup:
         heading: publish “{title}”
-        texts: [connect this computer to peasant online once to publish.]
+        texts: ["connect this computer once to village, the site where you share sessions with others."]
         primary: null
       request: { add: [Acme Platform, Acme Company], remove: [] }
 
