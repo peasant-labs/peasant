@@ -243,8 +243,8 @@ cases:
                 claude-code:
                   sessions: [44444444-4444-4444-8444-444444444444]
               knownProjects:
-          - "gitRemote: https://example.test/acme/alpha.git"
-          - "gitRemote: https://example.test/acme/beta.git"
+          - "- https://example.test/acme/alpha.git"
+          - "- https://example.test/acme/beta.git"
 
   # Rules a person wrote for projects this computer has no session of: the page
   # can't show them, so a save leaves them, their exclusions and their comments.

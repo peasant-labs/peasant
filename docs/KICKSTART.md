@@ -231,8 +231,9 @@ When Peasant cannot tell whether a project is new, it does not import it. The li
 a tick. That is so for a repository Git cannot read, for one that carries the name of a folder that was
 gone, and for recordings in a folder that could not be read when you saved. The save names that folder.
 
-One case is not recognized: a project whose remote changed and whose folder moved after the last save.
-Save the list between the two, or leave the project out when it appears.
+Two cases are not recognized: a project whose remote changed and whose folder moved after the last save,
+and a project without a remote that was only seen in a deleted worktree whose name says nothing of it.
+Such a project comes in like a new one. Leave it out on the list then.
 
 Turning the switch on in settings makes the same record. Peasant first searches this computer for
 projects, and the switch shows on when they are recorded. The ones without a rule are left out, also
