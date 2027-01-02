@@ -150,7 +150,7 @@ describe('a publish that ends while session lists are open', () => {
     server.online = online;
     server.jobs = [];
     if (from === SHARE_PAGE) await act(async () => {
-      if (!Array.isArray(answer)) return server.answerPush(Response.json({ error: 'peasant online stopped answering' }, { status: 502 }));
+      if (!Array.isArray(answer)) return server.answerPush(Response.json({ error: 'village stopped answering' }, { status: 502 }));
       const errors = answer.filter((status) => status === SyncPushSessionStatus.Error).length;
       server.answerPush(Response.json({ new: sends.length - errors, updated: 0, skipped: 0, errors, sessions: sends.map((sessionId, index) => ({ sessionId, status: answer[index] })) }));
     });

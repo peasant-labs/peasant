@@ -63,19 +63,19 @@ cases:
     before: {one: rejected}
     sends: []
     steps:
-      - {collective: one, outcome: skipped, reason: "the collective's owner rejected this transcript, and a rule does not submit it again; share it again on peasant online if you want to"}
+      - {collective: one, outcome: skipped, reason: "the collective's owner rejected this transcript, and a rule does not submit it again; share it again on village if you want to"}
   - name: taken_back_is_not_asked_again
     collectives: [one]
     before: {one: retracted}
     sends: []
     steps:
-      - {collective: one, outcome: skipped, reason: "this transcript was taken back from the collective, and a rule does not share it again; share it again on peasant online if you want to"}
+      - {collective: one, outcome: skipped, reason: "this transcript was taken back from the collective, and a rule does not share it again; share it again on village if you want to"}
   - name: revoked_is_not_asked_again
     collectives: [one]
     before: {one: revoked}
     sends: []
     steps:
-      - {collective: one, outcome: skipped, reason: "this transcript was taken back from the collective, and a rule does not share it again; share it again on peasant online if you want to"}
+      - {collective: one, outcome: skipped, reason: "this transcript was taken back from the collective, and a rule does not share it again; share it again on village if you want to"}
   - name: conflict_409_reads_as_held
     collectives: [one]
     after: {one: approved}
@@ -98,7 +98,7 @@ cases:
     sends: [[one, three]]
     steps:
       - {collective: one, outcome: succeeded}
-      - {collective: two, outcome: skipped, reason: "the collective's owner rejected this transcript, and a rule does not submit it again; share it again on peasant online if you want to"}
+      - {collective: two, outcome: skipped, reason: "the collective's owner rejected this transcript, and a rule does not submit it again; share it again on village if you want to"}
       - {collective: three, outcome: succeeded}
   - name: refused_403_fails_with_the_village_text
     collectives: [one]
@@ -111,7 +111,7 @@ cases:
     sendStatus: 404
     sends: [[one]]
     steps:
-      - {collective: one, outcome: failed, reason: "Peasant online answered that this account has no such transcript: it was deleted, or it is not yours; nothing was shared"}
+      - {collective: one, outcome: failed, reason: "Village answered that this account has no such transcript: it was deleted, or it is not yours; nothing was shared"}
   - name: history_read_failure_sends_nothing
     collectives: [one]
     readFails: true

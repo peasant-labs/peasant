@@ -620,7 +620,7 @@ export function useTranscriptPublish(options: TranscriptPublishOptions): Transcr
       } else if (error instanceof TooManyPublishesError) {
         setOutcome({ kind: 'stopped', stoppedAt: stepWithReason('starting it', error.message), detail: error.message });
       } else {
-        setOutcome({ kind: 'stopped', stoppedAt: stepWithReason('sending it to peasant online', messageOf(error)), detail: messageOf(error) });
+        setOutcome({ kind: 'stopped', stoppedAt: stepWithReason('sending it to village', messageOf(error)), detail: messageOf(error) });
       }
     } finally {
       setSubmitting(false);

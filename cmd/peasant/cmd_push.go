@@ -100,18 +100,18 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "push",
-		Short: "Push ingested transcripts to peasant online",
-		Long: "Upload locally ingested session transcripts to peasant online for sharing and analytics.\n\n" +
+		Short: "Push ingested transcripts to village",
+		Long: "Upload locally ingested session transcripts to village for sharing and analytics.\n\n" +
 			"Performance — the --concurrency default is max(1, NumCPU/2), tuned for the common case: a\n" +
 			"steady-state / no-change re-push, where the server manifest skips already-pushed annotations\n" +
 			"and unchanged transcripts so very little goes over the wire. A one-time LARGE COLD push (e.g.\n" +
 			"hundreds of new transcripts + tens of thousands of new annotations) benefits from a higher\n" +
-			"--concurrency. Throughput is bounded by the per-transcript S3 round-trip and peasant online's\n" +
+			"--concurrency. Throughput is bounded by the per-transcript S3 round-trip and village's\n" +
 			"CPU — NOT by the DB connection pool: a pooled connection is held only for the brief row\n" +
-			"insert (the S3 upload itself holds none), so the peasant online pool (default ~2x its vCPUs) has\n" +
+			"insert (the S3 upload itself holds none), so the village pool (default ~2x its vCPUs) has\n" +
 			"headroom. A genuinely cold run of N new transcripts costs roughly\n" +
 			"ceil(N / effective-concurrency) x the per-upload round-trip. For such a push set\n" +
-			"--concurrency to about 2x NumCPU to scale throughput up to peasant online's capacity; confirm\n" +
+			"--concurrency to about 2x NumCPU to scale throughput up to village's capacity; confirm\n" +
 			"with --timing. The default stays at max(1, NumCPU/2) — sufficient for the common\n" +
 			"steady-state re-push, where the manifest skip means little goes over the wire.)\n\n" +
 			"Auto-publish rules — when a rule in hooks.yaml in the config directory binds a session\n" +
@@ -141,12 +141,12 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 			"Exit status — a caller that branches on it, including a generated Git hook, needs the\n" +
 			"one distinction it cannot read out of prose: whether anything was published at all.\n\n" +
 			"  0  the run succeeded.\n" +
-			"  1  the run failed after it had started talking to peasant online, so part of the work\n" +
+			"  1  the run failed after it had started talking to village, so part of the work\n" +
 			"     may be published and recorded as published. That includes a run that sent some\n" +
-			"     sessions and could not send one: an upload error, an upload peasant online refused,\n" +
+			"     sessions and could not send one: an upload error, an upload village refused,\n" +
 			"     or a failed share. A session that is not ready, left out or unchanged is not a\n" +
 			"     failure.\n" +
-			"  3  the run failed BEFORE it sent peasant online anything to write — a missing or expired\n" +
+			"  3  the run failed BEFORE it sent village anything to write — a missing or expired\n" +
 			"     login, a flag it does not know or cannot read, an unreadable config, a store that\n" +
 			"     would not open, a repository scope that would not resolve, a named session the\n" +
 			"     store does not hold, an unknown collective (found by the one read that resolves\n" +
@@ -347,7 +347,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					return fmt.Errorf("not logged in — run 'peasant village login' first")
 				}
 				if creds.VillageURL == "" {
-					return fmt.Errorf("peasant online URL is not set — run 'peasant village login' to re-link your account")
+					return fmt.Errorf("village URL is not set — run 'peasant village login' to re-link your account")
 				}
 
 				cfg, err := loadRunConfig(cmd, cfgPath, dryRun)
@@ -404,7 +404,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					fmt.Fprintf(cmd.ErrOrStderr(),
 						"note: 'push.fields.projectHash' in %s is deprecated and ignored. "+
 							"project.hash is a per-install SALTED digest (not the raw remote URL), so sending it leaks nothing, "+
-							"and peasant online requires it to group your sessions by project — it is now always sent. "+
+							"and village requires it to group your sessions by project — it is now always sent. "+
 							"To silence this note, remove the 'push.fields.projectHash' line from %s.\n",
 						noteCfgPath, noteCfgPath)
 				}
@@ -421,7 +421,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 					// repair is refused here, before any village request, so the
 					// run-level nothing-attempted wrap below marks it for every
 					// caller: a generated hook with or without a rule reports
-					// that nothing reached peasant online, and a script gets
+					// that nothing reached village, and a script gets
 					// the nothing-attempted status.
 					return fmt.Errorf("open analytics store: %w", err)
 				}
@@ -801,7 +801,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// corrupt the one JSON document on stdout, so under --json the
 				// prompt is never shown: an explicit --yes/--non-interactive
 				// publishes, and anything else is refused here, before the
-				// client that makes the first peasant online request exists, so
+				// client that makes the first village request exists, so
 				// the refusal exits as "nothing attempted".
 				publicPush := !dryRun && effectiveVisibility == config.VisibilityPublic
 				if publicPush && jsonOutput && !nonInteractive {
@@ -1195,7 +1195,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 				// Return the fatal errors (transcript before annotation, then
 				// sharing). The budget check below turns them into the budget's own
 				// explanation when the cap is what ended the run.
-				// A real run that reached peasant online and could not send a
+				// A real run that reached village and could not send a
 				// session failed, even though the others went out: exit 1 says
 				// part of the work may be published.
 				var sessionsFailed error
@@ -1226,8 +1226,8 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would be pushed without uploading")
 	cmd.Flags().BoolVar(&force, "force", false, "Re-push all sessions (including already-pushed ones)")
 	cmd.Flags().StringVar(&sourceHarness, "source-harness", "", sourceHarnessHelp())
-	cmd.Flags().StringVar(&visibility, "visibility", "", fmt.Sprintf("Override visibility for this run (%s). Also changes every already-published session the run selects, including ones shared with collectives on peasant online, which otherwise keep the visibility they have there", config.ImplementedVisibilityMenu()))
-	cmd.Flags().StringVar(&license, "license", "", fmt.Sprintf("Override the content license for this run (%s). Also relicenses every already-published session the run selects; a Creative Commons grant cannot be withdrawn. Without it an update keeps the license a transcript has on peasant online, except that a session with no publication receipt for this peasant online account on this machine is sent the configured license", schema.LicenseMenu()))
+	cmd.Flags().StringVar(&visibility, "visibility", "", fmt.Sprintf("Override visibility for this run (%s). Also changes every already-published session the run selects, including ones shared with collectives on village, which otherwise keep the visibility they have there", config.ImplementedVisibilityMenu()))
+	cmd.Flags().StringVar(&license, "license", "", fmt.Sprintf("Override the content license for this run (%s). Also relicenses every already-published session the run selects; a Creative Commons grant cannot be withdrawn. Without it an update keeps the license a transcript has on village, except that a session with no publication receipt for this village account on this machine is sent the configured license", schema.LicenseMenu()))
 	cmd.Flags().BoolVar(&jsonOutput, defaults.JSONFlagName, false, "Output as JSON instead of human-readable")
 	cmd.Flags().BoolVar(&verbose, "verbose", false, "Show per-session detail. With --help, show every flag")
 	cmd.Flags().BoolVar(&quiet, "quiet", false, "Suppress the summary and redaction report; print only errors, a waiting prompt request, and a final result line")
@@ -1251,7 +1251,7 @@ func buildPushCommand(deps pushCommandDependencies) *cobra.Command {
 	clicontract.RegisterSessionsFrom(cmd)
 	cmd.Flags().StringArrayVar(&collectiveRefs, pushCollectiveFlag, nil, "Share each sent transcript with this collective: a name, UUID or page URL, as in village pull (repeatable; needs --session or --sessions-from). Publishes private and unlicensed and skips your auto-publish rules for the named sessions, so it asks for confirmation once unless --yes is given. A --dry-run reads the collective list to resolve the names, and the visibility of any transcript it would update, and writes nothing")
 	cmd.Flags().BoolVar(&withoutSubagents, pushWithoutSubagentsFlag, false, "Leave out the subagent sessions of the named main sessions, the whole tree; the plan counts them under subagentsOmitted")
-	cmd.Flags().DurationVar(&timeout, "timeout", 0, "Overall time budget for the whole upload (e.g. 5s). The per-request client timeout does not bound a push, which issues several requests in sequence, so a peasant online server that accepts a connection and never answers can stall for minutes. On expiry the push gives up and reports what did and did not reach peasant online. Default: no budget. Git hooks always pass one.")
+	cmd.Flags().DurationVar(&timeout, "timeout", 0, "Overall time budget for the whole upload (e.g. 5s). The per-request client timeout does not bound a push, which issues several requests in sequence, so a village server that accepts a connection and never answers can stall for minutes. On expiry the push gives up and reports what did and did not reach village. Default: no budget. Git hooks always pass one.")
 
 	setHelpScreen(cmd, villagePushHelp, func() bool { return verbose })
 	flagErrorsSentNothing(cmd)
@@ -1725,17 +1725,17 @@ func uploadBudgetExceededError(budget time.Duration, run pushRun) error {
 // leaves the village out of it.
 func budgetPhaseNarrative(run pushRun, uploaded, failed, annotationChanges, annotationErrors int) (why, when, impact string) {
 	if run.reachedVillage() {
-		return "peasant online did not answer in time. A server that accepts a connection and then stalls is the usual cause; a refused connection fails immediately instead",
+		return "village did not answer in time. A server that accepts a connection and then stalls is the usual cause; a refused connection fails immediately instead",
 			fmt.Sprintf("after %d transcript(s) had been uploaded and %d annotation change(s) completed, with %d transcript and %d annotation error(s) recorded", uploaded, annotationChanges, failed, annotationErrors),
-			"whatever was uploaded before the cap is on peasant online and is recorded locally, so it is skipped next time; the rest was not sent, and nothing local was changed or lost."
+			"whatever was uploaded before the cap is on village and is recorded locally, so it is skipped next time; the rest was not sent, and nothing local was changed or lost."
 	}
 	switch run.phase {
 	case pushPhaseScope:
-		return "the budget expired during local work, before the upload sent anything: resolving which indexed sessions belong to this repository. The waiting-request lookup runs ahead of this budget and cannot draw on it, so peasant online is not where this budget went",
+		return "the budget expired during local work, before the upload sent anything: resolving which indexed sessions belong to this repository. The waiting-request lookup runs ahead of this budget and cannot draw on it, so village is not where this budget went",
 			"while resolving the repository scope",
 			"nothing was sent and nothing was published; nothing local was changed or lost."
 	default:
-		return "the budget expired during local work, before the upload sent anything: loading credentials and config, opening the analytics store, and preparing the run. The waiting-request lookup runs ahead of this budget and cannot draw on it, so peasant online is not where this budget went",
+		return "the budget expired during local work, before the upload sent anything: loading credentials and config, opening the analytics store, and preparing the run. The waiting-request lookup runs ahead of this budget and cannot draw on it, so village is not where this budget went",
 			"before the upload started",
 			"nothing was sent and nothing was published; nothing local was changed or lost."
 	}
@@ -1772,7 +1772,7 @@ func budgetRecovery(budget time.Duration, run pushRun, uploaded, annotationChang
 	}
 	return fmt.Sprintf(
 		"this run recorded no upload progress inside the cap, so retrying alone may never finish it. "+
-			"If peasant online is simply unreachable the next attempt can succeed; if it is reachable, the remaining transcript or annotation work does not fit in %s and every commit will spend the whole budget and stop in the same place. "+
+			"If village is simply unreachable the next attempt can succeed; if it is reachable, the remaining transcript or annotation work does not fit in %s and every commit will spend the whole budget and stop in the same place. "+
 			"Run '%s' by hand once to settle which it is — run by hand it has no budget.%s",
 		budget, manual, hookReinstallAdvice(budget, run))
 }
@@ -1842,7 +1842,7 @@ func annotationSelectionForRun(selection push.AnnotationSelection, chooserNarrow
 }
 
 // failedSessions counts the sessions a run tried to send and could not: an
-// upload error, an upload peasant online refused, or a local check that
+// upload error, an upload village refused, or a local check that
 // failed. A push that names its sessions reads its plan's errors count, the
 // one its summary prints. Any other push reads its sessions, leaving out the
 // ones that were not ready: a session that is not ready was never sent, and
@@ -1866,7 +1866,7 @@ func failedSessions(result *push.PushResult, plan *jsonPushPlan) int {
 	return failed
 }
 
-// pushSessionsFailedError is the error of a run that reached peasant online
+// pushSessionsFailedError is the error of a run that reached village
 // and could not send some of its sessions. It exits 1.
 type pushSessionsFailedError struct {
 	failed int
@@ -1998,7 +1998,7 @@ type jsonPushResult struct {
 	// empty_reason when nothing was pushed, flat in the document.
 	clicontract.Meta
 	Annotations *jsonAnnotResult `json:"annotations,omitempty"`
-	// Refusal names why the push stopped before any peasant online request
+	// Refusal names why the push stopped before any village request
 	// and how to proceed. Set only on a refused run, which exits 3.
 	Refusal string `json:"refusal,omitempty"`
 }
@@ -2009,7 +2009,7 @@ type jsonPushResult struct {
 const publicConsentJSONRefusal = "a public push needs explicit consent, and --json is an output format, not consent; nothing was uploaded; re-run with --yes to publish publicly, or push privately"
 
 // printPushRefusalJSON writes the one JSON document of a push refused before
-// any peasant online request: zero counts, no sessions, and the refusal.
+// any village request: zero counts, no sessions, and the refusal.
 func printPushRefusalJSON(w io.Writer, refusal string, warnings []clicontract.Warning) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -2224,7 +2224,7 @@ func printAnnotationSummary(w io.Writer, summary *push.AnnotationPushSummary, er
 	if summary.SkipReason != "" {
 		fmt.Fprintf(w, "\nAnnotations: skipped (%d annotations not uploaded)\n", summary.Total)
 		fmt.Fprintf(w, "  Reason: %s\n", summary.SkipReason)
-		fmt.Fprintf(w, "  Your transcript push was not affected. Upgrade peasant online to enable annotation syncing.\n")
+		fmt.Fprintf(w, "  Your transcript push was not affected. Upgrade village to enable annotation syncing.\n")
 		printUnpublishableAnnotations(w, summary)
 		return
 	}
@@ -2347,8 +2347,8 @@ func announcePushErrorLog(w io.Writer, logPath string, annErr error) {
 	fmt.Fprintf(w, "error details written to %s\n", logPath)
 }
 
-// writePushErrorLog dumps per-session upload failures (status codes + peasant
-// online's own words) and any annotation error to a timestamped log under the XDG state
+// writePushErrorLog dumps per-session upload failures (status codes + village's
+// own words) and any annotation error to a timestamped log under the XDG state
 // directory, returning the file path. The default summary only shows an error
 // count, so this gives the user the full detail without re-running with --verbose.
 //

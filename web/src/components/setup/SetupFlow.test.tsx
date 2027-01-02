@@ -41,7 +41,7 @@ for (const [title, file] of Object.entries(FILES)) {
       it(entry.name, async () => {
         nav.search = typeof entry.search === 'string' ? entry.search : file.search;
         // What another tab, or this one before a reload, noted as answered in the session.
-        if (Array.isArray(entry.answered)) noteAnswered(KickstartScope.Selection, 'ses-selection', entry.answered.map(String));
+        if (Array.isArray(entry.answered)) noteAnswered(KickstartScope.Selection, 'ses-selection', new Map(entry.answered.map((key) => [String(key), 'false'])));
         await playCase(entry, <WizardClient />, ['search', 'exited', 'answered'], { redirect: nav.go });
         expect(setupWasExited(), 'the exit is remembered only when setup was left').toBe(entry.exited === true);
       });

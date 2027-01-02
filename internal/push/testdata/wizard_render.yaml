@@ -128,7 +128,7 @@ cases:
 assertions:
   - state: start
     wantContains:
-      - "publish to peasant online"
+      - "publish to village"
       - "choose from the 3 sessions that can be published?"
       - "yes"
       - "no"
@@ -177,7 +177,7 @@ assertions:
     wantContains:
       - "metadata"
       - "known patterns"
-      - "before it publishes to peasant online"
+      - "before it publishes to village"
       - "go back with esc to review one"
     wantMissing:
       - "…"

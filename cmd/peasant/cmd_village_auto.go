@@ -32,7 +32,7 @@ func BuildVillageAutoCommand() *cobra.Command {
 		Short: "Publish this repository's sessions on every git push, to the collectives you published to last",
 		Long: `Turn on auto-publish for one repository, in one step.
 
-auto reads the collectives you published to last from peasant online: the
+auto reads the collectives you published to last from village: the
 collectives that can read, or wait to read, the transcript this computer
 published last for your account. When that transcript is shared with none, the
 rule names none: a new transcript is private to you, and an update keeps its
@@ -107,7 +107,7 @@ func runVillageAuto(cmd *cobra.Command, dir string) error {
 	}
 	creds, err := auth.LoadCredentialsFrom(configDirOverride(cmd))
 	if err != nil || creds == nil || !creds.IsValid() || creds.VillageURL == "" {
-		return fmt.Errorf("village auto: this computer is not logged in to peasant online, so the collectives you published to last cannot be read; nothing was changed; run 'peasant village login', then retry")
+		return fmt.Errorf("village auto: this computer is not logged in to village, so the collectives you published to last cannot be read; nothing was changed; run 'peasant village login', then retry")
 	}
 	git := &ingest.ExecGitResolver{}
 	repo, err := autopublish.Resolve(ctx, git, dir, true)
@@ -247,7 +247,7 @@ func lastPublishedCollectives(ctx context.Context, db *store.Store, client *vill
 	}
 	access, err := client.TranscriptAccess(ctx, latest.Receipt.TranscriptID)
 	if err != nil {
-		return nil, fmt.Errorf("village auto: the collectives of the transcript you published last could not be read from peasant online: %w; nothing was changed; check the connection and your login, then retry", err)
+		return nil, fmt.Errorf("village auto: the collectives of the transcript you published last could not be read from village: %w; nothing was changed; check the connection and your login, then retry", err)
 	}
 	var collectives []village.TranscriptShare
 	for _, share := range access.Shares {

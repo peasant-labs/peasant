@@ -7,7 +7,7 @@ Inspect the local owner and claim local sessions
 Inspect this data directory's permanent local owner and its append-only
 claim log.
 
-A claim assigns local sessions and annotations to the logged-in peasant online
+A claim assigns local sessions and annotations to the logged-in village
 account. Claims append a new entry; they never rewrite earlier entries. Pulled
 transcripts and pulled annotations are foreign and are never claimed.
 

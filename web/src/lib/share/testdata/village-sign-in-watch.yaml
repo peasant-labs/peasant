@@ -14,8 +14,8 @@ requiredNames:
   - a-sign-in-that-never-lands-times-out
   - a-wait-with-no-limit-keeps-asking
   - a-refused-sign-in-ends-the-wait-at-once
-  - peasant-online-could-not-finish-it
-  - peasant-online-went-away
+  - village-could-not-finish-it
+  - village-went-away
   - the-sign-in-was-not-saved
   - stopping-ends-the-wait-and-asks-no-more
   - stopping-before-the-first-pause-asks-nothing
@@ -68,12 +68,12 @@ cases:
       - {advance: 100, checks: 1}
       - {advance: 100, checks: 2, outcome: refused-on-provider}
       - {advance: 1000, checks: 2, outcome: refused-on-provider}
-  - name: peasant-online-could-not-finish-it
+  - name: village-could-not-finish-it
     options: {pollMs: 100}
     answers: [{authenticated: false, loginFailure: online-failed}]
     steps:
       - {advance: 100, checks: 1, outcome: online-failed}
-  - name: peasant-online-went-away
+  - name: village-went-away
     options: {pollMs: 100}
     answers: [{authenticated: false, loginFailure: online-unreachable}]
     steps:

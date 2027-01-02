@@ -82,7 +82,7 @@ func canonicalNextStep(step onboarding.NextStep) (nextStepDetails, bool) {
 		}, true
 	case onboarding.NextStepVillageLogin:
 		return nextStepDetails{
-			title:   "connect to peasant online later",
+			title:   "connect to village later",
 			command: "peasant village login",
 			detail:  "connects this machine without publishing a transcript",
 		}, true

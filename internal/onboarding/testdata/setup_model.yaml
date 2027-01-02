@@ -19,7 +19,7 @@ stops:
         description: ""
         options:
           - {value: skip, label: local, description: everything stays on this computer.}
-          - {value: accept, label: online, description: log in to peasant online to share your sessions with others.}
+          - {value: accept, label: online, description: "log in to village, the site where you share sessions with others."}
   - key: import-privacy
     kind: config
     title: preferences
@@ -84,7 +84,7 @@ claims:
     - {name: an-https-git-link-stays, phrase: git links stay, sample: 'https://github.com/wren/orchard.git', secret: 'github.com/wren/orchard.git', stays: true}
     - {name: an-ssh-git-link-stays, phrase: git links stay, sample: 'git@github.com:wren/orchard.git', secret: 'git@github.com:wren/orchard.git', stays: true}
 # Words of the older flow, and labels a new user cannot read. None may appear.
-forbidden: [agent, recorded, ingest, never expire, keep forever, collective, INTERNAL, village, license]
+forbidden: [agent, recorded, ingest, never expire, keep forever, collective, INTERNAL, license]
 cases:
   - name: disconnected-with-claude-code
     claudeSessions: true

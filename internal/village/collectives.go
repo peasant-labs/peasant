@@ -28,7 +28,7 @@ func IsCollectiveID(id schema.VillageUUID) bool { return canonicalUUID.MatchStri
 const collectivesEndpoint = "/api/v1/collectives"
 
 // ErrUnreadableAnswer is an answer this version of Peasant cannot read.
-var ErrUnreadableAnswer = errors.New("decode peasant online's answer")
+var ErrUnreadableAnswer = errors.New("decode village's answer")
 
 // collectiveResponseLimit bounds how much of one collective or share answer is
 // read. The answers are small rows; the limit keeps a misbehaving server from
@@ -71,7 +71,7 @@ type StatusError struct {
 
 func (e *StatusError) Error() string {
 	status := refusalWords{code: e.Code}.status(e.StatusCode)
-	return fmt.Sprintf("%s: peasant online answered %s for %s: %s", e.Operation, status, e.Path, e.Message)
+	return fmt.Sprintf("%s: village answered %s for %s: %s", e.Operation, status, e.Path, e.Message)
 }
 
 // Sentence is Message when Village wrote it for people, and "" otherwise.
@@ -168,14 +168,14 @@ func (c *VillageClient) accessOf(ctx context.Context, id schema.TranscriptID, re
 	approved := make(map[schema.VillageUUID]bool, len(response.EnrichedShares))
 	for _, share := range response.EnrichedShares {
 		if share.Status != schema.VillageShareStatusApproved {
-			return TranscriptAccess{}, fmt.Errorf("%s: peasant online listed collective %q with status %q among the approved shares; the access cannot be reported; update Peasant or check the peasant online version", operation, share.GroupID, share.Status)
+			return TranscriptAccess{}, fmt.Errorf("%s: village listed collective %q with status %q among the approved shares; the access cannot be reported; update Peasant or check the village version", operation, share.GroupID, share.Status)
 		}
 		approved[share.GroupID] = true
 	}
 	shares := make([]TranscriptShare, 0, len(response.Shares))
 	for _, row := range response.Shares {
 		if row.GroupID == "" {
-			return TranscriptAccess{}, fmt.Errorf("%s: peasant online listed a share with no collective; the access cannot be reported; check the peasant online version", operation)
+			return TranscriptAccess{}, fmt.Errorf("%s: village listed a share with no collective; the access cannot be reported; check the village version", operation)
 		}
 		status := schema.VillageShareStatusApproved
 		if !approved[row.GroupID] {
@@ -207,7 +207,7 @@ func (v transcriptVisibility) known(operation string) (schema.VillageTranscriptV
 	case schema.VillageTranscriptVisibilityPrivate, schema.VillageTranscriptVisibilityShared, schema.VillageTranscriptVisibilityPublic:
 		return visibility, nil
 	default:
-		return "", fmt.Errorf("%s: peasant online returned visibility %q, which is outside the closed set, so the access cannot be reported; update Peasant or check the peasant online version", operation, visibility)
+		return "", fmt.Errorf("%s: village returned visibility %q, which is outside the closed set, so the access cannot be reported; update Peasant or check the village version", operation, visibility)
 	}
 }
 
@@ -227,7 +227,7 @@ func (c *VillageClient) LatestShareStatus(ctx context.Context, id schema.Transcr
 	var latest *schema.VillageShareEvent
 	for i := range events {
 		if !isShareStatus(events[i].Status) {
-			return "", fmt.Errorf("%s: peasant online returned status %q, which is outside the closed set, so the access cannot be reported; update Peasant or check the peasant online version", operation, events[i].Status)
+			return "", fmt.Errorf("%s: village returned status %q, which is outside the closed set, so the access cannot be reported; update Peasant or check the village version", operation, events[i].Status)
 		}
 		if latest == nil || events[i].EventNum > latest.EventNum {
 			latest = &events[i]
@@ -299,15 +299,15 @@ func (c *VillageClient) readCollectiveJSON(ctx context.Context, operation, path 
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s: reach peasant online: %w", operation, err)
+		return fmt.Errorf("%s: reach village: %w", operation, err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, collectiveResponseLimit+1))
 	if err != nil {
-		return fmt.Errorf("%s: read peasant online's answer: %w", operation, err)
+		return fmt.Errorf("%s: read village's answer: %w", operation, err)
 	}
 	if len(raw) > collectiveResponseLimit {
-		return fmt.Errorf("%s: peasant online's answer exceeds the complete-response byte limit; no partial metadata is usable; narrow the source or upgrade peasant online and retry", operation)
+		return fmt.Errorf("%s: village's answer exceeds the complete-response byte limit; no partial metadata is usable; narrow the source or upgrade village and retry", operation)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return statusError(ctx, operation, path, resp.StatusCode, raw)
@@ -337,7 +337,7 @@ func (c *VillageClient) sendChange(ctx context.Context, method, operation, path 
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("%s: reach peasant online: %w", operation, err)
+		return fmt.Errorf("%s: reach village: %w", operation, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, collectiveResponseLimit))

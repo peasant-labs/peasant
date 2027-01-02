@@ -204,7 +204,7 @@ func (p *Program) usePage(out *page, g geometry) {
 		b.lines = append(b.lines, line{text: text, focus: at})
 		description := choice.Description
 		if rows[i].id == chooseOnline && p.connected {
-			description = "you're logged in to peasant online on this computer."
+			description = "you're logged in to village on this computer."
 		}
 		b.text(p.look.ink3, indent, description)
 	}
@@ -734,7 +734,7 @@ func (p *Program) doneOptions() []option {
 		rows = append(rows, option{id: chooseNext, label: "publish a session", next: onboarding.NextStepVillagePush})
 	}
 	if !p.connected {
-		rows = append(rows, option{id: chooseNext, label: "log in to peasant online", next: onboarding.NextStepVillageLogin})
+		rows = append(rows, option{id: chooseNext, label: "log in to village", next: onboarding.NextStepVillageLogin})
 	}
 	if some {
 		rows = append(rows, finish)

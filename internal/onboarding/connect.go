@@ -63,7 +63,7 @@ func NewConnectAnswer(s string) (ConnectAnswer, error) {
 
 // VillageConnectPrompt is the question shown before the first configuration
 // section. Declining it does not answer the boundary offer.
-func VillageConnectPrompt() string { return "connect to peasant online now?" }
+func VillageConnectPrompt() string { return "connect to village now?" }
 
 // BoundaryConnectPrompt is the question shown when leaving the license section
 // while still disconnected.

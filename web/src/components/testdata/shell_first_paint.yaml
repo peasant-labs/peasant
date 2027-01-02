@@ -1,8 +1,11 @@
 # What the shell shows before and after the server says whether setup was saved.
 # The page is opened with what the browser remembers, and the status answer is held
-# back until `waiting` was checked, so a slow answer is the same case. `waiting`
+# back until `waiting` was checked, and for a second and more where the case has
+# `waitingLong`. `waiting`
 # and `answered` say whether the page is painted; it is mounted in every case.
 requiredNames:
+  - an-answer-that-does-not-come-hides-nothing-for-good
+  - a-late-answer-still-goes-to-setup
   - a-fresh-install-shows-nothing-before-setup
   - a-browser-that-does-not-know-yet-waits-for-a-saved-setup
   - a-browser-that-saw-a-saved-setup-shows-home-at-once
@@ -11,6 +14,8 @@ requiredNames:
   - a-page-that-never-goes-to-setup-does-not-wait
   - a-setup-that-is-gone-is-noticed
 cases:
+  - {name: an-answer-that-does-not-come-hides-nothing-for-good, path: /, status: {configured: true}, waiting: false, waitingLong: true, answered: true, opensAtOnceNextTime: true}
+  - {name: a-late-answer-still-goes-to-setup, path: /, status: {configured: false}, waiting: false, waitingLong: true, answered: false, redirects: true}
   - {name: a-fresh-install-shows-nothing-before-setup, path: /, status: {configured: false}, waiting: false, answered: false, redirects: true}
   - {name: a-browser-that-does-not-know-yet-waits-for-a-saved-setup, path: /, status: {configured: true}, waiting: false, answered: true, opensAtOnceNextTime: true}
   - {name: a-browser-that-saw-a-saved-setup-shows-home-at-once, path: /, savedSeen: true, status: {configured: true}, waiting: true, answered: true, opensAtOnceNextTime: true}

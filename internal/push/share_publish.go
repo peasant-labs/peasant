@@ -233,7 +233,7 @@ func (s SharePublish) Run(ctx context.Context, sessionIDs []string, changes Coll
 		response.Sessions = append(response.Sessions, result)
 	}
 	if err := response.Validate(); err != nil {
-		return SharePublishResult{Pushed: pushed}, fmt.Errorf("the publish ran, but its result breaks the Local API contract, so it is not reported as success: %w; open the transcripts on peasant online to see what they hold", err)
+		return SharePublishResult{Pushed: pushed}, fmt.Errorf("the publish ran, but its result breaks the Local API contract, so it is not reported as success: %w; open the transcripts on village to see what they hold", err)
 	}
 	return SharePublishResult{Response: response, Pushed: pushed, runErr: runErr, stopped: stopped}, nil
 }
@@ -382,7 +382,7 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 	}
 	storedRows, err := sessions.SessionsByIDs(ctx, sessionIDs)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read the published sessions after the push: %w; the push ran, so open the transcripts on peasant online to see what they hold", err)
+		return nil, nil, fmt.Errorf("read the published sessions after the push: %w; the push ran, so open the transcripts on village to see what they hold", err)
 	}
 	rows := make(map[string]store.SessionRow, len(storedRows))
 	for _, row := range storedRows {
@@ -390,7 +390,7 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 	}
 	heldRows, err := sessions.SessionsWithoutMetrics(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read the held sessions after the push: %w; the push ran, so open the transcripts on peasant online to see what they hold", err)
+		return nil, nil, fmt.Errorf("read the held sessions after the push: %w; the push ran, so open the transcripts on village to see what they hold", err)
 	}
 	held := make(map[string]bool, len(heldRows))
 	for _, row := range heldRows {
@@ -398,7 +398,7 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 	}
 	receipts, err := sessions.SessionPublications(ctx, creds.VillageURL, creds.UserID, sessionIDs)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read the publication receipts after the push: %w; the push ran, so open the transcripts on peasant online to see what they hold", err)
+		return nil, nil, fmt.Errorf("read the publication receipts after the push: %w; the push ran, so open the transcripts on village to see what they hold", err)
 	}
 
 	outcomes := make(map[string]contentOutcome, len(sessionIDs))
@@ -423,12 +423,12 @@ func contentOutcomes(ctx context.Context, sessions SharePublishStore, creds *aut
 				if outcome.transcript == nil {
 					outcome.status = schema.SyncPushSessionError
 					content.Outcome = schema.SyncPushStepFailed
-					content.Reason = "Peasant online accepted the content, but no receipt on this computer names its transcript, so its link and its collectives cannot be reached; publish again to record the receipt"
+					content.Reason = "Village accepted the content, but no receipt on this computer names its transcript, so its link and its collectives cannot be reached; publish again to record the receipt"
 				}
 			case PushStatusSkipped:
 				outcome.status = schema.SyncPushSessionSkipped
 				content.Outcome = schema.SyncPushStepSkipped
-				content.Reason = "Peasant online already holds this content; nothing was sent"
+				content.Reason = "Village already holds this content; nothing was sent"
 			case PushStatusHeld:
 				outcome.status = schema.SyncPushSessionHeld
 				content.Outcome = schema.SyncPushStepSkipped
@@ -545,7 +545,7 @@ func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome conte
 			step.Outcome = schema.SyncPushStepNotAttempted
 		case outcome.transcript == nil:
 			step.Outcome = schema.SyncPushStepSkipped
-			step.Reason = "Peasant online holds no transcript of this session, so no collective can read it"
+			step.Reason = "Village holds no transcript of this session, so no collective can read it"
 		case job.Next() != nil:
 			halted = true
 			step.Outcome = schema.SyncPushStepNotAttempted
@@ -600,7 +600,7 @@ func runSessionSteps(ctx context.Context, sharer CollectiveSharer, outcome conte
 				step.Reason = "the session is held, so it was not shared; publish it again after ingest completes"
 			case outcome.transcript == nil:
 				step.Outcome = schema.SyncPushStepSkipped
-				step.Reason = "Peasant online holds no transcript of this session, so there is nothing to share"
+				step.Reason = "Village holds no transcript of this session, so there is nothing to share"
 			case job.Next() != nil:
 				halted = true
 				step.Outcome = schema.SyncPushStepNotAttempted
@@ -673,7 +673,7 @@ func readShareResult(ctx context.Context, sharer CollectiveSharer, transcript sc
 	status, err := sharer.LatestShareStatus(ctx, transcript, collective)
 	if err != nil {
 		step.Outcome = schema.SyncPushStepFailed
-		step.Reason = "Peasant online answered the share, but reading back whether the collective accepted it failed: " + err.Error() + "; open the transcript on peasant online to see who can read it, and publish again to retry"
+		step.Reason = "Village answered the share, but reading back whether the collective accepted it failed: " + err.Error() + "; open the transcript on village to see who can read it, and publish again to retry"
 		return step
 	}
 	switch {
@@ -685,14 +685,14 @@ func readShareResult(ctx context.Context, sharer CollectiveSharer, transcript sc
 		step.Reason = "the collective already holds this transcript for its owner's approval"
 	case duplicate:
 		step.Outcome = schema.SyncPushStepFailed
-		step.Reason = "Peasant online refused the share, so this collective cannot read the transcript: " + refusal.Message
+		step.Reason = "Village refused the share, so this collective cannot read the transcript: " + refusal.Message
 	case status == schema.VillageShareStatusApproved:
 		step.Outcome = schema.SyncPushStepSucceeded
 	case status == schema.VillageShareStatusPending:
 		step.Outcome = schema.SyncPushStepPendingApproval
 	default:
 		step.Outcome = schema.SyncPushStepSkipped
-		step.Reason = "Peasant online did not share the transcript with this collective: it shares only with a collective you are a member of that accepts your contributions"
+		step.Reason = "Village did not share the transcript with this collective: it shares only with a collective you are a member of that accepts your contributions"
 	}
 	return step
 }
@@ -719,10 +719,10 @@ func stoppedMessage(stopped schema.SyncPushStepResult, outcome contentOutcome, s
 	// Village may still hold content it accepted just before the stop.
 	if outcome.transcript == nil {
 		if !outcome.stoppedUnsent {
-			b.WriteString(". Peasant online kept no transcript of this session that this computer has a receipt for; if peasant online accepted the content before the stop, publishing again records it")
+			b.WriteString(". Village kept no transcript of this session that this computer has a receipt for; if village accepted the content before the stop, publishing again records it")
 		}
 	} else {
-		fmt.Fprintf(&b, ". Peasant online kept the transcript at %s", outcome.transcript.Receipt.TranscriptURL)
+		fmt.Fprintf(&b, ". Village kept the transcript at %s", outcome.transcript.Receipt.TranscriptURL)
 		if stopped.Step == schema.SyncPushStepContent {
 			if outcome.mayBeOnline {
 				b.WriteString(", and it may already have the new content")
@@ -748,7 +748,7 @@ func stoppedMessage(stopped schema.SyncPushStepResult, outcome contentOutcome, s
 // on Village.
 func haltedMessage(outcome contentOutcome, steps []schema.SyncPushStepResult) string {
 	applied, notAttempted := describeSteps(steps)
-	message := fmt.Sprintf("%s. Peasant online holds the transcript at %s", syncjobs.ErrStopped, outcome.transcript.Receipt.TranscriptURL)
+	message := fmt.Sprintf("%s. Village holds the transcript at %s", syncjobs.ErrStopped, outcome.transcript.Receipt.TranscriptURL)
 	if len(applied) > 0 {
 		message += "; applied: " + strings.Join(applied, ", ")
 	}

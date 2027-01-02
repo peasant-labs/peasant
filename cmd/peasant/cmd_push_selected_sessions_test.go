@@ -118,7 +118,7 @@ type selectedCase struct {
 	SelectedBranches []string `yaml:"selectedBranches"`
 	PausedRule       bool     `yaml:"pausedRule"`
 	FailShare        string   `yaml:"failShare"`
-	// RefusePublish makes peasant online refuse the upload of these sessions
+	// RefusePublish makes village refuse the upload of these sessions
 	// with 422.
 	RefusePublish    []string      `yaml:"refusePublish"`
 	ConfigVisibility string        `yaml:"configVisibility"`

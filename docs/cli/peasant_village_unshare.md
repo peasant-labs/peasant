@@ -17,7 +17,7 @@ every collective they are in. If they cannot be counted, nothing is changed.
 The command does not ask first. When a transcript leaves its last collective, only
 you can read it. A public transcript stays public. The command says who can read
 each transcript afterwards. Anyone who already downloaded a copy keeps it. To share
-a transcript with the same collective again, use its page on peasant online.
+a transcript with the same collective again, use its page on village.
 
 ```
 peasant village unshare [<transcript-uuid|url>]... [flags]
@@ -46,5 +46,5 @@ peasant village unshare [<transcript-uuid|url>]... [flags]
 
 ### SEE ALSO
 
-* [peasant village](peasant_village.md)	 - Interact with peasant online
+* [peasant village](peasant_village.md)	 - Publish to village, and work with the transcripts there
 

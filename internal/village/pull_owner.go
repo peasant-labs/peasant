@@ -93,7 +93,7 @@ func resolvePullPerson(envelope schema.PushContractVersion, current json.RawMess
 	if legacyID != nil {
 		return legacyPublicOwner(*legacyID, legacyUsername), nil
 	}
-	return schema.VillagePublicOwner{}, fmt.Errorf("read pull envelope: neither %s (pull contract 0.3.0) nor %s (pull contract 0.2.0) is present; peasant online sent a shape this CLI does not read", currentField, legacyField)
+	return schema.VillagePublicOwner{}, fmt.Errorf("read pull envelope: neither %s (pull contract 0.3.0) nor %s (pull contract 0.2.0) is present; village sent a shape this CLI does not read", currentField, legacyField)
 }
 
 // pullTranscriptInfoWire reads one PullTranscriptInfo in either envelope. The

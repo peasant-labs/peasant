@@ -8,22 +8,22 @@ cases:
   - name: default-cc-by
     configured: "CC-BY-4.0"
     want_license: "CC-BY-4.0"
-    line: "a session published for the first time will publish under CC BY 4.0, unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+    line: "a session published for the first time will publish under CC BY 4.0, unless an auto-publish rule shares it with collectives; an update keeps the license it has on village."
     short: "CC BY 4.0 for a session published for the first time. an update keeps its license."
   - name: default-cc-by-sa
     configured: "CC-BY-SA-4.0"
     want_license: "CC-BY-SA-4.0"
-    line: "a session published for the first time will publish under CC BY-SA 4.0, unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+    line: "a session published for the first time will publish under CC BY-SA 4.0, unless an auto-publish rule shares it with collectives; an update keeps the license it has on village."
     short: "CC BY-SA 4.0 for a session published for the first time. an update keeps its license."
   - name: default-cc0
     configured: "CC0-1.0"
     want_license: "CC0-1.0"
-    line: "a session published for the first time will publish under CC0 1.0, unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+    line: "a session published for the first time will publish under CC0 1.0, unless an auto-publish rule shares it with collectives; an update keeps the license it has on village."
     short: "CC0 1.0 for a session published for the first time. an update keeps its license."
   - name: default-none
     configured: ""
     want_license: ""
-    line: "a session published for the first time will publish without a license, unless an auto-publish rule shares it with collectives; an update keeps the license it has on peasant online."
+    line: "a session published for the first time will publish without a license, unless an auto-publish rule shares it with collectives; an update keeps the license it has on village."
     short: "none for a session published for the first time. an update keeps its license."
   - name: flag-overrides-default
     run_license: "CC0-1.0"

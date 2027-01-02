@@ -39,7 +39,7 @@ const STEP_LINES: Record<SyncJobStep, (job: SyncJob) => string> = {
   [SyncJobStep.Waiting]: () => 'waits for the sessions before it',
   [SyncJobStep.Preparing]: () => 'redacting on this computer',
   [SyncJobStep.Uploading]: ({ bytes }) => ['uploading', bytes && sizeSoFar(bytes)].filter(Boolean).join(', '),
-  [SyncJobStep.Confirming]: () => 'sent, waiting for peasant online',
+  [SyncJobStep.Confirming]: () => 'sent, waiting for village',
   [SyncJobStep.Sharing]: ({ collectives }) => {
     const added = collectives?.add?.length ?? 0;
     return added > 0 ? `online, sharing with ${added} ${added === 1 ? 'collective' : 'collectives'}` : 'online, changing who can read it';
@@ -79,7 +79,7 @@ const SENT_LABELS: Partial<Record<SyncJobStep, string>> = {
   [SyncJobStep.Waiting]: 'waiting for the publish before it',
   [SyncJobStep.Preparing]: 'redacting on this computer',
   [SyncJobStep.Uploading]: 'uploading',
-  [SyncJobStep.Confirming]: 'sent, waiting for peasant online',
+  [SyncJobStep.Confirming]: 'sent, waiting for village',
 };
 
 /**
@@ -102,7 +102,7 @@ export function publishSteps({ job, answered, hidden, adds, removes, automatic, 
     { id: 'check', label: hidden === undefined ? 'privacy check' : `privacy check, ${hidden === 0 ? 'nothing to hide' : hiddenDetails(hidden)}`, state: stateAt(0) },
     {
       id: 'send',
-      label: at > 1 ? 'sent to peasant online' : parts ? 'uploading in parts' : (job && SENT_LABELS[job.step]) ?? 'sending to peasant online',
+      label: at > 1 ? 'sent to village' : parts ? 'uploading in parts' : (job && SENT_LABELS[job.step]) ?? 'sending to village',
       state: stateAt(1),
       ...(parts ? { aside: `part ${parts.now} of ${parts.all}` } : {}),
       ...(bytes && size ? { progress: { done: Number(bytes.done), total: Number(bytes.total), ...(parts ? { segments: parts.all } : {}) } } : {}),

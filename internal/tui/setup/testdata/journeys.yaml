@@ -158,14 +158,14 @@ cases:
       - "› local"
       - everything stays on this computer.
       - online
-      - log in to peasant online to share your sessions with others.
+      - log in to village, the site where you share sessions with others.
       - esc back
     wantSaved: false
   - name: online-when-already-logged-in
     loggedIn: true
     press: [down, enter, down]
-    wantShown: ["you're logged in to peasant online on this computer."]
-    wantHidden: [log in to peasant online to share]
+    wantShown: ["you're logged in to village on this computer."]
+    wantHidden: [log in to village to share]
   - name: waiting-for-the-login
     login: waits
     press: [down, enter, down, enter]
@@ -509,7 +509,7 @@ cases:
     wantHidden: [publish a session]
   - name: nothing-to-open-after-skipping
     press: [down, enter, enter, down, down, enter, enter, down, down, enter]
-    wantShown: ["› finish", log in to peasant online]
+    wantShown: ["› finish", log in to village]
     wantHidden: [open your sessions]
   - name: a-folder-that-cannot-be-written-is-named
     readOnlyFolder: true
@@ -622,7 +622,7 @@ cases:
       - "you're set up"
       - 12 sessions imported. nothing is published.
       - "› open your sessions  peasant web start"
-      - "log in to peasant online  peasant village login"
+      - "log in to village  peasant village login"
       - finish
     wantHidden: [publish a session]
   - name: publishing-is-offered-when-logged-in
@@ -682,7 +682,7 @@ cases:
     press: [down, enter, enter, down, down, enter, enter, enter, down, down, enter]
     wantImports: 1
     wantLeft: true
-    wantHidden: [log in to peasant online]
+    wantHidden: [log in to village]
   - name: a-window-too-small
     sizes: [52x16, 59x40, 120x19]
     wantShown: [make this window a little bigger, setup needs at least 60 × 20., q quit]

@@ -32,6 +32,7 @@ requiredNames:
   - answers-go-into-the-new-setup-after-a-long-absence
   - answers-that-cannot-be-kept-after-a-long-absence-say-so
   - answers-refused-after-a-restart-do-not-say-away
+  - a-restore-that-fails-keeps-the-answers-for-the-next-try
   - a-setup-that-does-not-open-again-is-tried-once
   - a-save-that-finds-the-setup-gone-saves-the-new-one
   - a-save-is-not-repeated-when-the-new-setup-shows-something-else
@@ -44,8 +45,8 @@ cases:
       - click: start setup
       - expectText: [usage, preferences, review & save, import sessions (optional)]
       - expectControl: {role: radio, name: local, checked: true}
-      - expectText: [everything stays on this computer., log in to peasant online to share your sessions with others.]
-      - expectNoText: [agent, recorded, village, collective]
+      - expectText: [everything stays on this computer., "log in to village, the site where you share sessions with others."]
+      - expectNoText: [agent, recorded, collective]
       - click: back
       - expectText: [welcome to peasant]
 
@@ -378,7 +379,7 @@ cases:
     fakeTimers: clock
     server:
       "GET /api/v1/kickstart/sessions/ses-full": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
-      "PATCH /api/v1/kickstart/sessions/ses-full": [{body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}, {status: 422, body: {code: kickstart_answer_refused, error: peasant did not take the answer}}]
+      "PATCH /api/v1/kickstart/sessions/ses-full": [{body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}, {status: 400, body: {code: kickstart_answer_refused, error: peasant did not take the answer}}]
     steps:
       - click: start setup
       - click: next
@@ -395,15 +396,36 @@ cases:
     fakeTimers: clock
     server:
       "GET /api/v1/kickstart/sessions/ses-full": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
-      "PATCH /api/v1/kickstart/sessions/ses-full": [{body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}, {status: 422, body: {code: kickstart_answer_refused, error: peasant did not take the answer}}]
+      "PATCH /api/v1/kickstart/sessions/ses-full": [{body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}, {status: 400, body: {code: kickstart_answer_refused, error: peasant did not take the answer}}]
     steps:
       - click: start setup
       - click: next
       - socket: close
       - socket: open
-      - expectText: [peasant did not take the answer]
+      - expectText: [setup could not start, peasant did not take the answer]
       - expectNoText: [you were away]
+      # Asked once more and refused again: setup goes on without them, and says why.
+      - click: try again
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 3}
+      - expectText: [peasant did not take the answer]
+      - expectNoText: [you were away, setup could not start]
       - expectControl: {role: switch, name: new Git branches}
+
+  - name: a-restore-that-fails-keeps-the-answers-for-the-next-try
+    fakeTimers: clock
+    server:
+      "GET /api/v1/kickstart/sessions/ses-full": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-full": [{body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}, {status: 500, body: {code: kickstart_failed, error: the settings file could not be read}}, {body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}]
+    steps:
+      - click: start setup
+      - click: next
+      - socket: close
+      - socket: open
+      - expectText: [setup could not start, the settings file could not be read]
+      - click: try again
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", nth: 2, subset: {revision: 1, values: {village-connect: skip}}}
+      - expectControl: {role: switch, name: new Git branches}
+      - expectNoText: [setup could not start, the settings file could not be read]
 
   # The answers wait for the next try.
   - name: a-setup-that-does-not-open-again-is-tried-once

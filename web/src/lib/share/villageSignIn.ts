@@ -28,8 +28,8 @@ const STOPPED: SignInWatch = Object.freeze({ signedIn: false, failure: null });
 export const SIGN_IN_FAILURE_WORDS: Readonly<Record<SyncLoginFailure, string>> = Object.freeze({
   [SyncLoginFailure.NoAnswer]: `no answer from your browser after ${SIGN_IN_MINUTES} minutes.`,
   [SyncLoginFailure.RefusedOnProvider]: 'it was refused on github.',
-  [SyncLoginFailure.OnlineFailed]: 'peasant online had a problem with it. try again in a few minutes.',
-  [SyncLoginFailure.OnlineUnreachable]: 'this computer could not reach peasant online. check your connection.',
+  [SyncLoginFailure.OnlineFailed]: 'village had a problem with it. try again in a few minutes.',
+  [SyncLoginFailure.OnlineUnreachable]: 'this computer could not reach village. check your connection.',
   [SyncLoginFailure.NotSaved]: 'it could not be saved on this computer.',
 });
 

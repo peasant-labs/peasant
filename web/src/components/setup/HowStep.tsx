@@ -26,7 +26,7 @@ export function HowStep({
   field: KickstartField;
   picked: KickstartConnectAnswer;
   onPick: (answer: KickstartConnectAnswer) => void;
-  /** This computer is logged in to peasant online. */
+  /** This computer is logged in to village. */
   connected: boolean;
   signIn: VillageSignIn;
   onLogIn: () => void;

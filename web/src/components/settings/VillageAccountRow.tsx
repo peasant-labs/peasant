@@ -34,7 +34,7 @@ export function VillageAccountRow({ auth, readError, onRetry, onLoggedOut }: {
   const [status, setStatus] = useState<'idle' | 'pending' | 'failed'>('idle');
   const [error, setError] = useState<string | null>(null);
   const signedIn = auth?.authenticated === true;
-  // The server is named only when it is not peasant online itself: a quiet
+  // The server is named only when it is not village itself: a quiet
   // second detail for a self-hosted or test server, never the default's host.
   const host = hostOf(auth?.villageUrl);
   const otherServer = host !== undefined && host !== hostOf(defaultOnlineUrl()) ? host : undefined;
@@ -60,8 +60,8 @@ export function VillageAccountRow({ auth, readError, onRetry, onLoggedOut }: {
   const help = auth === null
     ? readError ? 'the login could not be read.' : 'reading the login on this computer.'
     : signedIn
-      ? <>logged in to peasant online with github. log out removes the key from this computer only. <DocsLink topic="signIn" variant="inline">revoke it everywhere</DocsLink>{otherServer && <span className="stg-muted stg-server"> server: <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{otherServer}</span></span>}</>
-      : <>log in from the publish popup. <DocsLink topic="signIn" variant="inline">other ways to log in</DocsLink></>;
+      ? <>logged in with github to village, the site where you share sessions with others. log out removes the key from this computer only. <DocsLink topic="signIn" variant="inline">revoke it everywhere</DocsLink>{otherServer && <span className="stg-muted stg-server"> server: <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{otherServer}</span></span>}</>
+      : <>village is the site where you share sessions with others. log in from the publish popup. <DocsLink topic="signIn" variant="inline">other ways to log in</DocsLink></>;
 
   return (
     <div className={`srow srow-${status}`} data-status={status} data-setting-keys="village.connected">

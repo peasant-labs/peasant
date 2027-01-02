@@ -11,7 +11,7 @@ import (
 func BuildLogoutCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "logout",
-		Short: "Log out from peasant online",
+		Short: "Log out from village",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			err := auth.LogoutFrom(cmd.Context(), configDirOverride(cmd))
 			if errors.Is(err, auth.ErrSignedOut) {

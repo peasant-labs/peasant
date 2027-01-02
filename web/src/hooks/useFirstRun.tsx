@@ -139,6 +139,9 @@ export function useFirstRunDecision(): FirstRunDecision {
   return answer !== null && answer.path === pathname ? answer.decision : FirstRunDecision.Pending;
 }
 
+/** How long a page waits for the status before it is painted without it. */
+const HOLD_MS = 1000;
+
 // A page outside the shell has no decision to wait for it, so it never opens:
 // the default is the closed one.
 const FirstRunContext = createContext<FirstRunDecision>(FirstRunDecision.Pending);
@@ -158,13 +161,19 @@ export function FirstRunProvider({ children }: { children: ReactNode }) {
  *
  * The export renders one file for all pages beneath a section, so the first render
  * holds on every page and the real path decides before the next paint. In a tab
- * where setup was left, every page opens whatever the server answers.
+ * where setup was left, every page opens whatever the server answers. An answer that
+ * does not come holds nothing for good: after HOLD_MS the shell is painted.
  */
 export function FirstRunHold() {
   const decision = useContext(FirstRunContext);
   const [started, setStarted] = useState(false);
+  const [late, setLate] = useState(false);
   useLayoutEffect(() => setStarted(true), []);
-  const opens = decision === FirstRunDecision.Open || (decision === FirstRunDecision.Pending && setupWasExited());
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), HOLD_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const opens = decision === FirstRunDecision.Open || (decision === FirstRunDecision.Pending && (late || setupWasExited()));
   return started && opens ? null : <div hidden className="first-run-hold" />;
 }
 

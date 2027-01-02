@@ -467,7 +467,7 @@ sequenceDiagram
   bin->>db: saves the publication receipt (SQL)
 ```
 
-### Log in to Village
+### Log in to village
 
 Village runs the GitHub login in the browser. Peasant never calls the GitHub API for login.
 Steps 2 and 3 happen in the developer's browser.

@@ -1,6 +1,6 @@
 ## peasant village logout
 
-Log out from peasant online
+Log out from village
 
 ```
 peasant village logout [flags]
@@ -24,5 +24,5 @@ peasant village logout [flags]
 
 ### SEE ALSO
 
-* [peasant village](peasant_village.md)	 - Interact with peasant online
+* [peasant village](peasant_village.md)	 - Publish to village, and work with the transcripts there
 

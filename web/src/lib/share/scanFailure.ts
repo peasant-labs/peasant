@@ -21,7 +21,7 @@ import type { components } from '@peasant-labs/schema/local-api';
  * stays in the line, on one line: a refused category or count is the what,
  * why and fix the redaction invariants keep visible.
  */
-const NOT_FOR_THE_LINE = /[{}]|https?:\/\/|village|peasant online/i;
+const NOT_FOR_THE_LINE = /[{}]|https?:\/\/|village/i;
 
 /** A reason on one line with a closing stop, or null when it cannot stand in the line. */
 function oneLine(message: string): string | null {

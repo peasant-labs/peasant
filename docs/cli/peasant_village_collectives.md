@@ -25,7 +25,7 @@ peasant village collectives [flags]
 
 ### SEE ALSO
 
-* [peasant village](peasant_village.md)	 - Interact with peasant online
+* [peasant village](peasant_village.md)	 - Publish to village, and work with the transcripts there
 * [peasant village collectives fetch](peasant_village_collectives_fetch.md)	 - Fetch metadata only; independently install complete catalog, history and disclosed associations
 * [peasant village collectives list](peasant_village_collectives_list.md)	 - List saved relevant collectives offline (no network or login)
 * [peasant village collectives track](peasant_village_collectives_track.md)	 - Verify visibility online, then save explicit tracking (does not join or publish)

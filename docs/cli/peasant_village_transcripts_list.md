@@ -4,13 +4,13 @@ List pullable (remote, login required) or already-pulled (--local, offline) tran
 
 ### Synopsis
 
-List transcripts you can pull from peasant online (the default — own and
+List transcripts you can pull from village (the default — own and
 group-shared transcripts; requires login), or the transcripts you have ALREADY
 pulled locally (--local; reads only local data and works offline).
 
 --collective narrows the remote listing to one or more collectives you belong
 to, named by a collective name, its UUID, or its /groups/<uuid> page URL. --user keeps only
-the transcripts one peasant online account contributed: combine it with --collective for
+the transcripts one village account contributed: combine it with --collective for
 a single collective, or pass it alone to span every collective you can pull from.
 With --local, --user filters stored owner usernames without credentials or network.
 --collective instead selects saved per-row viewer disclosures in the selected
@@ -48,5 +48,5 @@ peasant village transcripts list [flags]
 
 ### SEE ALSO
 
-* [peasant village transcripts](peasant_village_transcripts.md)	 - Pull, list, and view transcripts from peasant online
+* [peasant village transcripts](peasant_village_transcripts.md)	 - Pull, list, and view transcripts from village
 

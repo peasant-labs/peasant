@@ -27,10 +27,10 @@ The first page offers two places:
 
 Then come three steps. A line at the top shows where you are, and a finished step is green.
 
-1. **Usage.** `local` keeps everything on this computer. `online` logs you in to peasant
-   online with GitHub. The page shows the login address for a browser that did not open; it works
-   only on this computer, and `c` copies it. If the login does not finish, the step says why, names
-   the log file, and lets you choose again.
+1. **Usage.** `local` keeps everything on this computer. `online` logs you in with GitHub
+   to village, the site where you share sessions with others. The page shows the login address for
+   a browser that did not open; it works only on this computer, and `c` copies it. If the login does
+   not finish, the step says why, names the log file, and lets you choose again.
 2. **Preferences.** Whether sessions on a new Git branch come in without asking, how long Claude
    Code keeps its sessions (when Claude Code is on this computer), and what redaction hides. Local
    imports stay original unless you run `peasant redact`; redaction applies to what you publish.
@@ -92,7 +92,7 @@ when it shows, and whether an answer is valid are decided there, and the page dr
 the whole screen, without the sidebar.
 
 1. **Usage.** `local` keeps everything on this computer. `online` asks you to log in to
-   peasant online with GitHub, on the same row. You can go on with `online` only once you are logged
+   village with GitHub, on the same row. You can go on with `online` only once you are logged
    in. If the login does not finish, the choice goes back to `local` and the row says why.
 2. **Preferences.** Whether sessions on a new Git branch come in without asking, how long Claude
    Code keeps its sessions (shown when Claude Code sessions were found, or while the scan still runs),
@@ -143,7 +143,7 @@ nothing by itself.
   applies that period after the configuration is saved, whether you changed it or not, as the terminal
   does. Under the summary, a collapsed view shows the exact lines that change in `config.yaml`.
 - **After the import.** The page counts the sessions as they are read, then says how many came in and
-  links to publishing a session, home, and the collectives on peasant online. Setup never publishes a
+  links to publishing a session, home, and the collectives on village. Setup never publishes a
   transcript and never installs a Git hook. Both stay explicit actions that you start yourself.
 
 The page is a client of the same local API as the rest of the app, and it accepts changes only from
@@ -401,7 +401,7 @@ from the chooser remains a separate user action. A restrictive, empty, stale, or
 selection cannot hide the library or produce an all-hidden state.
 
 A direct link to a stored session or canonical project still resolves. Saving a narrow selection
-does not delete files or database rows, and it does not unpublish Village copies.
+does not delete files or database rows, and it does not unpublish village copies.
 
 `peasant prune --unselected` is a separate destructive command. It requires
 `selection.mode: selected`. It checks harness, project, clone, branch, explicit session, and exact

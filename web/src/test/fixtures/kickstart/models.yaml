@@ -35,6 +35,7 @@ requiredNames:
   - setup-no-claude-code
   - setup-conflicted
   - selection-scope-none-selected
+  - selection-scope-a-new-one-selected
   - selection-scope-scanning
   - selection-scope-everything
   - selection-scope-everything-off
@@ -53,13 +54,13 @@ cases:
       stops:
         - key: village
           kind: connection
-          title: peasant online
+          title: village
           visible: true
           guide: {}
           fields:
             - key: village-connect
               kind: action
-              label: connect to peasant online now?
+              label: connect to village now?
               description: connect this machine without publishing a transcript
               value: null
               options:
@@ -513,7 +514,7 @@ cases:
               value: null
               options:
                 - {value: skip, label: local, description: everything stays on this computer.}
-                - {value: accept, label: online, description: log in to peasant online to share your sessions with others.}
+                - {value: accept, label: online, description: "log in to village, the site where you share sessions with others."}
         - key: import-privacy
           kind: config
           title: preferences
@@ -623,6 +624,11 @@ cases:
     set:
       revision: 5
       stops[selection].fields[transcripts].value: []
+
+  - name: selection-scope-a-new-one-selected
+    extends: selection-scope
+    set:
+      stops[selection].fields[transcripts].value: [s-one, s-new]
 
   - name: selection-scope-scanning
     extends: selection-scope

@@ -1061,7 +1061,7 @@ func sendAnnotationBatches(
 	// First batch synchronously (carries retractions; lets a 404 short-circuit).
 	if statusCode, err := sendBatch(ctx, batches[0], retractions); err != nil {
 		if statusCode == http.StatusNotFound {
-			summary.SkipReason = "the peasant online server does not support annotation push (requires v1.1.5+)"
+			summary.SkipReason = "the village server does not support annotation push (requires v1.1.5+)"
 			return summary, nil
 		}
 		return summary, fmt.Errorf("upload annotations (batch 0): %w", err)

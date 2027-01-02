@@ -1,5 +1,5 @@
 # One login per case, over a real local callback server and a stand-in for
-# peasant online. `browser` is what the person's browser does with the login
+# village. `browser` is what the person's browser does with the login
 # address; {state} is the state the address carried.
 #
 # query:    the callback request the browser makes. Absent means it makes none.
@@ -32,11 +32,11 @@ cases:
     want: {failure: refused-on-provider, cause: the login was refused on github}
   - name: provider-error
     query: 'error=server_error&state={state}'
-    want: {failure: online-failed, cause: peasant online could not finish the login}
+    want: {failure: online-failed, cause: village could not finish the login}
   # The parameter comes from outside, so its text is never repeated.
   - name: unknown-provider-error-text
     query: 'error=<b>x</b>&state={state}'
-    want: {failure: online-failed, cause: peasant online could not finish the login, absent: ['<b>x</b>']}
+    want: {failure: online-failed, cause: village could not finish the login, absent: ['<b>x</b>']}
   # Any page can request the address, so this login keeps waiting for its own.
   - name: another-login
     query: 'code=code-5f1c&state=someone-elses'
@@ -44,23 +44,23 @@ cases:
     want: {failure: other-attempt, cause: the answer belongs to another login, absent: [someone-elses], log: ['answers that were not for this login: 1']}
   - name: no-code
     query: 'state={state}'
-    want: {failure: no-login-code, cause: peasant online sent no login code}
+    want: {failure: no-login-code, cause: village sent no login code}
   - name: exchange-refused
     query: 'code=code-5f1c&state={state}'
     exchange: {status: 401, body: '{"error":"Invalid code code-5f1c"}'}
-    want: {failure: online-refused, cause: peasant online answered with an error (status 401), log: [exchange endpoint returned status 401]}
+    want: {failure: online-refused, cause: village answered with an error (status 401), log: [exchange endpoint returned status 401]}
   - name: exchange-unreachable
     query: 'code=code-5f1c&state={state}'
     exchange: {status: 0}
-    want: {failure: online-unreachable, cause: this computer could not reach peasant online, log: [post to exchange endpoint]}
+    want: {failure: online-unreachable, cause: this computer could not reach village, log: [post to exchange endpoint]}
   - name: exchange-unreadable
     query: 'code=code-5f1c&state={state}'
     exchange: {status: 200, body: '<html>key-77aa</html>'}
-    want: {failure: unreadable-answer, cause: peasant online sent an answer peasant could not read, log: [decode exchange response]}
+    want: {failure: unreadable-answer, cause: village sent an answer peasant could not read, log: [decode exchange response]}
   - name: exchange-incomplete
     query: 'code=code-5f1c&state={state}'
     exchange: {status: 200, body: '{"api_key":"key-77aa"}'}
-    want: {failure: unreadable-answer, cause: peasant online sent an answer peasant could not read, log: [missing required fields]}
+    want: {failure: unreadable-answer, cause: village sent an answer peasant could not read, log: [missing required fields]}
   - name: no-answer
     want: {failure: no-answer, cause: nothing came back within 5 minutes, log: [no answer reached port]}
   # The opener's error quotes the address, and the address holds the state.
@@ -71,7 +71,7 @@ cases:
   # the full five minutes.
   - name: online-is-down
     health: 0
-    want: {failure: online-unreachable, cause: this computer could not reach peasant online, log: [ask peasant online if it is up]}
+    want: {failure: online-unreachable, cause: this computer could not reach village, log: [ask village if it is up]}
   - name: online-is-broken
     health: 503
-    want: {failure: online-refused, cause: peasant online answered with an error (status 503), log: [the health check returned status 503]}
+    want: {failure: online-refused, cause: village answered with an error (status 503), log: [the health check returned status 503]}

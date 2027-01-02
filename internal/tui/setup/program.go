@@ -43,7 +43,7 @@ type Deps struct {
 	Theme   theme.Theme
 	Context context.Context
 	Source  Source
-	// Connected reports whether this computer is logged in to peasant online
+	// Connected reports whether this computer is logged in to village
 	// now. The browser's setup or another command can log in meanwhile.
 	Connected func() bool
 	Login     kickstart.LoginFunc

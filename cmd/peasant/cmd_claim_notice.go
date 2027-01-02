@@ -45,7 +45,7 @@ func announceUnclaimedClaim(ctx context.Context, out io.Writer, db *store.Store,
 	creds := snapshot.Credentials()
 	base, err := auth.NormalizeVillageURL(creds.VillageURL)
 	if err != nil {
-		return fmt.Errorf("check for unclaimed local ownership: normalize the saved Village URL: %w", err)
+		return fmt.Errorf("check for unclaimed local ownership: normalize the saved village URL: %w", err)
 	}
 	owner, err := db.LocalOwner(ctx)
 	if err != nil {

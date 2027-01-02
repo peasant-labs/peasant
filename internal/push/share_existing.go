@@ -19,7 +19,7 @@ const ShareExistingDryRunReason = "dry run: would share"
 
 // shareExistingMissingReason replaces the receipt wording of a 404: a transcript
 // named here may have no receipt on this computer, or may be someone else's.
-const shareExistingMissingReason = "Peasant online answered that this account has no such transcript: it was deleted, or it is not yours; nothing was shared"
+const shareExistingMissingReason = "Village answered that this account has no such transcript: it was deleted, or it is not yours; nothing was shared"
 
 // UndecidedCollectives splits collectives into those to ask and a skipped step
 // for each one that already has a share, live or decided. Only a collective
@@ -47,9 +47,9 @@ func UndecidedCollectives(ctx context.Context, sharer CollectiveSharer, transcri
 		case schema.VillageShareStatusApproved, schema.VillageShareStatusPending:
 			reason = "the collective already holds this transcript or its share waits for approval"
 		case schema.VillageShareStatusRejected:
-			reason = "the collective's owner rejected this transcript, and a rule does not submit it again; share it again on peasant online if you want to"
+			reason = "the collective's owner rejected this transcript, and a rule does not submit it again; share it again on village if you want to"
 		default:
-			reason = "this transcript was taken back from the collective, and a rule does not share it again; share it again on peasant online if you want to"
+			reason = "this transcript was taken back from the collective, and a rule does not share it again; share it again on village if you want to"
 		}
 		skipped = append(skipped, schema.SyncPushStepResult{Step: schema.SyncPushStepAddCollective, CollectiveID: &collective, Outcome: schema.SyncPushStepSkipped, Reason: reason})
 	}

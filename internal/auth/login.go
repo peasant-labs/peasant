@@ -39,7 +39,7 @@ type LoginOptions struct {
 	// the answer comes back to a port here. A caller that sets it shows the
 	// address itself, so nothing is written to stderr.
 	OnURL func(string)
-	// OnReady is called once this login can be answered: peasant online was
+	// OnReady is called once this login can be answered: village was
 	// reached and the local port is open. A login that fails before it never
 	// opened a browser, so a caller that must answer now can wait for whichever
 	// comes first, this call or the error.

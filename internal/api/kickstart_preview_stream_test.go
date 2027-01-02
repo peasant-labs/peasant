@@ -340,8 +340,12 @@ func TestKickstartPreviewStream(t *testing.T) {
 				}
 			}
 			if tc.Operation == "expire" {
-				env.afterFunc = func(_ time.Duration, fn func()) func() bool {
-					expire <- fn
+				env.afterFunc = func(d time.Duration, fn func()) func() bool {
+					// Setup arms its own timer when the last page is gone, from the
+					// hub's goroutine, which must never wait for this test.
+					if d == defaults.KickstartWebPreviewIdle {
+						expire <- fn
+					}
 					return func() bool { return true }
 				}
 			}
