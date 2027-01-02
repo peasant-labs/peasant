@@ -1,6 +1,6 @@
 # What the corner list says of a publish: `running` while the server lists it,
 # and `ended` once it is gone, read from the publication state before and after.
-# In `ended`, published and failed are the times peasant online accepted it and
+# In `ended`, published and failed are the times village accepted it and
 # a try failed; null is a publication that could not be read. answer is what this
 # page's own push said of the session: its status and how each step ended.
 # `steps` is the step list of the popup: each row is [state, label], then what
@@ -62,13 +62,13 @@ running:
   - {name: uploading-size-unknown, job: {step: uploading}, line: uploading}
   - {name: uploading, job: {step: uploading, bytes: {done: 37748736, total: 75497472, part: 8388608}}, line: 'uploading, 36 of 72 MiB', progress: {done: 37748736, total: 75497472}}
   - {name: uploading-small, job: {step: uploading, bytes: {done: 10, total: 2000}}, line: uploading, progress: {done: 10, total: 2000}}
-  - {name: confirming, job: {step: confirming}, line: 'sent, waiting for peasant online'}
+  - {name: confirming, job: {step: confirming}, line: 'sent, waiting for village'}
   - {name: sharing, job: {step: sharing, collectives: {add: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]}}, line: 'online, sharing with 2 collectives'}
   - {name: removing-readers, job: {step: sharing, collectives: {remove: [11111111-1111-4111-8111-111111111111]}}, line: 'online, changing who can read it'}
 steps:
-  - {name: private, job: {step: confirming}, hidden: 14, rows: [[done, 'privacy check, 14 details hidden'], [active, 'sent, waiting for peasant online']]}
+  - {name: private, job: {step: confirming}, hidden: 14, rows: [[done, 'privacy check, 14 details hidden'], [active, 'sent, waiting for village']]}
   - {name: nothing-to-hide, job: {step: preparing}, hidden: 0, rows: [[done, 'privacy check, nothing to hide'], [active, redacting on this computer]]}
-  - {name: unlisted-yet, hidden: 1, adds: [Acme Platform], rows: [[done, 'privacy check, 1 detail hidden'], [active, sending to peasant online], [waiting, share with Acme Platform]]}
+  - {name: unlisted-yet, hidden: 1, adds: [Acme Platform], rows: [[done, 'privacy check, 1 detail hidden'], [active, sending to village], [waiting, share with Acme Platform]]}
   - {name: waits, job: {step: waiting}, rows: [[done, privacy check], [active, waiting for the publish before it]]}
   - {name: redacts, job: {step: preparing}, rows: [[done, privacy check], [active, redacting on this computer]]}
   - name: uploads
@@ -87,10 +87,10 @@ steps:
     job: {step: uploading, bytes: {done: 75497472, total: 75497472, part: 16777216}}
     rows: [[done, privacy check], [active, uploading in parts]]
     active: {aside: part 5 of 5, start: 72 of 72 MiB, progress: {done: 75497472, total: 75497472, segments: 5}}
-  - {name: waits-for-the-answer, job: {step: confirming}, adds: [Acme Platform], rows: [[done, privacy check], [active, 'sent, waiting for peasant online'], [waiting, share with Acme Platform]]}
-  - {name: shares, job: {step: sharing}, adds: [Acme Platform], automatic: true, rows: [[done, privacy check], [done, sent to peasant online], [active, share with Acme Platform], [waiting, set up automatic publishing]]}
-  - {name: takes-back, job: {step: sharing}, adds: [Acme Platform], removes: [Acme Company], rows: [[done, privacy check], [done, sent to peasant online], [active, 'share with Acme Platform, take it back from Acme Company']]}
-  - {name: sets-up-automatic-publishing, answered: true, adds: [Acme Platform], automatic: true, rows: [[done, privacy check], [done, sent to peasant online], [done, share with Acme Platform], [active, set up automatic publishing]]}
+  - {name: waits-for-the-answer, job: {step: confirming}, adds: [Acme Platform], rows: [[done, privacy check], [active, 'sent, waiting for village'], [waiting, share with Acme Platform]]}
+  - {name: shares, job: {step: sharing}, adds: [Acme Platform], automatic: true, rows: [[done, privacy check], [done, sent to village], [active, share with Acme Platform], [waiting, set up automatic publishing]]}
+  - {name: takes-back, job: {step: sharing}, adds: [Acme Platform], removes: [Acme Company], rows: [[done, privacy check], [done, sent to village], [active, 'share with Acme Platform, take it back from Acme Company']]}
+  - {name: sets-up-automatic-publishing, answered: true, adds: [Acme Platform], automatic: true, rows: [[done, privacy check], [done, sent to village], [done, share with Acme Platform], [active, set up automatic publishing]]}
   - {name: cancel-refused, job: {step: preparing}, refused: peasant did not answer., rows: [[done, privacy check], [active, redacting on this computer]], active: {start: it was not cancelled. peasant did not answer.}}
 ended:
   - {name: published, step: confirming, before: {}, after: {published: '10:00'}, state: done, line: published}

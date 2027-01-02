@@ -33,7 +33,7 @@ func fullStops() []Stop {
 	return []Stop{
 		{
 			Key:     FlowVillage,
-			Title:   "peasant online",
+			Title:   "village",
 			Phase:   &Phase{},
 			Visible: []Condition{{Kind: CondVillageDisconnected}},
 			Fields: []Field{
@@ -290,7 +290,7 @@ func licenseField() Field {
 		})
 	}
 	return newChoice(FieldLicense, "default license attached to pushed transcripts",
-		"choose the license peasant attaches when you push a transcript to peasant online.",
+		"choose the license peasant attaches when you push a transcript to village.",
 		Lens[config.License]{
 			Accessor: Accessor[config.License]{
 				Get: func(cfg *config.Config) config.License { return cfg.Push.License },

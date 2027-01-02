@@ -156,7 +156,7 @@ func TestCallbackServer_Success(t *testing.T) {
 	// server the login went to.
 	assertLoginPage(t, resp,
 		`logged in as <strong class="pg-value">octocat</strong>`,
-		"linked to peasant online",
+		"linked to village",
 		"test server · 127.0.0.1:",
 	)
 

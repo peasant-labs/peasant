@@ -78,7 +78,7 @@ const SessionDetailDocumentCapBytes int = 128 << 20
 const PushTranscriptDocumentCapBytes int = SessionDetailDocumentCapBytes
 
 // PullServedBlobCapBytes is the largest transcript blob a pull reads from
-// peasant online. A served blob is a published transcript document, so it
+// village. A served blob is a published transcript document, so it
 // aliases the publication cap: a larger response is not a transcript Peasant
 // could have published, and the pull refuses it instead of buffering it.
 const PullServedBlobCapBytes int = PushTranscriptDocumentCapBytes

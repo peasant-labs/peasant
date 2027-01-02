@@ -19,10 +19,10 @@ var (
 	ErrNotYours = errors.New("the transcript belongs to someone else")
 	// ErrOwnerNotNamed is a transcript read that does not say who owns it, as a
 	// Village before the public owner answers.
-	ErrOwnerNotNamed = errors.New("peasant online did not say who owns the transcript")
+	ErrOwnerNotNamed = errors.New("village did not say who owns the transcript")
 	// ErrParentNotNamed is a transcript list that does not say which transcript
 	// started each one, so its subagent transcripts cannot be counted.
-	ErrParentNotNamed = errors.New("peasant online did not say which transcripts are subagents")
+	ErrParentNotNamed = errors.New("village did not say which transcripts are subagents")
 	// ErrListChanged is a transcript list that changed while it was read, so no
 	// count taken from it holds.
 	ErrListChanged = errors.New("the transcript list changed while it was read")
@@ -178,11 +178,11 @@ func (c *VillageClient) wholeList(ctx context.Context, owner schema.VillageUser,
 			return nil, 0, err
 		}
 		if !answer.whole() {
-			return nil, 0, fmt.Errorf("%s: peasant online did not send the whole page: %w", operation, ErrParentNotNamed)
+			return nil, 0, fmt.Errorf("%s: village did not send the whole page: %w", operation, ErrParentNotNamed)
 		}
 		for _, row := range append(answer.Transcripts, answer.NextItems...) {
 			if !row.Owner.IsAccount(owner.ID) {
-				return nil, 0, fmt.Errorf("%s: peasant online listed someone else's transcript: %w", operation, ErrNotYours)
+				return nil, 0, fmt.Errorf("%s: village listed someone else's transcript: %w", operation, ErrNotYours)
 			}
 			if row.Transcript.Parent == nil {
 				return nil, 0, fmt.Errorf("%s: %w", operation, ErrParentNotNamed)

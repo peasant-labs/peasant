@@ -145,21 +145,21 @@ func (s *callbackServer) answer(q url.Values) (callbackPage, LoginResult) {
 		return callbackPage{status, renderErrorPage(heading, detail)}, LoginResult{Err: failure}
 	}
 
-	// peasant online names a login it could not finish with the OAuth error
+	// village names a login it could not finish with the OAuth error
 	// parameter, so this computer stops waiting at once.
 	switch reason := q.Get("error"); reason {
 	case "":
 	case oauthErrorAccessDenied:
-		return fail(http.StatusOK, "the login was refused", "github was told not to share your account with peasant online.",
+		return fail(http.StatusOK, "the login was refused", "github was told not to share your account with village.",
 			loginFailure(LoginFailureDenied, nil))
 	default:
-		return fail(http.StatusBadGateway, "the login could not finish", "peasant online could not finish the login.",
+		return fail(http.StatusBadGateway, "the login could not finish", "village could not finish the login.",
 			loginFailure(LoginFailureProvider, nil))
 	}
 
 	code := q.Get("code")
 	if code == "" {
-		return fail(http.StatusBadRequest, "the login came back incomplete", "peasant online sent this computer no login code.",
+		return fail(http.StatusBadRequest, "the login came back incomplete", "village sent this computer no login code.",
 			loginFailure(LoginFailureNoCode, errors.New("the answer has no code parameter")))
 	}
 	s.mu.Lock()
@@ -168,7 +168,7 @@ func (s *callbackServer) answer(q url.Values) (callbackPage, LoginResult) {
 
 	creds, failure := exchangeCode(s.villageURL, code, s.state)
 	if failure != nil {
-		return fail(http.StatusBadGateway, "the login could not finish", "peasant online did not accept the login code from this computer.", failure)
+		return fail(http.StatusBadGateway, "the login could not finish", "village did not accept the login code from this computer.", failure)
 	}
 	return callbackPage{http.StatusOK, renderSuccessPage(creds.Username, s.villageURL)}, LoginResult{Credentials: creds}
 }
@@ -214,7 +214,7 @@ func onlineClient(villageURL string) *http.Client {
 	return client
 }
 
-// checkOnline reports why peasant online cannot take a login now, or nil. Only
+// checkOnline reports why village cannot take a login now, or nil. Only
 // a server that does not answer, or answers that it is broken, stops the login:
 // any other answer comes from a server that is up.
 func checkOnline(ctx context.Context, villageURL string) error {
@@ -227,7 +227,7 @@ func checkOnline(ctx context.Context, villageURL string) error {
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return fmt.Errorf("login cancelled: %w", ctx.Err())
 		}
-		return loginFailure(LoginFailureUnreachable, fmt.Errorf("ask peasant online if it is up: %w", err))
+		return loginFailure(LoginFailureUnreachable, fmt.Errorf("ask village if it is up: %w", err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= http.StatusInternalServerError {
@@ -282,7 +282,7 @@ func exchangeCode(villageURL, code, state string) (*Credentials, *LoginError) {
 }
 
 // The pages a browser lands on when the login comes back to this terminal.
-// They name the hosted app "peasant online" and leave the account handle in
+// They name the hosted app "village" and leave the account handle in
 // its own case; html/template escapes it.
 const (
 	loginPageTitleOK     = "logged in | peasant"
@@ -296,7 +296,7 @@ func renderSuccessPage(username, villageURL string) []byte {
 		Title:   loginPageTitleOK,
 		Heading: "welcome to peasant",
 		Lines:   []htmlpage.Line{{htmlpage.Text("logged in as "), htmlpage.Value(username)}},
-		Status:  &htmlpage.Status{Tone: htmlpage.ToneSuccess, Text: "linked to peasant online"},
+		Status:  &htmlpage.Status{Tone: htmlpage.ToneSuccess, Text: "linked to village"},
 		Hint:    loginPageHintOK,
 	}
 	if u, err := url.Parse(villageURL); err == nil {

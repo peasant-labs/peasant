@@ -1,6 +1,6 @@
 # How `peasant village push` ends while its picker is open. Publishing starts
 # only after a person confirms on the last page. Every case runs the real command
-# on a terminal, against a stand-in for peasant online.
+# on a terminal, against a stand-in for village.
 #
 # command: what is run. PORT is a free port. The settings editors, config and
 #   kickstart, end the same way, and say whether the settings were saved.

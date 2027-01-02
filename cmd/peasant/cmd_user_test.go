@@ -204,7 +204,7 @@ func TestUserClaimRequiresSavedCredentials(t *testing.T) {
 	if err == nil {
 		t.Fatalf("user claim without credentials succeeded\n%s%s", stdout, stderr)
 	}
-	if !strings.Contains(err.Error(), "no valid saved peasant online credential") {
+	if !strings.Contains(err.Error(), "no valid saved village credential") {
 		t.Fatalf("error = %v, want the sign-in remedy", err)
 	}
 }

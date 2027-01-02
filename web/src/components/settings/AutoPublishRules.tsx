@@ -624,11 +624,11 @@ export function AutoPublishRules({ rules, onRulesChange, collectives, collective
           <fieldset className="stg-collectives" disabled={busy}>
             <legend className="label">publish to</legend>
             {!signedIn ? (
-              <p className="stg-note">log in to peasant online to pick collectives. <DocsLink topic="signIn" variant="inline">how to log in</DocsLink></p>
+              <p className="stg-note">log in to village to pick collectives. <DocsLink topic="signIn" variant="inline">how to log in</DocsLink></p>
             ) : collectivesError !== null ? (
-              <p className="stg-note" role="alert">the collectives could not be read from peasant online: <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectivesError}</span></p>
+              <p className="stg-note" role="alert">the collectives could not be read from village: <span {...feedbackMaskProps(MaskCategory.SensitiveInputs)}>{collectivesError}</span></p>
             ) : collectives === null ? (
-              <p className="stg-note">reading your collectives from peasant online.</p>
+              <p className="stg-note">reading your collectives from village.</p>
             ) : collectiveChoices.length === 0 ? (
               <p className="stg-note">this account is in no collective. a new transcript is private to you, and an update keeps its readers.</p>
             ) : collectiveChoices.map(([id, name]) => (

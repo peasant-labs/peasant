@@ -57,9 +57,9 @@ func Prompt(ctx context.Context, in io.Reader, out io.Writer, username string) (
 	}
 	who := strings.TrimSpace(username)
 	if who == "" {
-		who = "this peasant online account"
+		who = "this village account"
 	} else {
-		who = "peasant online account " + who
+		who = "village account " + who
 	}
 	question := fmt.Sprintf(
 		"\nClaim your local sessions and annotations for %s?\n"+

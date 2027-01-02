@@ -67,7 +67,7 @@ func setupStops() []Stop {
 			Fields: []Field{
 				Action(FieldVillage, "usage", "",
 					ActionOption{Token: SetupActionLocal, Label: "local", Description: "everything stays on this computer."},
-					ActionOption{Token: SetupActionOnline, Label: "online", Description: "log in to peasant online to share your sessions with others."}),
+					ActionOption{Token: SetupActionOnline, Label: "online", Description: "log in to village, the site where you share sessions with others."}),
 			},
 		},
 		{

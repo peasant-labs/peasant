@@ -15,7 +15,7 @@
 # pausedRule: hooks.yaml holds a rule covering repo with no hook event, which
 #   holds every session it covers.
 # failShare: sharing with that collective fails on the double.
-# refusePublish: peasant online refuses these sessions' uploads with 422.
+# refusePublish: village refuses these sessions' uploads with 422.
 #
 # Each run: args after `push --config <world config>`, {repo} is the repo
 # path. tty says whether stdin is a terminal. wantRequests is the exact
@@ -172,8 +172,8 @@ cases:
         wantProfileOutcome: ok
 
   - name: refused_upload_exits_1_on_named_sessions
-    # peasant online refused one session's upload (its own secret check). The
-    # run talked to peasant online and part of it may be published, so it
+    # village refused one session's upload (its own secret check). The
+    # run talked to village and part of it may be published, so it
     # exits 1, as the help documents.
     refusePublish: [5a5a5a5a-0000-4000-8000-0000000000a1]
     seeds:

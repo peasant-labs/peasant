@@ -52,7 +52,7 @@ every collective they are in. If they cannot be counted, nothing is changed.
 The command does not ask first. When a transcript leaves its last collective, only
 you can read it. A public transcript stays public. The command says who can read
 each transcript afterwards. Anyone who already downloaded a copy keeps it. To share
-a transcript with the same collective again, use its page on peasant online.`,
+a transcript with the same collective again, use its page on village.`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
@@ -69,7 +69,7 @@ a transcript with the same collective again, use its page on peasant online.`,
 }
 
 // unshareTranscript is one transcript of the --json document. Visibility,
-// Readers and Collectives are peasant online's answer after the change.
+// Readers and Collectives are village's answer after the change.
 type unshareTranscript struct {
 	TranscriptID schema.TranscriptID                `json:"transcript_id"`
 	SessionID    string                             `json:"session_id,omitempty"`
@@ -363,7 +363,7 @@ func heldBy(access village.TranscriptAccess) []shareCollective {
 
 // readFamilies reads the subagent transcripts of each transcript, and who can read
 // them, before anything is changed. What is counted afterwards is what was read
-// here, because peasant online may take them out by itself with the transcript.
+// here, because village may take them out by itself with the transcript.
 func readFamilies(ctx context.Context, client *village.VillageClient, owner schema.VillageUser, transcripts []village.OwnTranscript) ([][]village.OwnTranscript, error) {
 	families := make([][]village.OwnTranscript, len(transcripts))
 	if len(transcripts) == 0 {
@@ -417,7 +417,7 @@ type unsharer struct {
 	sharer push.CollectiveSharer
 	// refusal is a run that could not start changing anything.
 	refusal error
-	// lost is that peasant online stopped answering, so nothing more is sent.
+	// lost is that village stopped answering, so nothing more is sent.
 	lost bool
 	// sent is that a change request went out, and changed that one took effect.
 	sent, changed bool
@@ -426,10 +426,10 @@ type unsharer struct {
 }
 
 const (
-	unshareNotTried = "This was not tried, because peasant online stopped answering."
+	unshareNotTried = "This was not tried, because village stopped answering."
 	// unshareUndecided is a change whose answer was lost. It can still be under
 	// way, so a share that is still there now proves nothing.
-	unshareUndecided = "Peasant online did not answer, so this may or may not be done. Run the command again to check."
+	unshareUndecided = "Village did not answer, so this may or may not be done. Run the command again to check."
 )
 
 // unshare takes one transcript out of collectives. Once an answer was lost, it
@@ -511,7 +511,7 @@ func (t *unshareTranscript) took() bool {
 	return slices.ContainsFunc(t.Steps, func(step schema.SyncPushStepResult) bool { return step.Outcome == schema.SyncPushStepSucceeded })
 }
 
-// settle corrects each step by what peasant online says afterwards: a change
+// settle corrects each step by what village says afterwards: a change
 // whose answer was lost may have been made, and one it confirmed must show.
 func (t *unshareTranscript) settle() {
 	still := map[schema.VillageUUID]bool{}
@@ -525,7 +525,7 @@ func (t *unshareTranscript) settle() {
 		case step.Outcome == schema.SyncPushStepFailed && !still[*step.CollectiveID]:
 			step.Outcome, step.Reason = schema.SyncPushStepSucceeded, ""
 		case step.Outcome == schema.SyncPushStepSucceeded && still[*step.CollectiveID]:
-			step.Outcome, step.Reason = schema.SyncPushStepFailed, "Peasant online confirmed the change, but still lists the transcript there."
+			step.Outcome, step.Reason = schema.SyncPushStepFailed, "Village confirmed the change, but still lists the transcript there."
 		}
 		failed = failed || step.Outcome == schema.SyncPushStepFailed
 	}
@@ -599,7 +599,7 @@ func printUnshareDocument(stdout, stderr io.Writer, doc unshareDocument) {
 			}
 			collective := namedCollective(entry.names[*step.CollectiveID])
 			if step.Reason == unshareUndecided {
-				fmt.Fprintf(stderr, "Peasant online did not answer, so the %s may or may not still be shared with %s. Run the command again to check.\n", name, collective)
+				fmt.Fprintf(stderr, "Village did not answer, so the %s may or may not still be shared with %s. Run the command again to check.\n", name, collective)
 				continue
 			}
 			fmt.Fprintf(stderr, "The %s is still shared with %s. %s\n", name, collective, step.Reason)
@@ -730,7 +730,7 @@ func printUnsharedSubagents(stdout, stderr io.Writer, entry unshareTranscript) {
 		collective := namedCollective(group.collectives...)
 		line := fmt.Sprintf("%s %s still shared with %s. %s", who, is, collective, group.reason)
 		if group.reason == unshareUndecided {
-			line = fmt.Sprintf("Peasant online did not answer, so %s may or may not still be shared with %s.", strings.Replace(who, "Its", "its", 1), collective)
+			line = fmt.Sprintf("Village did not answer, so %s may or may not still be shared with %s.", strings.Replace(who, "Its", "its", 1), collective)
 		}
 		fmt.Fprintf(stderr, "%s\n%s\nTo take one out, run 'peasant village unshare' with its id.\n", line, idLines(group.ids))
 	}

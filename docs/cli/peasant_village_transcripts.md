@@ -1,12 +1,12 @@
 ## peasant village transcripts
 
-Pull, list, and view transcripts from peasant online
+Pull, list, and view transcripts from village
 
 ### Synopsis
 
-Pull a transcript (and its annotations) from peasant online, list pullable or already-pulled transcripts, and render a pulled transcript in the terminal.
+Pull a transcript (and its annotations) from village, list pullable or already-pulled transcripts, and render a pulled transcript in the terminal.
 
-Auth: `pull` and remote `list` contact peasant online and require login (run 'peasant village login'). `list --local` and `context` read only local data and work offline.
+Auth: `pull` and remote `list` contact village and require login (run 'peasant village login'). `list --local` and `context` read only local data and work offline.
 
 ```
 peasant village transcripts [flags]
@@ -30,8 +30,8 @@ peasant village transcripts [flags]
 
 ### SEE ALSO
 
-* [peasant village](peasant_village.md)	 - Interact with peasant online
+* [peasant village](peasant_village.md)	 - Publish to village, and work with the transcripts there
 * [peasant village transcripts context](peasant_village_transcripts_context.md)	 - Render a pulled transcript in the terminal (offline)
 * [peasant village transcripts list](peasant_village_transcripts_list.md)	 - List pullable (remote, login required) or already-pulled (--local, offline) transcripts
-* [peasant village transcripts pull](peasant_village_transcripts_pull.md)	 - Pull one transcript, or a collective's transcripts, from peasant online (login required)
+* [peasant village transcripts pull](peasant_village_transcripts_pull.md)	 - Pull one transcript, or a collective's transcripts, from village (login required)
 

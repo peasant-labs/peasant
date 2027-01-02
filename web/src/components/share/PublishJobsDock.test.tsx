@@ -79,7 +79,7 @@ describe('the list of running publishes', () => {
     expect(within(row()).getByRole('link')).toHaveAttribute('href', expect.stringContaining(SESSION));
     server.jobs = [{ sessionId: SESSION, step: 'confirming' }];
     await tick();
-    expect(row()).toHaveTextContent('sent, waiting for peasant online');
+    expect(row()).toHaveTextContent('sent, waiting for village');
     server.jobs = [];
     server.published = true;
     await tick();

@@ -1,8 +1,8 @@
-# What each kind of `peasant village` command shows a person when peasant online
+# What each kind of `peasant village` command shows a person when village
 # refuses with a sentence of its own, and what --json and the error log keep.
 #
 # {ready} is a local session that is not published, {public} a published one.
-# refused is the request peasant online refuses and body its answer. shows is
+# refused is the request village refuses and body its answer. shows is
 # text stdout, stderr and the error hold together; hides is text a person must
 # not see; json is text the --json document holds, and log the error log.
 requiredNames: [push_one_session, push_one_session_json, push_without_words, push_a_page_of_html, push_a_page_of_html_json, share_step, share_step_json, share_step_html_json, share_before_anything, pull, pull_without_words, collective_names]
@@ -23,15 +23,15 @@ cases:
     refused: {method: POST, path: /api/v1/transcripts/publish, status: 409, body: '{"error":"Publish conflict"}'}
     args: [push, --yes, --force, --session, "{ready}"]
     exit: 1
-    shows: ["peasant online returned 409: Publish conflict"]
+    shows: ["village returned 409: Publish conflict"]
     hides: ['{"error"']
   - name: push_a_page_of_html
     refused: {method: POST, path: /api/v1/transcripts/publish, status: 413, body: "<html><h1>413 Request Entity Too Large</h1></html>"}
     args: [push, --yes, --force, --session, "{ready}"]
     exit: 1
-    shows: ["peasant online returned 413: no error text"]
+    shows: ["village returned 413: no error text"]
     hides: ["<html>"]
-    log: ['peasant online returned 413: no error text (the answer began: "413 Request Entity Too Large")']
+    log: ['village returned 413: no error text (the answer began: "413 Request Entity Too Large")']
   - name: push_a_page_of_html_json
     refused: {method: POST, path: /api/v1/transcripts/publish, status: 413, body: "<html><h1>413 Request Entity Too Large</h1></html>"}
     args: [push, --yes, --force, --json, --session, "{ready}"]

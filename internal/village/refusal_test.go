@@ -41,9 +41,9 @@ func TestRefusalsForPeopleAndForTheLog(t *testing.T) {
 			if c.Repeat > 0 {
 				words := strings.Repeat("very ", c.Repeat)
 				body = strings.Replace(body, "REPEAT", words, 1)
-				c.Log = "do the thing: peasant online returned 409: This is " + words + "refused."
+				c.Log = "do the thing: village returned 409: This is " + words + "refused."
 				if c.Body == "REPEAT" {
-					c.Log = "do the thing: peasant online returned 409: no error text"
+					c.Log = "do the thing: village returned 409: no error text"
 					c.Excerpt = words[:200] + "..."
 				}
 				c.People = c.Log

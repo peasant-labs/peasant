@@ -47,7 +47,7 @@ func printCollectiveObservations(cmd *cobra.Command, response schema.CollectiveO
 }
 
 // BuildVillageCollectivesCommand shares the service with the Local API. Offline
-// reads never call the local HTTP server, login, or contact Village implicitly.
+// reads never call the local HTTP server, login, or contact village implicitly.
 func BuildVillageCollectivesCommand() *cobra.Command {
 	return buildVillageCollectivesCommand(villageObservationService)
 }

@@ -91,7 +91,7 @@ cases:
     elapsedMs: 31000
     stage: reading who can read it online
     time: 31s so far
-    note: peasant online is slow to answer.
+    note: village is slow to answer.
 # The rate measured from bytes, and what it says. An unset text says nothing.
 requiredTimeLeft: [too-early, nothing-moved, all-done, seconds, under-a-minute, minutes, hours, resumed]
 timeLeft:

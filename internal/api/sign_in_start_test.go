@@ -27,7 +27,7 @@ type signInStartCase struct {
 }
 
 // TestSignInThatCannotStartIsNotPending asks the route for a sign-in while
-// peasant online is down or broken: the answer is the reason, and no browser
+// village is down or broken: the answer is the reason, and no browser
 // opens.
 func TestSignInThatCannotStartIsNotPending(t *testing.T) {
 	t.Parallel()
@@ -64,7 +64,7 @@ func TestSignInThatCannotStartIsNotPending(t *testing.T) {
 				t.Errorf("refusal = %q, want it to start with %q", refusal.Error, want)
 			}
 			if path := other.Load(); path != nil {
-				t.Errorf("peasant online was asked for %v; a sign-in that cannot start only asks if it is up", path)
+				t.Errorf("village was asked for %v; a sign-in that cannot start only asks if it is up", path)
 			}
 		})
 	}

@@ -1,10 +1,10 @@
 ## peasant village delete
 
-Delete one of your transcripts from peasant online for good
+Delete one of your transcripts from village for good
 
 ### Synopsis
 
-Delete one of your own transcripts from peasant online for good. This cannot be
+Delete one of your own transcripts from village for good. This cannot be
 undone. The copy on this computer stays, and anyone who already downloaded a copy
 keeps it.
 
@@ -45,5 +45,5 @@ peasant village delete <transcript-uuid|url> [flags]
 
 ### SEE ALSO
 
-* [peasant village](peasant_village.md)	 - Interact with peasant online
+* [peasant village](peasant_village.md)	 - Publish to village, and work with the transcripts there
 

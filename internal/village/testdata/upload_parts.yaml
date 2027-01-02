@@ -76,7 +76,7 @@ cases:
   - name: a-refused-publish-drops-the-upload
     answers: [{to: complete, with: "422"}]
     requests: [start, part 1, part 2, part 3, complete, cancel]
-    error: peasant online returned 422
+    error: village returned 422
   - name: a-lost-answer-starts-over
     # Village published and the answer was lost, so the upload is gone. Sending the
     # same operation again asks whether it is there: Village knows it by its
@@ -101,14 +101,14 @@ cases:
   - name: a-second-expired-upload-is-an-error
     answers: [{to: part 2, with: "404"}, {to: part 2, with: "404"}]
     requests: [start, part 1, part 2, start, part 1, part 2]
-    error: peasant online returned 404
+    error: village returned 404
   - name: missing-parts-start-over
     answers: [{to: complete, with: "412"}]
     requests: [start, part 1, part 2, part 3, complete, cancel, start, part 1, part 2, part 3, complete]
   - name: a-document-too-large-is-an-error
     answers: [{to: start, with: "413"}]
     requests: [start]
-    error: peasant online returned 413
+    error: village returned 413
   - name: a-stop-in-a-part-drops-the-upload
     refuse: part 2
     requests: [start, part 1, cancel]

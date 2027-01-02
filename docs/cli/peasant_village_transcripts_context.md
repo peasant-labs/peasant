@@ -4,9 +4,9 @@ Render a pulled transcript in the terminal (offline)
 
 ### Synopsis
 
-Render a previously pulled peasant online transcript in the terminal.
+Render a previously pulled village transcript in the terminal.
 
-The reference is the transcript UUID or a pasted peasant online web URL — the same form
+The reference is the transcript UUID or a pasted village web URL — the same form
 'village transcripts pull' accepts. The transcript must already be pulled
 locally; this command reads only local data and works offline.
 
@@ -40,5 +40,5 @@ peasant village transcripts context <uuid|url> [flags]
 
 ### SEE ALSO
 
-* [peasant village transcripts](peasant_village_transcripts.md)	 - Pull, list, and view transcripts from peasant online
+* [peasant village transcripts](peasant_village_transcripts.md)	 - Pull, list, and view transcripts from village
 

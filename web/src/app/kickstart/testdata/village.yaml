@@ -24,7 +24,7 @@ cases:
       "GET /api/v1/sync/auth": [{body: {authenticated: false}}, {body: {authenticated: true, username: ada}}]
       "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 3, stale: false, view: {$model: connected}}}
     steps:
-      - expectText: [connect to peasant online now?, peasant online]
+      - expectText: [connect to village now?, village]
       - click: "yes"
       - expectCalls: {route: "POST /api/v1/sync/login", count: 1}
       - expectText: [finish logging in on the page that opened in your browser]
@@ -34,7 +34,7 @@ cases:
       - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", subset: {revision: 1, values: {village-connect: accept}}}
       # The server hid the village stop and showed the sharing stop.
       - expectText: [sharing]
-      - expectNoText: [connect to peasant online now?]
+      - expectNoText: [connect to village now?]
 
   - name: continue-locally-works
     server:
@@ -123,5 +123,5 @@ cases:
       # Signing in elsewhere flips what the server shows; the answer stays.
       - push: {kind: session, model: connected-with-answer}
       - expectText: [sharing]
-      - expectNoText: [peasant online]
+      - expectNoText: [village]
       - expectControl: {role: radio, name: plan to publish later, checked: true}

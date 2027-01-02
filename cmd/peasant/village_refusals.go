@@ -6,8 +6,8 @@ import (
 	"github.com/peasant-labs/peasant/internal/village"
 )
 
-// readableRefusals makes every command under cmd end with the sentence peasant
-// online wrote for people when it refused a request with one, instead of the
+// readableRefusals makes every command under cmd end with the sentence village
+// wrote for people when it refused a request with one, instead of the
 // operation, the status and the address around it. What a command writes under
 // --json and to its log keeps all of that.
 func readableRefusals(cmd *cobra.Command) {

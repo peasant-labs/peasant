@@ -236,7 +236,7 @@ cases:
       "POST /api/v1/kickstart/sessions": {body: {$model: fresh}}
     steps:
       - push: {kind: session, model: selection-scope}
-      - expectText: [step 1 of 8, peasant online]
+      - expectText: [step 1 of 8, village]
       - push: {kind: closed, sessionId: ses-selection, revision: 2, reason: expired}
       - expectNoText: [you were away]
       - push: {kind: ingest, sessionId: ses-selection, revision: 2, ingest: {state: failed, error: not this one, new: 0, updated: 0}}
@@ -249,5 +249,5 @@ cases:
       # A kind the contract does not list: the breach is the point of the case.
       - frame: {type: kickstart, data: {kind: replaced, sessionId: ses-full, revision: 9}}
         malformed: true
-      - expectText: [peasant online, step 1 of 8]
+      - expectText: [village, step 1 of 8]
       - expectNoText: [you were away]

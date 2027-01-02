@@ -91,7 +91,7 @@ to replace a publication that its owner has already approved:
    visibility, license, and collective shares. A local receipt alone can be stale.
 2. Rebuild and review the full capture locally. Verify that the share scan can read it.
 3. Run `peasant village push --force`, with no `--visibility` or `--license`. An update keeps
-   the visibility, license, and collective shares the transcript has on the Village. In the
+   the visibility, license, and collective shares the transcript has on village. In the
    chooser, select **only** the confirmed session. Do not use an unscoped non-interactive force
    push. Keep the same account, Village, project identity, and session identity.
 4. Verify the returned receipt and current owner metadata. Content must change while the
@@ -105,7 +105,7 @@ project/session identity and sends no license; it does not mutate collective sha
 owner update follows.
 
 This is not a new repair API, CLI command, or automatic republish policy. An ordinary update
-keeps the visibility and license the transcript has on the Village: the configured
+keeps the visibility and license the transcript has on village: the configured
 `push.visibility` and `push.license` apply to a first publication only, and only the
 `--visibility` and `--license` flags change a transcript that is already published. Peasant
 tells an update from a first publication by a local receipt for the session from the same

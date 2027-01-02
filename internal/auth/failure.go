@@ -20,14 +20,14 @@ const (
 	LoginFailureTimedOut LoginFailure = "no-answer"
 	// LoginFailureDenied: the person refused the login on the provider's page.
 	LoginFailureDenied LoginFailure = "refused-on-provider"
-	// LoginFailureProvider: peasant online reported that it could not finish.
+	// LoginFailureProvider: village reported that it could not finish.
 	LoginFailureProvider LoginFailure = "online-failed"
 	// LoginFailureState: the answer belongs to another login attempt.
 	LoginFailureState LoginFailure = "other-attempt"
 	// LoginFailureNoCode: the answer carried no login code.
 	LoginFailureNoCode LoginFailure = "no-login-code"
 	// LoginFailureUnreachable: the check before the login, or the exchange
-	// request, did not reach peasant online.
+	// request, did not reach village.
 	LoginFailureUnreachable LoginFailure = "online-unreachable"
 	// LoginFailureStatus: the check before the login, or the exchange, was
 	// answered with an error status.
@@ -91,17 +91,17 @@ func (e *LoginError) Cause() string {
 	case LoginFailureDenied:
 		return "the login was refused on github"
 	case LoginFailureProvider:
-		return "peasant online could not finish the login"
+		return "village could not finish the login"
 	case LoginFailureState:
 		return "the answer belongs to another login"
 	case LoginFailureNoCode:
-		return "peasant online sent no login code"
+		return "village sent no login code"
 	case LoginFailureUnreachable:
-		return "this computer could not reach peasant online"
+		return "this computer could not reach village"
 	case LoginFailureStatus:
-		return fmt.Sprintf("peasant online answered with an error (status %d)", e.Status)
+		return fmt.Sprintf("village answered with an error (status %d)", e.Status)
 	case LoginFailureAnswer:
-		return "peasant online sent an answer peasant could not read"
+		return "village sent an answer peasant could not read"
 	case LoginFailureStore:
 		return "the login could not be saved on this computer"
 	default:

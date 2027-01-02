@@ -58,7 +58,7 @@ var ErrPullNotFound = errors.New("village pull transcript not found (404): not p
 // when the village refuses the requested pull contract (406) or serves an
 // envelope this CLI does not read. Callers classify with errors.Is; the pull
 // pipeline maps it to PullStatus "contract-error".
-var ErrPullContractIncompatible = errors.New("village pull contract incompatible: peasant online's pull window is absent or excludes this CLI's pull-contract version")
+var ErrPullContractIncompatible = errors.New("pull contract incompatible: village's pull window is absent or excludes this CLI's pull-contract version")
 
 // --- Pull-window negotiation (stricter than push) ---
 //
@@ -75,11 +75,11 @@ var ErrPullContractIncompatible = errors.New("village pull contract incompatible
 // Wraps ErrPullContractIncompatible so callers can classify with errors.Is.
 func villageTooOldForPullError(villageURL string) error {
 	return fmt.Errorf(
-		"peasant pull aborted: peasant online does not advertise a pull contract\n"+
+		"peasant pull aborted: village does not advertise a pull contract\n"+
 			"  what: GET /api/v1/schema/version returned no pull window (pullContractVersion/minPullContractVersion absent)\n"+
-			"  why:  this peasant online server predates the transcript pull surface\n"+
-			"  where: pull-contract preflight (peasant online %s)\n"+
-			"  fix:  the pull surface requires an updated peasant online server; retry once peasant online has been upgraded (no CLI change is needed)\n"+
+			"  why:  this village server predates the transcript pull surface\n"+
+			"  where: pull-contract preflight (village %s)\n"+
+			"  fix:  the pull surface requires an updated village server; retry once village has been upgraded (no CLI change is needed)\n"+
 			"  (%w)",
 		villageURL, ErrPullContractIncompatible)
 }
@@ -95,8 +95,8 @@ func pullContractError(cliMin, cliCurrent, min, current schema.PushContractVersi
 		served = "unknown"
 	}
 	return fmt.Errorf(
-		"peasant pull aborted: this CLI's pull-contract window [v%s, v%s] does not include the envelope peasant online serves (window [v%s, v%s])\n"+
-			"  what: peasant online serves the %s pull envelope and this CLI does not read it\n"+
+		"peasant pull aborted: this CLI's pull-contract window [v%s, v%s] does not include the envelope village serves (window [v%s, v%s])\n"+
+			"  what: village serves the %s pull envelope and this CLI does not read it\n"+
 			"  why:  the pull-envelope shapes (PullTranscriptInfo/PullListResponse/PullAnnotation) differ across contract versions\n"+
 			"  where: pull-contract preflight\n"+
 			"  fix:  pin/upgrade the peasant CLI to a release whose pull-contract window includes v%s, then re-run the pull\n"+
@@ -142,8 +142,8 @@ func (c *VillageClient) NegotiatePull(ctx context.Context) (schema.PushContractV
 			"peasant pull aborted: pull-contract preflight failed\n"+
 				"  what: GET /api/v1/schema/version could not be reached or decoded\n"+
 				"  why:  %v\n"+
-				"  where: pull-contract preflight (peasant online %s)\n"+
-				"  fix:  verify the peasant online URL and your network/credentials, then re-run the pull",
+				"  where: pull-contract preflight (village %s)\n"+
+				"  fix:  verify the village URL and your network/credentials, then re-run the pull",
 			err, c.baseURL)
 	}
 	if resp == nil {
@@ -486,14 +486,14 @@ func pullStatusError(op, path string, resp *http.Response) error {
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
 		return explained(fmt.Errorf(
-			"%s: peasant online returned 401 Unauthorized\n"+
+			"%s: village returned 401 Unauthorized\n"+
 				"  what: the pull request to %s was rejected as unauthenticated\n"+
-				"  why:  your credentials are missing, expired, or invalid for this peasant online server\n"+
+				"  why:  your credentials are missing, expired, or invalid for this village server\n"+
 				"  fix:  re-authenticate with `peasant village login`, then re-run the pull",
 			op, path), body)
 	case http.StatusNotFound:
 		return explained(fmt.Errorf(
-			"%s: peasant online returned 404 Not Found\n"+
+			"%s: village returned 404 Not Found\n"+
 				"  what: %s is not pullable for your account\n"+
 				"  why:  the transcript does not exist, or is not owned by or group-shared with you (public transcripts are not pullable)\n"+
 				"  fix:  verify the transcript ID/URL, or ask the owner to share it with a group you belong to\n"+
@@ -503,6 +503,6 @@ func pullStatusError(op, path string, resp *http.Response) error {
 		return pullContractRefusedError(op, path, body)
 	default:
 		words := readRefusal(body)
-		return explained(fmt.Errorf("%s: peasant online returned %s for %s: %s", op, words.status(resp.StatusCode), path, words.text), body)
+		return explained(fmt.Errorf("%s: village returned %s for %s: %s", op, words.status(resp.StatusCode), path, words.text), body)
 	}
 }

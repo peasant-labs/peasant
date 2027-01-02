@@ -236,7 +236,7 @@ func (h *localOwnerHandler) handleClaimLocalOwner(w http.ResponseWriter, r *http
 	}
 	snapshot, err := auth.CaptureCredentials(r.Context(), h.configHome)
 	if errors.Is(err, auth.ErrSignedOut) {
-		writeAPIError(w, http.StatusUnauthorized, "claim local artifacts: this computer is logged out of peasant online; log in first, then claim; nothing was claimed", "local_owner_signed_out")
+		writeAPIError(w, http.StatusUnauthorized, "claim local artifacts: this computer is logged out of village; log in first, then claim; nothing was claimed", "local_owner_signed_out")
 		return
 	}
 	if err != nil {
@@ -246,7 +246,7 @@ func (h *localOwnerHandler) handleClaimLocalOwner(w http.ResponseWriter, r *http
 	creds := snapshot.Credentials()
 	base, err := auth.NormalizeVillageURL(creds.VillageURL)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "claim local artifacts: normalize the saved Village URL: "+err.Error()+"; nothing was claimed", "local_owner_claim_failed")
+		writeAPIError(w, http.StatusInternalServerError, "claim local artifacts: normalize the saved village URL: "+err.Error()+"; nothing was claimed", "local_owner_claim_failed")
 		return
 	}
 	nowMs := h.nowMs()
@@ -291,7 +291,7 @@ func (h *localOwnerHandler) handleDeclineLocalOwnerPrompt(w http.ResponseWriter,
 	}
 	snapshot, err := auth.CaptureCredentials(r.Context(), h.configHome)
 	if errors.Is(err, auth.ErrSignedOut) {
-		writeAPIError(w, http.StatusUnauthorized, "decline the local ownership prompt: this computer is logged out of peasant online; there is no account scope to decline for", "local_owner_signed_out")
+		writeAPIError(w, http.StatusUnauthorized, "decline the local ownership prompt: this computer is logged out of village; there is no account scope to decline for", "local_owner_signed_out")
 		return
 	}
 	if err != nil {
@@ -301,7 +301,7 @@ func (h *localOwnerHandler) handleDeclineLocalOwnerPrompt(w http.ResponseWriter,
 	creds := snapshot.Credentials()
 	base, err := auth.NormalizeVillageURL(creds.VillageURL)
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "decline the local ownership prompt: normalize the saved Village URL: "+err.Error()+"; the decision was not recorded", "local_owner_decline_failed")
+		writeAPIError(w, http.StatusInternalServerError, "decline the local ownership prompt: normalize the saved village URL: "+err.Error()+"; the decision was not recorded", "local_owner_decline_failed")
 		return
 	}
 	if err := h.recordDecision(r.Context(), base, creds.UserID, claimprompt.NotNow, h.nowMs()); err != nil {

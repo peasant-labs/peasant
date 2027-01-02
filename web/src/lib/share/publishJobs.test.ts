@@ -39,7 +39,7 @@ function answerOf({ status, content, reason, share }: Answer): SyncPushSessionRe
       sessionId: 'sess-1', status, ...(failed ? { error: 'it stopped' } : {}),
       steps: [
         { step: 'content', outcome: content, ...(content === SyncPushStepOutcome.Succeeded ? {} : { reason: reason ?? 'nothing was sent' }) },
-        ...(share ? [{ step: 'add_collective', collectiveId: COLLECTIVE, outcome: share, ...(share === SyncPushStepOutcome.Failed ? { reason: 'peasant online refused it' } : {}) }] : []),
+        ...(share ? [{ step: 'add_collective', collectiveId: COLLECTIVE, outcome: share, ...(share === SyncPushStepOutcome.Failed ? { reason: 'village refused it' } : {}) }] : []),
       ],
     }],
   }).sessions[0];

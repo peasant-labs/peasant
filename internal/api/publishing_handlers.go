@@ -133,7 +133,7 @@ func (h *publishingHandler) handlePublications(w http.ResponseWriter, r *http.Re
 			continue
 		}
 		if err != nil {
-			writeAPIError(w, http.StatusBadGateway, "Publication audience could not be read from Village: "+err.Error()+". Nothing was returned. Check the connection or omit include=audience, then retry.", villageUnreachableCode)
+			writeAPIError(w, http.StatusBadGateway, "Publication audience could not be read from village: "+err.Error()+". Nothing was returned. Check the connection or omit include=audience, then retry.", villageUnreachableCode)
 			return
 		}
 		row.Audience, row.Public = &audience, &public
@@ -332,14 +332,14 @@ func (h *publishingHandler) handleVillageCollectives(w http.ResponseWriter, r *h
 	creds := h.signedIn()
 	if creds == nil {
 		writeAPIError(w, http.StatusUnauthorized,
-			"The Village collectives could not be listed because this computer is not logged in to Village. Nothing was read. Log in with 'peasant village login' or from the publish popup, then retry.",
+			"The village collectives could not be listed because this computer is not logged in to village. Nothing was read. Log in with 'peasant village login' or from the publish popup, then retry.",
 			villageSignedOutCode)
 		return
 	}
 	client := village.NewVillageClient(creds.VillageURL, creds.APIKey, nil)
 	groups, err := client.ListCollectives(r.Context())
 	if err != nil {
-		writeVillageReadError(w, "The Village collectives could not be listed", err)
+		writeVillageReadError(w, "The village collectives could not be listed", err)
 		return
 	}
 
@@ -369,11 +369,11 @@ func (h *publishingHandler) handleVillageCollectives(w http.ResponseWriter, r *h
 	response := schema.LocalVillageCollectivesResponse{Collectives: collectives}
 	if err := response.Validate(); err != nil {
 		writeAPIError(w, http.StatusBadGateway,
-			"Village's collectives break the Local API contract, so they are not returned: "+err.Error()+". Retry; if the failure repeats, check the Village version.",
+			"Village's collectives break the Local API contract, so they are not returned: "+err.Error()+". Retry; if the failure repeats, check the village version.",
 			villageUnreachableCode)
 		return
 	}
-	writeEncodedJSON(w, response, "The Village collectives")
+	writeEncodedJSON(w, response, "The village collectives")
 }
 
 // linkedRepositoriesFor reads each collective's linked repositories, only when
@@ -440,12 +440,12 @@ func writeVillageReadError(w http.ResponseWriter, what string, err error) {
 	var refusal *village.StatusError
 	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusUnauthorized {
 		writeAPIError(w, http.StatusUnauthorized,
-			what+" because Village refused this computer's credential: "+refusal.Message+". Nothing was read. Log in to Village again, then retry.",
+			what+" because village refused this computer's credential: "+refusal.Message+". Nothing was read. Log in to village again, then retry.",
 			villageSignedOutCode)
 		return
 	}
 	writeAPIError(w, http.StatusBadGateway,
-		what+" because Village could not be read: "+err.Error()+". Nothing was read. Check the connection to Village, then retry.",
+		what+" because village could not be read: "+err.Error()+". Nothing was read. Check the connection to village, then retry.",
 		villageUnreachableCode)
 }
 
@@ -456,7 +456,7 @@ func writeEncodedJSON(w http.ResponseWriter, value any, subject string) {
 	body, err := json.Marshal(value)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError,
-			subject+" could not be encoded as JSON: "+err.Error()+". Nothing was returned. Retry; if the failure repeats, check the Village version and report it.",
+			subject+" could not be encoded as JSON: "+err.Error()+". Nothing was returned. Retry; if the failure repeats, check the village version and report it.",
 			publishingContractBreachCode)
 		return
 	}

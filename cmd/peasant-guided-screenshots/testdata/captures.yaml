@@ -172,10 +172,10 @@ setup:
     - key: done-logged-in
       press: [down, enter, down, enter, down, down, enter, enter, enter]
       wantContains: ["you're set up", "publish a session", "peasant village push", "finish"]
-      wantAbsent: ["log in to peasant online"]
+      wantAbsent: ["log in to village"]
     - key: done-skipped
       press: [down, enter, enter, down, down, enter, enter, down, down, enter]
-      wantContains: ["you're set up", "no sessions are imported yet", "› finish", "log in to peasant online"]
+      wantContains: ["you're set up", "no sessions are imported yet", "› finish", "log in to village"]
       wantAbsent: ["open your sessions", "publish a session"]
 
 completion:
@@ -616,7 +616,7 @@ pushStates:
   - key: needs-ingest
     wantContains: ["push-incomplete-0004", "needs indexing", "run `peasant harvest`", "not selected:"]
   - key: start
-    wantContains: ["publish to peasant online", "sessions that can be published?", "yes"]
+    wantContains: ["publish to village", "sessions that can be published?", "yes"]
   - key: selection
     wantContains: ["selected", "withheld by a branch conflict", "needs index", "space", "project: peasant", "sessions: 2"]
   - key: session-preview
@@ -624,7 +624,7 @@ pushStates:
   - key: consent
     wantContains: ["what leaves this computer", "best effort, not a guarantee", "your git remote", "who can read it", "only you, until you share it.", "privacy notice", "3 parts peasant can't read.", "CC BY 4.0", "enter continue", "d details"]
   - key: consent-details
-    wantContains: ["3 parts peasant can't read are left out of what you publish.", "metadata", "known patterns", "before it publishes to peasant online"]
+    wantContains: ["3 parts peasant can't read are left out of what you publish.", "metadata", "known patterns", "before it publishes to village"]
   - key: receipt
     wantContains: ["publish 2 sessions now?", "3 parts peasant can't read", "nothing is removed from this computer."]
   - key: help

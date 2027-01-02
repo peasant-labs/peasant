@@ -52,7 +52,7 @@ cases:
       - expectLink: {name: choose automatic publishing rules, href: "/settings?section=automatic-publishing"}
       - expectLink: {name: change a setting later, href: /settings}
       - expectLink: {name: open the dashboard, href: /}
-      - expectLink: {name: connect to peasant online later, href: "/settings?section=account"}
+      - expectLink: {name: connect to village later, href: "/settings?section=account"}
       - expectLink: {name: "publish later, explicitly", href: /share}
 
   - name: diagnostics-render

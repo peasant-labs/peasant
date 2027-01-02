@@ -1,10 +1,10 @@
 ## peasant village
 
-Interact with peasant online
+Publish to village, and work with the transcripts there
 
 ### Synopsis
 
-Commands for pushing transcripts to, and authenticating with, peasant online.
+Village is the site where you share sessions with others. These commands log in, publish, share and pull.
 
 ```
 peasant village [flags]
@@ -33,12 +33,12 @@ peasant village [flags]
 * [peasant village auto](peasant_village_auto.md)	 - Publish this repository's sessions on every git push, to the collectives you published to last
 * [peasant village collectives](peasant_village_collectives.md)	 - Inspect saved collective metadata and explicit tracking
 * [peasant village contributions](peasant_village_contributions.md)	 - Inspect bounded saved contribution evidence offline
-* [peasant village delete](peasant_village_delete.md)	 - Delete one of your transcripts from peasant online for good
-* [peasant village hooks](peasant_village_hooks.md)	 - Install, inspect, and remove the repository's peasant online upload hooks
-* [peasant village login](peasant_village_login.md)	 - Log in to peasant online via GitHub
-* [peasant village logout](peasant_village_logout.md)	 - Log out from peasant online
-* [peasant village push](peasant_village_push.md)	 - Push ingested transcripts to peasant online
+* [peasant village delete](peasant_village_delete.md)	 - Delete one of your transcripts from village for good
+* [peasant village hooks](peasant_village_hooks.md)	 - Install, inspect, and remove the repository's village upload hooks
+* [peasant village login](peasant_village_login.md)	 - Log in to village via GitHub
+* [peasant village logout](peasant_village_logout.md)	 - Log out from village
+* [peasant village push](peasant_village_push.md)	 - Push ingested transcripts to village
 * [peasant village share](peasant_village_share.md)	 - Offer transcripts you already published to a collective
-* [peasant village transcripts](peasant_village_transcripts.md)	 - Pull, list, and view transcripts from peasant online
+* [peasant village transcripts](peasant_village_transcripts.md)	 - Pull, list, and view transcripts from village
 * [peasant village unshare](peasant_village_unshare.md)	 - Take your transcripts out of a collective
 

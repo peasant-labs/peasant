@@ -60,7 +60,7 @@ func loadPushJSONPublicConsentCases(t *testing.T) []pushJSONPublicConsentCase {
 
 // TestPushCmd_JSONIsNeverPublicConsent runs the production push with --json over
 // one publishable session and proves --json never stands in for consent: a
-// public push without --yes is refused before any peasant online request, with
+// public push without --yes is refused before any village request, with
 // exit 3 and the refusal inside the JSON document; --yes still publishes; a
 // private push is unchanged; and stdout is one JSON document in every case.
 func TestPushCmd_JSONIsNeverPublicConsent(t *testing.T) {
@@ -79,7 +79,7 @@ func TestPushCmd_JSONIsNeverPublicConsent(t *testing.T) {
 				}
 				if id, isTranscript := strings.CutPrefix(r.URL.Path, "/api/v1/transcripts/"); r.Method == http.MethodPatch && isTranscript {
 					// The owner update a public publish sends after the
-					// upload: answer it as peasant online does, so the
+					// upload: answer it as village does, so the
 					// consented run succeeds.
 					var update schema.OwnerTranscriptUpdateRequest
 					if err := json.NewDecoder(r.Body).Decode(&update); err != nil {
@@ -164,7 +164,7 @@ func TestPushCmd_JSONIsNeverPublicConsent(t *testing.T) {
 			}
 
 			if got := requests.Load() > 0; got != tc.WantRequests {
-				t.Errorf("peasant online requests made = %v, want %v (count %d)", got, tc.WantRequests, requests.Load())
+				t.Errorf("village requests made = %v, want %v (count %d)", got, tc.WantRequests, requests.Load())
 			}
 			if got := publishes.Load() > 0; got != tc.WantPublishAttempt {
 				t.Errorf("publication attempted = %v, want %v\nstdout: %s\nstderr: %s", got, tc.WantPublishAttempt, stdout.String(), stderr.String())

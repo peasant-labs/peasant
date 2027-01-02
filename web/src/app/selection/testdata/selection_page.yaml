@@ -113,13 +113,13 @@ cases:
       - expectControl: {role: checkbox, name: fix the ledger rounding, checked: true}
       - expectControl: {role: checkbox, name: add a CSV export, checked: false}
       # None of the wizard's other stops is here.
-      - expectNoText: [peasant online, publication, privacy, content license, claude retention, step 1 of 8]
+      - expectNoText: [village, publication, privacy, content license, claude retention, step 1 of 8]
       - expectControl: {role: button, name: continue}
       # The wizard's session is another session of another scope: its snapshot
       # on the shared topic changes nothing on this page.
       - push: {kind: session, model: fresh}
       - expectText: [step 1 of 3, choose sessions to import]
-      - expectNoText: [peasant online, step 1 of 8]
+      - expectNoText: [village, step 1 of 8]
       # This session's own answer, from another tab, is drawn without a reload.
       - push: {kind: answers, model: selection-scope-two-selected}
       - expectCalls: {route: "GET /api/v1/kickstart/sessions/ses-selection/tree", count: 2}
@@ -283,7 +283,7 @@ cases:
           ingest: {state: running, new: 0, updated: 0}
           nextSteps: [config, web-start, village-login, village-push, auto-publish-settings]
     steps:
-      - {tab: wizard, expectText: [step 1 of 8, peasant online]}
+      - {tab: wizard, expectText: [step 1 of 8, village]}
       - {tab: selection, expectText: [step 1 of 3]}
       - {tab: selection, click: continue}
       - {tab: selection, click: save and import}
@@ -302,7 +302,7 @@ cases:
             nextSteps: [config, web-start, village-login, village-push, auto-publish-settings]
       - {tab: selection, expectText: [your selection is saved]}
       - {tab: wizard, expectNoText: [your setup is saved, your selection is saved, you were away]}
-      - {tab: wizard, expectText: [step 1 of 8, peasant online]}
+      - {tab: wizard, expectText: [step 1 of 8, village]}
       - {tab: wizard, expectFoot: {end: ["no", "yes"]}}
       # The import it started is the selection session's, not the wizard's.
       - {tab: all, push: {kind: ingest, sessionId: ses-selection, revision: 6, ingest: {state: idle, new: 12, updated: 3}}}
