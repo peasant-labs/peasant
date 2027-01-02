@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.52.1] - 2027-01-02
+
+- show every agent's own logo (#1667)
+
 ## [0.52.0] - 2027-01-02
 
 - show each agent as its icon in the import list (#1665)
