@@ -6,6 +6,11 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.52.0] - 2027-01-02
+
+- show each agent as its icon in the import list (#1665)
+- import sessions from new projects when asked to (#1662)
+
 ## [0.51.3] - 2027-01-02
 
 - say plainly what each setup screen is for (#1658)
