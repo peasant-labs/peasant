@@ -1,17 +1,23 @@
+import { createElement } from 'react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { providerAccent } from '@peasant-labs/fairtrade/ui';
+import { Harness } from '@peasant-labs/schema';
+import { cleanup, render } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import YAML from 'yaml';
 import type { KickstartTree } from '@/lib/kickstart/model';
 import { loadCases, loadModels, loadTrees } from '@/test/fixtures/kickstart';
 import { copyOf } from '@/lib/settings/catalog';
+import { SelectionNodeKind, SelectionNodeState, SelectionTree } from '@/lib/ft-ui';
 import { SETUP_COPY } from './copy';
-import { PROVIDER_ACCENT, resolveBrand } from '@/lib/ft-ui';
 import { describeRows, foldedAtFirst, newestFirst, viewForest, type ForestNode } from './forest';
 import { formatAge, formatElapsed, formatTimeLeft } from './format';
-import { markProperty } from './harnessMarks';
+import { harnessMarkColors } from './harnessMarks';
 import { LastActive } from './lastActive';
 import { opensFirstSessions, SAVED_STEPS } from './steps';
+
+afterEach(cleanup);
 
 const PATH = 'src/lib/setup/testdata/setup.yaml';
 const fixture = YAML.parse(readFileSync(resolve(process.cwd(), PATH), 'utf8')) as {
@@ -105,11 +111,13 @@ it('refuses a last-active value it does not define', () => {
   expect(() => LastActive.parse('14')).toThrow('14');
 });
 
-it('colours the mark of every harness fairtrade has a colour for', () => {
+it.each(Object.values(Harness))('colours the mark the list draws for %s', (harness) => {
   const css = readFileSync(resolve(process.cwd(), 'src/components/setup/setup.css'), 'utf8');
-  const brands = new Set(Object.keys(PROVIDER_ACCENT).flatMap((harness) => resolveBrand(harness) ?? []));
-  expect(brands.size).toBeGreaterThan(0);
-  for (const brand of brands) expect(css).toContain(`[data-brand='${brand}'] { color: var(${markProperty(brand)}, currentColor); }`);
+  const nodes = [{ id: 's', kind: SelectionNodeKind.Session, state: SelectionNodeState.None, label: 'a session', harness }];
+  const { container } = render(createElement(SelectionTree, { nodes, value: [], harnessIcons: true }));
+  const brand = container.querySelector('.st-mark [data-brand]')?.getAttribute('data-brand');
+  expect(harnessMarkColors([harness])).toEqual({ [`--setup-mark-${brand}`]: `var(--${providerAccent(harness)})` });
+  expect(css).toContain(`[data-brand='${brand}'] { color: var(--setup-mark-${brand}, currentColor); }`);
 });
 
 it.each(fixture.elapsed)('$seconds seconds is $says', ({ seconds, says }) => {
