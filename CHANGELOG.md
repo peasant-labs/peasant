@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.51.3] - 2027-01-02
+
+- say plainly what each setup screen is for (#1658)
+
 ## [0.51.2] - 2027-01-02
 
 - call the online app village (#1660)
