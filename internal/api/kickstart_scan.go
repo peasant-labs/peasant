@@ -12,6 +12,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/onboarding"
+	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/schema"
 )
 
@@ -135,12 +136,7 @@ func (st *kickstartSessions) runScan(ctx context.Context, sess *kickstartSession
 	if ctx.Err() != nil {
 		return
 	}
-	prepared := discovery.PrepareSessionListingsWith(ctx, listings, st.env.paths, st.env.repositories)
-	ingested := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		ingested[row.SessionID] = true
-	}
-	forest := discovery.BuildForest(prepared, ingested, subagents)
+	forest := st.forestOf(ctx, rows, listings, subagents)
 	baseline, err := onboarding.PrepareBaseline(cfg, listings, rows, st.env.paths)
 	if err != nil {
 		st.failScan(ctx, sess, gen, fmt.Errorf("prepare the saved selection for this scan: %w", err))
@@ -162,6 +158,16 @@ func (st *kickstartSessions) runScan(ctx context.Context, sess *kickstartSession
 		claude:    inventory[defaults.HarnessClaudeCode].SessionCount > 0,
 		notice:    providerNote(inventory),
 	})
+}
+
+// forestOf is the list a page draws of what a scan found.
+func (st *kickstartSessions) forestOf(ctx context.Context, rows []store.IngestedSessionRow, listings []onboarding.SessionListing, subagents discovery.SubagentRelation) onboarding.Forest {
+	prepared := discovery.PrepareSessionListingsWith(ctx, listings, st.env.paths, st.env.repositories)
+	ingested := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		ingested[row.SessionID] = true
+	}
+	return discovery.BuildForest(prepared, ingested, subagents)
 }
 
 // finishScan installs a finished scan. It prunes the tree answer to the sessions

@@ -218,9 +218,14 @@ and their folders. A project you left out therefore stays out with every branch,
 every other clone of it. A folder that is no Git repository is known by its path. When a folder is
 gone, or Git cannot read it, Peasant cannot tell which project it was and leaves it out.
 
-Without `knownProjects` nothing counts as new, whatever the switch says. An older version could turn
+Turning the switch on in settings makes the same record. Peasant first searches this computer for
+projects, and the switch shows on when they are recorded. The ones without a rule are left out, also
+the ones that appeared while the switch was off. If a harness cannot be read, the switch stays off and
+says why, because a project nobody saw would later pass for a new one.
+
+Without `knownProjects` nothing counts as new, whatever the file says. An older version could turn
 the switch on without any effect. It is shown as on, and it starts to work with the first save of the
-list. With `mode: all` every project comes in, so `/selection` shows the box ticked; a save then turns
+list, or when you turn it off and on. With `mode: all` every project comes in, so `/selection` shows the box ticked; a save then turns
 the setting into a list and keeps the box. In `peasant config`, a project that appeared since the last
 save is shown as left out, and an edit of the list there saves it that way.
 

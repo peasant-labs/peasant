@@ -210,6 +210,8 @@ type kickstartStep struct {
 	SettingsSection string `yaml:"settingsSection"`
 	// ConfigHas requires the configuration file to contain each substring.
 	ConfigHas []string `yaml:"configHas"`
+	// ConfigLacks requires the configuration file to contain none of them.
+	ConfigLacks []string `yaml:"configLacks"`
 	// WriteConfig replaces the configuration file the way another program would.
 	WriteConfig *string `yaml:"writeConfig"`
 	// EditConfig changes one line of the configuration file the way another
@@ -662,6 +664,16 @@ func (w *kickstartWorld) run(index int, step kickstartStep) {
 		w.retentionCheck(index, *step.Retention)
 	case step.SettingsSection != "":
 		w.settingsSectionCheck(index, step.SettingsSection)
+	case step.ConfigLacks != nil:
+		saved, err := os.ReadFile(w.configPath)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		for _, text := range step.ConfigLacks {
+			if strings.Contains(string(saved), text) {
+				w.t.Errorf("step %d: the configuration file holds %q:\n%s", index+1, text, saved)
+			}
+		}
 	case step.ConfigHas != nil:
 		w.configHas(index, step.ConfigHas)
 	case step.WriteConfig != nil:

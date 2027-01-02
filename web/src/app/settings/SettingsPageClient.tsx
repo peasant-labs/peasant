@@ -27,7 +27,7 @@ import {
   type SettingsSection,
   type SettingsSectionId,
 } from '@/lib/settings/catalog';
-import { ReadOnlyRow, SettingKeyRow } from '@/components/settings/SettingKeyRow';
+import { ConfirmedSwitchRow, ReadOnlyRow, SettingKeyRow } from '@/components/settings/SettingKeyRow';
 import { DocsLink } from '@/components/DocsLink';
 import { VillageAccountRow } from '@/components/settings/VillageAccountRow';
 import { LocalOwnershipRow } from '@/components/settings/LocalOwnershipRow';
@@ -309,12 +309,12 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
           // daemon.projectMode holds opt-in or opt-out; the switch reads on as opt-out.
           // Without a selection every project comes in, new ones too, and the
           // switch cannot change that: it stays still until sessions are chosen.
+          // Turning it on records the projects there are now, which takes a search.
           projectMode?.editable && projectMode.kind === LocalSettingKind.String ? (
-            <SettingRow
+            <ConfirmedSwitchRow
               key="project-mode"
-              data-setting-keys="daemon.projectMode"
-              label={copyOf('daemon.projectMode').label}
-              control="switch"
+              settingKey={projectMode.key}
+              label={copyOf(projectMode.key).label}
               value={everything || importsNewProjects(projectMode)}
               disabled={everything}
               onCommit={async (next) => { onSaved(await updateSetting(projectMode.key, (next ? ProjectMode.NewOnesToo : ProjectMode.ChosenOnly).wire)); }}

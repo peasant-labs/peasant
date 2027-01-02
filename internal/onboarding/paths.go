@@ -115,6 +115,16 @@ func (m Model) ProjectEdits(doc *yaml.Node, base, working *config.Config, answer
 	return nil
 }
 
+// SetSelection writes what changed in the selection and leaves the rest of its
+// block as the person wrote it.
+func SetSelection(doc *yaml.Node, before, after config.SelectionConfig) error {
+	path := []string{"selection"}
+	if written, err := setChangedKeys(doc, path, before, after); written || err != nil {
+		return err
+	}
+	return SetDocumentPath(doc, path, after)
+}
+
 // setChangedKeys writes only the keys of a block that changed, so the others keep
 // their comments and their form. It reports false, and writes nothing, for a value
 // that is no block and for a change that takes a key away.
@@ -134,7 +144,8 @@ func setChangedKeys(doc *yaml.Node, path []string, before, after any) (bool, err
 		if sameYAMLValue(from.Interface(), to.Interface()) {
 			continue
 		}
-		if name == "" || name == "-" || strings.Contains(options, "omitempty") && to.IsZero() {
+		dropped := strings.Contains(options, "omitempty") && to.IsZero()
+		if name == "" || name == "-" || dropped {
 			return false, nil
 		}
 		changed[name] = to.Interface()

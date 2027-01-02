@@ -361,6 +361,7 @@ func (s *Server) Listen(ctx context.Context) error {
 		s.kickstartTune(&sessionEnv)
 	}
 	s.kickstart = newKickstartSessions(sessionEnv)
+	settingsRoutes.projects = s.kickstart.findProjects
 	kickstartFeed.attach(s.kickstart)
 	if s.hub != nil {
 		s.hub.attachKickstart(s.kickstart)
