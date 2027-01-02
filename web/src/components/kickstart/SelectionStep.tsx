@@ -155,7 +155,7 @@ export function SelectionStep({ field, api }: { field: KickstartField; api: Kick
             </FeedbackPanel>
           ) : (
             <div className="ks-tree" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>
-              <SelectionTree nodes={rows} value={chosen} onSelectionChange={select} onPreview={setHighlighted} previewId={highlighted} ariaLabel="sessions to import" />
+              <SelectionTree harnessIcons nodes={rows} value={chosen} onSelectionChange={select} onPreview={setHighlighted} previewId={highlighted} ariaLabel="sessions to import" />
             </div>
           )}
           <div className="ks-preview" {...feedbackMaskProps(MaskCategory.TranscriptContent)}>

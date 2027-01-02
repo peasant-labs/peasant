@@ -1,4 +1,5 @@
 import { SelectionNodeKind, SelectionNodeState } from '@/lib/ft-ui';
+import { harnessName } from '@/lib/harnessName';
 import type { KickstartTree } from '@/lib/kickstart/model';
 import { daysSince, formatAge, formatCount } from './format';
 import { LastActive } from './lastActive';
@@ -68,6 +69,11 @@ function activeWithin(node: ForestNode, { days }: LastActive, now: Date): boolea
   return days === null || (node.lastActiveAt !== undefined && daysSince(new Date(node.lastActiveAt), now) <= days);
 }
 
+/** Whether the query is the start of the harness's name. A word inside it is not enough: "cli" is in many titles. */
+function namesHarness(harness: string | null, query: string): boolean {
+  return harness !== null && harnessName(harness).toLowerCase().startsWith(query);
+}
+
 export function viewForest(nodes: readonly ForestNode[], view: ForestView, now: Date): readonly ForestNode[] {
   const query = view.query.trim().toLowerCase();
   if (query === '' && view.harness === null && view.lastActive === LastActive.AnyTime && view.byBranch) return nodes;
@@ -81,7 +87,7 @@ export function viewForest(nodes: readonly ForestNode[], view: ForestView, now: 
     const above = ancestorsOf(node, byId);
     if (view.harness !== null && harnessOf(node, byId) !== view.harness) continue;
     if (!activeWithin(node, view.lastActive, now)) continue;
-    if (!matches(node) && !above.some(matches)) continue;
+    if (!matches(node) && !above.some(matches) && !namesHarness(harnessOf(node, byId), query)) continue;
     kept.add(node.id);
     for (const row of above) kept.add(row.id);
   }
