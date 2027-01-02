@@ -243,17 +243,15 @@ function restoringOf(lost: LostSession, now: KickstartSession): Restoring {
       const given = lost.given.get(field.key);
       if (given === undefined) continue;
       const isTree = field === tree;
-      const known = (value: LocalSettingValue) =>
-        isTree && Array.isArray(value) && lost.listed !== null ? value.map(String).filter((id) => lost.listed!.has(id)).sort() : value;
-      const theirs = JSON.stringify(known(field.value));
-      if (theirs === JSON.stringify(known(given.mine))) continue;
-      const before = given.before === undefined ? undefined : JSON.stringify(known(JSON.parse(given.before) as LocalSettingValue));
+      const ticked = (value: unknown): string[] | null =>
+        isTree && Array.isArray(value) ? value.map(String).filter((id) => lost.listed?.has(id) ?? true).sort() : null;
+      const text = (value: unknown) => JSON.stringify(ticked(value) ?? value);
+      const theirs = text(field.value);
+      if (theirs === text(given.mine)) continue;
+      const before = given.before === undefined ? undefined : text(JSON.parse(given.before));
       // An action is not a saved setting, so nobody can have changed it.
       if (before !== theirs && field.kind !== KickstartFieldKind.Action) {
-        const shown = (value: LocalSettingValue) => {
-          const side = known(value);
-          return isTree && Array.isArray(side) ? side.map((id) => lost.listed?.get(String(id)) ?? id) : side;
-        };
+        const shown = (value: LocalSettingValue) => ticked(value)?.map((id) => lost.listed?.get(id) ?? id) ?? value;
         changed.set(field.key, { ...given, row: { field: field.key, stop: stop.key, label: field.label, mine: shown(given.mine), theirs: shown(field.value) } });
       } else if (isTree) {
         selectedIds = Array.isArray(given.mine) ? given.mine.map(String) : undefined;
@@ -567,6 +565,10 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
           if (!current()) return false;
           scanEnd.current = null;
           if (failure !== null) throw asError(failure);
+          // The end of a scan does not say which sessions the saved choice ticks.
+          const scanned = await fetchKickstartSession(view.id);
+          if (!current()) return false;
+          takeSession(scanned);
         }
         if (scanState.current?.state === KickstartScanState.Error) throw new Error(scanState.current.error ?? scanState.current.state.label);
       }

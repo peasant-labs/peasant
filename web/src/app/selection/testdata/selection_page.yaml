@@ -471,9 +471,9 @@ cases:
     kind: page
     fakeTimers: clock
     server:
-      "POST /api/v1/kickstart/sessions": [{body: {$model: selection-scope}}, {body: {$model: selection-scope, scan: {state: running, phase: reading projects, done: 1, total: 4}}}]
+      "POST /api/v1/kickstart/sessions": [{body: {$model: selection-scope}}, {body: {$model: selection-scope-none-selected, revision: 1, scan: {state: running, phase: reading projects, done: 1, total: 4}}}]
       "GET /api/v1/kickstart/sessions/ses-selection/tree": [{body: {$tree: forest}}, {body: {$tree: forest-two-selected}}]
-      "GET /api/v1/kickstart/sessions/ses-selection": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "GET /api/v1/kickstart/sessions/ses-selection": [{status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}, {body: {$model: selection-scope, revision: 2}}]
       "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 4, stale: false, view: {$model: selection-scope-two-selected}}}
     steps:
       - check: add a CSV export
