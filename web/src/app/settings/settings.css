@@ -244,6 +244,8 @@
      wraps inside it instead of scrolling the page sideways */
   .stg-page .stg-readonly > .srow-control { grid-column: 1 / -1; justify-self: start; justify-content: flex-start; }
   .stg-readonly-value { max-width: 100%; }
+  /* the longest label of a switch: the switch goes under it, so the label keeps to two lines */
+  .stg-page .srow[data-setting-keys='daemon.projectMode'] > .srow-control { grid-column: 1 / -1; justify-self: start; }
   .stg-command { max-width: 100%; min-width: 0; }
   .stg-readonly-control > .srow-status { display: none; }
   .stg-pattern { grid-template-columns: minmax(0, 1fr) auto; }

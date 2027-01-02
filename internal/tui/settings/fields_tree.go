@@ -474,7 +474,7 @@ func (f *treeField) handleMessage(d *Draft, msg tea.Msg, allowFacet bool) tea.Cm
 			// save persists is placeholder-free even when the user edits no
 			// selection row before committing.
 			if sanitized, placeholdersResolved := sanitizeTreeSelectionPlaceholders(
-				TreeSelection{Mode: selection.Mode, Harnesses: selection.Harnesses}, f.selectionRoots(),
+				TreeSelection{Mode: selection.Mode, Harnesses: selection.Harnesses, Known: selection.KnownProjects}, f.selectionRoots(),
 			); placeholdersResolved {
 				f.setWorkingSelection(d, sanitized, false)
 			}

@@ -106,7 +106,8 @@ nothing by itself.
   sessions that peasant already holds, or that you saved before, start chosen. Search, a harness
   filter and grouping by Git branch change which rows are listed, and never what is chosen. Skipping
   saves no selection, so a later `peasant harvest` still imports every session; `/selection` narrows
-  it whenever you want.
+  it whenever you want. The box above the list decides about
+  [projects that appear later](#projects-that-appear-later). It starts empty.
 - **What setup does not ask.** Publishing preferences, the default license, the default visibility and
   automatic publishing are in settings. A save of setup leaves their saved values as they are.
 - **Leaving.** `exit setup` asks first, because the answers are not saved yet. After you leave, the
@@ -120,7 +121,7 @@ nothing by itself.
   saved choices filled in, the way `peasant kickstart` restores them.
 - **Only the selection.** `/selection` is the same page with three steps: choose sessions, review,
   and import. Settings links to it from the projects section. It saves only the `selection` keys and
-  leaves every other setting as it was. It edits a configuration that setup wrote: before setup has
+  `daemon.projectMode`, the box above the list, and leaves every other setting as it was. It edits a configuration that setup wrote: before setup has
   been saved it refuses to save, writes nothing, and says to run setup first at `/kickstart`. It has
   its own session, so opening it never disturbs a setup that is already open.
 - **Many tabs.** Every tab of a page shares one live session. An answer in one tab appears in the
@@ -191,10 +192,36 @@ values. Kickstart does not rebuild the file from defaults or silently write a di
 On a later run, kickstart restores each available saved project, branch, and explicit session choice.
 It applies them when the scan has ended.
 
-A project that Peasant finds for the first time starts clear. This is also true after you imported
+A project that Peasant finds for the first time starts clear, unless
+[new projects are imported](#projects-that-appear-later). This is also true after you imported
 all sessions on an earlier run. That saves only the projects found then. It does not select projects
 that Peasant finds later. On the first run, with nothing saved or
 imported yet, every project starts in.
+
+## Projects that appear later
+
+"automatically import sessions from new projects from now on" is a box beside the list, in setup in
+the browser and in the terminal, on `/selection`, and a switch in settings. It is one setting,
+`daemon.projectMode`: `opt-out` is on, `opt-in` is off and the default.
+
+- **On.** The next import takes in a project that is neither chosen nor left out. Its sessions are
+  imported and nothing is published: a push still follows the choices you saved. When you open the
+  list again the project is ticked, and a save gives it a rule like any other.
+- **Off.** Only what you chose is imported.
+
+The box says nothing about the projects on the list. Each save records all of them in
+`selection.knownProjects`, chosen or not, by the repository their worktrees share, their Git remote
+and their folders. A project you left out therefore stays out with every branch, every worktree and
+every other clone of it. A folder that is no Git repository is known by its path. When a folder is
+gone, or Git cannot read it, Peasant cannot tell which project it was and leaves it out.
+
+Without `knownProjects` nothing counts as new, whatever the switch says. An older version could turn
+the switch on without any effect. It is shown as on, and it starts to work with the first save of the
+list. With `mode: all` every project comes in, so `/selection` shows the box ticked; a save then turns
+the setting into a list and keeps the box. In `peasant config`, a project that appeared since the last
+save is shown as left out, and an edit of the list there saves it that way.
+
+## New branches of a chosen project
 
 A new branch in a selected project follows the saved `autoIngestNewBranches` value:
 
@@ -220,9 +247,15 @@ appears later still follows `autoIngestNewBranches`. A selection saved by an ear
 these exclusions. While `autoIngestNewBranches` is `true`, a branch you left out then shows as chosen
 the next time you open the list. Clear it and save once more.
 
+The branch can be in another folder. Once a save has recorded `knownProjects`, a branch in a new
+worktree of the same repository comes in like one in the folder you chose. A branch you left out in
+one folder stays out in all of them. If you chose only some sessions of a project, and no whole branch,
+no new branch of it comes in. A selection saved by an earlier version has no `knownProjects`, so its
+worktrees stay out until you save the list once. They are on the list without a tick.
+
 An exact branch exclusion still wins when `autoIngestNewBranches` is `true`. Clearing one available
 branch records a denial for that physical clone and branch. It does not disable automatic discovery
-for another branch or a sibling clone.
+for another branch.
 
 Kickstart keeps a saved project, clone path, branch, or session when the current scan cannot offer it
 for editing. Another visible edit does not remove the unavailable choice. Kickstart removes an
@@ -285,7 +318,8 @@ Each harness can store exact branch and session exclusions. Peasant applies posi
 session rules first. It then applies these exact exclusions.
 
 - A branch exclusion contains one resolved `clonePath` and one or more branch names. It does not
-  exclude the same branch in another clone.
+  exclude the same branch in another clone that you chose. It does keep the branch out of worktrees
+  that come in because new branches do.
 - A session exclusion contains one exact session ID. It still excludes that session when a project
   rule admits the session.
 - Selecting the branch or session again removes its exclusion.

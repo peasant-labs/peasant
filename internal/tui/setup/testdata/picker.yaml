@@ -110,7 +110,7 @@ cases:
     wantChosen: 12
     wantShown: ["0 matches", "no session matches."]
   - name: import-row-starts-the-import
-    press: [shift+g, down, enter]
+    press: [shift+g, down, down, enter]
     wantCursor: import
     wantStart: true
   - name: the-list-scrolls-to-the-cursor-in-a-short-window
@@ -139,10 +139,10 @@ cases:
     wantShown: ["leave out  enter"]
   - name: a-gap-keeps-the-import-row-apart
     height: 14
-    wantShown: ["more below\n\n  import 12 sessions"]
+    wantShown: ["more below\n\n  [ ] automatically import sessions from new projects from now on\n  import 12 sessions"]
   - name: a-short-window-gives-up-that-gap
     height: 13
-    wantShown: ["more below\n  import 12 sessions"]
+    wantShown: ["more below\n  [ ] automatically import sessions from new projects from now on\n  import 12 sessions"]
   - name: sessions-without-a-folder-are-a-group-that-starts-out
     gone: [/home/wren/code/web-dashboard]
     wantChosen: 10

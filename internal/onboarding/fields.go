@@ -16,6 +16,7 @@ type FieldKey string
 
 const (
 	FieldSelection   FieldKey = "transcripts"
+	FieldNewProjects FieldKey = "import-new-projects"
 	FieldAutoIngest  FieldKey = "auto-ingest-new-branches"
 	FieldPublication FieldKey = "publication-preference"
 	FieldAutoPublish FieldKey = "publish-automatically"
@@ -31,6 +32,7 @@ const (
 // AllFieldKeys is the closed set in flow order.
 var AllFieldKeys = []FieldKey{
 	FieldVillage,
+	FieldNewProjects,
 	FieldSelection,
 	FieldAutoIngest,
 	FieldPublication,
@@ -294,10 +296,12 @@ type ExampleLine struct {
 // beyond the value itself. Config is the same pointer as the cfg argument of
 // Write and ApplyAnswers in every production call.
 type WriteContext struct {
-	Config           *config.Config
-	Answers          map[FieldKey]schema.LocalSettingValue
-	Forest           Forest
-	Residual         Residual
+	Config   *config.Config
+	Answers  map[FieldKey]schema.LocalSettingValue
+	Forest   Forest
+	Residual Residual
+	// ListsProjects is set by a setup whose save records the projects it listed.
+	ListsProjects    bool
 	VillageConnected bool
 	LoginAvailable   bool
 	ConnectAnswer    ConnectAnswer
@@ -616,7 +620,7 @@ func writeSelection(cfg *config.Config, w WriteContext, value schema.LocalSettin
 		return writeValueError(FieldSelection, err)
 	}
 	if ids, isIDAnswer := SelectionIDs(value); isIDAnswer {
-		derived, err := deriveSelection(w.Forest, SelectedForest{IDs: ids}, cfg.Selection.AutoIngestNewBranches, w.Residual)
+		derived, err := deriveSelection(w.Forest, SelectedForest{IDs: ids}, cfg.Selection.AutoIngestNewBranches, w.Residual, listedProjects(cfg, w))
 		if err != nil {
 			return err
 		}
@@ -632,10 +636,24 @@ func writeSelection(cfg *config.Config, w WriteContext, value schema.LocalSettin
 	}
 	cfg.Selection.Mode = mode
 	cfg.Selection.Harnesses = answer.Harnesses
+	cfg.Selection.KnownProjects = listedProjects(cfg, w)
 	if mode == config.SelectionModeAll {
 		cfg.Selection.AutoIngestNewBranches = true
 	}
 	return nil
+}
+
+// listedProjects is the list of known projects a save of the ticks leaves behind.
+// An editor that keeps no such list (ListsProjects) only completes one that is
+// there. The project mode did nothing in earlier versions, so where it is on
+// already, only a save with the question about new projects beside the ticks starts
+// the list: nothing is imported for being new before the person was asked.
+func listedProjects(cfg *config.Config, w WriteContext) *[]config.KnownProject {
+	_, asked := w.Answers[FieldNewProjects]
+	if !asked && cfg.Selection.KnownProjects == nil && (!w.ListsProjects || cfg.Daemon.ImportsNewProjects()) {
+		return nil
+	}
+	return WithKnownProjects(w.Forest, cfg.Selection.KnownProjects)
 }
 
 func validateSelection(w WriteContext) error {
@@ -663,7 +681,7 @@ func validateSelection(w WriteContext) error {
 	}
 	if ids := answeredIDs(w); len(ids) > 0 {
 		auto := sel.AutoIngestNewBranches
-		derived, err := deriveSelection(w.Forest, SelectedForest{IDs: ids}, auto, w.Residual)
+		derived, err := deriveSelection(w.Forest, SelectedForest{IDs: ids}, auto, w.Residual, sel.KnownProjects)
 		if err != nil {
 			return err
 		}

@@ -48,6 +48,7 @@ func PrepareBaseline(
 	merged := MergeResidual(conversion.Initial, conversion.Unmatched)
 	converted := *loaded
 	converted.Selection = merged
+	converted.Selection.KnownProjects = loaded.Selection.KnownProjects
 	converted.Selection.Mode = conversion.Initial.Mode
 	converted.Selection.AutoIngestNewBranches = conversion.Initial.AutoIngestNewBranches
 	return &converted, nil
@@ -83,8 +84,12 @@ type Restored struct {
 // stored of. Such a rule stays in the selection and in the residual. When the
 // forest lists sessions it would take in, they have no tick, so they are excluded:
 // the rule outlives the save and a session without a tick is not imported.
-func RestoreSaved(forest Forest, saved, baseline config.SelectionConfig, stored []store.IngestedSessionRow, resolver ingest.PathIdentityResolver) (Restored, error) {
-	ticked, residual, err := RestoreSelection(forest, baseline)
+//
+// newProjects is whether the setup imports projects that appear later. The
+// selection it returns also names every project of the forest as known, so what has
+// no tick here stays out of every later import.
+func RestoreSaved(forest Forest, saved, baseline config.SelectionConfig, newProjects bool, stored []store.IngestedSessionRow, resolver ingest.PathIdentityResolver) (Restored, error) {
+	ticked, residual, err := RestoreSelectionImporting(forest, baseline, newProjects)
 	if err != nil {
 		return Restored{}, err
 	}
@@ -100,11 +105,8 @@ func RestoreSaved(forest Forest, saved, baseline config.SelectionConfig, stored 
 		}
 		kept = unshown.Harnesses
 	}
-	if len(kept) == 0 {
-		return restored, nil
-	}
 	selection := cloneSelection(baseline)
-	if selection.Harnesses == nil {
+	if selection.Harnesses == nil && len(kept) > 0 {
 		selection.Harnesses = map[string]config.SelectionHarnessConfig{}
 	}
 	for harness, rules := range kept {
@@ -124,7 +126,14 @@ func RestoreSaved(forest Forest, saved, baseline config.SelectionConfig, stored 
 		}
 		selection.Harnesses[harness] = configured
 	}
+	if selection, err = spellOut(ticked, selection, newProjects); err != nil {
+		return Restored{}, err
+	}
+	selection.KnownProjects = WithKnownProjects(forest, saved.KnownProjects)
 	restored.Selection = ExcludeLeftOut(ticked, selection)
+	if len(kept) == 0 {
+		return restored, nil
+	}
 	restored.Residual.Harnesses = MergeResidual(
 		config.SelectionConfig{Mode: config.SelectionModeSelected, Harnesses: residual.Harnesses},
 		Residual{Harnesses: kept}).Harnesses

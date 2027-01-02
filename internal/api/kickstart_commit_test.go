@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -42,6 +43,15 @@ var kickstartTickedImportYAML []byte
 // else, whichever way the ticks came to be.
 func TestKickstartImportsOnlyWhatIsTicked(t *testing.T) {
 	runKickstartScript(t, kickstartTickedImportYAML)
+}
+
+//go:embed testdata/kickstart_new_projects.yaml
+var kickstartNewProjectsYAML []byte
+
+// TestKickstartImportsNewProjects runs the box beside the list, and the branches
+// of other worktrees, through the save and the imports that come after it.
+func TestKickstartImportsNewProjects(t *testing.T) {
+	runKickstartScript(t, kickstartNewProjectsYAML)
 }
 
 // kickstartIngestCheck is what a case requires of the imports the server ran.
@@ -115,6 +125,10 @@ type kickstartCommitWorld struct {
 
 func (c *kickstartCommitWorld) prepare(t *testing.T, dir string, homes testXDGHomes, spec kickstartSpec) {
 	t.Helper()
+	// Rules name folders by their physical path, and a temporary folder can be a link.
+	if physical, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = physical
+	}
 	c.dir, c.homes = dir, homes
 	c.recordings = filepath.Join(dir, "recordings")
 	c.output = filepath.Join(dir, "managed")
@@ -173,18 +187,63 @@ func (c *kickstartCommitWorld) record(t *testing.T, projects map[string][]string
 	t.Helper()
 	for folder, ids := range projects {
 		cwd := filepath.Join(c.dir, folder)
-		recordings := filepath.Join(c.recordings, "-"+strings.ReplaceAll(folder, "/", "-"))
-		for _, path := range []string{recordings, cwd} {
-			if err := os.MkdirAll(path, 0o700); err != nil {
-				t.Fatal(err)
-			}
+		if err := os.MkdirAll(cwd, 0o700); err != nil {
+			t.Fatal(err)
 		}
 		if _, err := os.Stat(filepath.Join(cwd, ".git")); errors.Is(err, os.ErrNotExist) {
 			initSelectionRepo(t, cwd, "https://example.test/acme/"+filepath.Base(folder)+".git", "main")
 		}
-		for _, id := range ids {
-			writeClaudeSession(t, filepath.Join(recordings, id+".jsonl"), id, cwd, "main")
+		c.write(t, folder, "main", ids)
+	}
+}
+
+// kickstartBranch is a new branch of a project and its recordings. In is the
+// worktree folder it is checked out in, or empty for the project's own folder.
+type kickstartBranch struct {
+	Of       string   `yaml:"of"`
+	In       string   `yaml:"in"`
+	Branch   string   `yaml:"branch"`
+	Sessions []string `yaml:"sessions"`
+	// Writes is the branch the recordings name, when it is not the one checked out.
+	Writes string `yaml:"writes"`
+}
+
+func (c *kickstartCommitWorld) recordBranch(t *testing.T, added kickstartBranch) {
+	t.Helper()
+	folder, args := added.In, []string{"worktree", "add", "-q", "-b", added.Branch, filepath.Join(c.dir, added.In)}
+	if folder == "" {
+		folder, args = added.Of, []string{"checkout", "-q", "-b", added.Branch}
+	}
+	checkout := exec.Command("git", args...)
+	checkout.Dir = filepath.Join(c.dir, added.Of)
+	if out, err := checkout.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	if added.Writes != "" {
+		added.Branch = added.Writes
+	}
+	c.write(t, folder, added.Branch, added.Sessions)
+}
+
+func (c *kickstartCommitWorld) recordPlain(t *testing.T, folders map[string][]string) {
+	t.Helper()
+	for folder, ids := range folders {
+		c.write(t, folder, "", ids)
+	}
+}
+
+// write adds a recording for each session id that worked in the folder.
+func (c *kickstartCommitWorld) write(t *testing.T, folder, branch string, ids []string) {
+	t.Helper()
+	cwd := filepath.Join(c.dir, folder)
+	recordings := filepath.Join(c.recordings, "-"+strings.ReplaceAll(folder, "/", "-"))
+	for _, path := range []string{recordings, cwd} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
 		}
+	}
+	for _, id := range ids {
+		writeClaudeSession(t, filepath.Join(recordings, id+".jsonl"), id, cwd, branch)
 	}
 }
 

@@ -118,6 +118,9 @@ export function selectedIds(field: KickstartField): readonly string[] {
   throw new KickstartTreeValueError(field.key, Array.isArray(value) ? 'a list that holds a non-string' : typeof value);
 }
 
+/** The box beside the list of sessions: whether projects that appear later are imported. */
+export const NEW_PROJECTS_FIELD = 'import-new-projects';
+
 /** The first tree field of a stop, if any. */
 export function treeField(stop: KickstartStop): KickstartField | undefined {
   return stop.fields.find((field) => field.kind === KickstartFieldKind.Tree);

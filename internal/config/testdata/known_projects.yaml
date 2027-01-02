@@ -1,0 +1,26 @@
+# selection.knownProjects as it is read and written back. `known` is how many
+# entries the configuration holds, or null when the file has no such list, which is
+# not the same as an empty one. An entry that names no project is refused: it would
+# be read past, and a project that was left out would be imported.
+requiredNames:
+  - no-list
+  - an-empty-list-stays-a-list
+  - a-repository-and-a-folder-outside-git
+  - an-entry-that-names-nothing
+  - a-relative-folder
+cases:
+  - name: no-list
+    selection: "{mode: selected}"
+    known: null
+  - name: an-empty-list-stays-a-list
+    selection: "{mode: selected, knownProjects: []}"
+    known: 0
+  - name: a-repository-and-a-folder-outside-git
+    selection: '{mode: selected, knownProjects: [{repository: "repo:17:/work/ledger/.git", gitRemote: "https://example.test/acme/ledger.git", clonePaths: [/work/ledger, /work/ledger-two]}, {clonePaths: [/work/notes]}]}'
+    known: 2
+  - name: an-entry-that-names-nothing
+    selection: "{mode: selected, knownProjects: [{clonePaths: [/work/notes]}, {}]}"
+    error: "selection.knownProjects[1] names no project"
+  - name: a-relative-folder
+    selection: "{mode: selected, knownProjects: [{clonePaths: [notes]}]}"
+    error: "selection.knownProjects[0].clonePaths[0] is not an absolute, clean path"

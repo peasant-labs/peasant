@@ -70,7 +70,7 @@ func openChoice(ctx context.Context, source Source, found Found) (*choice, error
 	for _, id := range onboarding.FolderlessSessionIDs(forest) {
 		folderless[id] = true
 	}
-	restored, residual, err := onboarding.RestoreSelection(forest, baseline.Selection)
+	restored, residual, err := onboarding.RestoreSelectionImporting(forest, baseline.Selection, loaded.Daemon.ImportsNewProjects())
 	if err != nil {
 		return nil, fmt.Errorf("show the saved choice of sessions: %w", err)
 	}
@@ -157,8 +157,10 @@ func (c *choice) projects() int {
 	return count
 }
 
-// save writes the chosen sessions as the selection every import follows.
-func (c *choice) save(ctx context.Context, ids []string) (savedNote, error) {
+// save writes the chosen sessions as the selection every import follows. newProjects
+// is the answer of the box beside the list, or nil when the list was not opened:
+// then what is saved about new projects stays.
+func (c *choice) save(ctx context.Context, ids []string, newProjects *bool) (savedNote, error) {
 	draft, err := onboarding.OpenDraft(c.source.ConfigPath, c.loaded)
 	if err != nil {
 		return "", err
@@ -169,11 +171,14 @@ func (c *choice) save(ctx context.Context, ids []string) (savedNote, error) {
 		return "", err
 	}
 	given := onboarding.Answers{onboarding.FieldSelection: value}
+	if newProjects != nil {
+		given[onboarding.FieldNewProjects] = onboarding.BoolValue(*newProjects)
+	}
 	result, err := draft.Commit(ctx, onboarding.CommitInput{
 		Model:   onboarding.BuildModel(onboarding.Options{Scope: onboarding.ScopeSelection}),
 		Answers: given, Resolutions: c.resolutions,
 		Context: onboarding.WriteContext{
-			Config: draft.Working(), Answers: given, Forest: c.forest, Residual: c.residual,
+			Config: draft.Working(), Answers: given, Forest: c.forest, Residual: c.residual, ListsProjects: true,
 			ScanState: onboarding.ScanDone, LockedNodes: onboarding.LockedRows(c.forest),
 		},
 		LockDeadline: time.Now().Add(commitLockWait),

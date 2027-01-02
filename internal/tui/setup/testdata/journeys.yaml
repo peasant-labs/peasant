@@ -79,6 +79,11 @@ requiredNames:
   - every-key-of-the-list-is-named
   - going-back-keeps-what-was-ticked
   - importing-a-choice
+  - new-projects-are-imported-when-the-box-is-ticked
+  - new-projects-stay-out-by-default
+  - the-box-takes-two-rows-in-a-narrow-window
+  - a-switch-that-was-on-is-shown-and-not-started-behind-your-back
+  - a-switch-that-was-on-starts-ticked-in-the-list
   - nothing-chosen-imports-nothing
   - importing
   - importing-has-its-picture-in-an-ordinary-window
@@ -461,7 +466,7 @@ cases:
   - name: choosing-one-without-a-folder
     gone: [/home/wren/code/billing-api, /home/wren/code/web-dashboard, /home/wren/code/cli]
     # The search leaves the one session without a folder that is wanted.
-    press: [down, enter, enter, down, down, enter, enter, down, enter, "/", charts, enter, a, esc, G, down, enter]
+    press: [down, enter, enter, down, down, enter, enter, down, enter, "/", charts, enter, a, esc, G, down, down, enter]
     wantAdmitted: [ses_boardCharts, ses_notesIndex]
     wantImports: 1
   - name: no-sessions-found
@@ -546,12 +551,38 @@ cases:
     press: [down, enter, enter, down, down, enter, enter, down, enter, a, esc, down, enter]
     wantShown: [import 0 sessions]
   - name: importing-a-choice
-    press: [down, enter, enter, down, enter, down, enter, enter, down, enter, a, "/", notes, enter, a, shift+g, down, enter]
+    press: [down, enter, enter, down, enter, down, enter, enter, down, enter, a, "/", notes, enter, a, shift+g, down, down, enter]
     wantAdmitted: [ses_ledgerNotes, ses_notesIndex]
     wantImports: 1
     wantShown: ["you're set up"]
+  # The box starts empty, enter ticks it, and the save keeps every project listed.
+  - name: new-projects-are-imported-when-the-box-is-ticked
+    press: [down, enter, enter, down, down, enter, enter, down, enter, shift+g, down, enter, down, enter]
+    wantImports: 1
+    wantInFile: ["projectMode: opt-out", "knownProjects:"]
+  - name: new-projects-stay-out-by-default
+    sizes: [80x24, 120x40]
+    press: [down, enter, enter, down, down, enter, enter, down, enter, shift+g, down]
+    wantShown: ["› [ ] automatically import sessions from new projects from now on"]
+  - name: the-box-takes-two-rows-in-a-narrow-window
+    sizes: [60x20]
+    press: [down, enter, enter, down, down, enter, enter, down, enter, shift+g, down, enter]
+    wantShown: ["› [✓] automatically import sessions from new projects from", "      now on"]
+  # The setting did nothing in earlier versions. Importing everything without
+  # opening the list must not start it.
+  - name: a-switch-that-was-on-is-shown-and-not-started-behind-your-back
+    config: "version: 1\ndaemon:\n  projectMode: opt-out\n"
+    press: [down, enter, enter, down, down, enter, enter, enter]
+    wantImports: 1
+    wantInFile: ["projectMode: opt-out"]
+    wantNotInFile: ["knownProjects:"]
+  - name: a-switch-that-was-on-starts-ticked-in-the-list
+    sizes: [80x24, 120x40]
+    config: "version: 1\ndaemon:\n  projectMode: opt-out\n"
+    press: [down, enter, enter, down, down, enter, enter, down, enter]
+    wantShown: ["[✓] automatically import sessions from new projects from now on"]
   - name: nothing-chosen-imports-nothing
-    press: [down, enter, enter, down, down, enter, enter, down, enter, a, shift+g, down, enter]
+    press: [down, enter, enter, down, down, enter, enter, down, enter, a, shift+g, down, down, enter]
     wantShown: [import 0 sessions, choose at least one]
     wantImports: 0
   - name: importing

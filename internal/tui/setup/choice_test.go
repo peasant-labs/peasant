@@ -66,12 +66,12 @@ func TestChoice(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, err = picked.save(ctx, sessions(test.Choose))
+			_, err = picked.save(ctx, sessions(test.Choose), nil)
 			if test.WantRefusedFirst {
 				if !errors.Is(err, errConfigMoved) {
 					t.Fatalf("first save = %v, want %v", err, errConfigMoved)
 				}
-				_, err = picked.save(ctx, sessions(test.Choose))
+				_, err = picked.save(ctx, sessions(test.Choose), nil)
 			}
 			if test.WantError != "" {
 				if err == nil || !strings.Contains(err.Error(), test.WantError) {

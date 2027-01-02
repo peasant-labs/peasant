@@ -123,6 +123,13 @@ func (st *kickstartSessions) runScan(ctx context.Context, sess *kickstartSession
 		st.failScan(ctx, sess, gen, fmt.Errorf("read the sessions the local store already holds: %w", err))
 		return
 	}
+	// Another tab may have saved a longer list of known projects since this session
+	// opened. What it left out must not start ticked here for being new.
+	if now, err := st.env.loadConfig(ctx); err == nil && now.Selection.KnownProjects != nil {
+		current := *cfg
+		current.Selection.KnownProjects = now.Selection.KnownProjects
+		cfg = &current
+	}
 	progress := &kickstartScanProgress{st: st, sess: sess, gen: gen}
 	inventory, listings, subagents := st.env.scan(ctx, cfg, discovery.NewStoreKnownSessions(rows), progress)
 	if ctx.Err() != nil {
@@ -139,7 +146,7 @@ func (st *kickstartSessions) runScan(ctx context.Context, sess *kickstartSession
 		st.failScan(ctx, sess, gen, fmt.Errorf("prepare the saved selection for this scan: %w", err))
 		return
 	}
-	restored, err := onboarding.RestoreSaved(forest, cfg.Selection, baseline.Selection, rows, st.env.paths)
+	restored, err := onboarding.RestoreSaved(forest, cfg.Selection, baseline.Selection, cfg.Daemon.ImportsNewProjects(), rows, st.env.paths)
 	if err != nil {
 		st.failScan(ctx, sess, gen, fmt.Errorf("restore the saved selection onto the discovered sessions: %w", err))
 		return

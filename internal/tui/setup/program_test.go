@@ -113,8 +113,11 @@ type journey struct {
 	WantUnbroken string   `yaml:"wantUnbroken"`
 	WantAdmitted []string `yaml:"wantAdmitted"`
 	WantSaved    *bool    `yaml:"wantSaved"`
-	WantLeft     bool     `yaml:"wantLeft"`
-	WantNext     string   `yaml:"wantNext"`
+	// WantInFile and WantNotInFile are text of the configuration file at the end.
+	WantInFile    []string `yaml:"wantInFile"`
+	WantNotInFile []string `yaml:"wantNotInFile"`
+	WantLeft      bool     `yaml:"wantLeft"`
+	WantNext      string   `yaml:"wantNext"`
 	// WantNothingToReport is an import whose warnings are not printed later.
 	WantNothingToReport bool `yaml:"wantNothingToReport"`
 	WantScans           int  `yaml:"wantScans"`
@@ -407,6 +410,22 @@ func (w *world) check(test journey, source Source, width, height int) {
 			t.Errorf("configuration file: %v, want it written: %v", err, *test.WantSaved)
 		}
 	}
+	if len(test.WantInFile)+len(test.WantNotInFile) > 0 {
+		saved, err := os.ReadFile(source.ConfigPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range test.WantInFile {
+			if !strings.Contains(string(saved), want) {
+				t.Errorf("the configuration file does not hold %q:\n%s", want, saved)
+			}
+		}
+		for _, hidden := range test.WantNotInFile {
+			if strings.Contains(string(saved), hidden) {
+				t.Errorf("the configuration file holds %q:\n%s", hidden, saved)
+			}
+		}
+	}
 	if test.WantAdmitted != nil {
 		if got := admitted(t, source, testFound(t)); strings.Join(got, " ") != strings.Join(test.WantAdmitted, " ") {
 			t.Errorf("sessions the saved choice takes in = %v, want %v", got, test.WantAdmitted)
@@ -447,7 +466,7 @@ var (
 
 // TestEnterTwiceSavesOnce presses enter again before the save answers.
 func TestEnterTwiceSavesOnce(t *testing.T) {
-	w := at(t, journey{Press: append(slices.Clone(toList), "shift+g", "down")})
+	w := at(t, journey{Press: append(slices.Clone(toList), "shift+g", "down", "down")})
 	if first := w.p.update(keyNames["enter"]); first == nil || !w.p.saving {
 		t.Fatal("enter on the import row did not start a save")
 	}

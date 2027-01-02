@@ -194,6 +194,10 @@ type kickstartStep struct {
 	Harvest []string `yaml:"harvest"`
 	// Record adds recordings to the computer, by project folder.
 	Record map[string][]string `yaml:"record"`
+	// RecordPlain adds recordings in folders that are no Git repository.
+	RecordPlain map[string][]string `yaml:"recordPlain"`
+	// RecordBranch adds recordings on a new branch of a project.
+	RecordBranch *kickstartBranch `yaml:"recordBranch"`
 	// ReleaseIngest lets one held import run.
 	ReleaseIngest bool `yaml:"releaseIngest"`
 	// FailIngest ends the last import with this error.
@@ -644,6 +648,10 @@ func (w *kickstartWorld) run(index int, step kickstartStep) {
 		w.harvest(index, step.Harvest)
 	case step.Record != nil:
 		w.saving.record(w.t, step.Record)
+	case step.RecordPlain != nil:
+		w.saving.recordPlain(w.t, step.RecordPlain)
+	case step.RecordBranch != nil:
+		w.saving.recordBranch(w.t, *step.RecordBranch)
 	case step.ReleaseIngest:
 		w.releaseIngest()
 	case step.FailIngest != "":

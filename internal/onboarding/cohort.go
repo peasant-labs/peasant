@@ -67,6 +67,7 @@ func PrepareSessionListingsWith(
 	remoteEvidence := make([]selectionprojection.CohortEvidence, len(sessions))
 	nameEvidence := make([]selectionprojection.CohortEvidence, len(sessions))
 	repositoryIdentities := map[ingest.ClonePath]ingest.RepositoryIdentity{}
+	repositoryKeys := map[ingest.ClonePath]ingest.RepositoryCohortKey{}
 
 	for index, listing := range sessions {
 		harness := ingest.Harness(listing.Harness)
@@ -88,7 +89,9 @@ func PrepareSessionListingsWith(
 				if !resolved {
 					repositoryIdentity = FallbackRepositoryIdentity(clonePath)
 					if repositoryResolver != nil {
-						if resolvedIdentity, identityErr := repositoryResolver.ResolveRepositoryIdentity(ctx, clonePath); identityErr == nil && RepositoryIdentityAvailable(resolvedIdentity) {
+						resolvedIdentity, identityErr := repositoryResolver.ResolveRepositoryIdentity(ctx, clonePath)
+						repositoryKeys[clonePath] = ingest.RepositoryKey(clonePath, resolvedIdentity, identityErr)
+						if identityErr == nil && RepositoryIdentityAvailable(resolvedIdentity) {
 							repositoryIdentity = resolvedIdentity
 						} else if resolvedIdentity.GitDirectory != "" {
 							repositoryIdentity = FallbackRepositoryIdentityFromGitDirectory(resolvedIdentity.GitDirectory)
@@ -97,6 +100,7 @@ func PrepareSessionListingsWith(
 					repositoryIdentities[clonePath] = repositoryIdentity
 				}
 				row.RepositoryIdentity = repositoryIdentity
+				row.Candidate.Repository = repositoryKeys[clonePath]
 			}
 		}
 		cohort[index] = row

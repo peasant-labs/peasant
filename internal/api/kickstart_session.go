@@ -628,8 +628,16 @@ func (s *kickstartSession) configAnswers() onboarding.Answers {
 	out := onboarding.Answers{}
 	for _, field := range s.model.Fields() {
 		value, ok := s.answers[field.Key()]
-		if !ok && field.Key() == onboarding.FieldSelection {
-			value, ok = s.shown, s.shown != nil
+		if !ok {
+			switch field.Key() {
+			case onboarding.FieldSelection:
+				value, ok = s.shown, s.shown != nil
+			case onboarding.FieldNewProjects:
+				// The box shows what is true today. A saved setting that takes in
+				// everything takes in new projects too, and the save that turns it
+				// into a list of ticks keeps that.
+				value, ok = onboarding.BoolValue(s.loaded.Daemon.ImportsNewProjects() || onboarding.TakesInEverything(s.loaded.Selection)), true
+			}
 		}
 		if !ok {
 			continue
@@ -918,6 +926,21 @@ func (st *kickstartSessions) patchLocked(sess *kickstartSession, request schema.
 					return schema.LocalKickstartPatchResult{}, nil, nil, err
 				}
 				tookFile = true
+				continue
+			}
+		}
+		if key == onboarding.FieldNewProjects && choice == schema.LocalKickstartResolutionTheirs {
+			// The box takes the file's side, so it shows what the save keeps.
+			if on, err := onboarding.BoolToken(st.servedConflictSide(sess, seen, key, facts)); err == nil {
+				loaded := *sess.loaded
+				loaded.Daemon.ProjectMode = config.ProjectModeOptIn
+				if on {
+					loaded.Daemon.ProjectMode = config.ProjectModeOptOut
+				}
+				sess.loaded = &loaded
+				sess.answers[key] = onboarding.BoolValue(on)
+				delete(sess.resolutions, key)
+				sess.conflicts = withoutConflict(sess.conflicts, key)
 				continue
 			}
 		}

@@ -96,14 +96,28 @@ func SaveAtomicYAML(path string, data []byte) error {
 }
 
 // SelectionMatcher compiles the persisted selection through the canonical
-// matcher used by ingest, push, discovery lists, and prune.
+// matcher used by ingest, push, discovery lists, and prune. The project mode is
+// part of it: at discovery, opt-out takes in projects that were on no list yet.
 func (c *Config) SelectionMatcher() ingest.SelectionMatcher {
-	return CompileSelectionMatcher(c.Selection)
+	matcher := CompileSelectionMatcher(c.Selection)
+	if c.Daemon.ImportsNewProjects() {
+		return matcher.ImportingNewProjects()
+	}
+	return matcher
 }
 
 // CompileSelectionMatcher compiles a selection without requiring a full Config.
 func CompileSelectionMatcher(selection SelectionConfig) ingest.SelectionMatcher {
 	b := ingest.NewSelectionMatcherBuilder()
+	if selection.KnownProjects != nil {
+		known := make([]ingest.KnownProject, len(*selection.KnownProjects))
+		for index, project := range *selection.KnownProjects {
+			known[index] = ingest.KnownProject{
+				Repository: ingest.RepositoryCohortKey(project.Repository), GitRemote: project.GitRemote, ClonePaths: project.ClonePaths,
+			}
+		}
+		b.SetKnownProjects(known)
+	}
 	for harness, selected := range selection.Harnesses {
 		b.AddHarness(harness)
 		for _, project := range selected.Projects {
@@ -431,9 +445,21 @@ type PushConfig struct {
 
 // DaemonConfig controls the background daemon behavior.
 type DaemonConfig struct {
-	// ProjectMode is "opt-in" or "opt-out" for project-level tracking.
+	// ProjectMode says what happens to a project that appears after the sessions
+	// to import were chosen. "opt-in" imports only what was chosen. "opt-out"
+	// imports it too, once a list was saved (selection.knownProjects).
 	ProjectMode string `yaml:"projectMode"`
 }
+
+const (
+	// ProjectModeOptIn imports only what was chosen.
+	ProjectModeOptIn = "opt-in"
+	// ProjectModeOptOut also imports projects that appear later.
+	ProjectModeOptOut = "opt-out"
+)
+
+// ImportsNewProjects reports whether a project that appears later is imported.
+func (d DaemonConfig) ImportsNewProjects() bool { return d.ProjectMode == ProjectModeOptOut }
 
 // Theme selects which terminal color mode the TUI renders in. Its two values
 // share their string representation with internal/tui/theme.Mode
@@ -530,6 +556,18 @@ type SelectionHarnessConfig struct {
 	Exclusions SelectionExclusions `yaml:"exclusions,omitempty"`
 }
 
+// KnownProject is one project that was on the list when the sessions to import
+// were last saved, chosen or not.
+type KnownProject struct {
+	// Repository is the key all worktrees of the project share. It is left out for
+	// a folder that is no Git repository, which is known by its path.
+	Repository string `yaml:"repository,omitempty"`
+	// GitRemote is the project's remote, so another clone of it is not new.
+	GitRemote string `yaml:"gitRemote,omitempty"`
+	// ClonePaths lists the folders its sessions worked in.
+	ClonePaths []string `yaml:"clonePaths,omitempty"`
+}
+
 // SelectionConfig controls which projects, branches, and sessions are ingested.
 // Persisted from kickstart wizard selections and used by peasant ingest to filter.
 type SelectionConfig struct {
@@ -541,6 +579,11 @@ type SelectionConfig struct {
 	AutoIngestNewBranches bool `yaml:"autoIngestNewBranches"`
 	// Harnesses maps harness name to its selection allowlist.
 	Harnesses map[string]SelectionHarnessConfig `yaml:"harnesses,omitempty"`
+	// KnownProjects are the projects that were on the list at the last save. A
+	// project that is on it and has no rule was left out, and daemon.projectMode
+	// never imports it. Nil means no such list was saved: then nothing counts as
+	// new. An empty list means nothing was found.
+	KnownProjects *[]KnownProject `yaml:"knownProjects,omitempty"`
 
 	// DeprecatedProviders captures the legacy "selection.providers:" key (renamed to
 	// "harnesses" in the bestiary harness migration) so validate() can reject it with
@@ -789,7 +832,7 @@ func BaseConfig() *Config {
 			URL: defaults.DefaultVillageURL.String(),
 		},
 		Daemon: DaemonConfig{
-			ProjectMode: "opt-in",
+			ProjectMode: ProjectModeOptIn,
 		},
 		Push: PushConfig{
 			Method:          PushMethodAll,
@@ -1175,7 +1218,30 @@ func ValidateSelection(selection SelectionConfig) error {
 				"        claude-code:\n" +
 				"          projects: [...]")
 	}
+	if err := validateKnownProjects(selection.KnownProjects); err != nil {
+		return err
+	}
 	return validateSelectionExclusions(selection)
+}
+
+// validateKnownProjects refuses an entry that names no project. Peasant would
+// read past it and import a project that was left out. It does not quote a folder
+// or a remote, for the reason validateSelectionExclusions gives.
+func validateKnownProjects(projects *[]KnownProject) error {
+	if projects == nil {
+		return nil
+	}
+	for index, project := range *projects {
+		if project.Repository == "" && project.GitRemote == "" && len(project.ClonePaths) == 0 {
+			return fmt.Errorf("config: selection.knownProjects[%d] names no project. Give it a repository, a gitRemote or clonePaths, or remove it", index)
+		}
+		for pathIndex, folder := range project.ClonePaths {
+			if !filepath.IsAbs(folder) || filepath.Clean(folder) != folder || strings.TrimSpace(folder) != folder {
+				return fmt.Errorf("config: selection.knownProjects[%d].clonePaths[%d] is not an absolute, clean path. Correct it or remove it", index, pathIndex)
+			}
+		}
+	}
+	return nil
 }
 
 // validateSelectionExclusions names a wrong entry by its place in the file. It

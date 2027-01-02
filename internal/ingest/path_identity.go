@@ -16,9 +16,10 @@ type ClonePath string
 func (p ClonePath) String() string { return string(p) }
 
 // RepositoryCohortKey is opaque transient grouping evidence. It identifies one
-// logical repository cohort without claiming to be a filesystem path. Persisted
-// selection and every destructive or publishing boundary continue to use
-// ClonePath.
+// logical repository cohort without claiming to be a filesystem path. Selection
+// rules and every destructive or publishing boundary use ClonePath. The one place
+// that keeps a key is the saved list of known projects, which decides only whether
+// discovery takes a session in.
 type RepositoryCohortKey string
 
 // String returns the opaque repository cohort key.

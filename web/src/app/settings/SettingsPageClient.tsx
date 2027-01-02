@@ -12,9 +12,13 @@ import {
   RETIRED_KEYS,
   SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
+  copyOf,
   describeValue,
   groupOf,
+  importsEveryProject,
+  importsNewProjects,
   optionLabel,
+  ProjectMode,
   shownValue,
   sourceHarnesses,
   settingsSection,
@@ -67,7 +71,7 @@ function messageOf(failure: unknown): string {
 
 /** How many projects and sessions the saved selection names, counted from the value the server sent. */
 function selectionSummary(mode: LocalSetting | undefined, harnesses: LocalSetting | undefined): string {
-  if (!mode || shownValue(mode) !== 'selected') return 'every project on this computer. ';
+  if (importsEveryProject(mode)) return 'every project on this computer. ';
   const value = harnesses ? shownValue(harnesses) : null;
   let projects = 0;
   let sessions = 0;
@@ -269,12 +273,14 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
       const harnesses = take('selection.harnesses');
       const branches = take('selection.autoIngestNewBranches');
       const projectMode = take('daemon.projectMode');
+      const known = take('selection.knownProjects');
+      const everything = importsEveryProject(mode);
       return {
         rows: [
           mode ? (
             <ReadOnlyRow
               key="selection"
-              keys={['selection.mode', ...(harnesses ? ['selection.harnesses'] : [])]}
+              keys={['selection.mode', ...(harnesses ? ['selection.harnesses'] : []), ...(known ? ['selection.knownProjects'] : [])]}
               label="index sessions from"
               value={optionLabel('selection.mode', String(shownValue(mode)))}
               help={selectionSummary(mode, harnesses).trim()}
@@ -301,14 +307,17 @@ export default function SettingsPageClient({ section: sectionId }: { section?: s
             />
           ) : null,
           // daemon.projectMode holds opt-in or opt-out; the switch reads on as opt-out.
+          // Without a selection every project comes in, new ones too, and the
+          // switch cannot change that: it stays still until sessions are chosen.
           projectMode?.editable && projectMode.kind === LocalSettingKind.String ? (
             <SettingRow
               key="project-mode"
               data-setting-keys="daemon.projectMode"
-              label="track new projects automatically"
+              label={copyOf('daemon.projectMode').label}
               control="switch"
-              value={shownValue(projectMode) === 'opt-out'}
-              onCommit={async (next) => { onSaved(await updateSetting(projectMode.key, next ? 'opt-out' : 'opt-in')); }}
+              value={everything || importsNewProjects(projectMode)}
+              disabled={everything}
+              onCommit={async (next) => { onSaved(await updateSetting(projectMode.key, (next ? ProjectMode.NewOnesToo : ProjectMode.ChosenOnly).wire)); }}
             />
           ) : projectMode ? <SettingKeyRow key="project-mode" setting={projectMode} onSaved={onSaved} /> : null,
         ],

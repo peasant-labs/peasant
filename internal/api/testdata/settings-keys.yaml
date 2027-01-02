@@ -77,6 +77,7 @@ requiredNames:
   - selection.mode
   - selection.autoIngestNewBranches
   - selection.harnesses
+  - selection.knownProjects
   - selection.providers
   - display.theme
 editable:
@@ -128,6 +129,7 @@ readOnly:
   - selection.mode
   - selection.autoIngestNewBranches
   - selection.harnesses
+  - selection.knownProjects
   - selection.providers
   - sources.claude.enabled
   - sources.claude.paths
@@ -154,3 +156,4 @@ peasantConfig:
   - selection.mode
   - selection.autoIngestNewBranches
   - selection.harnesses
+  - selection.knownProjects

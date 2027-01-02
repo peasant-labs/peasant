@@ -1,0 +1,44 @@
+# What the matcher says at discovery about a folder no rule names: a project that is
+# new, and a branch in another worktree of a chosen project. `folder` is where the
+# session worked and `git` the key Git answers for its repository. Without `git` the
+# folder is outside Git, and `unreadable` is a repository Git could not read. The
+# matcher asks for a session of claude-code, and never publishes for this.
+#
+# The rules are one chosen project, /work/ledger on main, and the exclusion of its
+# branch draft in the worktree /work/ledger-old. Both are known as `repo:ledger`.
+requiredNames:
+  - a-new-repository
+  - a-new-folder-outside-git
+  - a-new-project-of-another-harness
+  - the-box-is-off
+  - no-list-was-saved
+  - an-empty-list-was-saved
+  - a-project-that-was-left-out
+  - another-worktree-of-a-project-that-was-left-out
+  - another-clone-of-a-project-that-was-left-out
+  - a-left-out-folder-outside-git
+  - a-repository-git-cannot-read
+  - a-folder-that-is-gone
+  - a-new-worktree-of-the-chosen-project
+  - a-new-worktree-of-the-chosen-project-by-another-harness
+  - a-left-out-branch-in-a-new-worktree
+  - a-worktree-without-a-branch
+  - new-branches-are-off
+cases:
+  - {name: a-new-repository, folder: /work/orchard, git: "repo:orchard", branch: main, newProjects: true, want: true}
+  - {name: a-new-folder-outside-git, folder: /work/notes, newProjects: true, want: true}
+  - {name: a-new-project-of-another-harness, harness: codex, folder: /work/orchard, git: "repo:orchard", branch: main, newProjects: true, want: true}
+  - {name: the-box-is-off, folder: /work/orchard, git: "repo:orchard", branch: main, want: false}
+  - {name: no-list-was-saved, unsaved: true, folder: /work/orchard, git: "repo:orchard", branch: main, newProjects: true, newBranches: true, want: false}
+  - {name: an-empty-list-was-saved, empty: true, folder: /work/orchard, git: "repo:orchard", branch: main, newProjects: true, want: true}
+  - {name: a-project-that-was-left-out, folder: /work/beta, git: "repo:beta", branch: main, newProjects: true, newBranches: true, want: false}
+  - {name: another-worktree-of-a-project-that-was-left-out, folder: /work/beta-two, git: "repo:beta", branch: fresh, newProjects: true, newBranches: true, want: false}
+  - {name: another-clone-of-a-project-that-was-left-out, folder: /elsewhere/beta, git: "repo:clone", remote: "git@example.test:acme/beta.git", branch: fresh, newProjects: true, newBranches: true, want: false}
+  - {name: a-left-out-folder-outside-git, folder: /work/papers, newProjects: true, want: false}
+  - {name: a-repository-git-cannot-read, folder: /work/broken, unreadable: true, branch: main, newProjects: true, newBranches: true, want: false}
+  - {name: a-folder-that-is-gone, branch: main, newProjects: true, newBranches: true, want: false}
+  - {name: a-new-worktree-of-the-chosen-project, folder: /work/ledger-two, git: "repo:ledger", branch: fresh, newBranches: true, want: true}
+  - {name: a-new-worktree-of-the-chosen-project-by-another-harness, harness: codex, folder: /work/ledger-two, git: "repo:ledger", branch: fresh, newProjects: true, newBranches: true, want: false}
+  - {name: a-left-out-branch-in-a-new-worktree, folder: /work/ledger-two, git: "repo:ledger", branch: draft, newBranches: true, want: false}
+  - {name: a-worktree-without-a-branch, folder: /work/ledger-two, git: "repo:ledger", newBranches: true, want: false}
+  - {name: new-branches-are-off, folder: /work/ledger-two, git: "repo:ledger", branch: fresh, newProjects: true, want: false}

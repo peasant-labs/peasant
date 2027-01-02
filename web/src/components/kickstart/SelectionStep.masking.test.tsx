@@ -17,6 +17,7 @@ function makeApi(overrides: Partial<KickstartSessionApi> = {}): KickstartSession
   return {
     session: null,
     opening: false,
+    started: false,
     openError: null,
     scan: null,
     ingest: null,

@@ -132,6 +132,11 @@ func (f *Filter) Prepare(ctx context.Context, sessions []ingest.DiscoveredSessio
 	for _, session := range sessions {
 		sessionsByID[session.SessionID] = session
 	}
+	f.placeInRepositories(ctx, candidates)
+	if err := ctx.Err(); err != nil {
+		f.prepared, f.recordedConflicts = nil, nil
+		return err
+	}
 	for _, candidate := range candidates {
 		f.prepared[candidate.SessionID] = preparedSelection{
 			candidate: candidate,
@@ -145,6 +150,22 @@ func (f *Filter) Prepare(ctx context.Context, sessions []ingest.DiscoveredSessio
 		f.settleSubagent(session.SessionID, settled)
 	}
 	return nil
+}
+
+// placeInRepositories names the repository each session worked in, asking Git once
+// for each folder the saved list does not know.
+func (f *Filter) placeInRepositories(ctx context.Context, candidates []ingest.DiscoveryCandidate) {
+	identities, _ := f.git.(ingest.RepositoryIdentityResolver)
+	repositories := make(map[ingest.ClonePath]ingest.RepositoryCohortKey)
+	for index := range candidates {
+		folder := candidates[index].ClonePath
+		repository, asked := repositories[folder]
+		if !asked {
+			repository = f.matcher.Repository(ctx, identities, folder, f.autoIngestNewBranches)
+			repositories[folder] = repository
+		}
+		candidates[index].Repository = repository
+	}
 }
 
 // settleSubagent gives a session that another one started its decision, after

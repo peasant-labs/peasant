@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
 import type { KickstartTree } from '@/lib/kickstart/model';
 import { loadCases, loadModels, loadTrees } from '@/test/fixtures/kickstart';
+import { copyOf } from '@/lib/settings/catalog';
 import { SETUP_COPY } from './copy';
 import { PROVIDER_ACCENT, resolveBrand } from '@/lib/ft-ui';
 import { describeRows, foldedAtFirst, newestFirst, viewForest, type ForestNode } from './forest';
@@ -69,6 +70,13 @@ describe('the words setup shares with the terminal', () => {
       expect(SETUP_COPY[key]).toBe(JSON.parse(declared![1]));
     });
   }
+});
+
+it('asks about new projects in the same words in settings as beside the list', () => {
+  const go = readFileSync(resolve(process.cwd(), '../internal/onboarding/stops.go'), 'utf8');
+  const declared = /\bNewProjectsLabel\s*=\s*"([^"]*)"/.exec(go);
+  expect(declared).not.toBeNull();
+  expect(copyOf('daemon.projectMode').label).toBe(declared![1]);
 });
 
 it('names the saved steps as the server does', () => {

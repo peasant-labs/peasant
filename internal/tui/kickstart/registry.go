@@ -211,14 +211,16 @@ func treeAccessor(field onboarding.Field) settings.Accessor[settings.TreeSelecti
 			if cfg == nil {
 				return settings.TreeSelection{}
 			}
-			return settings.TreeSelection{Mode: cfg.Selection.Mode, Harnesses: cfg.Selection.Harnesses}
+			return settings.TreeSelection{Mode: cfg.Selection.Mode, Harnesses: cfg.Selection.Harnesses, Known: cfg.Selection.KnownProjects}
 		},
 		Set: func(cfg *config.Config, selection settings.TreeSelection) {
 			value, err := onboarding.SelectionMappingValue(selection.Mode, selection.Harnesses)
 			if err != nil {
 				return
 			}
-			_ = field.Write(cfg, onboarding.WriteContext{Config: cfg}, value)
+			if err := field.Write(cfg, onboarding.WriteContext{Config: cfg}, value); err == nil {
+				cfg.Selection.KnownProjects = selection.Known
+			}
 		},
 	}
 }

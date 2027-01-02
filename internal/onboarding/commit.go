@@ -712,10 +712,10 @@ func (d *Draft) document(model Model, snap snapshot, base, working *config.Confi
 	}
 	keys := make([]FieldKey, 0, len(answers))
 	for key := range answers {
-		// The ticks are written when they differ from the file's selection, and
-		// not because they were shown: a save that changes none leaves its block
-		// as the person wrote it.
-		if key != FieldSelection {
+		// The ticks and the box beside them are written when they differ from the
+		// file, and not because they were shown: a save that changes none leaves
+		// what the person wrote.
+		if key != FieldSelection && key != FieldNewProjects {
 			keys = append(keys, key)
 		}
 	}

@@ -36,6 +36,8 @@ requiredNames:
   - setup-conflicted
   - selection-scope-none-selected
   - selection-scope-scanning
+  - selection-scope-everything
+  - selection-scope-everything-off
 cases:
   - name: fresh
     session:
@@ -394,6 +396,10 @@ cases:
           visible: true
           guide: {}
           fields:
+            - key: import-new-projects
+              kind: toggle
+              label: automatically import sessions from new projects from now on
+              value: false
             - key: transcripts
               kind: tree
               label: sessions to import
@@ -621,3 +627,14 @@ cases:
     extends: selection-scope
     set:
       scan: {state: running, phase: reading projects, done: 1, total: 4}
+
+  # Nothing was chosen in the file yet, so every project comes in.
+  - name: selection-scope-everything
+    extends: selection-scope
+    set:
+      stops[selection].fields[import-new-projects].value: true
+
+  - name: selection-scope-everything-off
+    extends: selection-scope
+    set:
+      revision: 2

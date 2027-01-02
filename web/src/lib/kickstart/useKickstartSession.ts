@@ -73,6 +73,9 @@ import {
   type KickstartScope,
 } from './values';
 
+/** The revision of a session that was just created. A session a page joins has moved on from it. */
+const FIRST_REVISION = 1;
+
 /** How a session ended. A commit carries the finish body; an expiry carries none. */
 export interface KickstartEnding {
   readonly reason: KickstartCloseReason;
@@ -104,6 +107,8 @@ export interface KickstartSessionApi {
   readonly commitError: Error | null;
   /** Why "import now" did not start an import, until the next try. */
   readonly importError: Error | null;
+  /** Whether this page started the session, so nobody has answered anything in it yet. */
+  readonly started: boolean;
   /** Why the last answer was refused, until the next answer. */
   readonly answerError: Error | null;
   /** Answers sent and not yet settled. */
@@ -175,6 +180,7 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState<Error | null>(null);
   const [importError, setImportError] = useState<Error | null>(null);
+  const [started, setStarted] = useState(false);
   const [answerError, setAnswerError] = useState<Error | null>(null);
   const [pending, setPending] = useState(0);
 
@@ -345,6 +351,7 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
       const view = await openKickstartSession(scope);
       if (!alive.current || mine !== generation.current) return;
       sessionId.current = view.id;
+      setStarted(view.revision === FIRST_REVISION);
       takeSession(view);
       for (const event of buffered.current) applyEvent(event);
       buffered.current = [];
@@ -550,6 +557,7 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     committing,
     commitError,
     importError,
+    started,
     answerError,
     pending,
     answer,

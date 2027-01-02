@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { HarnessList } from '@/components/HarnessList';
 import { Button, FeedbackPanel, Skeleton } from '@/lib/ft-ui';
+import { FieldControl } from '@/components/kickstart/ChoiceStep';
 import { ConflictPane } from '@/components/kickstart/ConflictPane';
 import { StaleNotice } from '@/components/kickstart/StaleNotice';
 import { ScanNotice, ScanProgress, useFinishedScans } from '@/components/kickstart/SelectionStep';
@@ -14,6 +15,7 @@ import { FIRST_SESSIONS_RAIL_STEP, FIRST_SESSIONS_STEP, SAVED_STEPS } from '@/li
 import { kickstartCopy } from '@/lib/kickstart/copy';
 import type { KickstartField } from '@/lib/kickstart/model';
 import { useKickstartSession } from '@/lib/kickstart/useKickstartSession';
+import { useNewProjectsBox } from '@/lib/setup/useNewProjectsBox';
 import { useSelectedIds } from '@/lib/kickstart/useSelectedIds';
 import { KickstartCloseReason, KickstartScanState, KickstartScope, SyncIngestStatusState } from '@/lib/kickstart/values';
 import { selectedIds, treeField } from '@/lib/kickstart/view';
@@ -68,6 +70,7 @@ export function FirstSessions({
   const [skipped, setSkipped] = useState(false);
   const [finished, setFinished] = useState(false);
   const finishedScans = useFinishedScans(scan);
+  const box = useNewProjectsBox(api);
 
   const nodes: readonly ForestNode[] = tree === null ? NO_ROWS : tree.nodes;
   const field = useMemo(() => session?.stops.map(treeField).find((found) => found !== undefined), [session]);
@@ -136,7 +139,7 @@ export function FirstSessions({
   const empty = !failure && scanned && tree !== null && !api.treeLoading && total === 0;
   const listing = !failure && !empty && tree !== null && total > 0;
   const primary: SetupAction = listing
-    ? { label: chosen.length > 0 ? `import ${formatCount(chosen.length)}` : 'import', run: () => void api.commit(), disabled: chosen.length === 0 || api.pending > 0, busy: api.committing }
+    ? { label: chosen.length > 0 ? `import ${formatCount(chosen.length)}` : 'import', run: () => void api.commit(), disabled: chosen.length === 0 || api.pending > 0 || !box.ready, busy: api.committing }
     : { label: 'skip for now', run: skip };
 
   const conflicts = session === null ? [] : session.conflicts.length > 0 ? session.conflicts : api.refusal;
@@ -203,6 +206,7 @@ export function FirstSessions({
             </FeedbackPanel>
           )}
           {!listing && api.treeError === null && scan?.state !== KickstartScanState.Error && <Skeleton label="listing your sessions" lines={4} />}
+          {listing && box.ready && box.field !== null && <FieldControl field={box.field} answer={(key, value) => void api.answer(key, value)} />}
           {listing && (
             <FirstSessionsList nodes={nodes} chosen={chosen} onSelectionChange={select} sessionId={session?.id ?? null} scanGeneration={finishedScans} />
           )}
