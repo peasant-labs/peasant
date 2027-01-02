@@ -118,6 +118,9 @@ export function selectedIds(field: KickstartField): readonly string[] {
   throw new KickstartTreeValueError(field.key, Array.isArray(value) ? 'a list that holds a non-string' : typeof value);
 }
 
+/** The box beside the list of sessions: whether projects that appear later are imported. */
+export const NEW_PROJECTS_FIELD = 'import-new-projects';
+
 /** The first tree field of a stop, if any. */
 export function treeField(stop: KickstartStop): KickstartField | undefined {
   return stop.fields.find((field) => field.kind === KickstartFieldKind.Tree);
@@ -268,4 +271,9 @@ export function overwriteNotices(session: KickstartSession, overwritten: readonl
 export function scanPercent(scan: KickstartScan): number | null {
   if (scan.total <= 0) return null;
   return Math.min(100, Math.round((scan.done / scan.total) * 100));
+}
+
+/** The saved values that changed while the page was open and that this stop asks for. */
+export function conflictsAt(session: KickstartSession, stop: KickstartStop): readonly KickstartConflict[] {
+  return session.conflicts.filter((row) => row.stop === stop.key);
 }

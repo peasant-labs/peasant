@@ -79,7 +79,7 @@ rules:
     web/src/app/selection/SelectionPageClient.test.tsx: 3
     web/src/app/sessions/[[...segments]]/SessionsRouter.tsx: 1
     web/src/app/settings/SettingsPageClient.test.tsx: 1
-    web/src/app/settings/SettingsPageClient.tsx: 6
+    web/src/app/settings/SettingsPageClient.tsx: 5
     web/src/app/share/ShareWizardClient.linked-sessions.test.tsx: 1
     web/src/app/share/ShareWizardClient.mounted.test.tsx: 6
     web/src/app/share/ShareWizardClient.redaction-flow.test.tsx: 6

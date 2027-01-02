@@ -17,6 +17,15 @@ import (
 	"github.com/peasant-labs/peasant/internal/sessionorigin"
 )
 
+// startedAt is when a session started, as far as the saved list of known projects
+// asks for it.
+func startedAt(cfg *config.Config, fs ingest.FileSystem, session ingest.DiscoveredSession) time.Time {
+	if !cfg.Daemon.ImportsNewProjects() || cfg.Selection.KnownProjects == nil {
+		return time.Time{}
+	}
+	return session.Started(fs)
+}
+
 // Scan runs discovery for each configured provider. It returns the provider
 // inventory, the root-session listing later stages consume, and the subagent
 // relation over the whole discovered set. Errors are silenced: a failed
@@ -60,12 +69,14 @@ func Scan(
 		// selection still controls which providers ingestion enables.
 		src.Enabled = true
 		setPhase(progress, DiscoveringPhase(provider))
-		adapter := factory(fs, git, salt.Salt{})
+		files, unread := watchFolders(fs)
+		adapter := factory(files, git, salt.Salt{})
 		ingest.AttachClaudeEvidenceCache(adapter, evidence)
 		if progress != nil {
 			ingest.AttachDiscoveryProgress(adapter, &scanDiscoveryProgress{harness: provider, progress: progress})
 		}
 		discovered, err := adapter.Discover(ctx, src)
+		discovery.Unread = unread()
 		if err != nil {
 			discovery.State = DiscoveryFailed
 			discovery.Detail = err.Error()
@@ -124,6 +135,7 @@ func Scan(
 				Title:       title,
 				Agent:       d.Agent,
 				Date:        date,
+				Started:     startedAt(cfg, fs, d),
 				SessionID:   string(d.SessionID),
 				SubagentIDs: childMap[string(d.SessionID)],
 				WorkingDir:  workingDir,

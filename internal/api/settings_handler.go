@@ -116,6 +116,9 @@ type settingsHandler struct {
 	// defaults.ConfigLockWait. `peasant config` does not take the lock, so the
 	// swap re-reads the file to find a change it made.
 	lockWait time.Duration
+	// projects finds the projects on this computer, for the moment the import of
+	// new ones is turned on. Nil refuses to turn it on.
+	projects func(cfg *config.Config) (*foundProjects, error)
 	// afterRead, when set, runs between an update's read of the file and its
 	// swap. A test replaces the file there, as a writer that ignores the lock
 	// would. It is nil in production.
@@ -235,6 +238,12 @@ func (h *settingsHandler) handleUpdateSetting(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	found, refusal := h.projectsToRecord(r.Context(), spec.key, replacement)
+	if refusal != nil {
+		writeSettingRefusal(w, refusal.status, request.Key, refusal.reason)
+		return
+	}
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	// The file lock is the one this route and the setup commit take. Holding it
@@ -268,7 +277,7 @@ func (h *settingsHandler) handleUpdateSetting(w http.ResponseWriter, r *http.Req
 		return
 	}
 	for attempt := 0; ; attempt++ {
-		update, refusal := h.prepareUpdate(r.Context(), spec, request.Key, replacement, data, document)
+		update, refusal := h.prepareUpdate(r.Context(), spec, request.Key, replacement, data, document, found)
 		if refusal != nil {
 			writeSettingRefusal(w, refusal.status, request.Key, refusal.reason)
 			return
@@ -278,7 +287,9 @@ func (h *settingsHandler) handleUpdateSetting(w http.ResponseWriter, r *http.Req
 		}
 		swapErr := file.Swap(data, update.bytes)
 		if swapErr == nil {
-			h.live.apply(h.catalog, update.saved)
+			h.live.applyOwning(h.catalog, update.saved, func(key string) bool {
+				return found != nil && strings.HasPrefix(key, "selection.")
+			})
 			w.Header().Set(defaults.HeaderContentType, defaults.ContentJSON.String())
 			// The row passed the contract check before the save.
 			_ = json.NewEncoder(w).Encode(update.row)
@@ -322,12 +333,40 @@ type settingRefusal struct {
 	reason string
 }
 
+// projectsToRecord finds the projects on this computer when the update turns on
+// the import of projects that appear later. Every project there is now counts as
+// known from then on, so the setting is saved only together with that list. It
+// runs before any lock is taken, because a large library takes a while to search.
+func (h *settingsHandler) projectsToRecord(ctx context.Context, key string, replacement *yaml.Node) (*foundProjects, *settingRefusal) {
+	if key != projectModeKey || replacement == nil {
+		return nil, nil
+	}
+	_, _, cfg, err := h.readConfig(ctx)
+	if err != nil {
+		return nil, &settingRefusal{http.StatusInternalServerError, fmt.Sprintf("The configuration file %s could not be read: %v. Nothing was changed. Fix or restore the file, then retry.", h.path, err)}
+	}
+	if !startsNewProjects(cfg, replacement.Value) {
+		return nil, nil
+	}
+	var found *foundProjects
+	if h.projects == nil {
+		err = errors.New("this server cannot search for them")
+	} else {
+		found, err = h.projects(cfg)
+	}
+	if err != nil {
+		slog.Warn("settings: record the projects on this computer", "error", err)
+		return nil, &settingRefusal{http.StatusInternalServerError, fmt.Sprintf("couldn't turn this on, because some sessions couldn't be read: %v. nothing was changed. try again.", err)}
+	}
+	return found, nil
+}
+
 // prepareUpdate applies replacement at the setting's key in the document read
 // from data, and checks the result the way a save will. A nil data is a file
 // that does not exist yet: the update starts from the defaults every command
 // applies, so that writing one key does not drop the others, such as the email
 // git supplies.
-func (h *settingsHandler) prepareUpdate(ctx context.Context, spec settingSpec, key string, replacement *yaml.Node, data []byte, document *yaml.Node) (settingUpdate, *settingRefusal) {
+func (h *settingsHandler) prepareUpdate(ctx context.Context, spec settingSpec, key string, replacement *yaml.Node, data []byte, document *yaml.Node, found *foundProjects) (settingUpdate, *settingRefusal) {
 	if data == nil {
 		base, err := yaml.Marshal(config.LoadDefaults(ctx, h.git))
 		if err == nil {
@@ -336,6 +375,26 @@ func (h *settingsHandler) prepareUpdate(ctx context.Context, spec settingSpec, k
 		}
 		if err != nil {
 			return settingUpdate{}, &settingRefusal{http.StatusInternalServerError, fmt.Sprintf("The default configuration could not be prepared for %s: %v. Nothing was changed.", h.path, err)}
+		}
+	}
+	if found != nil {
+		// Over the file as it is now, which a save of the list can have changed
+		// since the search began.
+		err := func() error {
+			before := config.LoadDefaults(ctx, h.git)
+			if data != nil {
+				var err error
+				if before, err = config.Parse(data); err != nil {
+					return err
+				}
+			}
+			if !startsNewProjects(before, replacement.Value) {
+				return nil
+			}
+			return found.recordKnownProjects(document, before)
+		}()
+		if err != nil {
+			return settingUpdate{}, &settingRefusal{http.StatusInternalServerError, fmt.Sprintf("The projects on this computer could not be recorded in %s: %v. Nothing was changed. Choose sessions instead, or retry.", h.path, err)}
 		}
 	}
 	if err := setSettingNode(document, strings.Split(spec.key, "."), replacement); err != nil {

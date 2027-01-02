@@ -3,6 +3,7 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -335,6 +336,80 @@ func submoduleRepositoryCohortKey(superproject RepositoryCohortKey, relativePath
 			lengthPrefixedRepositoryComponent(superproject.String()) +
 			lengthPrefixedRepositoryComponent(relativePath),
 	)
+}
+
+// mainFolder is the folder of the repository's main checkout, or "" when the key
+// does not name an ordinary repository.
+func (k RepositoryCohortKey) mainFolder() string {
+	sized, ordinary := strings.CutPrefix(k.String(), "repo:")
+	_, gitDirectory, named := strings.Cut(sized, ":")
+	if !ordinary || !named {
+		return ""
+	}
+	gitDirectory = filepath.FromSlash(gitDirectory)
+	if folder, main := strings.CutSuffix(gitDirectory, string(filepath.Separator)+".git"); main {
+		return folder
+	}
+	return strings.TrimSuffix(gitDirectory, ".git")
+}
+
+var _ RepositoryReader = (*ExecGitResolver)(nil)
+
+// Remotes lists the address of every remote of the repository, also one that is a
+// folder on this computer, which is then absolute.
+func (g *ExecGitResolver) Remotes(ctx context.Context, dir ClonePath) ([]string, error) {
+	out, err := runGit(ctx, "git", "-C", dir.String(), "config", "--get-regexp", `^remote\..*\.url$`)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var remotes []string
+	for _, line := range strings.Split(out, "\n") {
+		_, remote, _ := strings.Cut(line, " ")
+		if strings.HasPrefix(remote, ".") {
+			top, err := runGit(ctx, "git", "-C", dir.String(), "rev-parse", "--show-toplevel")
+			if err != nil {
+				return nil, err
+			}
+			remote = filepath.Join(top, remote)
+		}
+		if folder := localRemote(remote); folder != "" {
+			remote = PhysicalFolder(folder)
+		}
+		remotes = append(remotes, remote)
+	}
+	return remotes, nil
+}
+
+// HasCommit reports whether the repository at dir holds the commit.
+func (g *ExecGitResolver) HasCommit(ctx context.Context, dir ClonePath, commit string) bool {
+	_, err := runGit(ctx, "git", "-C", dir.String(), "cat-file", "-e", commit+"^{commit}")
+	return err == nil
+}
+
+// History reads where the history of the checked-out commit starts.
+func (g *ExecGitResolver) History(ctx context.Context, dir ClonePath) (RepositoryHistory, error) {
+	answer, err := runGit(ctx, "git", "-C", dir.String(), "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return RepositoryHistory{}, err
+	}
+	shallow, err := strconv.ParseBool(answer)
+	if err != nil {
+		return RepositoryHistory{}, fmt.Errorf("read whether the repository is shallow: %w", err)
+	}
+	history := RepositoryHistory{Shallow: shallow}
+	if _, err := runGit(ctx, "git", "-C", dir.String(), "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+		return history, ctx.Err()
+	}
+	out, err := runGit(ctx, "git", "-C", dir.String(), "rev-list", "--max-parents=0", "HEAD")
+	if err != nil {
+		return RepositoryHistory{}, err
+	}
+	history.FirstCommits = strings.Fields(out)
+	return history, nil
 }
 
 func lengthPrefixedRepositoryComponent(value string) string {

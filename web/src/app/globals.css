@@ -957,6 +957,10 @@ label.share-send-row { cursor: pointer; }
 .ks-wizard .swz-body {
   padding-block: var(--sp-3);
 }
+/* The question under the list covers its last rows: what takes focus stops above it. */
+.wizard-host .swz-body:has(.ks-under-list) {
+  scroll-padding-bottom: calc(2 * var(--sp-5) + 2 * var(--fs-body) * var(--lh-body));
+}
 @media (max-width: 767px) {
   /* A phone gives the selection tree the width. */
   .ks-wizard .swz-body:has(.ks-tree) {

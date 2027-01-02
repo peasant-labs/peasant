@@ -674,6 +674,10 @@ Kickstart writes the real `clonePaths` values. The paths in this example are sam
 | `sessions` | Store explicit session IDs. |
 | `exclusions.branches` | Deny named branches only for one exact physical clone path. |
 | `exclusions.sessions` | Deny exact session IDs for one recording harness. |
+| `knownProjects` | When the list was last saved with a change, and every project that was on it, chosen or not, by its repository, its remotes, its first commit and its folders. Imports complete it. A project that is on it and has no rule was left out. |
+
+`daemon.projectMode` decides about a project that is not on that list: `opt-in` leaves it out,
+`opt-out` imports it. See [Projects that appear later](docs/KICKSTART.md#projects-that-appear-later).
 
 Use the kickstart guide for each user job:
 

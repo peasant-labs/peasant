@@ -20,8 +20,13 @@ import (
 // session id never starts with a space.
 const importRow = " import"
 
+// newProjectsRow is the id of the box above it: whether projects that appear later
+// are imported.
+const newProjectsRow = " new projects"
+
 // listChrome is the rows above the list: search, its rule, harnesses, a gap.
-// listFoot is what is below it: how much is out of view, a gap, the import row.
+// listFoot is what is below it beside the box: how much is out of view, a gap, the
+// import row.
 // A list shorter than roomyList gives up that gap for one more session.
 const (
 	listChrome = 4
@@ -55,6 +60,8 @@ type picker struct {
 
 	focused       bool
 	width, height int
+	// newProjects is the box: whether projects that appear later are imported.
+	newProjects bool
 	// start is set when enter was pressed on the import row; the page reads
 	// and clears it.
 	start bool
@@ -259,7 +266,7 @@ func (p *picker) SetSize(width, height int) {
 
 // HighlightedID is the row whose preview is shown.
 func (p *picker) HighlightedID() (string, bool) {
-	if p.cursor == importRow || p.cursor == "" {
+	if p.cursor == importRow || p.cursor == newProjectsRow || p.cursor == "" {
 		return "", false
 	}
 	return p.cursor, true
@@ -315,6 +322,10 @@ func (p *picker) act(action keymap.ActionID) tea.Cmd {
 	case keymap.ActionConfirm, keymap.ActionToggle:
 		if p.cursor == importRow {
 			p.start = action == keymap.ActionConfirm
+			return nil
+		}
+		if p.cursor == newProjectsRow {
+			p.newProjects = !p.newProjects
 			return nil
 		}
 		p.toggle(p.under(p.cursor))
@@ -415,17 +426,24 @@ func (p *picker) nextHarness() {
 	p.settle()
 }
 
-// move steps the cursor over the rows and then the import row.
+// move steps the cursor over the rows, the box and then the import row.
 func (p *picker) move(by int) {
 	rows := p.rows()
-	at := len(rows)
+	at := len(rows) + 1
+	if p.cursor == newProjectsRow {
+		at = len(rows)
+	}
 	for i, row := range rows {
 		if row.node.ID == p.cursor {
 			at = i
 		}
 	}
-	at = min(max(at+by, 0), len(rows))
-	if at == len(rows) {
+	at = min(max(at+by, 0), len(rows)+1)
+	switch at {
+	case len(rows):
+		p.cursor = newProjectsRow
+		return
+	case len(rows) + 1:
 		p.cursor = importRow
 		return
 	}
@@ -436,7 +454,7 @@ func (p *picker) move(by int) {
 // still there, or to the top.
 func (p *picker) settle() {
 	rows := p.rows()
-	if len(rows) == 0 || p.cursor == importRow {
+	if len(rows) == 0 || p.cursor == importRow || p.cursor == newProjectsRow {
 		p.cursor = importRow
 		if len(rows) > 0 {
 			p.cursor = rows[0].node.ID
@@ -457,10 +475,11 @@ func (p *picker) settle() {
 func (p *picker) listHeight() int { return max(p.height-listChrome-p.foot(), 1) }
 
 func (p *picker) foot() int {
+	box := len(p.newProjectsLines())
 	if p.height < roomyList {
-		return listFoot - 1
+		return listFoot - 1 + box
 	}
-	return listFoot
+	return listFoot + box
 }
 
 // columns are where a row's harness, value and enter hint start.
@@ -499,9 +518,10 @@ func (p *picker) View() string {
 	// The import row follows the list, and stays on the last row once the list
 	// fills the page.
 	out = append(out, p.beyond(len(rows)-p.offset-height, "below"))
-	if p.foot() == listFoot {
+	if p.height >= roomyList {
 		out = append(out, "")
 	}
+	out = append(out, p.newProjectsLines()...)
 	out = append(out, p.importLine())
 	return strings.Join(out, "\n")
 }
@@ -661,6 +681,26 @@ func shaded(t theme.Theme, text string, width int) string {
 	panel.SetSize(width, 1)
 	panel.Rendered(text)
 	return panel.View()
+}
+
+// newProjectsLines draws the box. It takes a second row in a narrow window.
+func (p *picker) newProjectsLines() []string {
+	box, mark, style := "[ ] ", kit.Indent(indent), p.look.ink
+	if p.newProjects {
+		box = "[✓] "
+	}
+	if p.cursor == newProjectsRow && !p.searching() {
+		mark, style = p.look.amberStrong.Render("› "), p.look.amberStrong
+	}
+	lines := strings.Split(ansi.Wrap(onboarding.NewProjectsLabel, max(p.width-indent-len("[ ] "), 1), ""), "\n")
+	for index, line := range lines {
+		if index == 0 {
+			lines[index] = mark + style.Render(box+line)
+			continue
+		}
+		lines[index] = kit.Indent(indent+len("[ ] ")) + style.Render(line)
+	}
+	return lines
 }
 
 func (p *picker) importLine() string {

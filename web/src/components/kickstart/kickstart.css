@@ -157,6 +157,15 @@
   max-height: 28rem;
   overflow-y: auto;
 }
+/* The question under the list stays in view while the step scrolls. */
+.ks-under-list {
+  position: sticky;
+  bottom: calc(-1 * var(--sp-3));
+  z-index: 1;
+  padding-block: var(--sp-3);
+  border-top: var(--bd);
+  background: var(--canvas);
+}
 .ks-scan {
   display: flex;
   flex-direction: column;

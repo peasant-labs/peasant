@@ -778,7 +778,8 @@ func initSelectionRepo(t *testing.T, dir, remote, branch string) {
 		{"git", "config", "user.name", "Selection Fixture"},
 		{"git", "config", "commit.gpgsign", "false"},
 		{"git", "remote", "add", "origin", remote},
-		{"git", "commit", "--allow-empty", "-m", "init"},
+		// A message of its own: two commits of one second would be one commit otherwise.
+		{"git", "commit", "--allow-empty", "-m", "init " + filepath.Base(dir)},
 		{"git", "branch", "-M", branch},
 	} {
 		cmd := exec.Command(args[0], args[1:]...)

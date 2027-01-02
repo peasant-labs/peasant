@@ -389,6 +389,13 @@ settings:
     editable: false
     inPeasantConfig: true
     description: the saved selection; change it on the selection page
+  - key: selection.knownProjects
+    kind: structured
+    value: null
+    effective: null
+    editable: false
+    inPeasantConfig: true
+    description: the saved selection; change it on the selection page
   - key: selection.providers
     kind: structured
     value: null

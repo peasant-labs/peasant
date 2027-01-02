@@ -1,0 +1,1351 @@
+# The box beside the list: whether projects that appear later are imported, and the
+# branches of a chosen project that are checked out in another worktree.
+#
+# Every case has real project folders, the real scan, the real local store and the
+# real import, as in kickstart_ticked_import.yaml, and saves through the mounted
+# commit route. `POST /api/v1/sync/ingest` is a later import, which reads the saved
+# file. What was left out must stay out of all of them.
+requiredNames:
+  - box-off-a-later-project-stays-out
+  - box-on-a-later-project-comes-in
+  - a-project-that-appears-while-the-page-is-open
+  - a-project-left-out-stays-out-with-everything-in-it
+  - a-folder-outside-git-is-known-by-its-path
+  - everything-keeps-taking-in-later-projects
+  - a-harness-without-rules-is-everything-too
+  - a-switch-that-was-already-on-waits-for-a-save
+  - nothing-on-this-computer-yet
+  - a-new-project-starts-ticked-and-can-be-left-out
+  - a-new-project-saved-untouched-stays-chosen
+  - the-box-changed-in-another-window-and-taking-it
+  - the-box-changed-in-another-window-and-keeping-mine
+  - a-new-worktree-of-a-chosen-project-is-a-new-branch
+  - new-worktrees-stay-out-when-new-branches-are-off
+  - a-branch-left-out-stays-out-in-another-worktree
+  - some-sessions-of-a-project-bring-no-worktree
+  - worktrees-skipped-before-the-update-wait-for-a-save
+  - the-switch-in-settings-works-at-once
+  - the-switch-leaves-skipped-worktrees-out
+  - the-switch-off-and-on-again-starts-over
+  - the-switch-with-everything-saved-records-nothing
+  - a-folder-that-was-gone-at-the-save-stays-known
+  - a-session-outside-git-in-a-subfolder-belongs-to-the-folder
+  - every-remote-a-project-had-is-known
+  - a-remote-that-changed-after-the-save-is-known-too
+  - a-moved-repository-without-a-remote-is-known-by-its-first-commit
+  - a-fork-of-a-left-out-project-waits-and-one-of-a-chosen-project-is-new
+  - a-repository-seen-only-in-a-removed-worktree-stays-known
+  - a-repository-stays-known-wherever-its-worktrees-were
+  - a-project-that-was-renamed-on-its-site-and-moved-stays-known
+  - a-moved-project-with-another-one-in-its-place-stays-known
+  - a-project-deleted-before-the-save-is-known-by-its-name
+  - a-moved-or-copied-folder-outside-git-is-known-by-its-name
+  - a-clone-of-the-folder-that-was-left-out-is-not-new
+  - a-project-with-a-session-from-before-the-save-waits-on-the-list
+  - a-worktree-left-out-after-its-repository-moved
+  - a-link-that-leads-to-another-folder-now-is-not-new
+  - recordings-that-could-not-be-read-are-not-new
+cases:
+  # With the box off, a later import takes in what was chosen and nothing else.
+  - name: box-off-a-later-project-stays-out
+    world:
+      computer: &twoProjects
+        alpha: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+        beta: [44444444-4444-4444-8444-444444444444]
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: all
+          autoIngestNewBranches: true
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", selectedIds: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], values: {import-new-projects: false}}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666]
+
+  - name: box-on-a-later-project-comes-in
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": false
+          "stops[key=selection].fields[key=transcripts].value": [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: true}}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - configHas: ["projectMode: opt-out"]
+
+  # It is on no list, and it was there before the save: the person may not have seen it.
+  - name: a-project-that-appears-while-the-page-is-open
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: true}}
+        save: {rev: revision}
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666]
+
+  # A later session, a new branch, a new worktree and another clone of a project
+  # that was left out.
+  - name: a-project-left-out-stays-out-with-everything-in-it
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: true
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: true}}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - record: {beta: [55555555-5555-4555-8555-555555555555]}
+      - recordBranch: {of: beta, branch: feature/one, sessions: [66666666-6666-4666-8666-666666666666]}
+      - recordBranch: {of: beta, in: beta-tree, branch: feature/two, sessions: [77777777-7777-4777-8777-777777777777]}
+      - record: {elsewhere/beta: [88888888-8888-4888-8888-888888888888]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555, 66666666-6666-4666-8666-666666666666, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]
+
+  - name: a-folder-outside-git-is-known-by-its-path
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - recordPlain: {notes: [55555555-5555-4555-8555-555555555555]}
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: true}}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555]
+      - recordPlain: {notes: [66666666-6666-4666-8666-666666666666], papers: [77777777-7777-4777-8777-777777777777]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 77777777-7777-4777-8777-777777777777]
+          absent: [44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555, 66666666-6666-4666-8666-666666666666]
+
+  # The file says everything, so the box is ticked before anybody touches it. The
+  # list is still exactly what is imported now.
+  - name: everything-keeps-taking-in-later-projects
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: all
+          autoIngestNewBranches: true
+    steps:
+      - harvest: [11111111-1111-4111-8111-111111111111]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": true
+          "stops[key=selection].fields[key=transcripts].value": [22222222-2222-4222-8222-222222222222, 11111111-1111-4111-8111-111111111111]
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - configHas: ["mode: selected", "projectMode: opt-out"]
+
+  # Such an entry takes in all of the harness. With the box off it must not.
+  - name: a-harness-without-rules-is-everything-too
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              exclusions:
+                sessions: [44444444-4444-4444-8444-444444444444]
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": true
+          "stops[key=selection].fields[key=transcripts].value": [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: false}}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666]
+
+  # The setting did nothing until now. It is shown, and nothing comes in for it
+  # before a list was saved.
+  - name: a-switch-that-was-already-on-waits-for-a-save
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        daemon:
+          projectMode: opt-out
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      # an import before the page was ever saved
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": true
+          "stops[key=selection].fields[key=transcripts].value": [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 3
+          finished: 3
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666]
+          absent: [44444444-4444-4444-8444-444444444444]
+
+  # An empty list is a list: every project is new after it.
+  - name: nothing-on-this-computer-yet
+    world:
+      computer: {}
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": false
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: true}}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [66666666-6666-4666-8666-666666666666]
+
+  # It would come in at the next import, so the page shows it ticked.
+  - name: a-new-project-starts-ticked-and-can-be-left-out
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: true}}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - record: {gamma: [66666666-6666-4666-8666-666666666666], delta: [77777777-7777-4777-8777-777777777777]}
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": true
+      - call: GET /api/v1/kickstart/sessions/{page}
+        len: {"stops[key=selection].fields[key=transcripts].value": 4}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", selectedIds: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666]}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666]
+          absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]
+      - record: {delta: [88888888-8888-4888-8888-888888888888], gamma: [99999999-9999-4999-8999-999999999999]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 3
+          finished: 3
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666, 99999999-9999-4999-8999-999999999999]
+          absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]
+
+  # The save gives it a rule, so it stays in when the box is off again.
+  - name: a-new-project-saved-untouched-stays-chosen
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: true}}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": true
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: false}}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - record: {gamma: [77777777-7777-4777-8777-777777777777], delta: [88888888-8888-4888-8888-888888888888]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 3
+          finished: 3
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666, 77777777-7777-4777-8777-777777777777]
+          absent: [44444444-4444-4444-8444-444444444444, 88888888-8888-4888-8888-888888888888]
+
+  # The save asks, as it does for any other answer.
+  - name: the-box-changed-in-another-window-and-taking-it
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": false
+      - editConfig: {from: "version: 1", to: "version: 1\ndaemon:\n  projectMode: opt-out"}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", selectedIds: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444]}
+        save: {rev: revision}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        json: {conflicts.0.field: import-new-projects}
+        len: {conflicts: 1}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", resolutions: {import-new-projects: theirs}}
+        len: {view.conflicts: 0}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": true
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444]
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666]
+
+  - name: the-box-changed-in-another-window-and-keeping-mine
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": false
+      - editConfig: {from: "version: 1", to: "version: 1\ndaemon:\n  projectMode: opt-out"}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", resolutions: {import-new-projects: mine}}
+        len: {view.conflicts: 0}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": false
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666]
+
+  # Three branches in three new folders. The one that was left out stays out in any
+  # folder.
+  - name: a-new-worktree-of-a-chosen-project-is-a-new-branch
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: true
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - recordBranch: {of: alpha, in: alpha-old, branch: old, sessions: [77777777-7777-4777-8777-777777777777]}
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": false
+          "stops[key=selection].fields[key=transcripts].value": [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]
+      - recordBranch: {of: alpha, in: alpha-one, branch: feature/one, sessions: [66666666-6666-4666-8666-666666666666]}
+      - recordBranch: {of: alpha, branch: feature/two, sessions: [88888888-8888-4888-8888-888888888888]}
+      - recordBranch: {of: beta, in: beta-three, branch: feature/three, sessions: [99999999-9999-4999-8999-999999999999]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666, 88888888-8888-4888-8888-888888888888]
+          absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 99999999-9999-4999-8999-999999999999]
+
+  - name: new-worktrees-stay-out-when-new-branches-are-off
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - recordBranch: {of: alpha, in: alpha-one, branch: feature/one, sessions: [66666666-6666-4666-8666-666666666666]}
+      - recordBranch: {of: alpha, branch: feature/two, sessions: [88888888-8888-4888-8888-888888888888]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666, 88888888-8888-4888-8888-888888888888]
+
+  # Its folder is gone, and somebody works on it again in a new one.
+  - name: a-branch-left-out-stays-out-in-another-worktree
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: true
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - recordBranch: {of: alpha, branch: draft, sessions: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", selectedIds: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666]
+      - recordBranch: {of: alpha, in: alpha-again, branch: feature/other, writes: draft, sessions: [77777777-7777-4777-8777-777777777777]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666, 77777777-7777-4777-8777-777777777777]
+
+  # Only what was chosen stays chosen.
+  - name: some-sessions-of-a-project-bring-no-worktree
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: true
+          harnesses:
+            claude-code:
+              sessions: [11111111-1111-4111-8111-111111111111]
+    steps:
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": false
+          "stops[key=selection].fields[key=transcripts].value": [11111111-1111-4111-8111-111111111111]
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: true}}
+        save: {rev: revision}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111]
+          absent: [22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444]
+      - recordBranch: {of: alpha, in: alpha-one, branch: feature/one, sessions: [66666666-6666-4666-8666-666666666666]}
+      - recordBranch: {of: alpha, branch: feature/two, sessions: [88888888-8888-4888-8888-888888888888]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111]
+          absent: [22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666, 88888888-8888-4888-8888-888888888888]
+
+  # A file from before the update. Its worktrees were on no saved list, so an import
+  # takes in none of them, and the page shows them without a tick.
+  - name: worktrees-skipped-before-the-update-wait-for-a-save
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: true
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - recordBranch: {of: alpha, in: alpha-one, branch: feature/one, sessions: [66666666-6666-4666-8666-666666666666]}
+      - recordBranch: {of: alpha, in: alpha-two, branch: feature/two, sessions: [77777777-7777-4777-8777-777777777777]}
+      # the first import after the update
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666, 77777777-7777-4777-8777-777777777777]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        json:
+          "stops[key=selection].fields[key=import-new-projects].value": false
+          "stops[key=selection].fields[key=transcripts].value": [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666, 77777777-7777-4777-8777-777777777777]
+      - recordBranch: {of: alpha, in: alpha-three, branch: feature/three, sessions: [88888888-8888-4888-8888-888888888888]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 3
+          finished: 3
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 88888888-8888-4888-8888-888888888888]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666, 77777777-7777-4777-8777-777777777777]
+
+  # The switch in settings is the same setting. Turning it on records the projects
+  # there are, and the ones without a rule are left out from then on.
+  - name: the-switch-in-settings-works-at-once
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - configHas: ["projectMode: opt-out", "knownProjects:", "acme/beta.git"]
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444]
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      - recordBranch: {of: beta, in: beta-two, branch: fresh, sessions: [77777777-7777-4777-8777-777777777777]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666]
+          absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]
+
+  - name: the-switch-leaves-skipped-worktrees-out
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: true
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - recordBranch: {of: alpha, in: alpha-before, branch: before, sessions: [66666666-6666-4666-8666-666666666666]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666]
+      - recordBranch: {of: alpha, in: alpha-after, branch: after, sessions: [77777777-7777-4777-8777-777777777777]}
+      # the next import
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 2
+          finished: 2
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 77777777-7777-4777-8777-777777777777]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666]
+
+  # What appeared while the switch was off exists when it is turned on.
+  - name: the-switch-off-and-on-again-starts-over
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-in}
+        json: {value: opt-in}
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - record: {delta: [77777777-7777-4777-8777-777777777777]}
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 77777777-7777-4777-8777-777777777777]
+          absent: [44444444-4444-4444-8444-444444444444, 66666666-6666-4666-8666-666666666666]
+
+  - name: the-switch-with-everything-saved-records-nothing
+    world:
+      computer: *twoProjects
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: all
+          autoIngestNewBranches: true
+    steps:
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - configLacks: ["knownProjects:"]
+      - call: POST /api/v1/sync/ingest
+      - ingest:
+          runs: 1
+          finished: 1
+          present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444]
+          absent: []
+
+  # What was on the list stays known, whatever becomes of its folder.
+  # Its folder was away when the list was saved. It is back, with the old session and a
+  # new one in it, and with a clone of it in another place.
+  - name: a-folder-that-was-gone-at-the-save-stays-known
+    world: &alphaChosen
+      computer:
+        alpha: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: false
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - shell: 'mv beta away'
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'mv away beta && git clone -q beta beta-copy && cd beta-copy && git remote set-url origin https://example.test/acme/beta.git'
+      - record: {beta: [77777777-7777-4777-8777-777777777777]}
+      - record: {beta-copy: [88888888-8888-4888-8888-888888888888]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]}
+
+  # A repository in that folder is a project of its own, so it comes in.
+  - name: a-session-outside-git-in-a-subfolder-belongs-to-the-folder
+    world: *alphaChosen
+    steps:
+      - recordPlain: {notes: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - recordPlain: {notes/drafts: [77777777-7777-4777-8777-777777777777]}
+      - record: {notes/site: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
+
+  # The remote changed after the first save. The clones spell the old and the new one in
+  # other ways: an SSH alias, upper case, and no .git at the end.
+  - name: every-remote-a-project-had-is-known
+    world: *alphaChosen
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'cd beta && git remote set-url origin https://example.test/acme/renamed.git'
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-in}
+        json: {value: opt-in}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'for to in old new; do git init -q -b main copy-$to; done; git -C copy-old remote add origin git@work:Acme/Beta; git -C copy-new remote add origin ssh://git@example.test/acme/RENAMED.git'
+      - record: {copy-old: [77777777-7777-4777-8777-777777777777], copy-new: [88888888-8888-4888-8888-888888888888]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]}
+
+  - name: a-remote-that-changed-after-the-save-is-known-too
+    world: *alphaChosen
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'cd beta && git remote set-url origin https://example.test/acme/renamed.git && cd .. && git init -q -b main copy && git -C copy remote add origin https://example.test/acme/renamed'
+      - record: {copy: [77777777-7777-4777-8777-777777777777]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
+
+  - name: a-moved-repository-without-a-remote-is-known-by-its-first-commit
+    world: *alphaChosen
+    steps:
+      - shell: 'mkdir -p beta && cd beta && git init -q -b main && git -c user.email=a@example.test -c user.name=a -c commit.gpgsign=false commit -q --allow-empty -m beta'
+      - recordBranch: {of: beta, branch: fix, sessions: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - configLacks: [firstCommits]
+      # An import records what identifies it, while its folder is there.
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444]}
+      - configHas: [firstCommits]
+      - shell: 'mv beta elsewhere'
+      - record: {elsewhere: [77777777-7777-4777-8777-777777777777]}
+      - shell: 'mkdir gamma && cd gamma && git init -q -b main && git -c user.email=a@example.test -c user.name=a -c commit.gpgsign=false commit -q --allow-empty -m gamma'
+      - recordBranch: {of: gamma, branch: fix, sessions: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 2, finished: 2, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
+
+  # It can be the left-out project itself, renamed on its site and cloned again.
+  - name: a-fork-of-a-left-out-project-waits-and-one-of-a-chosen-project-is-new
+    world: *alphaChosen
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'for of in alpha beta; do git clone -q $of fork-$of && git -C fork-$of remote set-url origin https://example.test/wren/$of.git; done'
+      - record: {fork-alpha: [66666666-6666-4666-8666-666666666666], fork-beta: [77777777-7777-4777-8777-777777777777]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
+
+  # The repositories are there all the time. Git forgot the worktree of beta, which
+  # stood beside it, and the one of delta, which stood in it. It still knows the one of
+  # omega, which stood in another place.
+  - name: a-repository-seen-only-in-a-removed-worktree-stays-known
+    world: *alphaChosen
+    steps:
+      - shell: 'for name in beta delta omega; do mkdir $name && git -C $name init -q -b main && git -C $name -c user.email=a@example.test -c user.name=a -c commit.gpgsign=false commit -q --allow-empty -m $name; done'
+      - recordBranch: {of: beta, in: beta-fix, branch: fix, sessions: [44444444-4444-4444-8444-444444444444]}
+      - recordBranch: {of: delta, in: delta/trees/fix, branch: fix, sessions: [55555555-5555-4555-8555-555555555555]}
+      - recordBranch: {of: omega, in: far/quiet, branch: fix, sessions: [99999999-9999-4999-8999-999999999999]}
+      - shell: 'git -C beta worktree remove ../beta-fix && git -C delta worktree remove trees/fix && rm -r far'
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - recordBranch: {of: beta, branch: next, sessions: [77777777-7777-4777-8777-777777777777]}
+      - recordBranch: {of: delta, in: later, branch: next, sessions: [88888888-8888-4888-8888-888888888888]}
+      - recordBranch: {of: omega, branch: next, sessions: [aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa]}
+      - shell: 'git clone -q beta unlike && git -C unlike remote set-url origin https://example.test/acme/unlike.git'
+      - record: {unlike: [bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb], gamma: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666], absent: [44444444-4444-4444-8444-444444444444, 55555555-5555-4555-8555-555555555555, 99999999-9999-4999-8999-999999999999, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888, aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa, bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb]}
+
+  # Git forgot each worktree, and the folder that held it is still there.
+  - name: a-repository-stays-known-wherever-its-worktrees-were
+    world: *alphaChosen
+    steps:
+      - shell: 'for name in beta delta omega sigma kappa zeta seed; do mkdir $name && git -C $name init -q -b main && git -C $name -c user.email=a@example.test -c user.name=a -c commit.gpgsign=false commit -q --allow-empty -m $name; done; git clone -q --bare seed iota.git; rm -rf seed'
+      - recordBranch: {of: beta, in: beta-worktrees/x, branch: fix, sessions: [c0000000-0001-4000-8000-000000000000]}
+      - recordBranch: {of: delta, in: delta.worktrees/x, branch: fix, sessions: [c0000001-0001-4000-8000-000000000000]}
+      - recordBranch: {of: omega, in: worktrees/omega/x, branch: fix, sessions: [c0000002-0001-4000-8000-000000000000]}
+      - recordBranch: {of: sigma, in: sigma/.worktrees/x, branch: fix, sessions: [c0000003-0001-4000-8000-000000000000]}
+      - recordBranch: {of: kappa, in: kappa/.claude/worktrees/x, branch: fix, sessions: [c0000004-0001-4000-8000-000000000000]}
+      - recordBranch: {of: zeta, in: .worktrees/zeta-x, branch: fix, sessions: [c0000005-0001-4000-8000-000000000000]}
+      - recordBranch: {of: iota.git, in: iota-worktrees/x, branch: fix, sessions: [c0000006-0001-4000-8000-000000000000]}
+      - shell: 'git -C beta worktree remove "$PWD/beta-worktrees/x" && git -C delta worktree remove "$PWD/delta.worktrees/x" && git -C omega worktree remove "$PWD/worktrees/omega/x" && git -C sigma worktree remove "$PWD/sigma/.worktrees/x" && git -C kappa worktree remove "$PWD/kappa/.claude/worktrees/x" && git -C zeta worktree remove "$PWD/.worktrees/zeta-x" && git -C iota.git worktree remove "$PWD/iota-worktrees/x"'
+      - shell: 'mkdir -p beta-worktrees delta.worktrees worktrees/omega sigma/.worktrees kappa/.claude/worktrees .worktrees iota-worktrees'
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - recordBranch: {of: beta, branch: next, sessions: [c0000000-0002-4000-8000-000000000000]}
+      - recordBranch: {of: delta, branch: next, sessions: [c0000001-0002-4000-8000-000000000000]}
+      - recordBranch: {of: omega, branch: next, sessions: [c0000002-0002-4000-8000-000000000000]}
+      - recordBranch: {of: sigma, branch: next, sessions: [c0000003-0002-4000-8000-000000000000]}
+      - recordBranch: {of: kappa, branch: next, sessions: [c0000004-0002-4000-8000-000000000000]}
+      - recordBranch: {of: zeta, branch: next, sessions: [c0000005-0002-4000-8000-000000000000]}
+      - recordBranch: {of: iota.git, in: later, branch: next, sessions: [c0000006-0002-4000-8000-000000000000]}
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666], absent: [c0000000-0001-4000-8000-000000000000, c0000001-0001-4000-8000-000000000000, c0000002-0001-4000-8000-000000000000, c0000003-0001-4000-8000-000000000000, c0000004-0001-4000-8000-000000000000, c0000005-0001-4000-8000-000000000000, c0000006-0001-4000-8000-000000000000, c0000000-0002-4000-8000-000000000000, c0000001-0002-4000-8000-000000000000, c0000002-0002-4000-8000-000000000000, c0000003-0002-4000-8000-000000000000, c0000004-0002-4000-8000-000000000000, c0000005-0002-4000-8000-000000000000, c0000006-0002-4000-8000-000000000000]}
+
+  - name: a-project-that-was-renamed-on-its-site-and-moved-stays-known
+    world: *alphaChosen
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444]}
+      - shell: 'mv beta elsewhere && git -C elsewhere remote set-url origin https://example.test/acme/renamed.git'
+      - record: {elsewhere: [77777777-7777-4777-8777-777777777777]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 2, finished: 2, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
+
+  # Its old folder holds another repository now, so it is gone from there all the same.
+  - name: a-moved-project-with-another-one-in-its-place-stays-known
+    world: *alphaChosen
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444]}
+      - shell: 'mv beta elsewhere && git -C elsewhere remote set-url origin https://example.test/acme/renamed.git'
+      - shell: 'mkdir beta && cd beta && git init -q -b main && git remote add origin https://example.test/acme/other.git && git -c user.email=a@example.test -c user.name=a -c commit.gpgsign=false commit -q --allow-empty -m other'
+      - record: {elsewhere: [77777777-7777-4777-8777-777777777777], beta: [88888888-8888-4888-8888-888888888888]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 2, finished: 2, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]}
+
+  # Its folder was gone at the save, so nothing but its name was recorded. What has that
+  # name waits. What has another one comes in, also when it is the same project: that is
+  # the limit the documentation names.
+  - name: a-project-deleted-before-the-save-is-known-by-its-name
+    world: *alphaChosen
+    steps:
+      - shell: 'mkdir beta && cd beta && git init -q -b main && git -c user.email=a@example.test -c user.name=a -c commit.gpgsign=false commit -q --allow-empty -m beta'
+      - recordBranch: {of: beta, branch: fix, sessions: [44444444-4444-4444-8444-444444444444]}
+      - shell: 'mv beta away'
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'mkdir other && git clone -q away other/Beta-2 && git clone -q away unlike && for to in other/Beta-2 unlike; do git -C $to remote remove origin; done'
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      - recordBranch: {of: other/Beta-2, branch: next, sessions: [77777777-7777-4777-8777-777777777777]}
+      - recordBranch: {of: unlike, branch: next, sessions: [88888888-8888-4888-8888-888888888888]}
+      - recordPlain: {papers: [55555555-5555-4555-8555-555555555555]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666, 88888888-8888-4888-8888-888888888888, 55555555-5555-4555-8555-555555555555], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
+
+  - name: a-moved-or-copied-folder-outside-git-is-known-by-its-name
+    world: *alphaChosen
+    steps:
+      - recordPlain: {notes: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'cp -R notes "notes copy"'
+      - recordPlain: {notes copy: [77777777-7777-4777-8777-777777777777]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
+      - shell: 'mkdir other && mv notes other/Notes'
+      - recordPlain: {other/Notes: [88888888-8888-4888-8888-888888888888]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 2, finished: 2, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]}
+
+  # The remote of the clone is the folder.
+  - name: a-clone-of-the-folder-that-was-left-out-is-not-new
+    world: *alphaChosen
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'git clone -q beta second && git clone -q file://$PWD/beta/.git third'
+      - record: {second: [77777777-7777-4777-8777-777777777777], third: [88888888-8888-4888-8888-888888888888]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777, 88888888-8888-4888-8888-888888888888]}
+
+  # Its recordings were on another disk at the save. It waits on the list, unticked.
+  - name: a-project-with-a-session-from-before-the-save-waits-on-the-list
+    world: *alphaChosen
+    steps:
+      - record: {gamma: [44444444-4444-4444-8444-444444444444]}
+      - shell: 'mv recordings/-gamma away'
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'mv away recordings/-gamma'
+      - record: {gamma: [77777777-7777-4777-8777-777777777777], delta: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        json:
+          "stops[key=selection].fields[key=transcripts].value": [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666]
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666], absent: [44444444-4444-4444-8444-444444444444, 77777777-7777-4777-8777-777777777777]}
+
+  # The repository moved, so Git cannot read the worktree any more. The rule for the old
+  # folder stays, and the worktree that was left out is not one of its new branches.
+  - name: a-worktree-left-out-after-its-repository-moved
+    world:
+      computer:
+        alpha: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222]
+      config: |
+        version: 1
+        {sources}
+        selection:
+          mode: selected
+          autoIngestNewBranches: true
+          harnesses:
+            claude-code:
+              projects:
+                - gitRemote: https://example.test/acme/alpha.git
+                  clonePaths: ["{dir}/alpha"]
+                  branches: [main]
+    steps:
+      - recordBranch: {of: alpha, in: two, branch: two, sessions: [44444444-4444-4444-8444-444444444444]}
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: true}, selectedIds: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444]}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444], absent: []}
+      - shell: 'mv alpha elsewhere'
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {again: id}
+      - await: {kind: session, session: "{again}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{again}
+        save: {rev: revision}
+      - call: PATCH /api/v1/kickstart/sessions/{again}
+        body: {revision: "{rev}", selectedIds: []}
+      - call: POST /api/v1/kickstart/sessions/{again}/commit
+        json: {saved: true, ingest.state: running}
+      - ingest: {runs: 2, finished: 2, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444], absent: []}
+      - shell: 'cp recordings/-two/44444444-4444-4444-8444-444444444444.jsonl recordings/-two/77777777-7777-4777-8777-777777777777.jsonl && sed -i.bak s/44444444-4444-4444-8444-444444444444/77777777-7777-4777-8777-777777777777/g recordings/-two/77777777-7777-4777-8777-777777777777.jsonl && rm recordings/-two/*.bak && touch -t 202601010000 recordings/-two/77777777-7777-4777-8777-777777777777.jsonl'
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 3, finished: 3, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 44444444-4444-4444-8444-444444444444], absent: [77777777-7777-4777-8777-777777777777]}
+
+  # The session recorded the link. Nothing says where it led then.
+  - name: a-link-that-leads-to-another-folder-now-is-not-new
+    world: *alphaChosen
+    steps:
+      - shell: 'mkdir old other && ln -s old work'
+      - recordPlain: {work: [44444444-4444-4444-8444-444444444444]}
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        json: {value: opt-out}
+      - shell: 'rm work && ln -s other work'
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444]}
+
+  # A folder of recordings that cannot be read can hold a project nobody saw. The
+  # switch stays off and says why. A save on the page says it too, and what is in the
+  # folder does not come in when it can be read again: nobody was asked about it.
+  - name: recordings-that-could-not-be-read-are-not-new
+    world: *alphaChosen
+    steps:
+      - record: {beta: [44444444-4444-4444-8444-444444444444]}
+      - shell: chmod 000 recordings/-beta
+      - call: PATCH /api/v1/settings
+        body: {key: daemon.projectMode, value: opt-out}
+        status: 500
+        contains: {error: "couldn't turn this on, because some sessions couldn't be read: "}
+      - configLacks: ["projectMode", "knownProjects:"]
+      - call: POST /api/v1/kickstart/sessions
+        body: {scope: selection}
+        save: {page: id}
+      - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+        contains: {scan.notice: "couldn't read the sessions in these folders, so they aren't on the list: "}
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: true}}
+      - call: POST /api/v1/kickstart/sessions/{page}/commit
+        json: {saved: true, ingest.state: running}
+        contains: {diagnostics.0: "couldn't read the sessions in these folders, so they aren't on the list: "}
+      - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444]}
+      - shell: chmod 700 recordings/-beta
+      - record: {gamma: [66666666-6666-4666-8666-666666666666]}
+      - call: POST /api/v1/sync/ingest
+      - ingest: {runs: 2, finished: 2, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 66666666-6666-4666-8666-666666666666], absent: [44444444-4444-4444-8444-444444444444]}

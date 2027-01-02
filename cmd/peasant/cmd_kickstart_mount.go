@@ -228,6 +228,7 @@ func prepareKickstartFlowConfig(
 	}, conversion.Unmatched)
 	selection := conversion.Initial
 	selection.Harnesses = merged.Harnesses
+	selection.KnownProjects = loaded.Selection.KnownProjects
 	converted := *loaded
 	converted.Selection = selection
 	return &converted, nil

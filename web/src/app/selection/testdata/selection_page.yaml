@@ -512,12 +512,16 @@ cases:
       "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 4, stale: false, view: {$model: selection-scope-two-selected}}}
       "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: idle, new: 0, updated: 0}, nextSteps: [config]}}
     steps:
+      - expectText: [add a CSV export]
+      - expectOrder: [add a CSV export, automatically import sessions from new projects from now on, continue]
       - check: add a CSV export
       - expectControl: {role: checkbox, name: add a CSV export, checked: true}
       - socket: close
       - socket: open
       - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
       - expectControl: {role: checkbox, name: add a CSV export, checked: false}
+      # The question stands where the value does, not only at the end.
+      - expectText: [saved values that changed while you chose sessions, "- add a CSV export"]
       - click: continue
       - expectText: [saved values that changed while you chose sessions, "- fix the ledger rounding", "- add a CSV export"]
       - click: save and import

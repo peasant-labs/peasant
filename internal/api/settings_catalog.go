@@ -202,8 +202,12 @@ func settingKindOf(typ reflect.Type) (schema.LocalSettingKind, error) {
 	case reflect.Bool:
 		return schema.LocalSettingBoolean, nil
 	case reflect.Pointer:
-		if typ.Elem().Kind() == reflect.Bool {
-			return schema.LocalSettingBoolean, nil
+		// A pointer only adds "not set" to what it points at.
+		switch typ.Elem().Kind() {
+		case reflect.Bool, reflect.Slice:
+			return settingKindOf(typ.Elem())
+		case reflect.Struct:
+			return schema.LocalSettingStructured, nil
 		}
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return schema.LocalSettingInteger, nil

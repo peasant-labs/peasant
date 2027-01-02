@@ -194,6 +194,12 @@ type kickstartStep struct {
 	Harvest []string `yaml:"harvest"`
 	// Record adds recordings to the computer, by project folder.
 	Record map[string][]string `yaml:"record"`
+	// RecordPlain adds recordings in folders that are no Git repository.
+	RecordPlain map[string][]string `yaml:"recordPlain"`
+	// RecordBranch adds recordings on a new branch of a project.
+	RecordBranch *kickstartBranch `yaml:"recordBranch"`
+	// Shell runs commands in the folder that holds the projects.
+	Shell string `yaml:"shell"`
 	// ReleaseIngest lets one held import run.
 	ReleaseIngest bool `yaml:"releaseIngest"`
 	// FailIngest ends the last import with this error.
@@ -206,6 +212,8 @@ type kickstartStep struct {
 	SettingsSection string `yaml:"settingsSection"`
 	// ConfigHas requires the configuration file to contain each substring.
 	ConfigHas []string `yaml:"configHas"`
+	// ConfigLacks requires the configuration file to contain none of them.
+	ConfigLacks []string `yaml:"configLacks"`
 	// WriteConfig replaces the configuration file the way another program would.
 	WriteConfig *string `yaml:"writeConfig"`
 	// EditConfig changes one line of the configuration file the way another
@@ -644,6 +652,12 @@ func (w *kickstartWorld) run(index int, step kickstartStep) {
 		w.harvest(index, step.Harvest)
 	case step.Record != nil:
 		w.saving.record(w.t, step.Record)
+	case step.RecordPlain != nil:
+		w.saving.recordPlain(w.t, step.RecordPlain)
+	case step.RecordBranch != nil:
+		w.saving.recordBranch(w.t, *step.RecordBranch)
+	case step.Shell != "":
+		w.saving.shell(w.t, step.Shell)
 	case step.ReleaseIngest:
 		w.releaseIngest()
 	case step.FailIngest != "":
@@ -654,6 +668,16 @@ func (w *kickstartWorld) run(index int, step kickstartStep) {
 		w.retentionCheck(index, *step.Retention)
 	case step.SettingsSection != "":
 		w.settingsSectionCheck(index, step.SettingsSection)
+	case step.ConfigLacks != nil:
+		saved, err := os.ReadFile(w.configPath)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		for _, text := range step.ConfigLacks {
+			if strings.Contains(string(saved), text) {
+				w.t.Errorf("step %d: the configuration file holds %q:\n%s", index+1, text, saved)
+			}
+		}
 	case step.ConfigHas != nil:
 		w.configHas(index, step.ConfigHas)
 	case step.WriteConfig != nil:

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ConflictPane } from '@/components/kickstart/ConflictPane';
 import { StaleNotice } from '@/components/kickstart/StaleNotice';
 import { fetchVillageAuth } from '@/lib/share/publishing';
 import { Button, FeedbackPanel, Skeleton } from '@/lib/ft-ui';
@@ -9,7 +10,7 @@ import type { KickstartCommitted, KickstartStop } from '@/lib/kickstart/model';
 import { useKickstartSession } from '@/lib/kickstart/useKickstartSession';
 import { useVillageSignIn } from '@/lib/kickstart/useVillageSignIn';
 import { KickstartCloseReason, KickstartConnectAnswer, KickstartScope, KickstartStopKind } from '@/lib/kickstart/values';
-import { footAnswerField, nextVisibleStop, previousVisibleStop, reviewStop, stopByKey, visibleStops } from '@/lib/kickstart/view';
+import { conflictsAt, footAnswerField, nextVisibleStop, previousVisibleStop, reviewStop, stopByKey, visibleStops } from '@/lib/kickstart/view';
 import { FIRST_SESSIONS_RAIL_STEP } from '@/lib/setup/steps';
 import { HowStep } from './HowStep';
 import { ImportPrivacyStep } from './ImportPrivacyStep';
@@ -165,6 +166,9 @@ export function SetupSteps({
               <ServerText>{problem.message}</ServerText>
             </p>
           ),
+      )}
+      {stop.kind !== KickstartStopKind.Review && (
+        <ConflictPane copy={copy} session={session} rows={conflictsAt(session, stop)} resolve={(field, resolution) => void api.resolve(field, resolution)} />
       )}
       {stop.kind === KickstartStopKind.Review ? (
         <ReviewSaveStep stop={stop} session={session} api={api} copy={copy} how={how} username={username} onEdit={go} />

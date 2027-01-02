@@ -102,6 +102,10 @@ export function loadSettingsSections(): SettingsSectionFixture[] {
 export interface SettingWriteCase {
   name: string;
   key: string;
+  /** Values the server serves instead of the ones in settings-response.yaml. */
+  served?: Record<string, string | number | boolean | null>;
+  /** What the row's control is called. */
+  label?: string;
   input: { toggle?: true; select?: string; type?: string };
   answer: null | { hold: true } | { status: number; body: unknown };
   expect: { request: unknown; status: string; shown: string; alert: string | null };
@@ -115,7 +119,10 @@ export function loadSettingWrites(): SettingWriteCase[] {
   const cases = root.cases.map((value, index) => {
     const at = `${path}.cases[${index}]`;
     const row = requireRecord(value, at);
-    requireExactRequiredFields(row, ['name', 'key', 'input', 'answer', 'expect'], at);
+    const { served, label, ...stated } = row;
+    requireExactRequiredFields(stated, ['name', 'key', 'input', 'answer', 'expect'], at);
+    if (served !== undefined) requireRecord(served, `${at}.served`);
+    if (label !== undefined && typeof label !== 'string') throw new Error(`${at}.label must be text`);
     const input = requireRecord(row.input, `${at}.input`);
     requireExactFields(input, ['toggle', 'select', 'type'], `${at}.input`);
     if (Object.keys(input).length !== 1) throw new Error(`${at}.input must name exactly one action`);

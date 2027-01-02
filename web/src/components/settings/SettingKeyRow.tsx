@@ -4,7 +4,7 @@ import { useId, useRef, useState, type ReactNode } from 'react';
 import { CircleCheck, CircleX, Loader, Pencil } from 'lucide-react';
 import { LocalSettingKind, type LocalSetting } from '@peasant-labs/schema';
 import { closed } from '@peasant-labs/fairtrade/closed-value';
-import { SETTING_ROW_STATES, SettingRow } from '@/lib/ft-ui';
+import { SETTING_ROW_STATES, SettingRow, Switch } from '@/lib/ft-ui';
 import { updateSetting } from '@/lib/api/settings';
 import { copyOf, describeValue, optionLabel, overridden, shownValue } from '@/lib/settings/catalog';
 import { conditionalFeedbackMaskProps, feedbackMaskProps } from '@/lib/feedback/masking';
@@ -111,6 +111,61 @@ export function ReadOnlyRow({ label, value, help, keys, action, maskCategory }: 
         {/* the status slot a saving row keeps, so values line up with the controls above and below */}
         <span className="srow-status" aria-hidden="true" />
       </span>
+    </div>
+  );
+}
+
+/** Where the last change of a row stands, in the slot fairtrade's rows keep for it. */
+function RowStatusMark({ status }: { status: RowStatus }) {
+  return (
+    <span className={`srow-status srow-status-${status.wire}`} aria-live="polite">
+      {status === RowStatus.Pending && <><Loader className="srow-status-icon srow-spin" aria-hidden="true" /><span>{status.label}</span></>}
+      {status === RowStatus.Settled && <><CircleCheck className="srow-status-icon" aria-hidden="true" /><span>{status.label}</span></>}
+      {status === RowStatus.Failed && <><CircleX className="srow-status-icon" aria-hidden="true" /><span>{status.label}</span></>}
+    </span>
+  );
+}
+
+/**
+ * A switch that moves only when the server has done what it stands for. Fairtrade's
+ * row moves at once and goes back when the change is refused, which would say "on"
+ * while the work behind it is still running.
+ */
+export function ConfirmedSwitchRow({ settingKey, label, value, disabled = false, onCommit }: {
+  settingKey: string;
+  label: string;
+  value: boolean;
+  disabled?: boolean;
+  onCommit: (next: boolean) => Promise<void>;
+}) {
+  const id = useId();
+  const [status, setStatus] = useState<RowStatus>(RowStatus.Idle);
+  const [error, setError] = useState<string | null>(null);
+
+  const change = async (next: boolean) => {
+    setStatus(RowStatus.Pending);
+    setError(null);
+    try {
+      await onCommit(next);
+      setStatus(RowStatus.Settled);
+    } catch (failure) {
+      setStatus(RowStatus.Failed);
+      setError(failure instanceof Error ? failure.message : String(failure));
+    }
+  };
+
+  return (
+    <div className={`srow srow-${status.wire}`} data-status={status.wire} data-setting-keys={settingKey}>
+      <div className="srow-text-col">
+        <span className="srow-label-line">
+          <label className="srow-label" htmlFor={id}>{label}</label>
+        </span>
+        {status === RowStatus.Failed && <span className="srow-error" role="alert">{error}</span>}
+      </div>
+      <div className="srow-control">
+        <Switch id={id} checked={value} busy={status === RowStatus.Pending} disabled={disabled} stateMarker={false} onChange={(next: boolean) => void change(next)} />
+        <RowStatusMark status={status} />
+      </div>
     </div>
   );
 }
@@ -227,11 +282,7 @@ function MaskedTextSettingRow({ settingKeys, label, help, value, onCommit, maskC
             </button>
           </span>
         )}
-        <span className={`srow-status srow-status-${status.wire}`} aria-live="polite">
-          {status === RowStatus.Pending && <><Loader className="srow-status-icon srow-spin" aria-hidden="true" /><span>{status.label}</span></>}
-          {status === RowStatus.Settled && <><CircleCheck className="srow-status-icon" aria-hidden="true" /><span>{status.label}</span></>}
-          {status === RowStatus.Failed && <><CircleX className="srow-status-icon" aria-hidden="true" /><span>{status.label}</span></>}
-        </span>
+        <RowStatusMark status={status} />
       </div>
     </div>
   );

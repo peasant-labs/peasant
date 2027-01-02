@@ -138,6 +138,10 @@ func forestCandidate(node *kit.TreeNode, kind onboarding.NodeKind, inherited onb
 	default:
 		candidate.Branch = ""
 	}
+	if repository := metaOf(node, MetaRepository); repository != "" {
+		candidate.Repository = ingest.RepositoryCohortKey(repository)
+	}
+	candidate.RecordedDir = ingest.ClonePath(metaOf(node, MetaRecordedDir))
 	if multiplicity := multiplicityOf(node, MetaRemoteMultiplicity); multiplicity != ingest.DiscoveryIdentityUnproven {
 		candidate.RemoteMultiplicity = multiplicity
 	}
@@ -256,5 +260,5 @@ func writeSelectionIDs(cfg *config.Config, roots []*kit.TreeNode, residual onboa
 	}); err != nil {
 		return TreeSelection{}, err
 	}
-	return TreeSelection{Mode: cfg.Selection.Mode, Harnesses: cfg.Selection.Harnesses}, nil
+	return TreeSelection{Mode: cfg.Selection.Mode, Harnesses: cfg.Selection.Harnesses, Known: cfg.Selection.KnownProjects}, nil
 }

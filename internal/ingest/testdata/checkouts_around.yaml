@@ -1,0 +1,32 @@
+# Where the repository of a worktree that is gone is found. Folders are in the home
+# folder unless they start with /.
+required:
+  - beside-it
+  - in-a-folder-named-after-the-repository
+  - in-a-folder-named-after-the-repository-with-a-dot
+  - in-a-shared-folder-by-repository
+  - in-a-hidden-folder-of-the-repository
+  - in-the-claude-folder-of-the-repository
+  - in-a-shared-hidden-folder-by-name
+  - a-bare-repository-beside-it
+  - a-bare-repository-beside-the-folder-of-its-worktrees
+  - a-session-in-a-folder-of-the-worktree
+  - another-repository-beside-it
+  - a-repository-in-a-higher-folder-that-holds-no-worktrees
+  - a-repository-beside-the-home-folder
+  - a-folder-that-is-there
+cases:
+  - {name: beside-it, repositories: [src/app], gone: src/app-fix, want: [src/app]}
+  - {name: in-a-folder-named-after-the-repository, repositories: [src/app], folders: [src/app-worktrees], gone: src/app-worktrees/fox, want: [src/app]}
+  - {name: in-a-folder-named-after-the-repository-with-a-dot, repositories: [src/app], folders: [src/app.worktrees], gone: src/app.worktrees/fox, want: [src/app]}
+  - {name: in-a-shared-folder-by-repository, repositories: [src/app], folders: [src/worktrees/app], gone: src/worktrees/app/fox, want: [src/app]}
+  - {name: in-a-hidden-folder-of-the-repository, repositories: [src/app], folders: [src/app/.worktrees], gone: src/app/.worktrees/fox, want: [src/app]}
+  - {name: in-the-claude-folder-of-the-repository, repositories: [src/app], folders: [src/app/.claude/worktrees], gone: src/app/.claude/worktrees/fox, want: [src/app]}
+  - {name: in-a-shared-hidden-folder-by-name, repositories: [src/app], folders: [src/.worktrees], gone: src/.worktrees/app-fox, want: [src/app]}
+  - {name: a-bare-repository-beside-it, bare: [src/app.git], gone: src/app-fox, want: [src/app.git]}
+  - {name: a-bare-repository-beside-the-folder-of-its-worktrees, bare: [src/app.git], folders: [src/app], gone: src/app/fox, want: [src/app.git]}
+  - {name: a-session-in-a-folder-of-the-worktree, repositories: [src/app], folders: [src/app-worktrees], gone: src/app-worktrees/fox/web/src, want: [src/app]}
+  - {name: another-repository-beside-it, repositories: [src/apple, src/fix], folders: [src/app-worktrees], gone: src/app-worktrees/fox, want: []}
+  - {name: a-repository-in-a-higher-folder-that-holds-no-worktrees, repositories: [fox], folders: [src/other], gone: src/other/fox-1, want: []}
+  - {name: a-repository-beside-the-home-folder, repositories: [/me], gone: app, want: []}
+  - {name: a-folder-that-is-there, repositories: [src/app], folders: [src/app-fix], gone: src/app-fix, want: []}

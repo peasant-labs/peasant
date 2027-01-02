@@ -37,6 +37,8 @@ requiredNames:
   - selection-scope-none-selected
   - selection-scope-a-new-one-selected
   - selection-scope-scanning
+  - selection-scope-everything
+  - selection-scope-everything-off
   - village-skipped
 cases:
   - name: fresh
@@ -400,6 +402,10 @@ cases:
               kind: tree
               label: sessions to import
               value: [s-one]
+            - key: import-new-projects
+              kind: toggle
+              label: automatically import sessions from new projects from now on
+              value: false
         - key: review
           kind: review
           title: review
@@ -628,6 +634,17 @@ cases:
     extends: selection-scope
     set:
       scan: {state: running, phase: reading projects, done: 1, total: 4}
+
+  # Nothing was chosen in the file yet, so every project comes in.
+  - name: selection-scope-everything
+    extends: selection-scope
+    set:
+      stops[selection].fields[import-new-projects].value: true
+
+  - name: selection-scope-everything-off
+    extends: selection-scope
+    set:
+      revision: 2
 
   # The first question answered no, in the section list.
   - name: village-skipped

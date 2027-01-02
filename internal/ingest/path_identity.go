@@ -16,9 +16,10 @@ type ClonePath string
 func (p ClonePath) String() string { return string(p) }
 
 // RepositoryCohortKey is opaque transient grouping evidence. It identifies one
-// logical repository cohort without claiming to be a filesystem path. Persisted
-// selection and every destructive or publishing boundary continue to use
-// ClonePath.
+// logical repository cohort without claiming to be a filesystem path. Selection
+// rules and every destructive or publishing boundary use ClonePath. The one place
+// that keeps a key is the saved list of known projects, which decides only whether
+// discovery takes a session in.
 type RepositoryCohortKey string
 
 // String returns the opaque repository cohort key.
@@ -101,4 +102,33 @@ func newPathIdentityError(dir, reason, fix string, cause error) error {
 		return errors.New(message)
 	}
 	return fmt.Errorf("%s: %w", message, cause)
+}
+
+// PhysicalFolder resolves the symbolic links of a folder. For one that is gone
+// it resolves the part that is still there, so /tmp/gone and /private/tmp/gone
+// stay one folder.
+func PhysicalFolder(folder string) string {
+	folder = filepath.Clean(folder)
+	existing := NearestFolder(folder)
+	physical, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		return folder
+	}
+	rest, err := filepath.Rel(existing, folder)
+	if err != nil {
+		return folder
+	}
+	return filepath.Join(physical, rest)
+}
+
+// NearestFolder is the folder itself, or the closest one above it that is there.
+func NearestFolder(folder string) string {
+	for {
+		info, err := os.Stat(folder)
+		if above := filepath.Dir(folder); (err != nil || !info.IsDir()) && above != folder {
+			folder = above
+			continue
+		}
+		return folder
+	}
 }

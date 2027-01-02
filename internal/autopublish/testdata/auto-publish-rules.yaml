@@ -125,6 +125,7 @@ requiredNames:
   - rule-body-with-two-values-is-refused
   - install-body-without-a-path-is-refused
   - covered-push-publishes-private-and-shares
+  - a-rule-publishes-nothing-that-was-only-imported-as-new
   - covered-update-keeps-the-collectives
   - update-does-not-resubmit-a-rejected-share
   - unchanged-session-is-not-shared-again
@@ -474,6 +475,17 @@ cases:
     expect: {status: 400, code: auto_publish_rule_invalid}
 
   # --- a push the rules may bind ---
+  # Importing new projects is no consent to publish them: a rule publishes what the
+  # selection names, and it names nothing of a project that came in for being new.
+  - name: a-rule-publishes-nothing-that-was-only-imported-as-new
+    driver: push
+    importedAsNew: true
+    flags: [--require-auto-publish-rule, --auto-publish-event, pre-push]
+    rules:
+      - {id: acme, kind: remote, match: github.com/acme/tools, events: [pre-push], collectives: [platform]}
+    config: {visibility: public, license: CC-BY-4.0}
+    expect: {visibilityIntent: private, public: false, publishes: 0, audience: {}}
+
   - name: covered-push-publishes-private-and-shares
     driver: push
     flags: [--verbose]

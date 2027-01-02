@@ -45,6 +45,11 @@ requiredNames:
   - nothing-is-said-missing-while-the-list-is-read-again
   - skipping-with-sessions-already-chosen-does-not-say-none
   - another-tabs-choice-that-was-replaced-is-named
+  - the-box-about-new-projects-starts-empty
+  - the-box-stays-ticked-when-the-setting-was-on
+  - the-box-keeps-what-was-answered-before-a-reload
+  - ticking-the-box-sends-that-answer
+  - the-box-keeps-its-answer-after-a-restart
 cases:
   - name: nothing-is-chosen-and-skip-imports-nothing
     steps:
@@ -528,3 +533,58 @@ cases:
       - expectText: [3 sessions]
       - check: fix the ledger rounding
       - expectControl: {role: button, name: dismiss}
+
+  # Nothing was chosen on this computer, so everything comes in today. Setup asks
+  # about new projects for the first time, and the box starts empty.
+  - name: the-box-about-new-projects-starts-empty
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-everything}}
+      "GET /api/v1/settings": {body: {configPath: /home/ada/.config/peasant/config.yaml, settings: [{key: daemon.projectMode, kind: string, value: null, effective: opt-in, editable: true, inPeasantConfig: false}], autoPublish: []}}
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 2, stale: false, view: {$model: selection-scope-everything-off}}}
+    steps:
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", subset: {revision: 1, values: {import-new-projects: false}}}
+      - expectControl: {role: checkbox, name: automatically import sessions from new projects from now on, checked: false}
+      - expectControl: {role: button, name: import 1, disabled: false}
+
+  - name: the-box-stays-ticked-when-the-setting-was-on
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-everything}}
+      "GET /api/v1/settings": {body: {configPath: /home/ada/.config/peasant/config.yaml, settings: [{key: daemon.projectMode, kind: string, value: opt-out, effective: opt-out, editable: true, inPeasantConfig: false}], autoPublish: []}}
+    steps:
+      - expectControl: {role: checkbox, name: automatically import sessions from new projects from now on, checked: true}
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", count: 0}
+
+  - name: the-box-keeps-what-was-answered-before-a-reload
+    answered: [import-new-projects]
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-everything, revision: 5}}
+    steps:
+      - expectControl: {role: checkbox, name: automatically import sessions from new projects from now on, checked: true}
+      - expectCalls: {route: "GET /api/v1/settings", count: 0}
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", count: 0}
+
+  - name: ticking-the-box-sends-that-answer
+    server:
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 6, stale: false}}
+    steps:
+      - expectText: [fix the ledger rounding]
+      # It stands in the bar under the list, which is always on screen.
+      - expectOrder: [fix the ledger rounding, what you leave out stays out., automatically import sessions from new projects from now on, skip for now]
+      - check: automatically import sessions from new projects from now on
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", subset: {revision: 5, values: {import-new-projects: true}}}
+
+  # Peasant was restarted. The new session says what the file says, and the tick
+  # the person made and took back is not asked about again.
+  - name: the-box-keeps-its-answer-after-a-restart
+    fakeTimers: clock
+    answered: [import-new-projects]
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-everything}}
+      "GET /api/v1/kickstart/sessions/ses-selection": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+    steps:
+      - expectControl: {role: checkbox, name: automatically import sessions from new projects from now on, checked: true}
+      - socket: close
+      - socket: open
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+      - expectControl: {role: checkbox, name: automatically import sessions from new projects from now on, checked: true}
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", count: 0}

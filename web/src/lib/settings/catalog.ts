@@ -1,3 +1,4 @@
+import { closed } from '@peasant-labs/fairtrade/closed-value';
 import { LocalSettingKind, type LocalSetting } from '@peasant-labs/schema';
 
 /**
@@ -78,6 +79,7 @@ export const SETTING_GROUP_OF: Readonly<Record<string, SettingsGroupId>> = {
   'selection.mode': 'projects',
   'selection.autoIngestNewBranches': 'projects',
   'selection.harnesses': 'projects',
+  'selection.knownProjects': 'projects',
   'daemon.projectMode': 'projects',
 
   'sources.claude-code.enabled': 'sources',
@@ -170,7 +172,8 @@ export const KEY_COPY: Readonly<Record<string, KeyCopy>> = {
     label: 'include new branches automatically',
     help: 'only in projects you selected in full.',
   },
-  'daemon.projectMode': { label: 'track new projects automatically' },
+  // The words of the box beside the list of sessions; setup.test.ts holds them equal.
+  'daemon.projectMode': { label: 'automatically import sessions from new projects from now on' },
   'push.fields.gitRemote': { label: 'repository label and git remote url' },
   'push.fields.projectName': { label: 'project name' },
   'push.fields.projectPath': { label: 'project path, if there is no repository label' },
@@ -238,6 +241,27 @@ export function describeValue(setting: LocalSetting): string {
     default:
       return String(value) === '' ? 'not set' : String(value);
   }
+}
+
+/** What `daemon.projectMode` holds: whether projects that appear later are imported. */
+export const ProjectMode = {
+  ChosenOnly: closed('opt-in', 'only what was chosen'),
+  NewOnesToo: closed('opt-out', 'new projects too'),
+} as const;
+
+/** What `selection.mode` holds when sessions were chosen; anything else imports every project. */
+export const SelectionMode = {
+  Selected: closed('selected', 'the chosen sessions'),
+} as const;
+
+/** Whether no sessions were chosen, so every project is imported. */
+export function importsEveryProject(mode: LocalSetting | undefined): boolean {
+  return mode === undefined || shownValue(mode) !== SelectionMode.Selected.wire;
+}
+
+/** Whether `daemon.projectMode` asks for projects that appear later. */
+export function importsNewProjects(mode: LocalSetting | undefined): boolean {
+  return mode !== undefined && shownValue(mode) === ProjectMode.NewOnesToo.wire;
 }
 
 /** Whether the file names a value that differs from the one that applies. */

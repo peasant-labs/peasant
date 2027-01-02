@@ -13,7 +13,7 @@ requiredNames:
   - a-folder-tick-without-one-of-its-sessions
   - a-project-that-appears-after-the-page-opened
   - an-old-rule-without-a-folder-imports-only-the-ticked-clone
-  - untouched-saved-choice-leaves-the-file-as-it-is
+  - untouched-saved-choice-only-adds-the-known-projects
   - hand-written-rules-the-page-does-not-show-stay-as-they-are
   - a-hand-written-rule-stays-and-its-unticked-project-stays-out
   - hand-written-rules-stay-when-the-ticks-change
@@ -154,6 +154,11 @@ cases:
         body: {scope: selection}
         save: {page: id}
       - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
+      - call: GET /api/v1/kickstart/sessions/{page}
+        save: {rev: revision}
+      # the box beside the list would take it in, see kickstart_new_projects.yaml
+      - call: PATCH /api/v1/kickstart/sessions/{page}
+        body: {revision: "{rev}", values: {import-new-projects: false}}
       - record: {gamma: [66666666-6666-4666-8666-666666666666]}
       - call: POST /api/v1/kickstart/sessions/{page}/commit
         json: {saved: true, ingest.state: running}
@@ -198,8 +203,9 @@ cases:
           absent: [44444444-4444-4444-8444-444444444444]
 
   # A choice that is already saved as rules is what the page ticks, so a save
-  # that changes no tick has nothing to write.
-  - name: untouched-saved-choice-leaves-the-file-as-it-is
+  # that changes no tick leaves the rules as they are written. It adds the projects
+  # the page listed, so that a later one can be told from one that was left out.
+  - name: untouched-saved-choice-only-adds-the-known-projects
     world:
       computer: *twoProjects
       config: |
@@ -220,7 +226,6 @@ cases:
       - call: GET /api/v1/kickstart/sessions/{page}
         json:
           "stops[key=selection].fields[key=transcripts].value": [44444444-4444-4444-8444-444444444444]
-          "stops[key=review].diff.hunks": []
       - call: POST /api/v1/kickstart/sessions/{page}/commit
         json: {saved: true, ingest.state: running}
       - ingest:
@@ -228,7 +233,18 @@ cases:
           finished: 1
           present: [44444444-4444-4444-8444-444444444444]
           absent: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 55555555-5555-4555-8555-555555555555]
-      - configFile: unchanged
+      - configHas:
+          - |
+            # the one I work on
+            selection:
+              mode: selected
+              autoIngestNewBranches: false
+              harnesses:
+                claude-code:
+                  sessions: [44444444-4444-4444-8444-444444444444]
+              knownProjects:
+          - "- https://example.test/acme/alpha.git"
+          - "- https://example.test/acme/beta.git"
 
   # Rules a person wrote for projects this computer has no session of: the page
   # can't show them, so a save leaves them, their exclusions and their comments.
@@ -269,7 +285,27 @@ cases:
           finished: 1
           present: [44444444-4444-4444-8444-444444444444]
           absent: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222, 55555555-5555-4555-8555-555555555555]
-      - configFile: unchanged
+      - configHas:
+          - |
+            selection:
+              mode: selected
+              autoIngestNewBranches: false
+              harnesses:
+                claude-code:
+                  projects:
+                    # starts next month
+                    - gitRemote: https://example.test/acme/next.git
+                    - name: later
+                      branches: [main]
+                  sessions: [44444444-4444-4444-8444-444444444444]
+                  exclusions:
+                    branches:
+                      - clonePath: /work/next
+                        branches: [draft]
+                    sessions: [77777777-7777-4777-8777-777777777777]
+                codex:
+                  projects:
+                    - gitRemote: https://example.test/acme/other.git
 
   # The rule names beta, and nothing of beta is stored: the page lists its
   # sessions without a tick. The rule stays, and what is not ticked is left out.

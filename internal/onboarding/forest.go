@@ -182,6 +182,9 @@ type Node struct {
 type Forest struct {
 	Nodes []Node
 	Total int
+	// Unread are the folders of transcripts that could not be read, so what is in
+	// them is not on the list. Nil when nobody looked.
+	Unread []string
 }
 
 // SelectedForest is the answered set of node ids. It is not a SelectionConfig.

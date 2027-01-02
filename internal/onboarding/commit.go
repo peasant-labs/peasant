@@ -712,26 +712,31 @@ func (d *Draft) document(model Model, snap snapshot, base, working *config.Confi
 	}
 	keys := make([]FieldKey, 0, len(answers))
 	for key := range answers {
-		// The ticks are written when they differ from the file's selection, and
-		// not because they were shown: a save that changes none leaves its block
-		// as the person wrote it.
-		if key != FieldSelection {
+		// The ticks and the box beside them are written when they differ from the
+		// file, and not because they were shown: a save that changes none leaves
+		// what the person wrote.
+		if key != FieldSelection && key != FieldNewProjects {
 			keys = append(keys, key)
 		}
 	}
 	if err := model.ProjectEdits(snap.doc, base, working, keys); err != nil {
 		return nil, err
 	}
+	return encodeEdited(snap.data, snap.doc)
+}
+
+// encodeEdited writes an edited document in the form the file has.
+func encodeEdited(data []byte, document *yaml.Node) ([]byte, error) {
 	var buf bytes.Buffer
 	encoder := yaml.NewEncoder(&buf)
-	encoder.SetIndent(documentIndent(snap.data))
-	if err := encoder.Encode(snap.doc); err != nil {
+	encoder.SetIndent(documentIndent(data))
+	if err := encoder.Encode(document); err != nil {
 		return nil, fmt.Errorf("encode the edited configuration document: %w", err)
 	}
 	if err := encoder.Close(); err != nil {
 		return nil, fmt.Errorf("encode the edited configuration document: %w", err)
 	}
-	return restoreDocumentFormat(snap.data, buf.Bytes()), nil
+	return restoreDocumentFormat(data, buf.Bytes()), nil
 }
 
 // documentIndent is the indentation the file already uses, so an edit does not

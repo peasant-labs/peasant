@@ -105,7 +105,7 @@ func TestSavedNamesSurviveNewLabels(t *testing.T) {
 			if !slices.Equal(drawn, labels) {
 				t.Errorf("drawn names = %q, want %q", drawn, labels)
 			}
-			if _, err := picked.save(ctx, sessions); err != nil {
+			if _, err := picked.save(ctx, sessions, nil); err != nil {
 				t.Fatal(err)
 			}
 			again, err := source.Load()

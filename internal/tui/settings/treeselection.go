@@ -47,6 +47,10 @@ type TreeSelection struct {
 	// Harnesses maps harness name to its selection allowlist. Empty when Mode
 	// is all.
 	Harnesses map[string]config.SelectionHarnessConfig
+	// Known are the projects of the last saved list, or nil when none was saved.
+	// An edit of the ticks keeps the list complete, so a project without a tick
+	// here is not taken for a new one.
+	Known *config.KnownProjects
 }
 
 // MetaRemote and MetaBranch are the Meta keys a scanner attaches to remote and
@@ -77,6 +81,10 @@ const (
 	// uniqueness proof used by DiscoveryCandidate matching.
 	MetaRemoteMultiplicity = "remoteMultiplicity"
 	MetaNameMultiplicity   = "nameMultiplicity"
+	// MetaRepository carries the key all worktrees of a session's project share.
+	MetaRepository = "repository"
+	// MetaRecordedDir carries the folder as the session recorded it.
+	MetaRecordedDir = "recordedDir"
 	// Multiplicity values are named rather than inferred from absent metadata.
 	// An absent or unknown value remains fail-closed.
 	MetaMultiplicityUnproven  = "unproven"
@@ -363,6 +371,7 @@ func (ts TreeSelection) ToSelectionConfig(autoIngestNewBranches bool) config.Sel
 		Mode:                  ts.Mode,
 		AutoIngestNewBranches: autoIngestNewBranches,
 		Harnesses:             ts.Harnesses,
+		KnownProjects:         ts.Known,
 	}
 }
 
@@ -511,7 +520,7 @@ func sanitizeTreeSelectionPlaceholders(sel TreeSelection, roots []*kit.TreeNode)
 	if !changed {
 		return sel, false
 	}
-	return TreeSelection{Mode: sanitized.Mode, Harnesses: sanitized.Harnesses}, true
+	return TreeSelection{Mode: sanitized.Mode, Harnesses: sanitized.Harnesses, Known: sanitized.KnownProjects}, true
 }
 
 func containsBranchlessPlaceholder(branches []string) bool {
@@ -748,7 +757,7 @@ func availableMultiplicity(cohorts map[availableMultiplicityKey]map[string]struc
 // baseline, so a refresh or unrelated edit cannot remove them.
 func MergeSelection(current TreeSelection, unmatched UnmatchedBaseline) TreeSelection {
 	merged := onboarding.MergeResidual(current.ToSelectionConfig(false), unmatched)
-	return TreeSelection{Mode: merged.Mode, Harnesses: merged.Harnesses}
+	return TreeSelection{Mode: merged.Mode, Harnesses: merged.Harnesses, Known: current.Known}
 }
 func cloneHarnessMap(source map[string]config.SelectionHarnessConfig) map[string]config.SelectionHarnessConfig {
 	if source == nil {
@@ -853,12 +862,16 @@ func reconcileListedSelection(
 ) (TreeSelection, bool, error) {
 	forest := selectionForest(roots)
 	open := onboarding.WithoutListedExclusions(forest, current.ToSelectionConfig(autoIngestNewBranches))
+	if current.Known != nil {
+		open.KnownProjects = onboarding.WithKnownProjects(forest, current.Known)
+	}
 	next, _, err := reconcileTouchedSelection(TreeSelection{Mode: open.Mode, Harnesses: open.Harnesses}, unmatched, scopes, autoIngestNewBranches)
 	if err != nil {
 		return current, false, err
 	}
+	next.Known = open.KnownProjects
 	settled := onboarding.ExcludeLeftOut(forest, next.ToSelectionConfig(autoIngestNewBranches))
-	result := TreeSelection{Mode: settled.Mode, Harnesses: settled.Harnesses}
+	result := TreeSelection{Mode: settled.Mode, Harnesses: settled.Harnesses, Known: settled.KnownProjects}
 	return result, !reflect.DeepEqual(result, current), nil
 }
 

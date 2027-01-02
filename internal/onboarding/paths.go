@@ -101,12 +101,62 @@ func (m Model) ProjectEdits(doc *yaml.Node, base, working *config.Config, answer
 			if sameYAMLValue(before, after) {
 				continue
 			}
+			if written, err := setChangedKeys(doc, path, before, after); written || err != nil {
+				if err != nil {
+					return err
+				}
+				continue
+			}
 		}
 		if err := SetDocumentPath(doc, path, after); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// SetSelection writes what changed in the selection and leaves the rest of its
+// block as the person wrote it.
+func SetSelection(doc *yaml.Node, before, after config.SelectionConfig) error {
+	path := []string{"selection"}
+	if written, err := setChangedKeys(doc, path, before, after); written || err != nil {
+		return err
+	}
+	return SetDocumentPath(doc, path, after)
+}
+
+// setChangedKeys writes only the keys of a block that changed, so the others keep
+// their comments and their form. It reports false, and writes nothing, for a value
+// that is no block and for a change that takes a key away.
+func setChangedKeys(doc *yaml.Node, path []string, before, after any) (bool, error) {
+	old, now := reflect.ValueOf(before), reflect.ValueOf(after)
+	if now.Kind() != reflect.Struct || old.Type() != now.Type() {
+		return false, nil
+	}
+	if _, present := DocumentPath(doc, path); !present {
+		return false, nil
+	}
+	changed := map[string]any{}
+	var order []string
+	for index := range now.NumField() {
+		name, options, _ := strings.Cut(now.Type().Field(index).Tag.Get("yaml"), ",")
+		from, to := old.Field(index), now.Field(index)
+		if sameYAMLValue(from.Interface(), to.Interface()) {
+			continue
+		}
+		dropped := strings.Contains(options, "omitempty") && to.IsZero()
+		if name == "" || name == "-" || dropped {
+			return false, nil
+		}
+		changed[name] = to.Interface()
+		order = append(order, name)
+	}
+	for _, name := range order {
+		if err := SetDocumentPath(doc, append(slices.Clone(path), name), changed[name]); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // configValueAtPath returns what the configuration holds at a YAML path, found

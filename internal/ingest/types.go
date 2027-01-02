@@ -322,6 +322,12 @@ type SelectionMatcher struct {
 	// harnesses maps harness name → harnessMatcher.
 	// Empty map means nothing is selected (mode=selected with no harnesses).
 	harnesses map[string]harnessMatcher
+	// known are the projects of the last saved list, or nil when none was saved.
+	known        *KnownProjects
+	knownFolders map[ClonePath]RepositoryCohortKey
+	// importNewProjects takes in the projects of newProjects.
+	importNewProjects bool
+	newProjects       map[RepositoryCohortKey]bool
 }
 
 // DiscoveryIdentityMultiplicity says whether an identity names one candidate
@@ -344,10 +350,17 @@ const (
 // session. ClonePath is physical identity data and is separate from display
 // text. An empty ClonePath means that path resolution was unavailable.
 type DiscoveryCandidate struct {
-	Harness            Harness
-	GitRemote          string
-	ProjectName        string
-	ClonePath          ClonePath
+	Harness     Harness
+	GitRemote   string
+	ProjectName string
+	ClonePath   ClonePath
+	// Started is when the session started, or zero when nothing says so.
+	Started time.Time
+	// RecordedDir is the folder as the session recorded it, also when it is gone.
+	RecordedDir ClonePath
+	// Repository is the key every worktree of the project shares. Empty means it
+	// could not be told, and nothing is taken in by it.
+	Repository         RepositoryCohortKey
 	Branch             string
 	SessionID          SessionID
 	RemoteMultiplicity DiscoveryIdentityMultiplicity
@@ -644,6 +657,7 @@ func normalizeBranchForMatch(branch string) string {
 // then call Build to obtain the immutable SelectionMatcher.
 type SelectionMatcherBuilder struct {
 	harnesses map[string]harnessSelectionInput
+	known     *KnownProjects
 }
 
 // NewSelectionMatcherBuilder returns a ready-to-use builder.
@@ -713,7 +727,9 @@ func (b *SelectionMatcherBuilder) AddSessionExclusion(harness, sessionID string)
 
 // Build returns the immutable SelectionMatcher.
 func (b *SelectionMatcherBuilder) Build() SelectionMatcher {
-	return newSelectionMatcher(b.harnesses)
+	matcher := newSelectionMatcher(b.harnesses)
+	matcher.known, matcher.knownFolders = b.known, foldersOf(b.known)
+	return matcher
 }
 
 // Matches reports whether a session with the given attributes is selected.
@@ -765,12 +781,19 @@ func (m harnessMatcher) excludesCandidate(candidate DiscoveryCandidate) bool {
 // discovery matching for this harness and session. Project entries and exact
 // branch exclusions consult repository identity. The answer is no when the
 // harness is absent, when an exact session exclusion already decides No, or
-// when neither project entries nor branch exclusions can affect the answer.
+// when neither project entries nor branch exclusions can affect the answer. A
+// matcher that takes in new projects needs the remote of every session.
 // Callers that skip resolution must still take the decision from a canonical
 // Match method; this only avoids work that cannot change it.
 func (m SelectionMatcher) DiscoveryNeedsGit(harness Harness, sessionID SessionID) bool {
 	selected, ok := m.harnesses[harness.String()]
-	if !ok || selected.sessionExclusions[string(sessionID)] {
+	if selected.sessionExclusions[string(sessionID)] {
+		return false
+	}
+	if m.importNewProjects && m.known != nil && !selected.sessions[string(sessionID)] {
+		return true
+	}
+	if !ok {
 		return false
 	}
 	if len(selected.branchExclusions) > 0 {
@@ -869,7 +892,7 @@ func (m SelectionMatcher) MatchDiscoveryDecision(harness Harness, gitRemote, pro
 // Positive project decisions include the configured entries that caused them;
 // an exact denial returns BranchMatchNo without a conflicting-entry diagnosis.
 func (m SelectionMatcher) MatchDiscoveryCandidateDecision(candidate DiscoveryCandidate, autoNewBranches bool) DiscoveryDecision {
-	return m.decideCandidate(candidate, branchPolicy{autoAdmitNewBranches: autoNewBranches})
+	return m.decideCandidate(candidate, branchPolicy{autoAdmitNewBranches: autoNewBranches, admitNewProjects: true})
 }
 
 // SubagentDecision is the decision for a subagent session, from the decision
@@ -894,13 +917,19 @@ type branchPolicy struct {
 	// predate branch capture; a freshly discovered session may not.
 	admitUnknownBranch bool
 	// autoAdmitNewBranches admits a known branch that is outside a project's
-	// explicit branch list.
+	// explicit branch list, and one in another worktree of the project.
 	autoAdmitNewBranches bool
+	// admitNewProjects takes in a project that was on no list. Only discovery
+	// does: a push publishes what the saved rules name.
+	admitNewProjects bool
 }
 
 func (m SelectionMatcher) decideCandidate(candidate DiscoveryCandidate, policy branchPolicy) DiscoveryDecision {
 	pm, ok := m.harnesses[candidate.Harness.String()]
 	if !ok {
+		if policy.admitNewProjects && m.IsNewProject(candidate) {
+			return DiscoveryDecision{Match: BranchMatchYes}
+		}
 		return DiscoveryDecision{Match: BranchMatchNo} // harness not in selection
 	}
 
@@ -913,6 +942,9 @@ func (m SelectionMatcher) decideCandidate(candidate DiscoveryCandidate, policy b
 		decision.Match = BranchMatchYes
 	} else {
 		projects := matchingProjects(pm.projects, candidate)
+		if len(projects) == 0 && policy.autoAdmitNewBranches {
+			projects = m.otherFolderOf(pm, candidate)
+		}
 		for _, proj := range projects {
 			admitted := proj.admitsBranch(candidate.Branch)
 			if len(proj.branches) > 0 && candidate.Branch == "" && !policy.admitUnknownBranch {
@@ -929,7 +961,11 @@ func (m SelectionMatcher) decideCandidate(candidate DiscoveryCandidate, policy b
 		}
 		switch {
 		case len(decision.Admitting) == 0 && len(decision.Rejecting) == 0:
-			decision.Match = BranchMatchNo // no entry identifies the session
+			// No entry identifies the session.
+			decision.Match = BranchMatchNo
+			if policy.admitNewProjects && m.IsNewProject(candidate) {
+				decision.Match = BranchMatchYes
+			}
 		case len(decision.Rejecting) == 0:
 			decision.Match = BranchMatchYes // all matching projects admit
 		case len(decision.Admitting) == 0:

@@ -114,7 +114,7 @@ func newHarvestProject(ctx context.Context, git harvestProjectGit, raw string) (
 	repo, err := autopublish.Resolve(ctx, git, folder, true)
 	if err != nil {
 		// Gone, or not in a repository: the folder is all there is to go by.
-		project.roots = []string{physicalFolder(folder)}
+		project.roots = []string{ingest.PhysicalFolder(folder)}
 		return project, nil
 	}
 	project.roots = repositoryRoots(repo)
@@ -217,7 +217,7 @@ func (p *harvestProject) place(ctx context.Context, session ingest.DiscoveredSes
 	if p.names(remote) {
 		return inProject
 	}
-	gone := physicalFolder(repo.Gone)
+	gone := ingest.PhysicalFolder(repo.Gone)
 	inside := p.heldFolder(ctx, gone)
 	if projectRemote(remote) == "" || p.gone || !folderIsGone(folder) {
 		return placeIf(inside)
@@ -288,7 +288,7 @@ func (p *harvestProject) repositoriesWith(ctx context.Context, remote string) re
 		switch {
 		case repo.Gone != "":
 		case p.owns(ctx, repo):
-			holders.project = holders.project || sameFolder(physicalFolder(repo.Root), physicalFolder(folder))
+			holders.project = holders.project || sameFolder(ingest.PhysicalFolder(repo.Root), ingest.PhysicalFolder(folder))
 		case !holders.other:
 			full, err := autopublish.Resolve(ctx, p.git, repo.Root, true)
 			holders.other = err == nil && slices.Contains(projectRemotes(full), remote)
@@ -322,8 +322,8 @@ func (p *harvestProject) recordFolders(sessions []ingest.DiscoveredSession) {
 // tracked reports whether a folder that is gone was once part of the repository
 // around it. A worktree or a repository of another project never is.
 func (p *harvestProject) tracked(ctx context.Context, folder string) bool {
-	root := p.repository(ctx, nearestFolder(folder)).Root
-	return root != "" && p.git.TrackedFolder(ctx, physicalFolder(root), folder)
+	root := p.repository(ctx, ingest.NearestFolder(folder)).Root
+	return root != "" && p.git.TrackedFolder(ctx, ingest.PhysicalFolder(root), folder)
 }
 
 // heldFolder reports whether a folder that is gone, or is in no repository, was
@@ -331,12 +331,12 @@ func (p *harvestProject) tracked(ctx context.Context, folder string) bool {
 // repository is the project's or lies inside the project. A repository further
 // up says nothing about a project below it.
 func (p *harvestProject) heldFolder(ctx context.Context, folder string) bool {
-	nearest := p.repository(ctx, nearestFolder(folder))
+	nearest := p.repository(ctx, ingest.NearestFolder(folder))
 	if nearest.Root != "" {
 		if p.owns(ctx, nearest) {
 			return true
 		}
-		root := physicalFolder(nearest.Root)
+		root := ingest.PhysicalFolder(nearest.Root)
 		if slices.ContainsFunc(p.roots, func(own string) bool { return pathInsideRoot(own, root) }) {
 			return false
 		}
@@ -393,7 +393,7 @@ func (p *harvestProject) bareWorktrees(ctx context.Context, repo autopublish.Rep
 	if err != nil || info.IsDir() || repo.MainRoot != "" {
 		return ""
 	}
-	identity, err := p.git.ResolveRepositoryIdentity(ctx, ingest.ClonePath(physicalFolder(repo.Root)))
+	identity, err := p.git.ResolveRepositoryIdentity(ctx, ingest.ClonePath(ingest.PhysicalFolder(repo.Root)))
 	if err != nil {
 		return ""
 	}
@@ -410,11 +410,11 @@ type harvestLeftOut struct {
 // outermostFolders sorts folders and drops each one that is another or lies
 // below it: a run that names a deleted folder covers everything below it.
 func outermostFolders(folders []string) []string {
-	slices.SortFunc(folders, func(a, b string) int { return strings.Compare(physicalFolder(a), physicalFolder(b)) })
+	slices.SortFunc(folders, func(a, b string) int { return strings.Compare(ingest.PhysicalFolder(a), ingest.PhysicalFolder(b)) })
 	var outermost []string
 	for _, folder := range folders {
 		if !slices.ContainsFunc(outermost, func(outer string) bool {
-			return pathInsideRoot(physicalFolder(outer), physicalFolder(folder))
+			return pathInsideRoot(ingest.PhysicalFolder(outer), ingest.PhysicalFolder(folder))
 		}) {
 			outermost = append(outermost, folder)
 		}
@@ -538,7 +538,7 @@ func repositoryRoots(repo autopublish.Repository) []string {
 	var roots []string
 	for _, root := range []string{repo.Root, repo.MainRoot} {
 		if root != "" {
-			roots = append(roots, physicalFolder(root))
+			roots = append(roots, ingest.PhysicalFolder(root))
 		}
 	}
 	return roots
@@ -546,35 +546,6 @@ func repositoryRoots(repo autopublish.Repository) []string {
 
 func sameFolder(a, b string) bool {
 	return pathInsideRoot(a, b) && pathInsideRoot(b, a)
-}
-
-// physicalFolder resolves the symbolic links of a folder. For one that is gone
-// it resolves the part that is still there, so /tmp/gone and /private/tmp/gone
-// stay one folder.
-func physicalFolder(folder string) string {
-	folder = filepath.Clean(folder)
-	existing := nearestFolder(folder)
-	physical, err := filepath.EvalSymlinks(existing)
-	if err != nil {
-		return folder
-	}
-	rest, err := filepath.Rel(existing, folder)
-	if err != nil {
-		return folder
-	}
-	return filepath.Join(physical, rest)
-}
-
-// nearestFolder is the folder itself, or the closest one above it that is there.
-func nearestFolder(folder string) string {
-	for {
-		info, err := os.Stat(folder)
-		if above := filepath.Dir(folder); (err != nil || !info.IsDir()) && above != folder {
-			folder = above
-			continue
-		}
-		return folder
-	}
 }
 
 // homeRelative writes a path the way a person does, from ~ when it is at home.

@@ -26,6 +26,8 @@ type Filter struct {
 	git                   ingest.GitResolver
 	known                 ingest.KnownSessionIndex
 	staleness             time.Duration
+	recordings            ingest.FileSystem
+	asksForStart          bool
 	pathResolver          ingest.PathIdentityResolver
 	projectHarnesses      map[ingest.Harness]bool
 	prepared              map[ingest.SessionID]preparedSelection
@@ -45,6 +47,12 @@ func WithKnownSessions(index ingest.KnownSessionIndex, staleness time.Duration) 
 		f.known = index
 		f.staleness = staleness
 	}
+}
+
+// WithRecordings lets the filter read when a session started. Without it a project
+// whose harness does not say so is never taken in for being new.
+func WithRecordings(fs ingest.FileSystem) Option {
+	return func(f *Filter) { f.recordings = fs }
 }
 
 // New builds a filter and the recorder that names sessions the filter withholds
@@ -75,6 +83,7 @@ func New(cfg *config.Config, git ingest.GitResolver, r ingest.PathIdentityResolv
 		projectHarnesses:      projectHarnesses,
 		recorder:              recorder,
 	}
+	filter.asksForStart = cfg != nil && cfg.Daemon.ImportsNewProjects() && cfg.Selection.KnownProjects != nil
 	for _, option := range options {
 		option(filter)
 	}
@@ -118,6 +127,7 @@ func (f *Filter) Prepare(ctx context.Context, sessions []ingest.DiscoveredSessio
 			ProjectPath: projectPath,
 			Branch:      branch,
 			SessionID:   session.SessionID,
+			Started:     f.startedAt(session),
 		}
 	}
 
@@ -132,11 +142,20 @@ func (f *Filter) Prepare(ctx context.Context, sessions []ingest.DiscoveredSessio
 	for _, session := range sessions {
 		sessionsByID[session.SessionID] = session
 	}
+	f.placeInRepositories(ctx, candidates)
+	matcher := f.matcher
+	if reader, ok := f.git.(ingest.RepositoryReader); ok {
+		matcher = matcher.TakingIn(matcher.NewProjects(ctx, reader, candidates))
+	}
+	if err := ctx.Err(); err != nil {
+		f.prepared, f.recordedConflicts = nil, nil
+		return err
+	}
 	for _, candidate := range candidates {
 		f.prepared[candidate.SessionID] = preparedSelection{
 			candidate: candidate,
-			decision:  f.matcher.MatchDiscoveryCandidateDecision(candidate, f.autoIngestNewBranches),
-			excluded:  f.matcher.ExcludesCandidate(candidate),
+			decision:  matcher.MatchDiscoveryCandidateDecision(candidate, f.autoIngestNewBranches),
+			excluded:  matcher.ExcludesCandidate(candidate),
 			session:   sessionsByID[candidate.SessionID],
 		}
 	}
@@ -145,6 +164,30 @@ func (f *Filter) Prepare(ctx context.Context, sessions []ingest.DiscoveredSessio
 		f.settleSubagent(session.SessionID, settled)
 	}
 	return nil
+}
+
+// startedAt is when a session started, as far as the saved list asks for it.
+func (f *Filter) startedAt(session ingest.DiscoveredSession) time.Time {
+	if !f.asksForStart {
+		return time.Time{}
+	}
+	return session.Started(f.recordings)
+}
+
+// placeInRepositories names the repository each session worked in, asking Git once
+// for each folder the saved list does not know.
+func (f *Filter) placeInRepositories(ctx context.Context, candidates []ingest.DiscoveryCandidate) {
+	identities, _ := f.git.(ingest.RepositoryIdentityResolver)
+	repositories := make(map[ingest.ClonePath]ingest.RepositoryCohortKey)
+	for index := range candidates {
+		folder := candidates[index].ClonePath
+		repository, asked := repositories[folder]
+		if !asked {
+			repository = f.matcher.Repository(ctx, identities, folder, f.autoIngestNewBranches)
+			repositories[folder] = repository
+		}
+		candidates[index].Repository = repository
+	}
 }
 
 // settleSubagent gives a session that another one started its decision, after

@@ -249,6 +249,8 @@ func nodeMeta(node onboarding.Node, ingested map[string]bool, projectID string) 
 			settings.MetaProjectIdentity:    projectID,
 			settings.MetaClonePath:          node.Candidate.ClonePath.String(),
 			settings.MetaGitDirectory:       node.Labels.Location,
+			settings.MetaRepository:         node.Candidate.Repository.String(),
+			settings.MetaRecordedDir:        node.Candidate.RecordedDir.String(),
 			settings.MetaRemoteMultiplicity: multiplicityText(node.Candidate.RemoteMultiplicity),
 			settings.MetaNameMultiplicity:   multiplicityText(node.Candidate.NameMultiplicity),
 		}

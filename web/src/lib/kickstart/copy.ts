@@ -15,6 +15,9 @@
 import { LocalKickstartErrorCode } from '@peasant-labs/schema';
 import { KickstartScope } from './values';
 
+/** Said when a new session refuses the answers of the one a restart ended. */
+export const ANSWERS_LOST_IN_RESTART = "peasant restarted, and your last answers couldn't be kept. please choose again.";
+
 export interface KickstartCopy {
   /** The label of the placeholder drawn while the session opens. */
   readonly opening: string;

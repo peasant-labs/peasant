@@ -683,10 +683,10 @@ func (p *Program) choose() tea.Cmd {
 	case chooseSave:
 		return p.save()
 	case chooseSaved:
-		return p.saveChoice(p.choice.chosen())
+		return p.saveChoice(p.choice.chosen(), nil)
 	case chooseAll:
 		rows, _ := p.choice.offered()
-		return p.saveChoice(unlocked(rows))
+		return p.saveChoice(unlocked(rows), nil)
 	case chooseSome:
 		return p.openPicker()
 	case chooseSkip:
@@ -821,14 +821,14 @@ func (p *Program) save() tea.Cmd {
 	}
 }
 
-func (p *Program) saveChoice(ids []string) tea.Cmd {
+func (p *Program) saveChoice(ids []string, newProjects *bool) tea.Cmd {
 	if len(ids) == 0 || p.saving {
 		return nil
 	}
 	p.saving = true
 	ctx, choice := p.deps.Context, p.choice
 	return func() tea.Msg {
-		note, err := p.saves.run(func() (savedNote, error) { return choice.save(ctx, ids) })
+		note, err := p.saves.run(func() (savedNote, error) { return choice.save(ctx, ids, newProjects) })
 		return savedMsg{note: note, err: err, chosen: ids}
 	}
 }
@@ -941,6 +941,7 @@ func unlocked(nodes []onboarding.Node) []string {
 func (p *Program) openPicker() tea.Cmd {
 	if p.picker == nil || p.listed != p.choice {
 		p.picker, p.listed = newPicker(p.deps.Theme, p.choice.forest), p.choice
+		p.picker.newProjects = p.choice.loaded.Daemon.ImportsNewProjects()
 		var bodies kit.BodySource
 		if p.found.Preview != nil {
 			bodies = p.found.Preview(p.choice)
@@ -958,7 +959,8 @@ func (p *Program) openPicker() tea.Cmd {
 
 func (p *Program) startPicked() tea.Cmd {
 	p.problem = ""
-	return p.saveChoice(p.picker.ids())
+	newProjects := p.picker.newProjects
+	return p.saveChoice(p.picker.ids(), &newProjects)
 }
 
 func (p *Program) startImport(count int) tea.Cmd {

@@ -5,7 +5,9 @@ import type { KickstartSession, KickstartStop } from '@/lib/kickstart/model';
 import type { KickstartSessionApi } from '@/lib/kickstart/useKickstartSession';
 import type { VillageSignIn } from '@/lib/kickstart/useVillageSignIn';
 import { KickstartFieldKind, KickstartStopKind } from '@/lib/kickstart/values';
+import { conflictsAt, NEW_PROJECTS_FIELD } from '@/lib/kickstart/view';
 import { FieldControl, NoticeText } from './ChoiceStep';
+import { ConflictPane } from './ConflictPane';
 import { ConnectionStep } from './ConnectionStep';
 import { FieldExample } from './PrivacyStep';
 import { ReviewStep } from './ReviewStep';
@@ -27,7 +29,7 @@ export function StopRenderer({
   stop: KickstartStop;
   session: KickstartSession;
   api: KickstartSessionApi;
-  /** The words this scope uses for the review's conflict rows. */
+  /** The words this scope uses for the conflict rows. */
   copy: KickstartCopy;
   /** How the browser sign-in is going; the connection stop shows it. Its answers are in the foot. */
   signIn: VillageSignIn;
@@ -51,6 +53,9 @@ export function StopRenderer({
         </ul>
       )}
 
+      {stop.kind !== KickstartStopKind.Review && (
+        <ConflictPane copy={copy} session={session} rows={conflictsAt(session, stop)} resolve={(field, resolution) => void api.resolve(field, resolution)} />
+      )}
       {stop.kind === KickstartStopKind.Review ? (
         <ReviewStep stop={stop} session={session} api={api} copy={copy} />
       ) : (
@@ -65,6 +70,13 @@ export function StopRenderer({
               <div key={field.key} className="ks-split">
                 <FieldControl field={field} answer={answer} hideRefusal />
                 <FieldExample field={field} />
+              </div>
+            );
+          }
+          if (field.key === NEW_PROJECTS_FIELD) {
+            return (
+              <div key={field.key} className="ks-under-list">
+                <FieldControl field={field} answer={answer} />
               </div>
             );
           }

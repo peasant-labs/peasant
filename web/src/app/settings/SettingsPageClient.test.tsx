@@ -251,6 +251,13 @@ describe('settings page writes', () => {
   it.each(loadSettingWrites().map((testCase) => [testCase.name, testCase] as const))('%s', async (_name, testCase) => {
     expect(SETTING_ROW_STATES).toContain(testCase.expect.status);
     let release: () => void = () => {};
+    if (testCase.served) {
+      const settings = loadSettingsResponse();
+      for (const setting of settings.settings) {
+        if (setting.key in testCase.served) setting.value = setting.effective = testCase.served[setting.key];
+      }
+      mountServer({ settings });
+    }
     if (testCase.answer && 'hold' in testCase.answer) {
       serve('PATCH', '/api/v1/settings', () => new Promise<Answer>((resolve) => { release = () => resolve(answer(500, { error: 'released' })); }));
     } else if (testCase.answer) {
@@ -277,6 +284,7 @@ describe('settings page writes', () => {
     if (control) expect(control.getAttribute('aria-checked')).toBe(testCase.expect.shown);
     else if (within(current()).queryByRole('combobox')) expect((within(current()).getByRole('combobox') as HTMLSelectElement).value).toBe(testCase.expect.shown);
     else expect(current().querySelector('.srow-text-value')?.textContent).toBe(testCase.expect.shown);
+    if (testCase.label) expect(control).toHaveAccessibleName(testCase.label);
     const alert = within(current()).queryByRole('alert');
     expect(alert?.textContent ?? null).toBe(testCase.expect.alert);
     release();

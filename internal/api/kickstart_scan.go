@@ -12,6 +12,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/onboarding"
+	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/schema"
 )
 
@@ -123,23 +124,25 @@ func (st *kickstartSessions) runScan(ctx context.Context, sess *kickstartSession
 		st.failScan(ctx, sess, gen, fmt.Errorf("read the sessions the local store already holds: %w", err))
 		return
 	}
+	// Another tab may have saved a longer list of known projects since this session
+	// opened. What it left out must not start ticked here for being new.
+	if now, err := st.env.loadConfig(ctx); err == nil && now.Selection.KnownProjects != nil {
+		current := *cfg
+		current.Selection.KnownProjects = now.Selection.KnownProjects
+		cfg = &current
+	}
 	progress := &kickstartScanProgress{st: st, sess: sess, gen: gen}
 	inventory, listings, subagents := st.env.scan(ctx, cfg, discovery.NewStoreKnownSessions(rows), progress)
 	if ctx.Err() != nil {
 		return
 	}
-	prepared := discovery.PrepareSessionListingsWith(ctx, listings, st.env.paths, st.env.repositories)
-	ingested := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		ingested[row.SessionID] = true
-	}
-	forest := discovery.BuildForest(prepared, ingested, subagents)
+	forest := st.forestOf(ctx, rows, inventory, listings, subagents)
 	baseline, err := onboarding.PrepareBaseline(cfg, listings, rows, st.env.paths)
 	if err != nil {
 		st.failScan(ctx, sess, gen, fmt.Errorf("prepare the saved selection for this scan: %w", err))
 		return
 	}
-	restored, err := onboarding.RestoreSaved(forest, cfg.Selection, baseline.Selection, rows, st.env.paths)
+	restored, err := onboarding.RestoreSaved(forest, cfg.Selection, baseline.Selection, onboarding.NewProjects(ctx, forest, cfg, st.env.repositories), rows, st.env.paths)
 	if err != nil {
 		st.failScan(ctx, sess, gen, fmt.Errorf("restore the saved selection onto the discovered sessions: %w", err))
 		return
@@ -155,6 +158,18 @@ func (st *kickstartSessions) runScan(ctx context.Context, sess *kickstartSession
 		claude:    inventory[defaults.HarnessClaudeCode].SessionCount > 0,
 		notice:    providerNote(inventory),
 	})
+}
+
+// forestOf is the list a page draws of what a scan found.
+func (st *kickstartSessions) forestOf(ctx context.Context, rows []store.IngestedSessionRow, inventory discovery.ProviderInventory, listings []onboarding.SessionListing, subagents discovery.SubagentRelation) onboarding.Forest {
+	prepared := discovery.PrepareSessionListingsWith(ctx, listings, st.env.paths, st.env.repositories)
+	ingested := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		ingested[row.SessionID] = true
+	}
+	forest := discovery.BuildForest(prepared, ingested, subagents)
+	forest.Unread = inventory.Unread()
+	return forest
 }
 
 // finishScan installs a finished scan. It prunes the tree answer to the sessions
@@ -273,6 +288,9 @@ func providerNote(inventory discovery.ProviderInventory) string {
 			detail = string(found.State)
 		}
 		notes = append(notes, fmt.Sprintf("%s could not be read: %s", schema.HarnessDisplayName(harness), detail))
+	}
+	if note := discovery.UnreadNote(inventory.Unread()); note != "" {
+		notes = append(notes, note)
 	}
 	return strings.Join(notes, "; ")
 }

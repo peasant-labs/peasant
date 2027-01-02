@@ -21,6 +21,13 @@ const (
 // the current forest cannot show. Mode all is left untouched: that legacy
 // policy is converted before it reaches this function.
 func RestoreSelection(forest Forest, saved config.SelectionConfig) (Forest, Residual, error) {
+	return RestoreSelectionImporting(forest, saved, nil)
+}
+
+// RestoreSelectionImporting is RestoreSelection for a setup that may import new
+// projects as well. The ones in fresh (see [NewProjects]) start ticked, because the
+// next import takes them in.
+func RestoreSelectionImporting(forest Forest, saved config.SelectionConfig, fresh map[ingest.RepositoryCohortKey]bool) (Forest, Residual, error) {
 	if saved.Mode != config.SelectionModeSelected {
 		return cloneForest(forest), Residual{}, nil
 	}
@@ -29,7 +36,7 @@ func RestoreSelection(forest Forest, saved config.SelectionConfig) (Forest, Resi
 	sanitized, _ := sanitizePlaceholderSelection(saved, projects)
 	markExplicitBranches(sanitized, projects)
 	markExplicitSessions(sanitized, projects)
-	matcher := config.CompileSelectionMatcher(sanitized)
+	matcher := config.CompileSelectionMatcher(sanitized).TakingIn(fresh)
 	for projectIndex := range projects {
 		project := &projects[projectIndex]
 		for sessionIndex := range project.sessions {
@@ -55,7 +62,10 @@ func RestoreSelection(forest Forest, saved config.SelectionConfig) (Forest, Resi
 // forest stops a full check from widening an explicit branch or session rule.
 // The residual is merged back so a choice the current forest cannot show is
 // not deleted.
-func deriveSelection(forest Forest, selected SelectedForest, autoIngest bool, residual Residual) (config.SelectionConfig, error) {
+//
+// known is the list of projects the selection keeps, or nil for a caller that
+// keeps none.
+func deriveSelection(forest Forest, selected SelectedForest, autoIngest bool, residual Residual, known *config.KnownProjects) (config.SelectionConfig, error) {
 	roots := selectionTree(forest)
 	applyAnswer(roots, selected.IDs)
 	for _, root := range roots {
@@ -69,9 +79,17 @@ func deriveSelection(forest Forest, selected SelectedForest, autoIngest bool, re
 		derived = deriveHarnessFirst(roots)
 	}
 	derived.AutoIngestNewBranches = autoIngest
+	derived.KnownProjects = known
 	merged := MergeResidual(derived, residual)
 	dropListedExclusions(merged, projects)
 	dropEmptiedHarnesses(merged, derived, projects)
+	if known != nil {
+		// The list says which projects are known, so a harness that stands for all
+		// of its sessions would contradict it.
+		for _, harness := range unrestrictedHarnesses(merged) {
+			delete(merged.Harnesses, harness)
+		}
+	}
 	excludeLeftOut(merged, projects)
 	return merged, nil
 }
@@ -847,6 +865,9 @@ func appendSession(project *availProject, node *sNode, branch string) {
 				GitRemote:          gitRemote,
 				ProjectName:        projectName,
 				ClonePath:          clonePath,
+				Started:            node.candidate.Started,
+				RecordedDir:        node.candidate.RecordedDir,
+				Repository:         node.candidate.Repository,
 				Branch:             branch,
 				SessionID:          sessionID,
 				RemoteMultiplicity: node.candidate.RemoteMultiplicity,
@@ -968,6 +989,7 @@ func markExplicitSessions(sel config.SelectionConfig, projects []availProject) {
 		Mode:                  config.SelectionModeSelected,
 		AutoIngestNewBranches: sel.AutoIngestNewBranches,
 		Harnesses:             projectHarnesses,
+		KnownProjects:         sel.KnownProjects,
 	})
 	for projectIndex := range projects {
 		for sessionIndex := range projects[projectIndex].sessions {
@@ -1420,6 +1442,7 @@ func sanitizePlaceholderSelection(sel config.SelectionConfig, projects []availPr
 		Mode:                  sel.Mode,
 		AutoIngestNewBranches: sel.AutoIngestNewBranches,
 		DeprecatedProviders:   cloneHarnesses(sel.DeprecatedProviders),
+		KnownProjects:         sel.KnownProjects,
 		Harnesses:             make(map[string]config.SelectionHarnessConfig, len(sel.Harnesses)),
 	}
 	changed := false
@@ -1625,6 +1648,7 @@ func cloneSelection(source config.SelectionConfig) config.SelectionConfig {
 	clone := source
 	clone.Harnesses = cloneHarnesses(source.Harnesses)
 	clone.DeprecatedProviders = cloneHarnesses(source.DeprecatedProviders)
+	clone.KnownProjects = source.KnownProjects.Clone()
 	return clone
 }
 

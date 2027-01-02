@@ -22,7 +22,10 @@ func stopsFor(scope ModelScope) []Stop {
 	var out []Stop
 	for _, stop := range full {
 		switch stop.Key {
-		case FlowSelection, FlowReview, FlowIngest:
+		case FlowSelection:
+			stop.Fields = append(stop.Fields, newProjectsField())
+			out = append(out, stop)
+		case FlowReview, FlowIngest:
 			out = append(out, stop)
 		}
 	}
@@ -197,6 +200,27 @@ func fullStops() []Stop {
 			},
 		},
 	}
+}
+
+// NewProjectsLabel is the one wording of the question whether a project that
+// appears later is imported, on every screen that asks it.
+const NewProjectsLabel = "automatically import sessions from new projects from now on"
+
+// newProjectsField is the box under a list of sessions. It says nothing about the
+// projects on the list.
+func newProjectsField() Field {
+	return Toggle(FieldNewProjects, NewProjectsLabel, "", Lens[bool]{
+		Accessor: Accessor[bool]{
+			Get: func(cfg *config.Config) bool { return cfg.Daemon.ImportsNewProjects() },
+			Set: func(cfg *config.Config, v bool) {
+				cfg.Daemon.ProjectMode = config.ProjectModeOptIn
+				if v {
+					cfg.Daemon.ProjectMode = config.ProjectModeOptOut
+				}
+			},
+		},
+		Path: []string{"daemon", "projectMode"},
+	})
 }
 
 // The three lenses the section list and the setup steps both bind, so one saved

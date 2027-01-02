@@ -25,6 +25,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/defaults"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/metrics"
+	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/peasant/internal/selectionfilter"
 	"github.com/peasant-labs/peasant/internal/store"
 	"github.com/peasant-labs/peasant/internal/tui/ingestprogress"
@@ -702,7 +703,11 @@ func runHarvestWith(cmd *cobra.Command, mode harvestMode, flags *harvestFlags, f
 	// scope and do not apply the saved selection.
 	var selectionConflicts *selectionfilter.ConflictRecorder
 	if harvestAppliesSavedSelection(mode, flags, cfg) {
-		selectionFilter, recorder := selectionfilter.New(cfg, git, ingest.NewPhysicalPathResolver(),
+		refreshed, err := onboarding.RefreshKnownProjects(ctx, cfg, configPath, git, !flags.dryRun)
+		if err != nil {
+			slog.Warn("what identifies the known projects was not saved", "error", err)
+		}
+		selectionFilter, recorder := selectionfilter.New(refreshed, git, ingest.NewPhysicalPathResolver(), selectionfilter.WithRecordings(fs),
 			selectionfilter.WithKnownSessions(storedSessions, staleness))
 		pipelineCfg.PrepareSessionFilter = selectionFilter.Prepare
 		pipelineCfg.SessionFilter = selectionFilter.Match

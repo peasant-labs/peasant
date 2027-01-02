@@ -13,6 +13,10 @@ requiredNames:
   - clearing a text field unsets the key
   - a list is sent as its items
   - a write in flight is pending
+  - new projects can be turned on once sessions were chosen
+  - new projects are off until the server has recorded the ones there are
+  - new projects stay off when they could not be recorded
+  - without a selection every project comes in and the switch stays still
 cases:
   - name: switch settles on
     key: push.fields.gitBranch
@@ -87,3 +91,47 @@ cases:
       status: pending
       shown: "true"
       alert: null
+  - name: new projects can be turned on once sessions were chosen
+    key: daemon.projectMode
+    served: {selection.mode: selected}
+    label: automatically import sessions from new projects from now on
+    input: {toggle: true}
+    answer:
+      status: 200
+      body: {key: daemon.projectMode, kind: string, value: opt-out, effective: opt-out, editable: true, inPeasantConfig: false}
+    expect:
+      request: {key: daemon.projectMode, value: opt-out}
+      status: settled
+      shown: "true"
+      alert: null
+  - name: without a selection every project comes in and the switch stays still
+    key: daemon.projectMode
+    input: {toggle: true}
+    answer: null
+    expect:
+      request: null
+      status: idle
+      shown: "true"
+      alert: null
+  - name: new projects are off until the server has recorded the ones there are
+    key: daemon.projectMode
+    served: {selection.mode: selected}
+    input: {toggle: true}
+    answer: {hold: true}
+    expect:
+      request: {key: daemon.projectMode, value: opt-out}
+      status: pending
+      shown: "false"
+      alert: null
+  - name: new projects stay off when they could not be recorded
+    key: daemon.projectMode
+    served: {selection.mode: selected}
+    input: {toggle: true}
+    answer:
+      status: 500
+      body: {key: daemon.projectMode, error: "couldn't turn this on, because some sessions couldn't be read: /recordings. nothing was changed. try again."}
+    expect:
+      request: {key: daemon.projectMode, value: opt-out}
+      status: failed
+      shown: "false"
+      alert: "couldn't turn this on, because some sessions couldn't be read: /recordings. nothing was changed. try again."
