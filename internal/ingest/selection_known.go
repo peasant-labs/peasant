@@ -467,7 +467,7 @@ func RepositoryKey(folder ClonePath, identity RepositoryIdentity, err error) Rep
 	return RepositoryCohortKey(folder.String())
 }
 
-// insideGitFolder reports whether a folder, or one above it, has a .git. One that
+// insideGitFolder reports whether a folder, or one above it, is a repository. One that
 // cannot be looked at counts as there.
 func insideGitFolder(folder string) bool {
 	for {
@@ -484,7 +484,14 @@ func insideGitFolder(folder string) bool {
 
 func hasGit(folder string) bool {
 	_, err := os.Lstat(filepath.Join(folder, ".git"))
-	return !errors.Is(err, fs.ErrNotExist)
+	return !errors.Is(err, fs.ErrNotExist) || isBare(folder)
+}
+
+// isBare reports whether a folder is a repository without files of its own, such as
+// app.git, by what Git itself looks for.
+func isBare(folder string) bool {
+	_, err := os.Stat(filepath.Join(folder, "HEAD"))
+	return err == nil && isFolder(filepath.Join(folder, "objects")) && isFolder(filepath.Join(folder, "refs"))
 }
 
 // Repository is the key of the project a discovered session worked in, or "" when

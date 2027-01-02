@@ -245,7 +245,8 @@ func (c *restlessComputer) longGone() {
 var commonFolders = []string{"src", "docs", "web", "tools", "data"}
 
 // seenInWorktree is a repository that is there, and whose only session worked in a
-// worktree that was removed before the first save: beside it, or in it.
+// worktree that was removed before the first save: beside it, in it, or in a folder for
+// worktrees, which stays.
 func (c *restlessComputer) seenInWorktree() {
 	p := &restlessProject{name: c.newName(), seen: true, git: true}
 	p.main = filepath.Join(c.root, p.name)
@@ -253,12 +254,18 @@ func (c *restlessComputer) seenInWorktree() {
 	c.must(os.MkdirAll(p.main, 0o700))
 	c.git(p.main, "init", "-q", "-b", "main")
 	c.git(p.main, "commit", "-q", "--allow-empty", "-m", p.name)
-	tree := []string{p.main + "-fix", filepath.Join(p.main, "trees", "fix")}[c.random.IntN(2)]
+	trees := []string{
+		p.main + "-fix", p.main + "-worktrees/fix", p.main + ".worktrees/fix",
+		filepath.Join(c.root, "worktrees", p.name, "fix"), filepath.Join(c.root, ".worktrees", p.name+"-fix"),
+		filepath.Join(p.main, "trees", "fix"), filepath.Join(p.main, ".claude", "worktrees", "fix"),
+	}
+	tree := trees[c.random.IntN(len(trees))]
 	c.git(p.main, "worktree", "add", "-q", "--detach", tree)
 	c.projects = append(c.projects, p)
 	c.note("%s, seen only in a worktree that is removed", p.name)
 	c.record(p, tree)
 	c.git(p.main, "worktree", "remove", "--force", tree)
+	c.must(os.MkdirAll(filepath.Dir(tree), 0o700))
 }
 
 // record adds a session that works in the folder, or in one below it.

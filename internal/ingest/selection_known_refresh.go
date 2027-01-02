@@ -152,6 +152,9 @@ func commonGitDirectory(folder string) string {
 		}
 		folder = above
 	}
+	if isBare(folder) {
+		return folder
+	}
 	git := filepath.Join(folder, ".git")
 	if pointer, err := os.ReadFile(git); err == nil {
 		git = pathFrom(folder, strings.TrimPrefix(string(pointer), "gitdir:"))
@@ -191,38 +194,59 @@ func worktreesAround(folder string) []string {
 }
 
 // CheckoutsAround lists the repositories a folder that is gone can have been a worktree
-// of: the one around it, and one beside it whose name its own name starts with, as in
-// app and app-fix.
+// of: the one around it, and the ones its name, or that of a folder above it in the home
+// folder, starts with: app for app-fix, app-worktrees/fix and worktrees/app/fix.
 func CheckoutsAround(gone string) []string {
-	there := NearestFolder(gone)
-	if there == gone {
+	if isFolder(gone) {
 		return nil
 	}
+	home, err := os.UserHomeDir()
+	if err == nil {
+		home = PhysicalFolder(home)
+	}
 	var checkouts []string
-	for folder := there; ; folder = filepath.Dir(folder) {
-		if hasGit(folder) {
-			checkouts = append(checkouts, folder)
-			break
+	inHome := true
+	for folder := gone; ; folder = filepath.Dir(folder) {
+		if isCheckout(folder) {
+			return append(checkouts, folder)
 		}
 		if folder == filepath.Dir(folder) {
-			break
+			return checkouts
+		}
+		if inHome = inHome && folder != home; inHome {
+			checkouts = append(checkouts, checkoutsNamed(filepath.Base(folder), filepath.Dir(folder))...)
 		}
 	}
-	first, err := filepath.Rel(there, gone)
-	if err != nil {
-		return checkouts
-	}
-	first, _, _ = strings.Cut(first, string(filepath.Separator))
-	// Each start of the name that ends before a separator.
-	for end, letter := range first {
-		if end == 0 || !strings.ContainsRune("-._ ", letter) {
-			continue
+}
+
+// checkoutsNamed lists the repositories in a folder that a worktree can be named after.
+// When the folder only holds worktrees, they are beside it.
+func checkoutsNamed(worktree, folder string) []string {
+	starts := []string{worktree}
+	for end, letter := range worktree {
+		if end > 0 && strings.ContainsRune("-._ ", letter) {
+			starts = append(starts, worktree[:end])
 		}
-		if beside := filepath.Join(there, first[:end]); hasGit(beside) {
-			if info, err := os.Stat(beside); err == nil && info.IsDir() {
-				checkouts = append(checkouts, beside)
+	}
+	var checkouts []string
+	for {
+		for _, start := range starts {
+			for _, name := range []string{start, start + ".git"} {
+				if beside := filepath.Join(folder, name); isCheckout(beside) {
+					checkouts = append(checkouts, beside)
+				}
 			}
 		}
+		if !strings.Contains(strings.ToLower(filepath.Base(folder)), "worktree") {
+			return checkouts
+		}
+		folder = filepath.Dir(folder)
 	}
-	return checkouts
 }
+
+func isFolder(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func isCheckout(folder string) bool { return isFolder(folder) && hasGit(folder) }

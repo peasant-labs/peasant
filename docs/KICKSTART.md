@@ -231,10 +231,13 @@ becomes of its folder. A project you did not see yet comes in by itself, unless 
 
 While the box is on, an import records the repository, the remotes and the first commit of each known
 project whose folder is there, and again after its Git configuration changed. So a repository that is
-moved, renamed or cloned later stays out. When a session worked in a folder that is gone, Peasant also
-records the repository around that folder, and one beside it whose name the folder's name starts with, as
-in `app` and `app-fix`: it was probably a worktree. A folder that does not answer within a second, as on
-a drive that is away, is taken for gone in that import.
+moved, renamed or cloned later stays out. A folder that does not answer within a second, as on a drive
+that is away, is taken for gone in that import.
+
+A session's folder that is gone was often a worktree, so Peasant also records the repository it probably
+belonged to: the one around it, and the ones its name, or the name of a folder above it in the home
+folder, starts with. That finds `app`, or a bare `app.git`, for `app-fix`, `app-worktrees/fix`,
+`app.worktrees/fix`, `worktrees/app/fix` and `.worktrees/app-fix`.
 
 What waits is on the list without a tick, and the log has a line with the reason: the web server writes
 it, and so does `peasant harvest` when its output goes to a file. A repository Git cannot read waits, and
@@ -243,8 +246,9 @@ chosen.
 
 The limit: a left-out project of which Peasant knows only the name, because it is outside Git or was
 deleted before the save, comes in like a new one when it comes back under a completely different name with
-only new sessions, and so does a copy of a left-out project that was made a new repository with
-`git init`. It is imported on this computer only, and nothing is published.
+only new sessions. So does a copy of a left-out project that was made a new repository with `git init`,
+and a left-out repository that was renamed on its site and cloned again with `--depth 1`, because such a
+clone does not say how its history starts. It is imported on this computer only, and nothing is published.
 
 A Git repository inside another folder or repository is a project of its own.
 
