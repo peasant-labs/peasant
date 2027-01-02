@@ -1,0 +1,20 @@
+# What the shell shows before and after the server says whether setup was saved.
+# The page is opened with what the browser remembers, and the status answer is held
+# back until `waiting` was checked, so a slow answer is the same case. `waiting`
+# and `answered` say whether the page is painted; it is mounted in every case.
+requiredNames:
+  - a-fresh-install-shows-nothing-before-setup
+  - a-browser-that-does-not-know-yet-waits-for-a-saved-setup
+  - a-browser-that-saw-a-saved-setup-shows-home-at-once
+  - a-tab-that-left-setup-shows-home-at-once
+  - a-failed-answer-opens-the-page
+  - a-page-that-never-goes-to-setup-does-not-wait
+  - a-setup-that-is-gone-is-noticed
+cases:
+  - {name: a-fresh-install-shows-nothing-before-setup, path: /, status: {configured: false}, waiting: false, answered: false, redirects: true}
+  - {name: a-browser-that-does-not-know-yet-waits-for-a-saved-setup, path: /, status: {configured: true}, waiting: false, answered: true, opensAtOnceNextTime: true}
+  - {name: a-browser-that-saw-a-saved-setup-shows-home-at-once, path: /, savedSeen: true, status: {configured: true}, waiting: true, answered: true, opensAtOnceNextTime: true}
+  - {name: a-tab-that-left-setup-shows-home-at-once, path: /, exited: true, status: {configured: false}, waiting: true, answered: true, opensAtOnceNextTime: true}
+  - {name: a-failed-answer-opens-the-page, path: /settings, waiting: false, answered: true}
+  - {name: a-page-that-never-goes-to-setup-does-not-wait, path: /projects/0123456789abcdef/sessions/s-1, waiting: true, answered: true}
+  - {name: a-setup-that-is-gone-is-noticed, path: /, savedSeen: true, status: {configured: false}, waiting: true, answered: false, redirects: true}

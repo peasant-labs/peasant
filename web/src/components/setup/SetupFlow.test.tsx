@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WizardClient } from '@/app/kickstart/WizardClient';
 import { setupWasExited } from '@/lib/setup/exit';
+import { noteAnswered } from '@/lib/kickstart/answered';
+import { KickstartScope } from '@/lib/kickstart/values';
 import { loadCases } from '@/test/fixtures/kickstart';
 import { playCase, teardown } from '@/test/kickstartHarness';
 
@@ -38,7 +40,9 @@ for (const [title, file] of Object.entries(FILES)) {
     for (const entry of loadCases(file.path)) {
       it(entry.name, async () => {
         nav.search = typeof entry.search === 'string' ? entry.search : file.search;
-        await playCase(entry, <WizardClient />, ['search', 'exited'], { redirect: nav.go });
+        // What another tab, or this one before a reload, noted as answered in the session.
+        if (Array.isArray(entry.answered)) noteAnswered(KickstartScope.Selection, 'ses-selection', entry.answered.map(String));
+        await playCase(entry, <WizardClient />, ['search', 'exited', 'answered'], { redirect: nav.go });
         expect(setupWasExited(), 'the exit is remembered only when setup was left').toBe(entry.exited === true);
       });
     }

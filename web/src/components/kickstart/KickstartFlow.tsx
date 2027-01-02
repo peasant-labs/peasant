@@ -161,7 +161,7 @@ export function KickstartFlow({ scope, title, trail, ariaLabel }: KickstartFlowP
   let body: ReactNode;
   if (expired) {
     body = (
-      <FeedbackPanel variant="empty" title={copy.expired.title}>
+      <FeedbackPanel variant="empty" title={copy.expired.title} className="ks-expired">
         <span>{copy.expired.body}</span>
         <Button variant="primary" size="sm" onClick={() => void api.reopen()}>
           {copy.expired.reopen}

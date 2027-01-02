@@ -41,6 +41,8 @@ requiredNames:
   - status-scope-token-is-selection
   - ending-copy-names-the-selection
   - expiry-copy-names-the-selection
+  - ticks-go-into-the-new-session-after-a-restart
+  - a-session-saved-in-another-tab-opens-again-as-saved
   - copy-covers-every-scope
   - conflict-row-shows-structured-value-readably
   - selection-stops-render-through-the-step-wizard-frame
@@ -173,8 +175,6 @@ cases:
       # The server ends the session; opening a new one asks for the same scope,
       # and an answer that names a scope outside the closed set is refused.
       - push: {kind: closed, sessionId: ses-selection, revision: 2, reason: expired}
-      - expectText: [this selection session timed out]
-      - click: reopen the selection
       - expectBody: {route: "POST /api/v1/kickstart/sessions", nth: 1, subset: {scope: selection}}
       - expectText: [the selection could not be opened, breaks the Local API contract, scope]
       - expectNoText: [choose sessions to import]
@@ -297,7 +297,7 @@ cases:
             ingest: {state: running, new: 0, updated: 0}
             nextSteps: [config, web-start, village-login, village-push, auto-publish-settings]
       - {tab: selection, expectText: [your selection is saved]}
-      - {tab: wizard, expectNoText: [your setup is saved, your selection is saved, this setup session timed out, this selection session timed out]}
+      - {tab: wizard, expectNoText: [your setup is saved, your selection is saved, you were away]}
       - {tab: wizard, expectText: [step 1 of 8, peasant online]}
       - {tab: wizard, expectFoot: {end: ["no", "yes"]}}
       # The import it started is the selection session's, not the wizard's.
@@ -353,7 +353,7 @@ cases:
             nextSteps: [config, web-start, village-login, village-push, auto-publish-settings]
       # The wizard is where it was, with its answer and without a notice.
       - {tab: wizard, expectText: [publication preference]}
-      - {tab: wizard, expectNoText: [your setup is saved, your selection is saved, another tab changed, this setup session timed out]}
+      - {tab: wizard, expectNoText: [your setup is saved, your selection is saved, another tab changed, you were away]}
       - {tab: wizard, expectControl: {role: radio, name: plan to publish later, checked: true}}
       - {tab: wizard, expectControl: {role: radio, name: "keep local, do not publish", checked: false}}
       # The wizard never heard from the server about its own session, and the
@@ -433,27 +433,81 @@ cases:
       - expectText: [your selection is saved, /home/ada/.config/peasant/config.yaml]
       - expectNoText: [your setup is saved, setup, set up]
 
-  # A selection session that timed out says so in the selection's words, and
-  # reopening it names the selection too, also when the reopen fails.
+  # Choices that could not be kept after a long absence say so in this page's
+  # words, and reopening it names the selection too, also when the reopen fails.
   - name: expiry-copy-names-the-selection
     kind: page
+    fakeTimers: clock
     server:
       "POST /api/v1/kickstart/sessions":
         - body: {$model: selection-scope}
+        - body: {$model: selection-scope}
         - status: 500
           body: {code: kickstart_config_unreadable, error: peasant could not read the saved selection}
-      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": [{body: {$tree: forest}}, {body: {$tree: forest-two-selected}}]
+      "GET /api/v1/kickstart/sessions/ses-selection": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-selection": [{body: {revision: 4, stale: false, view: {$model: selection-scope-two-selected}}}, {status: 422, body: {code: kickstart_answer_refused, error: peasant did not take the answer}}]
     steps:
-      - push: {kind: closed, sessionId: ses-selection, revision: 2, reason: expired}
-      - expectText:
-          - this selection session timed out
-          - "nothing was saved, and the choices you had not saved are gone. reopen it to start again from your saved selection."
+      - check: add a CSV export
+      - expectControl: {role: checkbox, name: add a CSV export, checked: true}
+      - socket: close
+      - advance: 1860000
+      - socket: open
+      - expectText: ["you were away for a while, so this page expired.", "your last choices weren't saved."]
       - expectControl: {role: button, name: reopen the selection}
-      - expectNoText: [this setup session timed out, answers you had not saved]
+      - expectNoText: [setup process, peasant did not take the answer]
       - expectControl: {role: button, name: open a new setup, present: false}
       - click: reopen the selection
       - expectText: [the selection could not be opened, peasant could not read the saved selection]
       - expectNoText: [setup could not start]
+
+  # The ticks wait for the new session's scan, because only then does the server
+  # know the sessions. Until then the page shows the ones it had.
+  - name: ticks-go-into-the-new-session-after-a-restart
+    kind: page
+    fakeTimers: clock
+    server:
+      "POST /api/v1/kickstart/sessions": [{body: {$model: selection-scope}}, {body: {$model: selection-scope, scan: {state: running, phase: reading projects, done: 1, total: 4}}}]
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": [{body: {$tree: forest}}, {body: {$tree: forest-two-selected}}]
+      "GET /api/v1/kickstart/sessions/ses-selection": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 4, stale: false, view: {$model: selection-scope-two-selected}}}
+    steps:
+      - check: add a CSV export
+      - expectControl: {role: checkbox, name: add a CSV export, checked: true}
+      - socket: close
+      - socket: open
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+      - expectControl: {role: checkbox, name: add a CSV export, checked: true}
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", count: 1}
+      - push: {kind: scan, sessionId: ses-selection, revision: 2, scan: {state: done, done: 4, total: 4}}
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", nth: 1, subset: {selectedIds: [s-one, s-two]}}
+      - expectControl: {role: checkbox, name: add a CSV export, checked: true}
+      - expectNoText: [you were away, the selection could not be opened]
+
+  # One tab had lost its connection when the other saved. Nothing is lost, and the
+  # answers of the saved session are not put over what is saved now.
+  - name: a-session-saved-in-another-tab-opens-again-as-saved
+    kind: tabs
+    tabs: [first, second]
+    fakeTimers: clock
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: forest}}
+      "GET /api/v1/kickstart/sessions/ses-selection": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 4, stale: false, view: {$model: selection-scope-two-selected}}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: idle, new: 0, updated: 0}, nextSteps: [config]}}
+    steps:
+      - {tab: first, check: add a CSV export}
+      - {tab: second, push: {kind: answers, model: selection-scope-two-selected}}
+      - {tab: first, socket: close}
+      - {tab: second, click: continue}
+      - {tab: second, click: save and import}
+      - {tab: second, expectText: [your selection is saved]}
+      - {tab: first, socket: open}
+      - {tab: first, expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 3}}
+      - {tab: first, expectControl: {role: checkbox, name: add a CSV export, checked: false}}
+      - {tab: first, expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", count: 1}}
+      - {tab: first, expectNoText: [you were away]}
 
   # Every scope the module lists has words of its own, in lowercase chrome, and
   # the wizard's words are the ones its pages have always said.
@@ -465,8 +519,8 @@ cases:
         openFailed: setup could not start
         refusedOne: "nothing was saved: a value changed in your saved settings while you set up. settle it on this page, then save again."
         refusedMany: "nothing was saved: some values changed in your saved settings while you set up. settle them on this page, then save again."
-        expiredTitle: this setup session timed out
-        expiredBody: nothing was saved, and the answers you had not saved are gone. open a new one to start again from your saved settings.
+        expiredTitle: "you were away for a while, so the setup process expired."
+        expiredBody: "your last answers weren't saved."
         reopen: open a new setup
         conflictsTitle: saved values that changed while you set up
         conflictsHelp: these saved values changed while you set up; some move because of another answer you gave. choose which value to keep for each one.
@@ -476,8 +530,8 @@ cases:
         openFailed: the selection could not be opened
         refusedOne: "nothing was saved: a value changed in your saved settings while you chose sessions. settle it on this page, then save again."
         refusedMany: "nothing was saved: some values changed in your saved settings while you chose sessions. settle them on this page, then save again."
-        expiredTitle: this selection session timed out
-        expiredBody: nothing was saved, and the choices you had not saved are gone. reopen it to start again from your saved selection.
+        expiredTitle: "you were away for a while, so this page expired."
+        expiredBody: "your last choices weren't saved."
         reopen: reopen the selection
         conflictsTitle: saved values that changed while you chose sessions
         conflictsHelp: these saved values changed while you chose sessions; some move because of another choice you made. choose which value to keep for each one.

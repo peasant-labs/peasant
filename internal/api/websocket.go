@@ -42,6 +42,9 @@ type Hub struct {
 	kickstartMu sync.RWMutex
 	kickstart   kickstartSnapshotSource
 	previews    *previewRegistry
+	// kickstartWatched is whether a connection is subscribed to the kickstart
+	// topic. Only the hub goroutine reads and writes it.
+	kickstartWatched bool
 }
 
 // kickstartSnapshotSource yields one session event per live kickstart session.
@@ -59,6 +62,26 @@ func (h *Hub) attachKickstart(source kickstartSnapshotSource) {
 		sessions.previews = h.previews
 	}
 	h.kickstartMu.Unlock()
+}
+
+// noteKickstartWatchers tells the setup sessions when the first page that shows
+// one is connected, and when the last one is gone. The topic names no scope, so
+// one open page keeps the sessions of both. Only the hub goroutine calls it.
+func (h *Hub) noteKickstartWatchers() {
+	watched := false
+	for conn := range h.clients {
+		if conn.IsSubscribed(TopicKickstart) {
+			watched = true
+			break
+		}
+	}
+	if watched == h.kickstartWatched {
+		return
+	}
+	h.kickstartWatched = watched
+	if sessions, ok := h.kickstartSource().(*kickstartSessions); ok {
+		sessions.setWatched(watched)
+	}
 }
 
 func (h *Hub) kickstartSource() kickstartSnapshotSource {
@@ -118,6 +141,7 @@ func (h *Hub) Run(ctx context.Context) {
 				conn.close()
 				delete(h.clients, conn)
 			}
+			h.noteKickstartWatchers()
 
 		case msg := <-h.subscribeCh:
 			validSubs := make([]ChannelSubscription, 0, len(msg.subs))
@@ -134,6 +158,7 @@ func (h *Hub) Run(ctx context.Context) {
 			}
 			slog.Info("ws: subscribe", "topics", topics, "count", len(topics))
 			msg.conn.Subscribe(topics)
+			h.noteKickstartWatchers()
 			if msg.applied != nil {
 				close(msg.applied)
 			}
@@ -146,6 +171,7 @@ func (h *Hub) Run(ctx context.Context) {
 
 		case msg := <-h.unsubscribeCh:
 			msg.conn.Unsubscribe(msg.topics)
+			h.noteKickstartWatchers()
 
 		case msg := <-h.broadcastCh:
 			for c := range h.clients {

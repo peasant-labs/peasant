@@ -48,6 +48,7 @@ requiredNames:
   - the-box-stays-ticked-when-the-setting-was-on
   - the-box-keeps-what-was-answered-before-a-reload
   - ticking-the-box-sends-that-answer
+  - the-box-keeps-its-answer-after-a-restart
 cases:
   - name: nothing-is-chosen-and-skip-imports-nothing
     steps:
@@ -268,7 +269,7 @@ cases:
       - expectText: [your sessions are in, 2 sessions imported]
       - expectControl: {role: button, name: finish, disabled: false}
       - click: finish
-      - expectText: [peasant is set up, 2 sessions imported., only you can read it until you add a collective.]
+      - expectText: [peasant is set up, 2 sessions imported., sessions are private until you publish them.]
       - expectLink: {name: choose a session, href: /share}
       - expectLink: {name: open home, href: /}
       - expectControl: {role: link, name: browse collectives}
@@ -540,8 +541,8 @@ cases:
       - expectControl: {role: checkbox, name: automatically import sessions from new projects from now on, checked: true}
       - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", count: 0}
 
-  # The page joins a session that is under way, as a reload does.
   - name: the-box-keeps-what-was-answered-before-a-reload
+    answered: [import-new-projects]
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-everything, revision: 5}}
     steps:
@@ -555,3 +556,19 @@ cases:
     steps:
       - check: automatically import sessions from new projects from now on
       - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", subset: {revision: 5, values: {import-new-projects: true}}}
+
+  # Peasant was restarted. The new session says what the file says, and the tick
+  # the person made and took back is not asked about again.
+  - name: the-box-keeps-its-answer-after-a-restart
+    fakeTimers: clock
+    answered: [import-new-projects]
+    server:
+      "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope-everything}}
+      "GET /api/v1/kickstart/sessions/ses-selection": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+    steps:
+      - expectControl: {role: checkbox, name: automatically import sessions from new projects from now on, checked: true}
+      - socket: close
+      - socket: open
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+      - expectControl: {role: checkbox, name: automatically import sessions from new projects from now on, checked: true}
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", count: 0}

@@ -68,7 +68,8 @@ import (
 const kickstartConnectKey = "connect"
 
 // defaultKickstartIdle is how long a session may go without an accepted change
-// before it is dropped.
+// before it is dropped. It counts only while no page that shows a session is
+// connected, and starts again when the last one is gone.
 const defaultKickstartIdle = 30 * time.Minute
 
 // defaultKickstartScanPush is the shortest interval between two pushed scan
@@ -119,7 +120,8 @@ type kickstartEnv struct {
 	newID func() string
 	// afterFunc runs f once after d and returns the function that stops it.
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
-	// idleAfter is how long a session may go without an accepted change.
+	// idleAfter is how long a session nobody has open may go without an accepted
+	// change.
 	idleAfter time.Duration
 	// scanPush is the shortest interval between two pushed scan progress ticks.
 	scanPush time.Duration
@@ -336,6 +338,9 @@ type kickstartSessions struct {
 	line    publishLine
 	byScope map[onboarding.ModelScope]*kickstartSession
 	byID    map[string]*kickstartSession
+	// watched is whether a page that shows a session is connected. No session
+	// goes idle meanwhile.
+	watched bool
 	// finished keeps the publishers of sessions a commit ended, so an import
 	// started after the session is gone still publishes under its id. Every
 	// import that starts while a publisher is kept reports to it.
@@ -446,12 +451,28 @@ func (st *kickstartSessions) liveLocked(id string) (*kickstartSession, error) {
 	return sess, nil
 }
 
-// touchLocked restarts the idle timer. Only an accepted change calls it.
+// setWatched records whether a page that shows a session is connected. The idle
+// timers stop with the first one and start over when the last one is gone.
+func (st *kickstartSessions) setWatched(watched bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.watched = watched
+	for _, sess := range st.byID {
+		st.touchLocked(sess)
+	}
+}
+
+// touchLocked restarts the idle timer, which runs only while nobody has a session
+// open. An accepted change calls it, and setWatched.
 func (st *kickstartSessions) touchLocked(sess *kickstartSession) {
 	if sess.stopIdle != nil {
 		sess.stopIdle()
+		sess.stopIdle = nil
 	}
 	sess.idleGen++
+	if st.watched {
+		return
+	}
 	gen := sess.idleGen
 	sess.stopIdle = st.env.afterFunc(st.env.idleAfter, func() { st.expire(sess.id, gen) })
 }

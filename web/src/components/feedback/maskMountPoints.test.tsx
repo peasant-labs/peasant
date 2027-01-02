@@ -527,7 +527,6 @@ const RENDERERS: Record<string, MountRenderer> = {
         api={{
           session: null,
           opening: false,
-          started: false,
           openError: null,
           scan: null,
           ingest: null,
@@ -585,7 +584,6 @@ const RENDERERS: Record<string, MountRenderer> = {
         api={{
           session: null,
           opening: false,
-          started: false,
           openError: null,
           scan: { state: KickstartScanState.Done, phase: null, notice: null, done: 0, total: 0, error: null, lockedNodes: 0, droppedSelections: 0, droppedLabels: [] },
           ingest: null,
@@ -633,7 +631,6 @@ const RENDERERS: Record<string, MountRenderer> = {
         api={{
           session: null,
           opening: false,
-          started: false,
           openError: null,
           scan: {
             state: KickstartScanState.Done,

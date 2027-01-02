@@ -1111,3 +1111,12 @@ label.share-send-row { cursor: pointer; }
      beside them. */
   .srow[data-local-ownership] > .srow-control { grid-column: 1 / -1; }
 }
+
+/* Nothing is drawn until it is known whether the person goes to setup
+   (hooks/useFirstRun.tsx). The root has the attribute when this browser has seen a
+   saved setup, or setup was left in this tab. */
+html:not([data-pages-open]) .first-run-hold ~ * { visibility: hidden; }
+
+/* Why setup starts again, and below it, clear of the text, the button that does it. */
+.ks-expired span:has(+ .btn) { display: block; }
+.ks-expired .btn { margin-block-start: var(--sp-4); }

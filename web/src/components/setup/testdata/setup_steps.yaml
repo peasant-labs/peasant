@@ -26,7 +26,15 @@ requiredNames:
   - exit-goes-home
   - exit-from-settings-goes-back-to-settings
   - enter-runs-the-primary-action
-  - an-expired-session-offers-a-new-one
+  - a-lost-setup-with-no-answers-opens-again-by-itself
+  - answers-go-into-the-new-setup-after-a-restart
+  - the-answer-that-finds-the-setup-gone-is-not-lost
+  - answers-go-into-the-new-setup-after-a-long-absence
+  - answers-that-cannot-be-kept-after-a-long-absence-say-so
+  - answers-refused-after-a-restart-do-not-say-away
+  - a-setup-that-does-not-open-again-is-tried-once
+  - a-save-that-finds-the-setup-gone-saves-the-new-one
+  - a-save-is-not-repeated-when-the-new-setup-shows-something-else
   - a-session-that-does-not-open-can-be-tried-again
 cases:
   - name: welcome-then-three-steps-and-an-optional-one
@@ -305,13 +313,146 @@ cases:
       - press: Enter
       - expectControl: {role: switch, name: new Git branches}
 
-  - name: an-expired-session-offers-a-new-one
+  # The server keeps a setup in memory and drops one that no page has open. The
+  # page then opens another one where it is, and puts the answers into it.
+  - name: a-lost-setup-with-no-answers-opens-again-by-itself
+    fakeTimers: clock
+    server:
+      "GET /api/v1/kickstart/sessions/ses-full": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
     steps:
       - click: start setup
-      - push: {kind: closed, sessionId: ses-full, revision: 2, reason: expired}
-      - expectControl: {role: button, name: open a new setup}
-      - click: open a new setup
+      - socket: close
+      - advance: 1860000
+      - socket: open
       - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+      - expectControl: {role: radio, name: local, checked: true}
+      - expectNoText: [you were away, setup could not start]
+      - expectNoCalls: "PATCH"
+
+  - name: answers-go-into-the-new-setup-after-a-restart
+    fakeTimers: clock
+    server:
+      "GET /api/v1/kickstart/sessions/ses-full": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}
+    steps:
+      - click: start setup
+      - click: next
+      - expectControl: {role: switch, name: new Git branches}
+      - socket: close
+      - socket: open
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", nth: 1, subset: {revision: 1, values: {village-connect: skip}}}
+      - expectControl: {role: switch, name: new Git branches}
+      - expectNoText: [you were away, setup could not start]
+
+  - name: the-answer-that-finds-the-setup-gone-is-not-lost
+    server:
+      "PATCH /api/v1/kickstart/sessions/ses-full":
+        - {body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}
+        - {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+        - {body: {revision: 2, stale: false, view: {$model: setup-edited}}}
+    steps:
+      - click: start setup
+      - click: next
+      - toggle: new Git branches
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", nth: 2, subset: {revision: 1, values: {village-connect: skip, auto-ingest-new-branches: true}}}
+      - expectControl: {role: switch, name: new Git branches, checked: true}
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+
+  - name: answers-go-into-the-new-setup-after-a-long-absence
+    fakeTimers: clock
+    server:
+      "GET /api/v1/kickstart/sessions/ses-full": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}
+    steps:
+      - click: start setup
+      - click: next
+      - socket: close
+      - advance: 1860000
+      - socket: open
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", nth: 1, subset: {revision: 1, values: {village-connect: skip}}}
+      - expectControl: {role: switch, name: new Git branches}
+      - expectNoText: [you were away]
+
+  - name: answers-that-cannot-be-kept-after-a-long-absence-say-so
+    fakeTimers: clock
+    server:
+      "GET /api/v1/kickstart/sessions/ses-full": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-full": [{body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}, {status: 422, body: {code: kickstart_answer_refused, error: peasant did not take the answer}}]
+    steps:
+      - click: start setup
+      - click: next
+      - socket: close
+      - advance: 1860000
+      - socket: open
+      - expectText: ["you were away for a while, so the setup process expired.", "your last answers weren't saved."]
+      - expectNoText: [peasant did not take the answer, timed out]
+      - click: open a new setup
+      - expectNoText: [you were away]
+      - expectControl: {role: switch, name: new Git branches}
+
+  - name: answers-refused-after-a-restart-do-not-say-away
+    fakeTimers: clock
+    server:
+      "GET /api/v1/kickstart/sessions/ses-full": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-full": [{body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}, {status: 422, body: {code: kickstart_answer_refused, error: peasant did not take the answer}}]
+    steps:
+      - click: start setup
+      - click: next
+      - socket: close
+      - socket: open
+      - expectText: [peasant did not take the answer]
+      - expectNoText: [you were away]
+      - expectControl: {role: switch, name: new Git branches}
+
+  # The answers wait for the next try.
+  - name: a-setup-that-does-not-open-again-is-tried-once
+    fakeTimers: clock
+    server:
+      "POST /api/v1/kickstart/sessions": [{body: {$model: setup}}, {status: 500, body: {code: kickstart_failed, error: the settings file could not be read}}, {body: {$model: setup}}]
+      "GET /api/v1/kickstart/sessions/ses-full": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}
+    steps:
+      - click: start setup
+      - click: next
+      - socket: close
+      - socket: open
+      - expectText: [setup could not start, the settings file could not be read]
+      - advance: 60000
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+      - click: try again
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 3}
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", nth: 1, subset: {revision: 1, values: {village-connect: skip}}}
+      - expectControl: {role: switch, name: new Git branches}
+
+  - name: a-save-that-finds-the-setup-gone-saves-the-new-one
+    server:
+      "PATCH /api/v1/kickstart/sessions/ses-full": {body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}
+      "POST /api/v1/kickstart/sessions/ses-full/commit": [{status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}, {body: {saved: true, configPath: config.yaml, ingest: {state: idle, new: 0, updated: 0}, nextSteps: [config]}}]
+      "GET /api/v1/sync/ingest/status": {body: {status: idle}}
+    steps:
+      - click: start setup
+      - click: next
+      - click: next
+      - click: save
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions/ses-full/commit", count: 2}
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-full", nth: 1, subset: {values: {village-connect: skip}}}
+      - expectRedirect: "/kickstart?step=first-sessions"
+
+  # The saved settings changed meanwhile. What the person did not see is not saved.
+  - name: a-save-is-not-repeated-when-the-new-setup-shows-something-else
+    server:
+      "POST /api/v1/kickstart/sessions": [{body: {$model: setup}}, {body: {$model: setup-edited, revision: 1}}]
+      "PATCH /api/v1/kickstart/sessions/ses-full": [{body: {revision: 2, stale: false, view: {$model: setup-answered-local}}}, {body: {revision: 2, stale: false, view: {$model: setup-edited}}}]
+      "POST /api/v1/kickstart/sessions/ses-full/commit": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+    steps:
+      - click: start setup
+      - click: next
+      - click: next
+      - click: save
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+      - expectControl: {role: button, name: save, disabled: false}
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions/ses-full/commit", count: 1}
 
   - name: a-session-that-does-not-open-can-be-tried-again
     server:

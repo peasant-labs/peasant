@@ -4,11 +4,11 @@
  * Leaving is remembered for this browser tab only: a new tab asks again, and
  * saving setup makes the note meaningless.
  */
-const KEY = 'peasant.setup-exited';
+export const SETUP_EXITED_KEY = 'peasant.setup-exited';
 
 export function rememberSetupExit(): void {
   try {
-    window.sessionStorage.setItem(KEY, '1');
+    window.sessionStorage.setItem(SETUP_EXITED_KEY, '1');
   } catch {
     // Storage is off: the next page sends the person back to setup, as before.
   }
@@ -16,7 +16,7 @@ export function rememberSetupExit(): void {
 
 export function setupWasExited(): boolean {
   try {
-    return window.sessionStorage.getItem(KEY) !== null;
+    return window.sessionStorage.getItem(SETUP_EXITED_KEY) !== null;
   } catch {
     return false;
   }

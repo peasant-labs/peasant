@@ -38,6 +38,7 @@ requiredNames:
   - selection-scope-scanning
   - selection-scope-everything
   - selection-scope-everything-off
+  - village-skipped
 cases:
   - name: fresh
     session:
@@ -638,3 +639,10 @@ cases:
     extends: selection-scope
     set:
       revision: 2
+
+  # The first question answered no, in the section list.
+  - name: village-skipped
+    extends: fresh
+    set:
+      revision: 2
+      stops[village].fields[village-connect].value: skip

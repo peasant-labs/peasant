@@ -6,6 +6,7 @@ import { Button, Dialog } from '@/lib/ft-ui';
 import { KICKSTART_ORIGIN_PARAM, KICKSTART_ROUTE, KickstartOrigin, parseKickstartOrigin } from '@/lib/kickstart/entry';
 import type { KickstartCommitted } from '@/lib/kickstart/model';
 import { rememberSetupExit } from '@/lib/setup/exit';
+import { rememberSetupSaved } from '@/lib/setup/firstPaint';
 import { FIRST_SESSIONS_HREF, opensFirstSessions, SETUP_STEP_PARAM } from '@/lib/setup/steps';
 import { FirstSessions } from './FirstSessions';
 import { SetupSteps } from './SetupSteps';
@@ -27,6 +28,7 @@ export function SetupFlow() {
 
   const onSaved = useCallback(
     (committed: KickstartCommitted) => {
+      rememberSetupSaved();
       setNotes(committed.diagnostics);
       setSaved(true);
       // The address follows, so a reload opens the sessions and not the steps.
