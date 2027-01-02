@@ -43,6 +43,10 @@ requiredNames:
   - expiry-copy-names-the-selection
   - ticks-go-into-the-new-session-after-a-restart
   - a-session-saved-in-another-tab-opens-again-as-saved
+  - a-choice-saved-while-the-session-was-gone-is-asked-about
+  - taking-the-choice-saved-meanwhile-sends-no-answer
+  - a-new-session-of-a-ticked-project-is-not-asked-about
+  - ticks-that-could-not-be-restored-are-there-at-the-next-try
   - copy-covers-every-scope
   - conflict-row-shows-structured-value-readably
   - selection-stops-render-through-the-step-wizard-frame
@@ -446,7 +450,7 @@ cases:
           body: {code: kickstart_config_unreadable, error: peasant could not read the saved selection}
       "GET /api/v1/kickstart/sessions/ses-selection/tree": [{body: {$tree: forest}}, {body: {$tree: forest-two-selected}}]
       "GET /api/v1/kickstart/sessions/ses-selection": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
-      "PATCH /api/v1/kickstart/sessions/ses-selection": [{body: {revision: 4, stale: false, view: {$model: selection-scope-two-selected}}}, {status: 422, body: {code: kickstart_answer_refused, error: peasant did not take the answer}}]
+      "PATCH /api/v1/kickstart/sessions/ses-selection": [{body: {revision: 4, stale: false, view: {$model: selection-scope-two-selected}}}, {status: 400, body: {code: kickstart_answer_refused, error: peasant did not take the answer}}]
     steps:
       - check: add a CSV export
       - expectControl: {role: checkbox, name: add a CSV export, checked: true}
@@ -483,6 +487,98 @@ cases:
       - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", nth: 1, subset: {selectedIds: [s-one, s-two]}}
       - expectControl: {role: checkbox, name: add a CSV export, checked: true}
       - expectNoText: [you were away, the selection could not be opened]
+
+  # The settings file names another choice than when the person ticked. Neither
+  # replaces the other without asking, and nothing is saved before that.
+  - name: a-choice-saved-while-the-session-was-gone-is-asked-about
+    kind: page
+    fakeTimers: clock
+    server:
+      "POST /api/v1/kickstart/sessions": [{body: {$model: selection-scope}}, {body: {$model: selection-scope-none-selected, revision: 1}}]
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": [{body: {$tree: forest}}, {body: {$tree: forest-two-selected}}, {body: {$tree: forest}}]
+      "GET /api/v1/kickstart/sessions/ses-selection": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 4, stale: false, view: {$model: selection-scope-two-selected}}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: idle, new: 0, updated: 0}, nextSteps: [config]}}
+    steps:
+      - check: add a CSV export
+      - expectControl: {role: checkbox, name: add a CSV export, checked: true}
+      - socket: close
+      - socket: open
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+      - expectControl: {role: checkbox, name: add a CSV export, checked: false}
+      - click: continue
+      - expectText: [saved values that changed while you chose sessions, "- fix the ledger rounding", "- add a CSV export"]
+      - click: save and import
+      - expectText: [nothing was saved]
+      - expectNoCalls: "POST /api/v1/kickstart/sessions/ses-selection/commit"
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", count: 1}
+      - click: keep mine for sessions to import
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", nth: 1, subset: {selectedIds: [s-one, s-two]}}
+      - expectNoText: [saved values that changed, nothing was saved]
+      - click: save and import
+      - expectText: [your selection is saved]
+
+  - name: taking-the-choice-saved-meanwhile-sends-no-answer
+    kind: page
+    fakeTimers: clock
+    server:
+      "POST /api/v1/kickstart/sessions": [{body: {$model: selection-scope}}, {body: {$model: selection-scope-none-selected, revision: 1}}]
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": [{body: {$tree: forest}}, {body: {$tree: forest-two-selected}}, {body: {$tree: forest}}]
+      "GET /api/v1/kickstart/sessions/ses-selection": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 4, stale: false, view: {$model: selection-scope-two-selected}}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: idle, new: 0, updated: 0}, nextSteps: [config]}}
+    steps:
+      - check: add a CSV export
+      - expectControl: {role: checkbox, name: add a CSV export, checked: true}
+      - socket: close
+      - socket: open
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+      - click: continue
+      - click: take theirs for sessions to import
+      - expectNoText: [saved values that changed]
+      - click: save and import
+      - expectText: [your selection is saved]
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", count: 1}
+
+  # A session the person never saw on the list is no other choice.
+  - name: a-new-session-of-a-ticked-project-is-not-asked-about
+    kind: page
+    fakeTimers: clock
+    server:
+      "POST /api/v1/kickstart/sessions": [{body: {$model: selection-scope}}, {body: {$model: selection-scope-a-new-one-selected}}]
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": [{body: {$tree: forest}}, {body: {$tree: forest-two-selected}}, {body: {$tree: forest}}]
+      "GET /api/v1/kickstart/sessions/ses-selection": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 4, stale: false, view: {$model: selection-scope-two-selected}}}
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: idle, new: 0, updated: 0}, nextSteps: [config]}}
+    steps:
+      - check: add a CSV export
+      - expectControl: {role: checkbox, name: add a CSV export, checked: true}
+      - socket: close
+      - socket: open
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", nth: 1, subset: {selectedIds: [s-one, s-two]}}
+      - click: continue
+      - expectNoText: [saved values that changed]
+
+  - name: ticks-that-could-not-be-restored-are-there-at-the-next-try
+    kind: page
+    fakeTimers: clock
+    server:
+      "POST /api/v1/kickstart/sessions": [{body: {$model: selection-scope}}, {body: {$model: selection-scope}}]
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": [{body: {$tree: forest}}, {body: {$tree: forest-two-selected}}, {body: {$tree: forest}}]
+      "GET /api/v1/kickstart/sessions/ses-selection": {status: 404, body: {code: kickstart_session_not_found, error: "No setup session has the id. Nothing was changed."}}
+      "PATCH /api/v1/kickstart/sessions/ses-selection": [{body: {revision: 4, stale: false, view: {$model: selection-scope-two-selected}}}, {status: 500, body: {code: kickstart_failed, error: the settings file could not be read}}, {body: {revision: 4, stale: false, view: {$model: selection-scope-two-selected}}}]
+      "POST /api/v1/kickstart/sessions/ses-selection/commit": {body: {saved: true, configPath: config.yaml, ingest: {state: idle, new: 0, updated: 0}, nextSteps: [config]}}
+    steps:
+      - check: add a CSV export
+      - expectControl: {role: checkbox, name: add a CSV export, checked: true}
+      - socket: close
+      - socket: open
+      - expectCalls: {route: "POST /api/v1/kickstart/sessions", count: 2}
+      - expectText: [the selection could not be opened, the settings file could not be read]
+      - click: try again
+      - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", nth: 2, subset: {selectedIds: [s-one, s-two]}}
+      - expectNoText: [the selection could not be opened]
 
   # One tab had lost its connection when the other saved. Nothing is lost, and the
   # answers of the saved session are not put over what is saved now.

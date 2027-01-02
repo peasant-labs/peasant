@@ -34,7 +34,7 @@
  *     `expired`, and {@link KickstartSessionApi.reopen} is the way forward.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LocalKickstartErrorCode } from '@peasant-labs/schema';
 import { useKickstartTopic } from '@/contexts/WebSocketContext';
 import {
@@ -72,10 +72,11 @@ import { answeredFields, forgetAnswered, noteAnswered } from './answered';
 import { treeField } from './view';
 import {
   KickstartCloseReason,
+  KickstartFieldKind,
   KickstartIngestState,
   KickstartScanState,
   type KickstartConnectAnswer,
-  type KickstartResolution,
+  KickstartResolution,
   type KickstartScope,
 } from './values';
 
@@ -186,46 +187,90 @@ function sameValues(a: KickstartSession, b: KickstartSession): boolean {
 /** An answer without the revision it is sent at. */
 type Unsent = Omit<KickstartAnswers, 'revision'>;
 
+/** An answer of a lost session, with the saved value it was given over. */
+interface Given {
+  readonly mine: LocalSettingValue;
+  readonly before: string | undefined;
+}
+
 /** A session the server no longer has, as the page last showed it. */
 interface LostSession {
   readonly view: KickstartSession;
-  /** Whether its sessions were listed, so that ticks can be among the answers. */
-  readonly listed: boolean;
+  /** Its list of sessions, by id, or null when there was none to tick. */
+  readonly listed: ReadonlyMap<string, string> | null;
   readonly away: boolean;
-  /** Answers that never reached the server. */
-  attempt: Unsent;
+  /** Every answer that is not saved, by field. */
+  readonly given: Map<string, Given>;
+  connectAnswer: KickstartConnectAnswer | undefined;
+  /** Whether a new session refused the answers once. */
+  refused: boolean;
+}
+
+/** An answer whose saved value changed while its session was gone: the person settles it. */
+interface Unsettled extends Given {
+  readonly row: KickstartConflict;
+}
+
+/** The fields of an answer and their values, the ticks included. */
+function valuesIn(unsent: Unsent, view: KickstartSession): [string, LocalSettingValue][] {
+  const tree = unsent.selectedIds === undefined ? undefined : view.stops.map(treeField).find((field) => field !== undefined);
+  return [
+    ...Object.entries(unsent.values ?? {}),
+    ...(tree === undefined ? [] : [[tree.key, [...unsent.selectedIds!]] as [string, LocalSettingValue]]),
+  ];
+}
+
+/** What of a lost session still has to go into the one that replaces it. */
+interface Restoring {
+  /** The answers whose saved value is what it was, or null when there are none. */
+  readonly unsent: Unsent | null;
+  /** The answers whose saved value is another one now. */
+  readonly changed: ReadonlyMap<string, Unsettled>;
 }
 
 /**
- * What of an old session is missing in the one that replaces it: the answered
- * fields whose value differs, and the answer that found the old one gone.
+ * Compare the answers of a lost session with the one that replaces it. One that is
+ * there already needs nothing. Sessions that were not listed when the person ticked
+ * say nothing about a change of the saved choice.
  */
-function unsavedOf(before: KickstartSession, now: KickstartSession, answered: ReadonlySet<string>, attempt: Unsent): Unsent | null {
-  const current = valuesOf(now);
+function restoringOf(lost: LostSession, now: KickstartSession): Restoring {
   const values: Record<string, LocalSettingValue> = {};
-  let selectedIds = attempt.selectedIds;
-  for (const stop of before.stops) {
+  const changed = new Map<string, Unsettled>();
+  let selectedIds: readonly string[] | undefined;
+  for (const stop of now.stops) {
     const tree = treeField(stop);
     for (const field of stop.fields) {
-      if (!answered.has(field.key) || !current.has(field.key) || current.get(field.key) === JSON.stringify(field.value)) continue;
-      if (field !== tree) values[field.key] = field.value;
-      else if (selectedIds === undefined && Array.isArray(field.value)) selectedIds = field.value.map(String);
+      const given = lost.given.get(field.key);
+      if (given === undefined) continue;
+      const isTree = field === tree;
+      const known = (value: LocalSettingValue) =>
+        isTree && Array.isArray(value) && lost.listed !== null ? value.map(String).filter((id) => lost.listed!.has(id)).sort() : value;
+      const theirs = JSON.stringify(known(field.value));
+      if (theirs === JSON.stringify(known(given.mine))) continue;
+      const before = given.before === undefined ? undefined : JSON.stringify(known(JSON.parse(given.before) as LocalSettingValue));
+      // An action is not a saved setting, so nobody can have changed it.
+      if (before !== theirs && field.kind !== KickstartFieldKind.Action) {
+        const shown = (value: LocalSettingValue) => {
+          const side = known(value);
+          return isTree && Array.isArray(side) ? side.map((id) => lost.listed?.get(String(id)) ?? id) : side;
+        };
+        changed.set(field.key, { ...given, row: { field: field.key, stop: stop.key, label: field.label, mine: shown(given.mine), theirs: shown(field.value) } });
+      } else if (isTree) {
+        selectedIds = Array.isArray(given.mine) ? given.mine.map(String) : undefined;
+      } else {
+        values[field.key] = given.mine;
+      }
     }
   }
-  Object.assign(values, attempt.values);
-  const unsaved: Unsent = {
+  const unsent: Unsent = {
     ...(Object.keys(values).length > 0 && { values }),
     ...(selectedIds !== undefined && { selectedIds }),
-    ...(attempt.connectAnswer !== undefined && { connectAnswer: attempt.connectAnswer }),
+    ...(lost.connectAnswer !== undefined && { connectAnswer: lost.connectAnswer }),
   };
-  return Object.keys(unsaved).length > 0 ? unsaved : null;
+  return { unsent: Object.keys(unsent).length > 0 ? unsent : null, changed };
 }
 
-/** The fields an answer names. */
-function answersOf(unsent: Unsent, view: KickstartSession | null): string[] {
-  const tree = unsent.selectedIds === undefined ? undefined : view?.stops.map(treeField).find((field) => field !== undefined);
-  return [...Object.keys(unsent.values ?? {}), ...(tree === undefined ? [] : [tree.key])];
-}
+const NOTHING_UNSETTLED: ReadonlyMap<string, Unsettled> = new Map();
 
 export function useKickstartSession(scope: KickstartScope): KickstartSessionApi {
   const [session, setSession] = useState<KickstartSession | null>(null);
@@ -243,6 +288,7 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
   const [commitError, setCommitError] = useState<Error | null>(null);
   const [importError, setImportError] = useState<Error | null>(null);
   const [answerError, setAnswerError] = useState<Error | null>(null);
+  const [unsettled, setUnsettled] = useState(NOTHING_UNSETTLED);
   const [pending, setPending] = useState(0);
 
   // What the next write must carry, and what events may be ignored, live in
@@ -275,6 +321,9 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
   /** The lost session, until its answers are in a new one. */
   const lost = useRef<LostSession | null>(null);
   const lastAnswer = useRef(Date.now());
+  /** The sessions of the last list, by id, with their titles. */
+  const listedSessions = useRef<ReadonlyMap<string, string>>(new Map());
+  const unsettledNow = useRef(NOTHING_UNSETTLED);
   const recovery = useRef<(attempt: Unsent) => Promise<boolean>>(() => Promise.resolve(false));
 
   useEffect(() => {
@@ -282,6 +331,11 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     return () => {
       alive.current = false;
     };
+  }, []);
+
+  const takeUnsettled = useCallback((next: ReadonlyMap<string, Unsettled>): void => {
+    unsettledNow.current = next;
+    setUnsettled(next);
   }, []);
 
   const loadTree = useCallback(async (): Promise<void> => {
@@ -299,6 +353,7 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
       const next = await fetchKickstartTree(id);
       if (alive.current && mine === generation.current) {
         setTree(next);
+        listedSessions.current = new Map(next.nodes.map((node) => [node.id, node.label]));
         setTreeError(null);
       }
     } catch (failure) {
@@ -442,6 +497,7 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     const mine = startOver();
     held.current = false;
     lost.current = null;
+    takeUnsettled(NOTHING_UNSETTLED);
     setOpening(true);
     setOpenError(null);
     setEnding(null);
@@ -464,60 +520,81 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
       setOpenError(asError(failure));
       setOpening(false);
     }
-  }, [join, loadTree, scope, startOver]);
+  }, [join, loadTree, scope, startOver, takeUnsettled]);
 
   /**
    * Replace a session the server no longer has. The page keeps its step and what it
    * shows; `attempt` is the answer that found the session gone. Resolves true when
-   * nothing was lost. It tries once: a new session that does not open, or is gone
-   * again, ends on the page that says setup could not start.
+   * every answer is in the new session. It tries once. When that fails the answers
+   * are kept, and the page offers another try, which is `reopen`.
    */
   const recover = useCallback(async (attempt: Unsent): Promise<boolean> => {
     if (latest.current === null) return false;
-    lost.current ??= {
-      view: latest.current,
-      listed: selection.current !== null && scanState.current?.state === KickstartScanState.Done,
-      away: Date.now() - lastAnswer.current >= AWAY_MS,
-      attempt: {},
-    };
-    lost.current.attempt = { ...lost.current.attempt, ...attempt, values: { ...lost.current.attempt.values, ...attempt.values } };
-    const { view: before, listed, away } = lost.current;
-    const unsent = lost.current.attempt;
-    const answered = answeredFields(scope, before.id);
+    if (lost.current === null) {
+      const view = latest.current;
+      const before = answeredFields(scope, view.id);
+      const given = new Map<string, Given>(
+        view.stops.flatMap((stop) => stop.fields).filter((field) => before.has(field.key)).map((field) => [field.key, { mine: field.value, before: before.get(field.key) }]),
+      );
+      for (const [key, { mine, before: was }] of unsettledNow.current) given.set(key, { mine, before: was });
+      lost.current = {
+        view,
+        listed: selection.current !== null && scanState.current?.state === KickstartScanState.Done ? listedSessions.current : null,
+        away: Date.now() - lastAnswer.current >= AWAY_MS,
+        given,
+        connectAnswer: undefined,
+        refused: false,
+      };
+    }
+    const old = lost.current;
+    const shown = valuesOf(old.view);
+    for (const [key, mine] of valuesIn(attempt, old.view)) old.given.set(key, { mine, before: old.given.get(key)?.before ?? shown.get(key) });
+    old.connectAnswer = attempt.connectAnswer ?? old.connectAnswer;
     const mine = startOver();
     held.current = true;
+    setEnding(null);
     setPending((count) => count + 1);
     const current = () => alive.current && mine === generation.current;
-    let unsaved: Unsent | null = null;
+    let sent = false;
     try {
       const view = await openKickstartSession(scope);
       if (!current()) return false;
       join(view);
-      // Ticks need the list of sessions, which the new session scans for first.
-      if (listed && scanState.current?.state === KickstartScanState.Running) {
-        const failure = await new Promise<unknown>((resolve) => { scanEnd.current = resolve; });
-        if (!current()) return false;
-        scanEnd.current = null;
-        if (failure !== null) throw asError(failure);
+      if (old.listed !== null) {
+        // Ticks need the list of sessions, which the new session scans for first.
+        if (scanState.current?.state === KickstartScanState.Running) {
+          const failure = await new Promise<unknown>((resolve) => { scanEnd.current = resolve; });
+          if (!current()) return false;
+          scanEnd.current = null;
+          if (failure !== null) throw asError(failure);
+        }
+        if (scanState.current?.state === KickstartScanState.Error) throw new Error(scanState.current.error ?? scanState.current.state.label);
       }
-      unsaved = unsavedOf(before, latest.current ?? view, answered, unsent);
-      if (unsaved !== null) {
-        const result = await patchKickstartSession(view.id, { ...unsaved, revision: viewRevision.current });
+      const now = latest.current ?? view;
+      const { unsent, changed } = restoringOf(old, now);
+      if (unsent !== null) {
+        sent = true;
+        const before = valuesOf(now);
+        const result = await patchKickstartSession(view.id, { ...unsent, revision: viewRevision.current });
         if (!current()) return false;
-        noteAnswered(scope, view.id, answersOf(unsaved, before));
+        noteAnswered(scope, view.id, new Map(valuesIn(unsent, now).map(([key]) => [key, before.get(key)!])));
         if (result.view !== null) takeSession(result.view);
       }
+      takeUnsettled(changed);
       setAnswerError(null);
       lost.current = null;
-      return true;
+      return changed.size === 0;
     } catch (failure) {
       if (!current()) return false;
-      if (unsaved === null || sessionIsGone(failure)) setOpenError(asError(failure));
-      else {
-        // The new session is open and did not take them.
+      const refused = sent && failure instanceof KickstartRequestError && failure.status === 400;
+      if (refused && old.refused) {
+        // It will not take them, however often it is asked. Go on without them.
         lost.current = null;
-        if (away) finish(KickstartCloseReason.Expired, null);
-        else setAnswerError(asError(failure));
+        setAnswerError(asError(failure));
+      } else {
+        old.refused ||= refused;
+        if (sent && old.away) finish(KickstartCloseReason.Expired, null);
+        else setOpenError(asError(failure));
       }
       return false;
     } finally {
@@ -531,14 +608,14 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
         void loadTree();
       }
     }
-  }, [finish, join, loadTree, scope, startOver, takeSession]);
+  }, [finish, join, loadTree, scope, startOver, takeSession, takeUnsettled]);
   useEffect(() => {
     recovery.current = recover;
   }, [recover]);
 
   const reopen = useCallback(async (): Promise<void> => {
     if (lost.current === null) return open();
-    // The session that was to take over the answers did not open. Try that again.
+    // The answers are not in a new session yet. Try that again.
     setOpenError(null);
     await recover({});
   }, [open, recover]);
@@ -611,6 +688,7 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
       const id = sessionId.current;
       if (id === null || ended.current) return false;
       const mine = generation.current;
+      const before = latest.current;
       setPending((count) => count + 1);
       try {
         const result = await patchKickstartSession(id, { revision: viewRevision.current, ...unsent });
@@ -622,7 +700,14 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
           setOverwritten((current) => [...current, ...result.overwritten]);
         }
         if (result.view !== null) takeSession(result.view);
-        noteAnswered(scope, id, answersOf(unsent, latest.current));
+        if (before !== null) {
+          const was = valuesOf(before);
+          const answered = valuesIn(unsent, before).map(([key]) => key).filter((key) => was.has(key));
+          noteAnswered(scope, id, new Map(answered.map((key) => [key, unsettledNow.current.get(key)?.before ?? was.get(key)!])));
+          if (answered.some((key) => unsettledNow.current.has(key))) {
+            takeUnsettled(new Map([...unsettledNow.current].filter(([key]) => !answered.includes(key))));
+          }
+        }
         return true;
       } catch (failure) {
         if (alive.current && mine === generation.current) {
@@ -636,7 +721,7 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     });
     writes.current = run.then(() => undefined);
     return run;
-  }, [scope, takeSession]);
+  }, [scope, takeSession, takeUnsettled]);
 
   const answer = useCallback(
     (key: string, value: LocalSettingValue) => write({ values: { [key]: value } }),
@@ -647,8 +732,18 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     [write],
   );
   const resolve = useCallback(
-    (field: string, resolution: KickstartResolution) => write({ resolutions: { [field]: resolution } }),
-    [write],
+    async (field: string, resolution: KickstartResolution) => {
+      const open = unsettledNow.current.get(field);
+      if (open === undefined) return write({ resolutions: { [field]: resolution } });
+      // The server does not know this row: its session opened after the change.
+      const { mine } = open;
+      const isTree = latest.current?.stops.some((stop) => treeField(stop)?.key === field) ?? false;
+      if (resolution === KickstartResolution.Mine) return write(isTree && Array.isArray(mine) ? { selectedIds: mine.map(String) } : { values: { [field]: mine } });
+      takeUnsettled(new Map([...unsettledNow.current].filter(([key]) => key !== field)));
+      setRefusal([]);
+      return true;
+    },
+    [takeUnsettled, write],
   );
   const answerConnect = useCallback(
     (connectAnswer: KickstartConnectAnswer) => write({ connectAnswer }),
@@ -659,9 +754,10 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     await writes.current;
     const id = sessionId.current;
     if (id === null || ended.current) return;
-    setCommitting(true);
     setCommitError(null);
-    setRefusal([]);
+    setRefusal([...unsettledNow.current.values()].map(({ row }) => row));
+    if (unsettledNow.current.size > 0) return;
+    setCommitting(true);
     /** Save one session. Returns the refusal when the server no longer has it. */
     const save = async (target: string): Promise<Error | null> => {
       const mine = generation.current;
@@ -737,10 +833,15 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
     await readIngestEnd();
   }, [readIngestEnd, takeIngest]);
 
+  const shownSession = useMemo(
+    () => (session === null || unsettled.size === 0 ? session : { ...session, conflicts: [...[...unsettled.values()].map(({ row }) => row), ...session.conflicts] }),
+    [session, unsettled],
+  );
+
   const dismissOverwritten = useCallback(() => setOverwritten([]), []);
 
   return {
-    session,
+    session: shownSession,
     opening,
     openError,
     scan,

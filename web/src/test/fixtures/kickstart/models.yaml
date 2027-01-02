@@ -35,6 +35,7 @@ requiredNames:
   - setup-no-claude-code
   - setup-conflicted
   - selection-scope-none-selected
+  - selection-scope-a-new-one-selected
   - selection-scope-scanning
   - village-skipped
 cases:
@@ -617,6 +618,11 @@ cases:
     set:
       revision: 5
       stops[selection].fields[transcripts].value: []
+
+  - name: selection-scope-a-new-one-selected
+    extends: selection-scope
+    set:
+      stops[selection].fields[transcripts].value: [s-one, s-new]
 
   - name: selection-scope-scanning
     extends: selection-scope
