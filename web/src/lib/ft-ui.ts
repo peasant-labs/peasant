@@ -68,11 +68,9 @@ import {
   StatsStrip as FtStatsStrip,
   TranscriptLibraryTable as FtTranscriptLibraryTable,
   Popover as FtPopover,
-  PROVIDER_ACCENT,
   ProviderIcon as FtProviderIcon,
   ProviderName as FtProviderName,
   RedactionReview,
-  resolveBrand,
   Skeleton as FtSkeleton,
   Tooltip as FtTooltip,
   WhereDoesThisGo,
@@ -280,7 +278,7 @@ export { GroupedMultiSelect, RedactionReview, WhereDoesThisGo };
 // frame's accessible name is a hyphenated JSX attribute, `aria-label`, which TypeScript does not
 // check against a props type). SelectionNodeKind is the forest's own closed set of row kinds; a
 // host that needs to name one takes it from here.
-export { DiffView, PROVIDER_ACCENT, resolveBrand, WHEAT_LOGO, Progress, PublishJobs, PublishJobState, SelectionNodeKind, SelectionNodeState, SelectionTree, Spinner, StepWizardFrame, Switch, providerDisplayName };
+export { DiffView, WHEAT_LOGO, Progress, PublishJobs, PublishJobState, SelectionNodeKind, SelectionNodeState, SelectionTree, Spinner, StepWizardFrame, Switch, providerDisplayName };
 
 // The settings page parts. Their declared props cover these call-sites; a row's
 // `data-*` attributes pass through to its element at runtime.

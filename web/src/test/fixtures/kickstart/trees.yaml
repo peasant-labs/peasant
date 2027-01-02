@@ -8,7 +8,7 @@ requiredNames:
   - unknown-kind-and-state
   - forest-two-selected
   - two-harnesses
-  - an-agent-without-a-logo
+  - three-agents
   - folders-gone
   - many-sessions
   - aged
@@ -57,8 +57,8 @@ cases:
         - {id: p-orchard, kind: project, state: none, label: orchard, childCount: 1}
         - {id: g-orchard, parentId: p-orchard, kind: branch, state: none, label: main, childCount: 1}
         - {id: s-three, parentId: g-orchard, kind: session, state: none, label: prune the old rows, harness: codex, sessionId: s-three}
-  # Three agents in one project. Fairtrade has no logo for the last one.
-  - name: an-agent-without-a-logo
+  # Three agents in one project.
+  - name: three-agents
     tree:
       nodes:
         - {id: p-ledger, kind: project, state: none, label: ledger, childCount: 3}

@@ -101,11 +101,11 @@ cases:
     kind: page
     server:
       "POST /api/v1/kickstart/sessions": {body: {$model: selection-scope}}
-      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: an-agent-without-a-logo}}
+      "GET /api/v1/kickstart/sessions/ses-selection/tree": {body: {$tree: three-agents}}
     steps:
       - expectControl: {role: img, name: claude code, count: 1}
       - expectControl: {role: img, name: codex, count: 1}
-      - expectControl: {role: img, name: antigravity cli, shows: a, count: 1}
+      - expectControl: {role: img, name: antigravity cli, shows: "", count: 1}
       - expectNoText: [claude code, codex, antigravity cli]
   # The page opens a session of its own and draws only the stops the server
   # serves for it. Events of the wizard's session are not its own.

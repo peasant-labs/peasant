@@ -1,10 +1,19 @@
 import type { CSSProperties } from 'react';
 import { isHarness } from '@peasant-labs/schema';
-import { PROVIDER_ACCENT, resolveBrand } from '@/lib/ft-ui';
+import { BrandMark, providerAccent } from '@peasant-labs/fairtrade/ui';
 
 /** The property setup.css reads for a brand's mark in the first-sessions tree. */
 export function markProperty(brand: string): `--${string}` {
   return `--setup-mark-${brand}`;
+}
+
+/**
+ * The mark fairtrade draws for a harness, as `data-brand` names it. It is read off the
+ * mark itself: fairtrade keeps the table of harnesses and marks, and exports no lookup
+ * of it. Its `resolveBrand` knows the marks' own names only, not every harness id.
+ */
+function brandOf(harness: string): string | undefined {
+  return BrandMark({ name: harness })?.props['data-brand'];
 }
 
 /**
@@ -15,8 +24,9 @@ export function markProperty(brand: string): `--${string}` {
 export function harnessMarkColors(harnesses: readonly string[]): CSSProperties {
   const colors: Record<string, string> = {};
   for (const harness of harnesses) {
-    const brand = resolveBrand(harness);
-    if (brand !== null && isHarness(harness)) colors[markProperty(brand)] = `var(--${PROVIDER_ACCENT[harness]})`;
+    if (!isHarness(harness)) continue;
+    const brand = brandOf(harness);
+    if (brand !== undefined) colors[markProperty(brand)] = `var(--${providerAccent(harness)})`;
   }
   return colors as CSSProperties;
 }
