@@ -3,7 +3,10 @@ package api
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/peasant/internal/store"
+	"github.com/peasant-labs/schema"
 )
 
 const projectModeKey = "daemon.projectMode"
@@ -43,16 +47,22 @@ func (st *kickstartSessions) findProjects(cfg *config.Config) (*foundProjects, e
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("the search for projects was stopped: %w", err)
 	}
-	failed := discovery.ProviderInventory{}
-	for harness, found := range inventory {
-		if found.State == discovery.DiscoveryFailed || len(found.Unread) > 0 {
-			failed[harness] = found
-		}
-	}
-	if notice := providerNote(failed); notice != "" {
-		return nil, errors.New(notice)
+	if unread := unreadSessions(inventory); len(unread) > 0 {
+		return nil, errors.New(strings.Join(unread, ", "))
 	}
 	return &foundProjects{forest: st.forestOf(ctx, rows, inventory, listings, subagents), listings: listings, stored: rows, sessions: st}, nil
+}
+
+// unreadSessions names what a search could not read: a harness with the reason, or the
+// folders of it.
+func unreadSessions(inventory discovery.ProviderInventory) []string {
+	var unread []string
+	for _, harness := range slices.Sorted(maps.Keys(inventory)) {
+		if found := inventory[harness]; found.State == discovery.DiscoveryFailed {
+			unread = append(unread, fmt.Sprintf("%s (%s)", schema.HarnessDisplayName(harness), found.Detail))
+		}
+	}
+	return append(unread, inventory.Unread()...)
 }
 
 // leftOut is the selection with every project found that has no rule left out, and

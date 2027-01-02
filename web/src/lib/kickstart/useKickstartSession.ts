@@ -69,6 +69,7 @@ import {
   ingestEndOf,
 } from './model';
 import { answeredFields, forgetAnswered, noteAnswered } from './answered';
+import { ANSWERS_LOST_IN_RESTART } from './copy';
 import { treeField } from './view';
 import {
   KickstartCloseReason,
@@ -202,8 +203,6 @@ interface LostSession {
   /** Every answer that is not saved, by field. */
   readonly given: Map<string, Given>;
   connectAnswer: KickstartConnectAnswer | undefined;
-  /** Whether a new session refused the answers once. */
-  refused: boolean;
 }
 
 /** An answer whose saved value changed while its session was gone: the person settles it. */
@@ -541,7 +540,6 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
         away: Date.now() - lastAnswer.current >= AWAY_MS,
         given,
         connectAnswer: undefined,
-        refused: false,
       };
     }
     const old = lost.current;
@@ -589,16 +587,13 @@ export function useKickstartSession(scope: KickstartScope): KickstartSessionApi 
       return changed.size === 0;
     } catch (failure) {
       if (!current()) return false;
-      const refused = sent && failure instanceof KickstartRequestError && failure.status === 400;
-      if (refused && old.refused) {
+      if (sent && failure instanceof KickstartRequestError && failure.status === 400) {
         // It will not take them, however often it is asked. Go on without them.
         lost.current = null;
-        setAnswerError(asError(failure));
-      } else {
-        old.refused ||= refused;
-        if (sent && old.away) finish(KickstartCloseReason.Expired, null);
-        else setOpenError(asError(failure));
+        if (!old.away) setAnswerError(new Error(ANSWERS_LOST_IN_RESTART));
       }
+      if (sent && old.away) finish(KickstartCloseReason.Expired, null);
+      else if (lost.current !== null) setOpenError(asError(failure));
       return false;
     } finally {
       if (alive.current) setPending((count) => count - 1);

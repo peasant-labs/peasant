@@ -1293,7 +1293,7 @@ cases:
       - call: PATCH /api/v1/settings
         body: {key: daemon.projectMode, value: opt-out}
         status: 500
-        contains: {error: "could not be read and are not on the list"}
+        contains: {error: "couldn't turn this on, because some sessions couldn't be read: "}
       - configLacks: ["projectMode", "knownProjects:"]
       - call: POST /api/v1/kickstart/sessions
         body: {scope: selection}
@@ -1301,12 +1301,12 @@ cases:
       - await: {kind: session, session: "{page}", json: {view.scan.state: done}}
       - call: GET /api/v1/kickstart/sessions/{page}
         save: {rev: revision}
-        contains: {scan.notice: "could not be read and are not on the list"}
+        contains: {scan.notice: "couldn't read the sessions in these folders, so they aren't on the list: "}
       - call: PATCH /api/v1/kickstart/sessions/{page}
         body: {revision: "{rev}", values: {import-new-projects: true}}
       - call: POST /api/v1/kickstart/sessions/{page}/commit
         json: {saved: true, ingest.state: running}
-        contains: {diagnostics.0: "could not be read and are not on the list"}
+        contains: {diagnostics.0: "couldn't read the sessions in these folders, so they aren't on the list: "}
       - ingest: {runs: 1, finished: 1, present: [11111111-1111-4111-8111-111111111111, 22222222-2222-4222-8222-222222222222], absent: [44444444-4444-4444-8444-444444444444]}
       - shell: chmod 700 recordings/-beta
       - record: {gamma: [66666666-6666-4666-8666-666666666666]}

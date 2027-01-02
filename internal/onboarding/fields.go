@@ -32,8 +32,8 @@ const (
 // AllFieldKeys is the closed set in flow order.
 var AllFieldKeys = []FieldKey{
 	FieldVillage,
-	FieldNewProjects,
 	FieldSelection,
+	FieldNewProjects,
 	FieldAutoIngest,
 	FieldPublication,
 	FieldAutoPublish,

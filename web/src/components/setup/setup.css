@@ -81,6 +81,9 @@
   flex: 1 0 100%;
   max-width: none;
 }
+.setup-foot-field {
+  flex: 1 0 100%;
+}
 .setup-foot-start,
 .setup-foot-end {
   display: flex;
@@ -131,6 +134,9 @@
 }
 :root:has(.setup-foot-line) {
   scroll-padding-bottom: calc(var(--target-comfortable) + 2 * var(--sp-5) + 3 * var(--fs-body) * var(--lh-body));
+}
+:root:has(.setup-foot-field) {
+  scroll-padding-bottom: calc(var(--target-comfortable) + 2 * var(--sp-5) + 6 * var(--fs-body) * var(--lh-body));
 }
 
 /* Words. */

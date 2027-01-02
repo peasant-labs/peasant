@@ -50,7 +50,7 @@ func UnreadNote(folders []string) string {
 	if len(folders) == 0 {
 		return ""
 	}
-	return "the sessions in these folders could not be read and are not on the list: " + strings.Join(folders, ", ")
+	return "couldn't read the sessions in these folders, so they aren't on the list: " + strings.Join(folders, ", ")
 }
 
 // DiscoveryState distinguishes an honest empty scan from a harness that could

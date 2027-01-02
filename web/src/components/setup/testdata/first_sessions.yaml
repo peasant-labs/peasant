@@ -554,6 +554,9 @@ cases:
     server:
       "PATCH /api/v1/kickstart/sessions/ses-selection": {body: {revision: 6, stale: false}}
     steps:
+      - expectText: [fix the ledger rounding]
+      # It stands in the bar under the list, which is always on screen.
+      - expectOrder: [fix the ledger rounding, what you leave out stays out., automatically import sessions from new projects from now on, skip for now]
       - check: automatically import sessions from new projects from now on
       - expectBody: {route: "PATCH /api/v1/kickstart/sessions/ses-selection", subset: {revision: 5, values: {import-new-projects: true}}}
 

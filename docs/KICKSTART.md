@@ -203,7 +203,7 @@ imported yet, every project starts in.
 
 ## Projects that appear later
 
-"automatically import sessions from new projects from now on" is a box beside the list, in setup in
+"automatically import sessions from new projects from now on" is a box under the list, in setup in
 the browser and in the terminal, on `/selection`, and a switch in settings. It is one setting,
 `daemon.projectMode`: `opt-out` is on, `opt-in` is off and the default.
 

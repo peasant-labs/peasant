@@ -356,7 +356,7 @@ func (h *settingsHandler) projectsToRecord(ctx context.Context, key string, repl
 	}
 	if err != nil {
 		slog.Warn("settings: record the projects on this computer", "error", err)
-		return nil, &settingRefusal{http.StatusInternalServerError, fmt.Sprintf("The projects on this computer could not be recorded, so new ones could not be told apart: %v. Nothing was changed. Choose sessions instead, or retry.", err)}
+		return nil, &settingRefusal{http.StatusInternalServerError, fmt.Sprintf("couldn't turn this on, because some sessions couldn't be read: %v. nothing was changed. try again.", err)}
 	}
 	return found, nil
 }

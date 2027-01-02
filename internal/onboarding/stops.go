@@ -23,8 +23,7 @@ func stopsFor(scope ModelScope) []Stop {
 	for _, stop := range full {
 		switch stop.Key {
 		case FlowSelection:
-			// The box comes first: a long list would push it out of view.
-			stop.Fields = append([]Field{newProjectsField()}, stop.Fields...)
+			stop.Fields = append(stop.Fields, newProjectsField())
 			out = append(out, stop)
 		case FlowReview, FlowIngest:
 			out = append(out, stop)
@@ -207,7 +206,7 @@ func fullStops() []Stop {
 // appears later is imported, on every screen that asks it.
 const NewProjectsLabel = "automatically import sessions from new projects from now on"
 
-// newProjectsField is the box beside a list of sessions. It says nothing about the
+// newProjectsField is the box under a list of sessions. It says nothing about the
 // projects on the list.
 func newProjectsField() Field {
 	return Toggle(FieldNewProjects, NewProjectsLabel, "", Lens[bool]{

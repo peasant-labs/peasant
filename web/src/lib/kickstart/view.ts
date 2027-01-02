@@ -272,3 +272,8 @@ export function scanPercent(scan: KickstartScan): number | null {
   if (scan.total <= 0) return null;
   return Math.min(100, Math.round((scan.done / scan.total) * 100));
 }
+
+/** The saved values that changed while the page was open and that this stop asks for. */
+export function conflictsAt(session: KickstartSession, stop: KickstartStop): readonly KickstartConflict[] {
+  return session.conflicts.filter((row) => row.stop === stop.key);
+}

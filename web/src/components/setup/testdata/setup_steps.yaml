@@ -402,13 +402,10 @@ cases:
       - click: next
       - socket: close
       - socket: open
-      - expectText: [setup could not start, peasant did not take the answer]
-      - expectNoText: [you were away]
-      # Asked once more and refused again: setup goes on without them, and says why.
-      - click: try again
-      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 3}
-      - expectText: [peasant did not take the answer]
-      - expectNoText: [you were away, setup could not start]
+      # Asking again would change nothing: setup goes on without them.
+      - expectText: ["peasant restarted, and your last answers couldn't be kept. please choose again."]
+      - expectNoText: [you were away, setup could not start, peasant did not take the answer]
+      - expectCalls: {route: "PATCH /api/v1/kickstart/sessions/ses-full", count: 2}
       - expectControl: {role: switch, name: new Git branches}
 
   - name: a-restore-that-fails-keeps-the-answers-for-the-next-try

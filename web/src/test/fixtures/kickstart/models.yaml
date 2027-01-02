@@ -398,14 +398,14 @@ cases:
           visible: true
           guide: {}
           fields:
-            - key: import-new-projects
-              kind: toggle
-              label: automatically import sessions from new projects from now on
-              value: false
             - key: transcripts
               kind: tree
               label: sessions to import
               value: [s-one]
+            - key: import-new-projects
+              kind: toggle
+              label: automatically import sessions from new projects from now on
+              value: false
         - key: review
           kind: review
           title: review

@@ -155,6 +155,7 @@ export function FirstSessions({
       onBack={onBack}
       primary={primary}
       footLine={listing ? SETUP_COPY.leftOut : undefined}
+      footField={listing && box.ready && box.field !== null ? <FieldControl field={box.field} answer={(key, value) => void api.answer(key, value)} /> : undefined}
       footNote={listing && chosen.length > 0 ? <span className="setup-foot-note" role="status">{formatCount(chosen.length)} chosen</span> : undefined}
       footEnd={
         listing ? (
@@ -208,7 +209,6 @@ export function FirstSessions({
             </FeedbackPanel>
           )}
           {!listing && api.treeError === null && scan?.state !== KickstartScanState.Error && <Skeleton label="listing your sessions" lines={4} />}
-          {listing && box.ready && box.field !== null && <FieldControl field={box.field} answer={(key, value) => void api.answer(key, value)} />}
           {listing && (
             <FirstSessionsList nodes={nodes} chosen={chosen} onSelectionChange={select} sessionId={session?.id ?? null} scanGeneration={finishedScans} />
           )}

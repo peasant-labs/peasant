@@ -129,9 +129,9 @@ cases:
     input: {toggle: true}
     answer:
       status: 500
-      body: {key: daemon.projectMode, error: "The projects on this computer could not be recorded. Nothing was changed."}
+      body: {key: daemon.projectMode, error: "couldn't turn this on, because some sessions couldn't be read: /recordings. nothing was changed. try again."}
     expect:
       request: {key: daemon.projectMode, value: opt-out}
       status: failed
       shown: "false"
-      alert: "The projects on this computer could not be recorded. Nothing was changed."
+      alert: "couldn't turn this on, because some sessions couldn't be read: /recordings. nothing was changed. try again."
