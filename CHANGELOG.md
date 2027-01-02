@@ -6,6 +6,10 @@ All notable changes to Peasant are recorded here. The format follows
 GitHub Releases, which hold the signed artifacts and checksums. A version that
 was tagged but not published links to its tag instead.
 
+## [0.51.2] - 2027-01-02
+
+- call the online app village (#1660)
+
 ## [0.51.1] - 2027-01-01
 
 - import only the sessions that are ticked (#1657)
