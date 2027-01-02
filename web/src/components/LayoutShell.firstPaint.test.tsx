@@ -35,6 +35,8 @@ interface PaintCase {
   /** The status answer. Without one the read fails. */
   status?: { configured: boolean };
   waiting: boolean;
+  /** Whether the page is painted when the answer has not come after more than a second. */
+  waitingLong?: boolean;
   answered: boolean;
   redirects?: boolean;
   opensAtOnceNextTime?: boolean;
@@ -94,6 +96,10 @@ describe('the first paint of the app', () => {
         }
       };
       painted('before the answer', test.waiting);
+      if (test.waitingLong !== undefined) {
+        await act(async () => { await new Promise((done) => setTimeout(done, 1100)); });
+        painted('a second later, still without the answer', test.waitingLong);
+      }
       await act(async () => { answer(); await new Promise((done) => setTimeout(done, 0)); });
       painted('after the answer', test.answered);
       if (test.redirects) expect(nav.replace).toHaveBeenCalledWith('/kickstart');
