@@ -109,16 +109,7 @@ func (c *Config) SelectionMatcher() ingest.SelectionMatcher {
 // CompileSelectionMatcher compiles a selection without requiring a full Config.
 func CompileSelectionMatcher(selection SelectionConfig) ingest.SelectionMatcher {
 	b := ingest.NewSelectionMatcherBuilder()
-	if selection.KnownProjects != nil {
-		known := make([]ingest.KnownProject, len(*selection.KnownProjects))
-		for index, project := range *selection.KnownProjects {
-			known[index] = ingest.KnownProject{
-				Repository: ingest.RepositoryCohortKey(project.Repository),
-				GitRemotes: project.GitRemotes, FirstCommits: project.FirstCommits, ClonePaths: project.ClonePaths, Sessions: project.Sessions, UnreadFolders: project.UnreadFolders,
-			}
-		}
-		b.SetKnownProjects(known)
-	}
+	b.SetKnownProjects(selection.KnownProjects)
 	for harness, selected := range selection.Harnesses {
 		b.AddHarness(harness)
 		for _, project := range selected.Projects {
@@ -557,25 +548,12 @@ type SelectionHarnessConfig struct {
 	Exclusions SelectionExclusions `yaml:"exclusions,omitempty"`
 }
 
-// KnownProject is one project that was on the list when the sessions to import
-// were last saved, chosen or not.
-type KnownProject struct {
-	// Repository is the key all worktrees of the project share. It is left out for
-	// a folder that is no Git repository or was gone, which is known by its path.
-	Repository string `yaml:"repository,omitempty"`
-	// GitRemotes lists every remote it was seen with, so another clone is not new.
-	GitRemotes []string `yaml:"gitRemotes,omitempty"`
-	// FirstCommits names the start of its history when it has no remote, so it is
-	// not new after it was moved.
-	FirstCommits []string `yaml:"firstCommits,omitempty"`
-	// ClonePaths lists the folders its sessions worked in.
-	ClonePaths []string `yaml:"clonePaths,omitempty"`
-	// Sessions lists sessions that name no folder.
-	Sessions []string `yaml:"sessions,omitempty"`
-	// UnreadFolders lists folders of transcripts that could not be read then. What
-	// is in them was on no list, so it is not new either.
-	UnreadFolders []string `yaml:"unreadFolders,omitempty"`
-}
+// KnownProjects is what a saved list of sessions leaves behind. See
+// [ingest.KnownProjects].
+type KnownProjects = ingest.KnownProjects
+
+// KnownProject is one project that was on that list.
+type KnownProject = ingest.KnownProject
 
 // SelectionConfig controls which projects, branches, and sessions are ingested.
 // Persisted from kickstart wizard selections and used by peasant ingest to filter.
@@ -591,8 +569,8 @@ type SelectionConfig struct {
 	// KnownProjects are the projects that were on the list at the last save. A
 	// project that is on it and has no rule was left out, and daemon.projectMode
 	// never imports it. Nil means no such list was saved: then nothing counts as
-	// new. An empty list means nothing was found.
-	KnownProjects *[]KnownProject `yaml:"knownProjects,omitempty"`
+	// new. One without a project means nothing was found.
+	KnownProjects *KnownProjects `yaml:"knownProjects,omitempty"`
 
 	// DeprecatedProviders captures the legacy "selection.providers:" key (renamed to
 	// "harnesses" in the bestiary harness migration) so validate() can reject it with
@@ -1236,17 +1214,20 @@ func ValidateSelection(selection SelectionConfig) error {
 // validateKnownProjects refuses an entry that names no project. Peasant would
 // read past it and import a project that was left out. It does not quote a folder
 // or a remote, for the reason validateSelectionExclusions gives.
-func validateKnownProjects(projects *[]KnownProject) error {
-	if projects == nil {
+func validateKnownProjects(known *KnownProjects) error {
+	if known == nil {
 		return nil
 	}
-	for index, project := range *projects {
-		if project.Repository == "" && len(project.GitRemotes)+len(project.FirstCommits)+len(project.ClonePaths)+len(project.Sessions)+len(project.UnreadFolders) == 0 {
-			return fmt.Errorf("config: selection.knownProjects[%d] names no project. Give it a repository, gitRemotes or clonePaths, or remove it", index)
+	if known.At.IsZero() {
+		return errors.New("config: selection.knownProjects does not say when the list was saved. Give it an at, or remove knownProjects and save the list again")
+	}
+	for index, project := range known.Projects {
+		if project.Repository == "" && len(project.GitRemotes)+len(project.ClonePaths) == 0 {
+			return fmt.Errorf("config: selection.knownProjects.projects[%d] names no project. Give it a repository, gitRemotes or clonePaths, or remove it", index)
 		}
 		for pathIndex, folder := range project.ClonePaths {
 			if !filepath.IsAbs(folder) || filepath.Clean(folder) != folder || strings.TrimSpace(folder) != folder {
-				return fmt.Errorf("config: selection.knownProjects[%d].clonePaths[%d] is not an absolute, clean path. Correct it or remove it", index, pathIndex)
+				return fmt.Errorf("config: selection.knownProjects.projects[%d].clonePaths[%d] is not an absolute, clean path. Correct it or remove it", index, pathIndex)
 			}
 		}
 	}

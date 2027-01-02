@@ -1,26 +1,31 @@
 # selection.knownProjects as it is read and written back. `known` is how many
-# entries the configuration holds, or null when the file has no such list, which is
-# not the same as an empty one. An entry that names no project is refused: it would
-# be read past, and a project that was left out would be imported.
+# projects the configuration holds, or null when the file has no such list, which is
+# not the same as one without a project. An entry that names no project is refused: it
+# would be read past, and a project that was left out would be imported. So is a list
+# without its time.
 requiredNames:
   - no-list
-  - an-empty-list-stays-a-list
+  - a-list-without-a-project-stays-a-list
   - a-repository-and-a-folder-outside-git
+  - a-list-without-its-time
   - an-entry-that-names-nothing
   - a-relative-folder
 cases:
   - name: no-list
     selection: "{mode: selected}"
     known: null
-  - name: an-empty-list-stays-a-list
-    selection: "{mode: selected, knownProjects: []}"
+  - name: a-list-without-a-project-stays-a-list
+    selection: "{mode: selected, knownProjects: {at: 2026-03-01T12:00:00.25Z}}"
     known: 0
   - name: a-repository-and-a-folder-outside-git
-    selection: '{mode: selected, knownProjects: [{repository: "repo:17:/work/ledger/.git", gitRemotes: ["https://example.test/acme/ledger.git", "git@work:acme/books.git"], firstCommits: [0123abcd], sessions: [s-1], clonePaths: [/work/ledger, /work/ledger-two]}, {clonePaths: [/work/notes]}]}'
+    selection: '{mode: selected, knownProjects: {at: 2026-03-01T12:00:00Z, projects: [{repository: "repo:17:/work/ledger/.git", gitRemotes: ["https://example.test/acme/ledger.git", "git@work:acme/books.git"], firstCommits: [0123abcd], clonePaths: [/work/ledger, /work/ledger-two]}, {clonePaths: [/work/notes]}]}}'
     known: 2
+  - name: a-list-without-its-time
+    selection: "{mode: selected, knownProjects: {projects: [{clonePaths: [/work/notes]}]}}"
+    error: "selection.knownProjects does not say when the list was saved"
   - name: an-entry-that-names-nothing
-    selection: "{mode: selected, knownProjects: [{clonePaths: [/work/notes]}, {}]}"
-    error: "selection.knownProjects[1] names no project"
+    selection: "{mode: selected, knownProjects: {at: 2026-03-01T12:00:00Z, projects: [{clonePaths: [/work/notes]}, {}]}}"
+    error: "selection.knownProjects.projects[1] names no project"
   - name: a-relative-folder
-    selection: "{mode: selected, knownProjects: [{clonePaths: [notes]}]}"
-    error: "selection.knownProjects[0].clonePaths[0] is not an absolute, clean path"
+    selection: "{mode: selected, knownProjects: {at: 2026-03-01T12:00:00Z, projects: [{clonePaths: [notes]}]}}"
+    error: "selection.knownProjects.projects[0].clonePaths[0] is not an absolute, clean path"

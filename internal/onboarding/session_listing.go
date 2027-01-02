@@ -16,6 +16,9 @@ type SessionListing struct {
 	Title       string    `yaml:"title"`
 	Agent       string    `yaml:"agent"`
 	Date        time.Time `yaml:"date"`
+	// Started is when the session started, read while it can decide whether its
+	// project is new. It is zero otherwise, and when nothing says it.
+	Started     time.Time `yaml:"started"`
 	TurnCount   int       `yaml:"turnCount"`
 	SessionID   string    `yaml:"sessionId"`
 	SubagentIDs []string  `yaml:"subagentIds"`

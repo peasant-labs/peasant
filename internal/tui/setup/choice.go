@@ -71,7 +71,7 @@ func openChoice(ctx context.Context, source Source, found Found) (*choice, error
 	for _, id := range onboarding.FolderlessSessionIDs(forest) {
 		folderless[id] = true
 	}
-	restored, residual, err := onboarding.RestoreSelectionImporting(forest, baseline.Selection, loaded.Daemon.ImportsNewProjects())
+	restored, residual, err := onboarding.RestoreSelectionImporting(forest, baseline.Selection, onboarding.NewProjects(ctx, forest, loaded, source.Repositories))
 	if err != nil {
 		return nil, fmt.Errorf("show the saved choice of sessions: %w", err)
 	}

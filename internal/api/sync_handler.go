@@ -24,6 +24,7 @@ import (
 	"github.com/peasant-labs/peasant/internal/discovery"
 	"github.com/peasant-labs/peasant/internal/ingest"
 	"github.com/peasant-labs/peasant/internal/metrics"
+	"github.com/peasant-labs/peasant/internal/onboarding"
 	"github.com/peasant-labs/peasant/internal/push"
 	"github.com/peasant-labs/peasant/internal/selectionfilter"
 	"github.com/peasant-labs/peasant/internal/store"
@@ -1860,7 +1861,11 @@ func (h *syncHandler) newIngestPipeline(progState *ingest.ProgressState, scope *
 		// re-index keeps the allowlist scope of `peasant harvest --session`
 		// and does not.
 		if cfg.Selection.Mode == config.SelectionModeSelected {
-			filter, recorder := selectionfilter.New(cfg, git, ingest.NewPhysicalPathResolver(),
+			refreshed, err := onboarding.RefreshKnownProjects(context.Background(), cfg, h.configPath, git, true)
+			if err != nil {
+				slog.Warn("what identifies the known projects was not saved", "error", err)
+			}
+			filter, recorder := selectionfilter.New(refreshed, git, ingest.NewPhysicalPathResolver(), selectionfilter.WithRecordings(fs),
 				selectionfilter.WithKnownSessions(discovery.NewStoreKnownSessions(stored), staleness))
 			pipelineCfg.PrepareSessionFilter = filter.Prepare
 			pipelineCfg.SessionFilter = filter.Match

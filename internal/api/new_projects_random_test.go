@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/discovery"
@@ -30,10 +32,10 @@ type restlessProject struct {
 	// chosen is set when a saved list had something of it chosen. A choice stays while
 	// the folder is away, so a save then leaves nothing of the project out.
 	chosen bool
-	// moved and renamed say what changed since the last save. A project with a remote
-	// that was renamed on its site is known by its folder until the next save, and one
-	// that was moved by its remote, so only one of them happens between two saves.
-	moved, renamed bool
+	// kind is what a person would call a normal new project, and seen is set when it
+	// was on a saved list or judged by an import.
+	kind string
+	seen bool
 }
 
 // restlessComputer does what people do to their project folders, and keeps count of
@@ -47,10 +49,29 @@ type restlessComputer struct {
 	of       map[ingest.SessionID]*restlessProject
 	// leftOut are the sessions that were on the last saved list and not chosen.
 	leftOut map[ingest.SessionID]bool
-	cfg     *config.Config
-	log     []string
-	// imported counts the sessions that came in for being in a new project.
-	imported int
+	// file is the configuration file, and cfg what a running server holds of it.
+	file string
+	cfg  *config.Config
+	log  []string
+	// date is when the next commit is made, or empty for now.
+	date string
+	// counts are the normal new projects by what the first import did with them.
+	counts *newProjectCounts
+}
+
+// newProjectCounts says how often a normal new project came in by itself.
+type newProjectCounts struct {
+	mu      sync.Mutex
+	in, all map[string]int
+}
+
+func (n *newProjectCounts) add(kind string, in bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.all[kind]++
+	if in {
+		n.in[kind]++
+	}
 }
 
 // TestWhatWasLeftOutStaysOutWhateverHappensToItsFolder creates, leaves out, moves,
@@ -59,6 +80,13 @@ type restlessComputer struct {
 // left out. The seeds are fixed, so a failure repeats.
 func TestWhatWasLeftOutStaysOutWhateverHappensToItsFolder(t *testing.T) {
 	t.Parallel()
+	counts := &newProjectCounts{in: map[string]int{}, all: map[string]int{}}
+	t.Cleanup(func() {
+		t.Logf("came in by themselves: %v of %v", counts.in, counts.all)
+		if counts.in[hostedNew] == 0 || counts.in[withoutRemote] == 0 {
+			t.Error("no new project came in, so nothing was tested")
+		}
+	})
 	for seed := range uint64(8) {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
 			t.Parallel()
@@ -69,23 +97,32 @@ func TestWhatWasLeftOutStaysOutWhateverHappensToItsFolder(t *testing.T) {
 			c := &restlessComputer{
 				t: t, random: rand.New(rand.NewPCG(seed, 7)), root: root,
 				of: map[ingest.SessionID]*restlessProject{}, leftOut: map[ingest.SessionID]bool{}, cfg: config.BaseConfig(),
+				file: filepath.Join(root, "config.yaml"), counts: counts,
 			}
 			c.create()
 			c.create()
 			c.save()
-			for range 20 {
+			for range 25 {
 				c.step()
-				c.importAll()
+				if c.random.IntN(3) > 0 {
+					c.importAll()
+				}
 			}
-			if c.imported == 0 {
-				t.Errorf("no new project came in, so nothing was tested\n%s", strings.Join(c.log, "\n"))
-			}
+			c.importAll()
 		})
 	}
 }
 
+// The kinds of a normal new project.
+const (
+	hostedNew     = "a repository with a remote and a new history"
+	hostedOld     = "a clone of an existing repository"
+	withoutRemote = "a repository without a remote"
+	outsideGit    = "a folder outside git"
+)
+
 func (c *restlessComputer) step() {
-	moves := []func(){c.create, c.create, c.save, c.work, c.move, c.addWorktree, c.dropWorktree, c.clone, c.changeRemote, c.putAway, c.putBack, c.putBack}
+	moves := []func(){c.create, c.create, c.create, c.save, c.work, c.move, c.addWorktree, c.dropWorktree, c.clone, c.copy, c.changeRemote, c.putAway, c.putBack}
 	moves[c.random.IntN(len(moves))]()
 }
 
@@ -97,6 +134,9 @@ func (c *restlessComputer) git(dir string, args ...string) {
 	c.t.Helper()
 	run := exec.Command("git", append([]string{"-c", "user.email=a@example.test", "-c", "user.name=a", "-c", "commit.gpgsign=false"}, args...)...)
 	run.Dir = dir
+	if c.date != "" {
+		run.Env = append(os.Environ(), "GIT_COMMITTER_DATE="+c.date)
+	}
 	if out, err := run.CombinedOutput(); err != nil {
 		c.t.Fatalf("git %v: %v\n%s\n%s", args, err, out, strings.Join(c.log, "\n"))
 	}
@@ -127,21 +167,24 @@ func here(p *restlessProject) bool    { return p.away == "" }
 func hereGit(p *restlessProject) bool { return p.away == "" && p.git }
 
 func (c *restlessComputer) create() {
-	// No name is the start of another: the name of a folder that is gone counts.
-	p := &restlessProject{name: fmt.Sprintf("p%02dx", len(c.projects)), git: c.random.IntN(4) > 0}
+	p := &restlessProject{name: fmt.Sprintf("p%02d", len(c.projects)), kind: outsideGit}
 	folder := filepath.Join(c.root, p.name)
 	c.must(os.MkdirAll(folder, 0o700))
-	if p.git {
+	if kind := c.random.IntN(7); kind < 6 {
+		p.git, p.kind = true, []string{hostedNew, hostedOld, withoutRemote}[kind%3]
+		if c.date = ""; p.kind == hostedOld {
+			c.date = "2020-01-01T00:00:00Z"
+		}
 		c.git(folder, "init", "-q", "-b", "main")
 		c.git(folder, "commit", "-q", "--allow-empty", "-m", p.name)
-		if c.random.IntN(2) == 0 {
+		if p.kind != withoutRemote {
 			p.remote = "https://example.test/acme/" + p.name + ".git"
 			c.git(folder, "remote", "add", "origin", p.remote)
 		}
 	}
 	p.folders = []string{folder}
 	c.projects = append(c.projects, p)
-	c.note("create %s git=%v remote=%q", p.name, p.git, p.remote)
+	c.note("create %s, %s", p.name, p.kind)
 	c.record(p, folder)
 }
 
@@ -158,7 +201,7 @@ func (c *restlessComputer) record(p *restlessProject, folder string) {
 	}
 	c.sessions = append(c.sessions, ingest.DiscoveredSession{
 		SessionID: id, Harness: ingest.HarnessClaudeCode, CWD: folder, Branch: branch,
-		ProjectName: p.name, SourcePath: ingest.ResolvedPath(filepath.Join(c.root, "recordings", id.String()+".jsonl")),
+		CreatedAt: time.Now(), ProjectName: p.name, SourcePath: ingest.ResolvedPath(filepath.Join(c.root, "recordings", id.String()+".jsonl")),
 	})
 	c.of[id] = p
 	c.note("  session %s in %s", id[:8], strings.TrimPrefix(folder, c.root))
@@ -171,20 +214,28 @@ func (c *restlessComputer) work() {
 }
 
 func (c *restlessComputer) move() {
-	// A folder outside Git is known by its path alone, and so is a repository whose
-	// worktrees would be left behind.
-	if p := c.pick(func(p *restlessProject) bool { return hereGit(p) && len(p.folders) == 1 && !p.renamed }); p != nil {
-		to := filepath.Join(c.root, fmt.Sprintf("moved%d-%s", len(c.log), p.name))
+	if p := c.pick(here); p != nil {
+		to := filepath.Join(c.root, fmt.Sprintf("moved%d", len(c.log)))
 		c.must(os.Rename(p.folders[0], to))
-		p.folders[0], p.moved = to, true
+		p.folders[0] = to
 		c.note("move %s to %s", p.name, filepath.Base(to))
+		c.record(p, to)
+	}
+}
+
+// copy copies the whole folder, as a file manager does.
+func (c *restlessComputer) copy() {
+	if p := c.pick(here); p != nil {
+		to := filepath.Join(c.root, fmt.Sprintf("copy%d", len(c.log)))
+		c.must(os.CopyFS(to, os.DirFS(p.folders[0])))
+		c.note("copy %s to %s", p.name, filepath.Base(to))
 		c.record(p, to)
 	}
 }
 
 func (c *restlessComputer) addWorktree() {
 	if p := c.pick(hereGit); p != nil {
-		name := fmt.Sprintf("%s-fix%d", filepath.Base(p.folders[0]), len(c.log))
+		name := fmt.Sprintf("tree%d", len(c.log))
 		folder := filepath.Join(c.root, name)
 		c.git(p.folders[0], "worktree", "add", "-q", "--detach", folder)
 		p.folders = append(p.folders, folder)
@@ -202,28 +253,33 @@ func (c *restlessComputer) dropWorktree() {
 	}
 }
 
-// clone makes another clone whose remote is spelled in another way.
+// clone makes another clone. Its remote is the folder it was cloned from, none, or the
+// remote of the project, spelled in some way.
 func (c *restlessComputer) clone() {
-	p := c.pick(func(p *restlessProject) bool { return hereGit(p) })
+	p := c.pick(hereGit)
 	if p == nil {
 		return
 	}
 	folder := filepath.Join(c.root, fmt.Sprintf("clone%d", len(c.log)))
 	c.git(c.root, "clone", "-q", p.folders[0], folder)
-	c.git(folder, "remote", "remove", "origin")
+	remotes := []string{p.folders[0], ""}
 	if p.remote != "" {
 		name := strings.TrimSuffix(filepath.Base(p.remote), ".git")
-		spellings := []string{p.remote, "git@work:acme/" + name + ".git", "ssh://git@Example.test/Acme/" + strings.ToUpper(name)}
-		c.git(folder, "remote", "add", "origin", spellings[c.random.IntN(len(spellings))])
+		remotes = append(remotes, p.remote, "git@work:acme/"+name+".git", "ssh://git@Example.test/Acme/"+strings.ToUpper(name))
 	}
-	c.note("clone %s as %s", p.name, filepath.Base(folder))
+	remote := remotes[c.random.IntN(len(remotes))]
+	if remote == "" {
+		c.git(folder, "remote", "remove", "origin")
+	} else {
+		c.git(folder, "remote", "set-url", "origin", remote)
+	}
+	c.note("clone %s as %s with remote %q", p.name, filepath.Base(folder), strings.TrimPrefix(remote, c.root))
 	c.record(p, folder)
 }
 
 // changeRemote renames the project on the site it is hosted on.
 func (c *restlessComputer) changeRemote() {
-	if p := c.pick(func(p *restlessProject) bool { return hereGit(p) && p.remote != "" && !p.moved }); p != nil {
-		p.renamed = true
+	if p := c.pick(func(p *restlessProject) bool { return hereGit(p) && p.remote != "" }); p != nil {
 		p.remote = fmt.Sprintf("https://example.test/acme/%s-renamed%d.git", p.name, len(c.log))
 		c.git(p.folders[0], "remote", "set-url", "origin", p.remote)
 		c.note("remote of %s is %s", p.name, p.remote)
@@ -231,7 +287,7 @@ func (c *restlessComputer) changeRemote() {
 }
 
 func (c *restlessComputer) putAway() {
-	if p := c.pick(func(p *restlessProject) bool { return here(p) && len(p.folders) == 1 && !p.renamed }); p != nil {
+	if p := c.pick(func(p *restlessProject) bool { return here(p) && len(p.folders) == 1 }); p != nil {
 		p.away = filepath.Join(c.root, "away", fmt.Sprint(len(c.log)))
 		c.must(os.MkdirAll(filepath.Dir(p.away), 0o700))
 		c.must(os.Rename(p.folders[0], p.away))
@@ -252,17 +308,21 @@ func (c *restlessComputer) putBack() {
 // ticked.
 func (c *restlessComputer) save() {
 	ctx, git := c.t.Context(), &ingest.ExecGitResolver{}
+	// The list is opened on the file, with what the imports recorded in it.
+	_, _, saved, err := config.ReadDocumentFile(ctx, c.file)
+	c.must(err)
+	c.cfg = saved
 	listings := make([]onboarding.SessionListing, len(c.sessions))
 	for index, s := range c.sessions {
 		listings[index] = onboarding.SessionListing{
 			Harness: s.Harness.String(), SessionID: s.SessionID.String(), ProjectName: s.ProjectName, WorkingDir: s.CWD,
 			GitRemote: ingest.SessionRemoteFor(ctx, git, s, ingest.KnownSession{}, false),
-			Branch:    ingest.SessionBranchFor(ctx, git, s, ingest.KnownSession{}, false), Source: discovery.ListingSource(s),
+			Branch:    ingest.SessionBranchFor(ctx, git, s, ingest.KnownSession{}, false), Source: discovery.ListingSource(s), Started: s.CreatedAt,
 		}
 	}
 	paths := ingest.NewPhysicalPathResolver()
 	forest := discovery.BuildForest(discovery.PrepareSessionListingsWith(ctx, listings, paths, git), nil, nil)
-	restored, err := onboarding.RestoreSaved(forest, c.cfg.Selection, c.cfg.Selection, c.cfg.Daemon.ImportsNewProjects(), nil, paths)
+	restored, err := onboarding.RestoreSaved(forest, c.cfg.Selection, c.cfg.Selection, onboarding.NewProjects(ctx, forest, c.cfg, git), nil, paths)
 	c.must(err)
 
 	chosen := map[*restlessProject]bool{}
@@ -285,7 +345,7 @@ func (c *restlessComputer) save() {
 	}
 	// A project that only has sessions without a tick was left out as well.
 	for _, p := range c.projects {
-		p.moved, p.renamed = false, false
+		p.seen = true
 		if p.chosen && p.away != "" {
 			p.leftOut = false
 			continue
@@ -302,28 +362,36 @@ func (c *restlessComputer) save() {
 	c.must(model.ApplyAnswers(&working, answers, onboarding.WriteContext{Answers: answers, Forest: restored.Forest, Residual: restored.Residual, ListsProjects: true, ScanState: onboarding.ScanDone}))
 	c.must(config.ValidateSelection(working.Selection))
 	c.cfg = &working
+	c.must(config.SaveAtomic(c.file, c.cfg))
+	// Git counts in seconds. What is committed next is newer than this save.
+	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
 	c.note("save %d of %d", len(ids), len(c.sessions))
 }
 
 func (c *restlessComputer) importAll() {
 	c.t.Helper()
-	filter, _ := selectionfilter.New(c.cfg, &ingest.ExecGitResolver{}, ingest.NewPhysicalPathResolver())
+	git := &ingest.ExecGitResolver{}
+	refreshed, err := onboarding.RefreshKnownProjects(c.t.Context(), c.cfg, c.file, git, true)
+	c.must(err)
+	filter, _ := selectionfilter.New(refreshed, git, ingest.NewPhysicalPathResolver())
 	c.must(filter.Prepare(c.t.Context(), c.sessions))
-	listed := map[ingest.SessionID]bool{}
-	for id := range c.leftOut {
-		listed[id] = true
-	}
+	c.note("import")
+	in := map[*restlessProject]bool{}
 	for _, session := range c.sessions {
 		if !filter.Match(session) {
 			continue
 		}
 		p := c.of[session.SessionID]
+		in[p] = true
 		if c.leftOut[session.SessionID] || p.leftOut {
 			c.t.Fatalf("session %s of %s was imported (on the list without a tick: %v, its project left out: %v)\n%s",
 				session.SessionID[:8], p.name, c.leftOut[session.SessionID], p.leftOut, strings.Join(c.log, "\n"))
 		}
-		if !listed[session.SessionID] {
-			c.imported++
+	}
+	for _, p := range c.projects {
+		if !p.seen && p.away == "" {
+			p.seen = true
+			c.counts.add(p.kind, in[p])
 		}
 	}
 }

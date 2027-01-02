@@ -31,9 +31,8 @@ func (unwatchedScan) SetProgress(int, int) {}
 
 // findProjects scans this computer for the projects a list would show now. It
 // runs on the server's own context, so leaving the page does not stop it. It
-// refuses when a harness, or a folder of it, could not be read: a project that was not seen would later
-// pass for a new one and be imported. A harness with no folder configured is
-// imported from no more than it is listed.
+// refuses when a harness, or a folder of it, could not be read: a project that was
+// not seen is on no list, so nothing would know it again in another place.
 func (st *kickstartSessions) findProjects(cfg *config.Config) (*foundProjects, error) {
 	ctx := st.env.ctx
 	rows, err := st.env.stored(ctx)
@@ -64,7 +63,7 @@ func (f *foundProjects) leftOut(cfg *config.Config) (config.SelectionConfig, err
 	if err != nil {
 		return config.SelectionConfig{}, err
 	}
-	restored, err := onboarding.RestoreSaved(f.forest, cfg.Selection, baseline.Selection, false, f.stored, paths)
+	restored, err := onboarding.RestoreSaved(f.forest, cfg.Selection, baseline.Selection, nil, f.stored, paths)
 	return restored.Selection, err
 }
 

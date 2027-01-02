@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -252,7 +254,10 @@ func (c *kickstartCommitWorld) write(t *testing.T, folder, branch string, ids []
 		}
 	}
 	for _, id := range ids {
-		writeClaudeSession(t, filepath.Join(recordings, id+".jsonl"), id, cwd, branch)
+		path := filepath.Join(recordings, id+".jsonl")
+		writeClaudeSession(t, path, id, cwd, branch)
+		// It starts when the case records it: before a save or after it.
+		startNow(t, path)
 	}
 }
 
@@ -652,4 +657,25 @@ func TestKickstartSubscribeScanFirstOrder(t *testing.T) {
 		Skip:   []kickstartEventSpec{{Kind: "scan", Session: "{full}"}},
 		Events: []kickstartEventSpec{{Kind: "session", Session: "{full}"}},
 	})
+}
+
+// startNow dates a recording writeClaudeSession wrote to this moment. The time of the
+// file stays two hours back, so the session does not count as active.
+func startNow(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = bytes.ReplaceAll(body, []byte("2026-01-01T00:00:0"), []byte(time.Now().UTC().Format("2006-01-02T15:04:05.000000")))
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
 }

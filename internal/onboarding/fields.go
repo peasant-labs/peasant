@@ -648,7 +648,7 @@ func writeSelection(cfg *config.Config, w WriteContext, value schema.LocalSettin
 // there. The project mode did nothing in earlier versions, so where it is on
 // already, only a save with the question about new projects beside the ticks starts
 // the list: nothing is imported for being new before the person was asked.
-func listedProjects(cfg *config.Config, w WriteContext) *[]config.KnownProject {
+func listedProjects(cfg *config.Config, w WriteContext) *config.KnownProjects {
 	_, asked := w.Answers[FieldNewProjects]
 	if !asked && cfg.Selection.KnownProjects == nil && (!w.ListsProjects || cfg.Daemon.ImportsNewProjects()) {
 		return nil

@@ -50,7 +50,7 @@ type TreeSelection struct {
 	// Known are the projects of the last saved list, or nil when none was saved.
 	// An edit of the ticks keeps the list complete, so a project without a tick
 	// here is not taken for a new one.
-	Known *[]config.KnownProject
+	Known *config.KnownProjects
 }
 
 // MetaRemote and MetaBranch are the Meta keys a scanner attaches to remote and
@@ -85,9 +85,6 @@ const (
 	MetaRepository = "repository"
 	// MetaRecordedDir carries the folder as the session recorded it.
 	MetaRecordedDir = "recordedDir"
-	// MetaFirstCommits carries the first commits of a repository without a remote,
-	// separated by spaces.
-	MetaFirstCommits = "firstCommits"
 	// Multiplicity values are named rather than inferred from absent metadata.
 	// An absent or unknown value remains fail-closed.
 	MetaMultiplicityUnproven  = "unproven"

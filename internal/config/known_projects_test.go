@@ -49,7 +49,7 @@ func TestKnownProjectsRoundTrip(t *testing.T) {
 			}
 			for when, read := range map[string]*config.Config{"read": cfg, "read back": again} {
 				known := read.Selection.KnownProjects
-				if (known == nil) != (test.Known == nil) || known != nil && len(*known) != *test.Known {
+				if (known == nil) != (test.Known == nil) || known != nil && len(known.Projects) != *test.Known {
 					t.Errorf("%s: known = %v, want %v", when, known, test.Known)
 				}
 			}

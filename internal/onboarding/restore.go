@@ -88,8 +88,8 @@ type Restored struct {
 // newProjects is whether the setup imports projects that appear later. The
 // selection it returns also names every project of the forest as known, so what has
 // no tick here stays out of every later import.
-func RestoreSaved(forest Forest, saved, baseline config.SelectionConfig, newProjects bool, stored []store.IngestedSessionRow, resolver ingest.PathIdentityResolver) (Restored, error) {
-	ticked, residual, err := RestoreSelectionImporting(forest, baseline, newProjects)
+func RestoreSaved(forest Forest, saved, baseline config.SelectionConfig, fresh map[ingest.RepositoryCohortKey]bool, stored []store.IngestedSessionRow, resolver ingest.PathIdentityResolver) (Restored, error) {
+	ticked, residual, err := RestoreSelectionImporting(forest, baseline, fresh)
 	if err != nil {
 		return Restored{}, err
 	}
@@ -126,7 +126,7 @@ func RestoreSaved(forest Forest, saved, baseline config.SelectionConfig, newProj
 		}
 		selection.Harnesses[harness] = configured
 	}
-	if selection, err = spellOut(ticked, selection, newProjects); err != nil {
+	if selection, err = spellOut(ticked, selection, fresh); err != nil {
 		return Restored{}, err
 	}
 	selection.KnownProjects = WithKnownProjects(forest, saved.KnownProjects)

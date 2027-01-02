@@ -142,7 +142,7 @@ func (st *kickstartSessions) runScan(ctx context.Context, sess *kickstartSession
 		st.failScan(ctx, sess, gen, fmt.Errorf("prepare the saved selection for this scan: %w", err))
 		return
 	}
-	restored, err := onboarding.RestoreSaved(forest, cfg.Selection, baseline.Selection, cfg.Daemon.ImportsNewProjects(), rows, st.env.paths)
+	restored, err := onboarding.RestoreSaved(forest, cfg.Selection, baseline.Selection, onboarding.NewProjects(ctx, forest, cfg, st.env.repositories), rows, st.env.paths)
 	if err != nil {
 		st.failScan(ctx, sess, gen, fmt.Errorf("restore the saved selection onto the discovered sessions: %w", err))
 		return

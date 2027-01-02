@@ -322,10 +322,13 @@ type SelectionMatcher struct {
 	// harnesses maps harness name → harnessMatcher.
 	// Empty map means nothing is selected (mode=selected with no harnesses).
 	harnesses map[string]harnessMatcher
-	// known are the projects of the last saved list, and importNewProjects takes
-	// in a project that is not one of them.
-	known             knownProjects
+	// known are the projects of the last saved list, or nil when none was saved.
+	known        *KnownProjects
+	knownFolders map[ClonePath]RepositoryCohortKey
+	// importNewProjects takes in the projects of newProjects, which are provably
+	// new.
 	importNewProjects bool
+	newProjects       map[RepositoryCohortKey]bool
 }
 
 // DiscoveryIdentityMultiplicity says whether an identity names one candidate
@@ -352,15 +355,13 @@ type DiscoveryCandidate struct {
 	GitRemote   string
 	ProjectName string
 	ClonePath   ClonePath
-	// Source is the file the session was read from.
-	Source string
+	// Started is when the session started, or zero when nothing says so.
+	Started time.Time
 	// RecordedDir is the folder as the session recorded it, also when it is gone.
 	RecordedDir ClonePath
 	// Repository is the key every worktree of the project shares. Empty means it
 	// could not be told, and nothing is taken in by it.
-	Repository RepositoryCohortKey
-	// FirstCommits identify a repository without a remote.
-	FirstCommits       []string
+	Repository         RepositoryCohortKey
 	Branch             string
 	SessionID          SessionID
 	RemoteMultiplicity DiscoveryIdentityMultiplicity
@@ -657,7 +658,7 @@ func normalizeBranchForMatch(branch string) string {
 // then call Build to obtain the immutable SelectionMatcher.
 type SelectionMatcherBuilder struct {
 	harnesses map[string]harnessSelectionInput
-	known     knownProjects
+	known     *KnownProjects
 }
 
 // NewSelectionMatcherBuilder returns a ready-to-use builder.
@@ -728,7 +729,7 @@ func (b *SelectionMatcherBuilder) AddSessionExclusion(harness, sessionID string)
 // Build returns the immutable SelectionMatcher.
 func (b *SelectionMatcherBuilder) Build() SelectionMatcher {
 	matcher := newSelectionMatcher(b.harnesses)
-	matcher.known = b.known
+	matcher.known, matcher.knownFolders = b.known, foldersOf(b.known)
 	return matcher
 }
 
@@ -790,7 +791,7 @@ func (m SelectionMatcher) DiscoveryNeedsGit(harness Harness, sessionID SessionID
 	if selected.sessionExclusions[string(sessionID)] {
 		return false
 	}
-	if m.importNewProjects && m.known.saved && !selected.sessions[string(sessionID)] {
+	if m.importNewProjects && m.known != nil && !selected.sessions[string(sessionID)] {
 		return true
 	}
 	if !ok {

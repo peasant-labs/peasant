@@ -214,31 +214,34 @@ the browser and in the terminal, on `/selection`, and a switch in settings. It i
 
 The box says nothing about the projects on the list. Each save records all of them in
 `selection.knownProjects`, chosen or not, and what was on the list and not chosen stays out, whatever
-its folder looks like later. A project you left out stays out with every branch, every worktree and
-every other clone of it. Peasant knows a project again by any of these:
+becomes of its folder. So a project comes in by itself only when it is provably new:
 
-- the repository its worktrees share;
-- every Git remote it was seen with, compared by owner and name. The host, upper case and `.git` at the
-  end make no difference, so an SSH alias is the same remote;
-- its folders, also when they were gone at the save. Outside Git, a folder below or above one
-  that was on the list counts as the same project;
-- the first commit of its history, when it has no remote. So you can move it.
+- None of its sessions is older than the last save of the list, or than the moment the switch was turned
+  on. A project that appeared while the page was open waits, too.
+- Its repository, every remote of it, and its folder or one above it are unknown. Remotes are compared by
+  owner and name: the host, upper case and `.git` at the end make no difference, so an SSH alias is the
+  same remote. A remote that is a path is the folder it names, so a clone of a left-out folder stays out.
+- It does not start with the same commit as a known project. With a remote of its own it then counts as a
+  fork, which is new, as long as the known project is still in its folder.
+- It cannot be a left-out project that is gone from its folder. Peasant recognizes one that it recorded
+  completely: every import, while the box is on, records the repository, the remotes and the first
+  commit of each known project whose folder is there. While a left-out project is gone that was never
+  recorded that way, a repository waits that has no remote, or whose first commit is older than the save.
+  A shallow clone waits while any left-out project is gone.
+- It is in Git, or nothing was left out. Outside Git, nothing tells a new folder from a copy of one that
+  was left out.
 
-These count as new: a fork whose remote has another owner or name, and a Git repository inside another
-folder or repository.
+Every other project waits on the list without a tick. The log has a line with the reason for each: the
+web server writes it, and so does `peasant harvest` when its output goes to a file. A repository Git cannot read waits, and so does a project of Cursor, whose
+recordings do not say when they started. Tick it once and it is chosen.
 
-When Peasant cannot tell whether a project is new, it does not import it. The list then shows it without
-a tick. That is so for a repository Git cannot read, for one that carries the name of a folder that was
-gone, and for recordings in a folder that could not be read when you saved. The save names that folder.
-
-Two cases are not recognized: a project whose remote changed and whose folder moved after the last save,
-and a project without a remote that was only seen in a deleted worktree whose name says nothing of it.
-Such a project comes in like a new one. Leave it out on the list then.
+A Git repository inside another folder or repository is a project of its own. So is a repository that was
+made after the save with `git init`, also when its files are a copy of a project that was left out.
 
 Turning the switch on in settings makes the same record. Peasant first searches this computer for
 projects, and the switch shows on when they are recorded. The ones without a rule are left out, also
 the ones that appeared while the switch was off. If a harness or a folder of its recordings cannot be
-read, the switch stays off and says why, because a project nobody saw would later pass for a new one.
+read, the switch stays off and says why, because you would not see every project on the list.
 
 Without `knownProjects` nothing counts as new, whatever the file says. An older version could turn
 the switch on without any effect. It is shown as on, and it starts to work with the first save of the

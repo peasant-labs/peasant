@@ -1,107 +1,153 @@
 package onboarding
 
 import (
+	"context"
+	"errors"
+	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/config"
 	"github.com/peasant-labs/peasant/internal/ingest"
 )
 
+// knownProjectsLockWait bounds how long an import waits for a save in progress.
+const knownProjectsLockWait = 5 * time.Second
+
 // WithKnownProjects returns the saved list of known projects with every project
 // this forest shows added to it, chosen or not. A project the forest does not show
-// stays: its folder may only be away. A session whose folder is gone, or that
-// names none, is known by what it recorded.
-func WithKnownProjects(forest Forest, saved *[]config.KnownProject) *[]config.KnownProject {
-	known := []config.KnownProject{}
-	if saved != nil {
-		known = *cloneKnownProjects(saved)
+// stays: its folder may only be away. The time moves on when the list changed, so a
+// save that changes nothing writes nothing.
+func WithKnownProjects(forest Forest, saved *config.KnownProjects) *config.KnownProjects {
+	known := saved.Clone()
+	if known == nil {
+		known = &config.KnownProjects{}
 	}
-	added := len(known)
+	added := len(known.Projects)
 	for _, project := range availableProjects(selectionTree(forest)) {
 		for _, session := range project.sessions {
-			candidate := session.candidate
-			folders := foldersOf(candidate)
-			repository := ""
-			if candidate.ClonePath != "" && candidate.Repository.String() != candidate.ClonePath.String() {
-				repository = candidate.Repository.String()
+			seen := knownFrom(session.candidate)
+			if len(seen.ClonePaths)+len(seen.GitRemotes) == 0 {
+				continue
 			}
-			at := knownAt(known, repository, folders)
-			if at < 0 {
-				known = append(known, config.KnownProject{})
-				at = len(known) - 1
-			}
-			entry := &known[at]
-			if entry.Repository == "" {
-				entry.Repository = repository
-			}
-			remote := ingest.SameRemote(candidate.GitRemote)
-			if remote != "" && !slices.ContainsFunc(entry.GitRemotes, func(listed string) bool { return ingest.SameRemote(listed) == remote }) {
-				entry.GitRemotes = append(entry.GitRemotes, candidate.GitRemote)
-			}
-			for _, commit := range candidate.FirstCommits {
-				entry.FirstCommits = appendUnique(entry.FirstCommits, commit)
-			}
-			for _, folder := range folders {
-				entry.ClonePaths = appendUnique(entry.ClonePaths, folder)
-			}
-			if len(folders) == 0 {
-				entry.Sessions = appendUnique(entry.Sessions, candidate.SessionID.String())
+			if entry := known.Find(seen); entry != nil {
+				entry.Learn(seen)
+			} else {
+				known.Projects = append(known.Projects, seen)
 			}
 		}
 	}
-	if forest.Unread != nil {
-		// What was unread before is on the list now, or is unread still.
-		known = slices.DeleteFunc(known, func(entry config.KnownProject) bool { return len(entry.UnreadFolders) > 0 })
-		added = min(added, len(known))
-		if len(forest.Unread) > 0 {
-			known = append(known, config.KnownProject{UnreadFolders: cloneStrings(forest.Unread)})
-		}
-	}
-	for index := range known {
-		slices.Sort(known[index].ClonePaths)
-		slices.Sort(known[index].Sessions)
-	}
-	slices.SortStableFunc(known[added:], func(a, b config.KnownProject) int {
+	slices.SortStableFunc(known.Projects[added:], func(a, b config.KnownProject) int {
 		return strings.Compare(strings.Join(a.ClonePaths, "\x00"), strings.Join(b.ClonePaths, "\x00"))
 	})
-	return &known
+	// What could not be read is not on the list, and it is older than this save.
+	if saved == nil || len(forest.Unread) > 0 || !reflect.DeepEqual(saved.Projects, known.Projects) {
+		known.At = time.Now().UTC().Truncate(time.Millisecond)
+	}
+	return known
 }
 
-// foldersOf are the paths a session's folder is known by: where it is, and how the
-// session recorded it when that differs or the folder is gone.
-func foldersOf(candidate ingest.DiscoveryCandidate) []string {
-	var folders []string
-	recorded := candidate.RecordedDir.String()
-	here := candidate.ClonePath.String()
+// knownFrom is what one session says about its project: the folder where it is, and
+// how the session recorded it when that differs or the folder is gone.
+func knownFrom(candidate ingest.DiscoveryCandidate) config.KnownProject {
+	recorded, here := candidate.RecordedDir.String(), candidate.ClonePath.String()
 	if here == "" && recorded != "" {
 		here = ingest.PhysicalFolder(recorded)
 	}
+	project := config.KnownProject{}
+	if candidate.ClonePath != "" && candidate.Repository.String() != here {
+		project.Repository = candidate.Repository
+	}
+	seen := config.KnownProject{}
 	for _, folder := range []string{here, recorded} {
 		if folder != "" {
-			folders = appendUnique(folders, folder)
+			seen.ClonePaths = append(seen.ClonePaths, folder)
 		}
 	}
-	return folders
+	if candidate.GitRemote != "" {
+		seen.GitRemotes = []string{candidate.GitRemote}
+	}
+	project.Learn(seen)
+	return project
 }
 
-// knownAt finds the entry of a project: by its repository, else by a folder that
-// no other repository has. Sessions without a folder share one entry.
-func knownAt(known []config.KnownProject, repository string, folders []string) int {
-	if repository != "" {
-		if at := slices.IndexFunc(known, func(entry config.KnownProject) bool { return entry.Repository == repository }); at >= 0 {
-			return at
+// NewProjects are the projects on the list that the next import takes in by itself,
+// so they start ticked. There are none while the setting for it is off.
+func NewProjects(ctx context.Context, forest Forest, cfg *config.Config, git ingest.RepositoryIdentityResolver) map[ingest.RepositoryCohortKey]bool {
+	reader, ok := git.(ingest.RepositoryReader)
+	if !ok || !cfg.Daemon.ImportsNewProjects() || cfg.Selection.KnownProjects == nil {
+		return nil
+	}
+	selection := cfg.Selection
+	selection.KnownProjects = selection.KnownProjects.Clone()
+	selection.KnownProjects.Refresh(ctx, reader)
+	return config.CompileSelectionMatcher(selection).ImportingNewProjects().NewProjects(ctx, reader, candidatesOf(availableProjects(selectionTree(forest))))
+}
+
+// RefreshKnownProjects returns cfg for an import, with the known projects read again
+// where they are and in the configuration file at path. It writes what it learned
+// into that file, so that a project is known by its identity when its folder is gone
+// later. write is false for a run that changes nothing. It returns cfg itself while
+// no project comes in by itself, and a usable configuration beside an error.
+func RefreshKnownProjects(ctx context.Context, cfg *config.Config, path string, git ingest.RepositoryReader, write bool) (*config.Config, error) {
+	if !cfg.Daemon.ImportsNewProjects() || cfg.Selection.KnownProjects == nil {
+		return cfg, nil
+	}
+	known := cfg.Selection.KnownProjects.Clone()
+	// A running server can hold an older list than the file.
+	_, _, saved, readErr := config.ReadDocumentFile(ctx, path)
+	if readErr == nil && saved.Selection.KnownProjects != nil {
+		for _, project := range saved.Selection.KnownProjects.Clone().Projects {
+			if entry := known.Find(project); entry != nil {
+				entry.Learn(project)
+			} else {
+				known.Projects = append(known.Projects, project)
+			}
+		}
+		if saved.Selection.KnownProjects.At.After(known.At) {
+			known.At = saved.Selection.KnownProjects.At
 		}
 	}
-	return slices.IndexFunc(known, func(entry config.KnownProject) bool {
-		if repository != "" && entry.Repository != "" {
-			return false
+	known.Refresh(ctx, git)
+	refreshed := *cfg
+	refreshed.Selection.KnownProjects = known
+	if !write || readErr != nil || ctx.Err() != nil || sameYAMLValue(saved.Selection.KnownProjects, known) {
+		return &refreshed, errors.Join(readErr, ctx.Err())
+	}
+	return &refreshed, saveKnownProjects(ctx, path, known)
+}
+
+// saveKnownProjects adds what is known now to the list in the file. A save can have
+// replaced that list since it was read, and then its projects are the ones that count.
+func saveKnownProjects(ctx context.Context, path string, known *config.KnownProjects) error {
+	file, err := config.OpenConfigFile(path, time.Now().Add(knownProjectsLockWait))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	data, document, saved, err := file.Read(ctx)
+	if err != nil || data == nil || saved.Selection.KnownProjects == nil {
+		return err
+	}
+	selection := saved.Selection
+	selection.KnownProjects = selection.KnownProjects.Clone()
+	for _, project := range known.Projects {
+		if entry := selection.KnownProjects.Find(project); entry != nil {
+			entry.Learn(project)
 		}
-		if len(folders) == 0 {
-			return len(entry.Sessions) > 0
-		}
-		return slices.ContainsFunc(folders, func(folder string) bool { return slices.Contains(entry.ClonePaths, folder) })
-	})
+	}
+	if sameYAMLValue(saved.Selection.KnownProjects, selection.KnownProjects) {
+		return nil
+	}
+	if err := SetSelection(document, saved.Selection, selection); err != nil {
+		return err
+	}
+	out, err := encodeEdited(data, document)
+	if err != nil {
+		return err
+	}
+	return file.Swap(data, out)
 }
 
 // TakesInEverything reports whether the saved selection imports any project that
@@ -130,13 +176,10 @@ func unrestrictedHarnesses(selection config.SelectionConfig) []string {
 // projects that are ticked because they are new, and a harness saved without any
 // rule, which stands for all of it. Once the list is saved they are known
 // projects, so without a rule of their own they would read as left out.
-func spellOut(ticked Forest, selection config.SelectionConfig, newProjects bool) (config.SelectionConfig, error) {
+func spellOut(ticked Forest, selection config.SelectionConfig, fresh map[ingest.RepositoryCohortKey]bool) (config.SelectionConfig, error) {
 	whole := unrestrictedHarnesses(selection)
 	projects := availableProjects(selectionTree(ticked))
-	matcher := config.CompileSelectionMatcher(selection)
-	if newProjects {
-		matcher = matcher.ImportingNewProjects().Learning(candidatesOf(projects))
-	}
+	matcher := config.CompileSelectionMatcher(selection).TakingIn(fresh)
 	var ids []string
 	for _, project := range projects {
 		for _, session := range project.sessions {
@@ -174,18 +217,4 @@ func candidatesOf(projects []availProject) []ingest.DiscoveryCandidate {
 		}
 	}
 	return candidates
-}
-
-func cloneKnownProjects(source *[]config.KnownProject) *[]config.KnownProject {
-	if source == nil {
-		return nil
-	}
-	clone := make([]config.KnownProject, len(*source))
-	for index, project := range *source {
-		project.GitRemotes, project.FirstCommits = cloneStrings(project.GitRemotes), cloneStrings(project.FirstCommits)
-		project.ClonePaths, project.Sessions = cloneStrings(project.ClonePaths), cloneStrings(project.Sessions)
-		project.UnreadFolders = cloneStrings(project.UnreadFolders)
-		clone[index] = project
-	}
-	return &clone
 }

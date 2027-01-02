@@ -207,7 +207,7 @@ func newAutoPublishWorld(t *testing.T, fixture autopublishtest.Fixture, c autopu
 		body += "selection:\n  mode: selected\n  harnesses:\n    claude-code:\n      sessions: [" + autoPublishSessionID + "]\n"
 	}
 	if c.ImportedAsNew {
-		body += "selection:\n  mode: selected\n  knownProjects: []\ndaemon:\n  projectMode: opt-out\n"
+		body += "selection:\n  mode: selected\n  knownProjects: {at: 2020-01-01T00:00:00Z}\ndaemon:\n  projectMode: opt-out\n"
 	}
 	w.cfgPath = writeCfg(t, w.dir, "auto-publish.yaml", body)
 	for i := 0; i < c.Historical; i++ {

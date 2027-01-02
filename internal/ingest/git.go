@@ -3,12 +3,14 @@ package ingest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/proc"
 )
@@ -351,22 +353,70 @@ func (k RepositoryCohortKey) mainFolder() string {
 	return strings.TrimSuffix(gitDirectory, ".git")
 }
 
-// FirstCommitResolver answers the commits without a parent that a folder's history
-// starts from. They stay the same when the repository is moved or copied.
-type FirstCommitResolver interface {
-	FirstCommits(ctx context.Context, dir ClonePath) ([]string, error)
+var _ RepositoryReader = (*ExecGitResolver)(nil)
+
+// Remotes lists the address of every remote of the repository, also one that is a
+// folder on this computer, which is then absolute.
+func (g *ExecGitResolver) Remotes(ctx context.Context, dir ClonePath) ([]string, error) {
+	out, err := runGit(ctx, "git", "-C", dir.String(), "config", "--get-regexp", `^remote\..*\.url$`)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var remotes []string
+	for _, line := range strings.Split(out, "\n") {
+		_, remote, _ := strings.Cut(line, " ")
+		if strings.HasPrefix(remote, ".") {
+			top, err := runGit(ctx, "git", "-C", dir.String(), "rev-parse", "--show-toplevel")
+			if err != nil {
+				return nil, err
+			}
+			remote = filepath.Join(top, remote)
+		}
+		remotes = append(remotes, remote)
+	}
+	return remotes, nil
 }
 
-var _ FirstCommitResolver = (*ExecGitResolver)(nil)
+// HasCommit reports whether the repository at dir holds the commit.
+func (g *ExecGitResolver) HasCommit(ctx context.Context, dir ClonePath, commit string) bool {
+	_, err := runGit(ctx, "git", "-C", dir.String(), "cat-file", "-e", commit+"^{commit}")
+	return err == nil
+}
 
-// FirstCommits reads the whole history, so it is asked only about a repository
-// without a remote. One without any commit has none.
-func (g *ExecGitResolver) FirstCommits(ctx context.Context, dir ClonePath) ([]string, error) {
-	if _, err := runGit(ctx, "git", "-C", dir.String(), "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
-		return nil, ctx.Err()
+// History reads where the history of the checked-out commit starts.
+func (g *ExecGitResolver) History(ctx context.Context, dir ClonePath) (RepositoryHistory, error) {
+	answer, err := runGit(ctx, "git", "-C", dir.String(), "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return RepositoryHistory{}, err
 	}
-	out, err := runGit(ctx, "git", "-C", dir.String(), "rev-list", "--max-parents=0", "HEAD")
-	return strings.Fields(out), err
+	shallow, err := strconv.ParseBool(answer)
+	if err != nil {
+		return RepositoryHistory{}, fmt.Errorf("read whether the repository is shallow: %w", err)
+	}
+	history := RepositoryHistory{Shallow: shallow}
+	if _, err := runGit(ctx, "git", "-C", dir.String(), "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+		return history, ctx.Err()
+	}
+	out, err := runGit(ctx, "git", "-C", dir.String(), "log", "--max-parents=0", "--format=%H %ct", "HEAD")
+	if err != nil {
+		return RepositoryHistory{}, err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		commit, written, _ := strings.Cut(line, " ")
+		seconds, err := strconv.ParseInt(written, 10, 64)
+		if err != nil {
+			return RepositoryHistory{}, fmt.Errorf("read when commit %s was made: %w", commit, err)
+		}
+		history.FirstCommits = append(history.FirstCommits, commit)
+		if began := time.Unix(seconds, 0); history.Began.IsZero() || began.Before(history.Began) {
+			history.Began = began
+		}
+	}
+	return history, nil
 }
 
 func lengthPrefixedRepositoryComponent(value string) string {

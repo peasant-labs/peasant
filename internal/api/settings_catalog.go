@@ -206,6 +206,8 @@ func settingKindOf(typ reflect.Type) (schema.LocalSettingKind, error) {
 		switch typ.Elem().Kind() {
 		case reflect.Bool, reflect.Slice:
 			return settingKindOf(typ.Elem())
+		case reflect.Struct:
+			return schema.LocalSettingStructured, nil
 		}
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return schema.LocalSettingInteger, nil

@@ -2,6 +2,7 @@ package selectionfilter
 
 import (
 	"context"
+	"time"
 
 	"github.com/peasant-labs/peasant/internal/ingest"
 )
@@ -16,8 +17,8 @@ type CandidateInput struct {
 	ProjectPath string
 	Branch      string
 	SessionID   ingest.SessionID
-	// Source is the file a discovered session was read from.
-	Source string
+	// Started is when the session started, or zero when nothing says so.
+	Started time.Time
 }
 
 type physicalIdentity struct {
@@ -63,7 +64,7 @@ func PrepareCandidates(
 			ProjectName: input.ProjectName,
 			Branch:      input.Branch,
 			SessionID:   input.SessionID,
-			Source:      input.Source,
+			Started:     input.Started,
 			RecordedDir: ingest.RecordedFolder(input.ProjectPath),
 		}
 		candidate.ClonePath = resolvePath(input.ProjectPath, resolver, resolvedByRawPath, failedRawPaths)
